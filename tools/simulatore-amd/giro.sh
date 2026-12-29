@@ -23,6 +23,8 @@ CPU=${CPU:?serve il processore per QEMU}; case ${PARTE:-} in A|B|C) ;; *) echo '
 mon() { echo "$1" | socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
 dico() { echo "GIRO $*" | tee -a giro/esiti.txt; }
 se() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t SI"; else dico "$n: $t NO"; fi; }
+# un fatto da riferire, non un controllo: con il blocco totale non ci si aspetta un panic, e senza corrente la RAM si perde
+fatto() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t: presente"; else dico "$n: $t: assente"; fi; }
 partenze() { grep -ao 'anathema-xboot: start' "giro/$1.seriale" 2>/dev/null | wc -l; }
 volume() { local n; for n in 1 2 3 4 5; do "$AM" apfs-edit "usb.raw@p$n" 2>&1 | grep -a editable | grep -q M27 && { echo "usb.raw@p$n"; return 0; }; done; return 1; }
 am() { "$AM" apfs-edit "$DOVE" --volume M27 "$@"; }
@@ -86,8 +88,9 @@ giudica() { # giudica NOME GUASTO: dopo un avvio di prova andato male
 registri() { # registri NOME: che cosa resta dell'avvio fallito, letto dopo la partenza stabile
 	local d=giro/efi-$1
 	dico "$1: kernel-prev.log $(stat -c %s $d/kernel-prev.log 2>/dev/null || echo 0) byte, report.txt $(stat -c %s $d/report.txt 2>/dev/null || echo 0) byte"
-	se "$1" "nel registro ci sono i kext AMD" grep -aq AMDRadeonX4000 $d/kernel-prev.log
-	se "$1" "nel registro c'è il panic" grep -aq 'panic(' $d/kernel-prev.log
+	local k=se q=se; case $1 in reset) q=fatto ;; spento) k=fatto q=fatto ;; esac
+	$k "$1" "nel registro ci sono i kext AMD" grep -aq AMDRadeonX4000 $d/kernel-prev.log
+	$q "$1" "nel registro c'è il panic" grep -aq 'panic(' $d/kernel-prev.log
 	grep -a -m1 -o 'panic(.*' $d/kernel-prev.log 2>/dev/null | cut -c1-230 | sed "s/^/   $1: /"; }
 
 salvati() { # salvati NOME [senza]: la cartella con la data fatta da macOS nell'avvio stabile, letta dal volume a macOS spento
@@ -96,6 +99,9 @@ salvati() { # salvati NOME [senza]: la cartella con la data fatta da macOS nell'
 	se "$n" "macOS ha salvato da solo i registri (${c:-nessuna cartella})" [ -n "$c" ]; [ -n "$c" ] || return 0
 	mkdir -p "giro/salvati-$n"; for f in kernel-prev.log report.txt boot.log; do am get "$b/$c/$f" --out "giro/salvati-$n/$f" >/dev/null 2>&1; done
 	se "$n" "boot.log salvato" [ -s "giro/salvati-$n/boot.log" ]
+	if [ "$n" = spento ]; then
+		fatto "$n" "boot-try.log dell'avvio di prova nella partizione EFI" mtype -i $E ::/anathema/boot-try.log
+		fatto "$n" "kernel-prev.log salvato da macOS" [ -s "giro/salvati-$n/kernel-prev.log" ]; fatto "$n" "report.txt salvato da macOS" [ -s "giro/salvati-$n/report.txt" ]; return 0; fi
 	[ "${2:-}" = senza ] || se "$n" "il kernel-prev.log salvato è uguale a quello nella partizione EFI" cmp -s "giro/salvati-$n/kernel-prev.log" "giro/efi-$n/kernel-prev.log"
 	[ "${2:-}" = senza ] || se "$n" "report.txt salvato" [ -s "giro/salvati-$n/report.txt" ]; }
 
