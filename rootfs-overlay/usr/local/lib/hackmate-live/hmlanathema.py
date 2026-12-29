@@ -734,8 +734,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     if phase == "scrivi":
         env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
         _login_remember(password)
-    if os.environ.get("HML_ATTESA_GRAFICA") == "0":
-        env["HML_ATTESA_GRAFICA"] = "0"     # per confronto: l'attesa di Apple (anathema/attesa_grafica.py)
+    if os.environ.get("HML_ATTESA_GRAFICA") in ("0", "1"):
+        env["HML_ATTESA_GRAFICA"] = os.environ["HML_ATTESA_GRAFICA"]     # vale più dell'interruttore di anathema/attesa_grafica.py
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
         # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
         env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"

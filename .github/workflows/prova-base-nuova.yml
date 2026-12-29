@@ -98,7 +98,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(needs.piano.outputs.parti) }}" } }
     name: ${{ matrix.parte }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 160
     env:
       PARTE: ${{ matrix.parte }}
       COPIA_NUOVA: ${{ inputs.copia_nuova }}
@@ -270,7 +270,7 @@ jobs:
                   if [ ! -e "messa-$x" ] && sudo grep -aq "HMLBN PRONTO HML$x" "serial-$n.log"; then touch "messa-$x"; sleep 2; mon "device_add usb-storage,bus=xhci.0,port=${v#*:},drive=u$x,id=s$x,removable=on"; echo "$(( $(date +%s) - t0 )) s: infilata HML$x"; fi; done
                 if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 18 ] || { mon quit; break; }; fi
               done ) & g=$!
-            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout $(($2 * 60)) qemu-system-x86_64 \
+            sudo docker run --rm --privileged --network host --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout $(($2 * 60)) qemu-system-x86_64 \
               -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp $smp -m 8G -display none -vga none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
@@ -319,10 +319,16 @@ jobs:
             rustup target add x86_64-unknown-uefi >/dev/null; (cd sim/tools/simulatore-igpu/gop && cargo build -q --release)
             python3 -I sim/tools/simulatore-igpu/crea-rom.py sim/tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi hml-gop.rom 8086 1912
             if [[ $PARTE = attesa-* ]]; then
-              avvia attesa 75 1; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; male=1; fi
+              # il carico: una pagina con un video e un disegno in movimento, e un file da scaricare, serviti da qui
+              command -v ffmpeg >/dev/null || sudo apt-get install -y -qq ffmpeg >/dev/null; mkdir -p carico; head -c 50M /dev/urandom > carico/dati
+              ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 60 -c:v libx264 -preset veryfast -pix_fmt yuv420p -movflags +faststart carico/video.mp4
+              cp "$G/$B/carico.html" carico/index.html; python3 -m http.server 8099 -d carico >/dev/null 2>carico.log & web=$!
+              avvia attesa 100 1; kill $web; echo "la pagina del carico:"; grep -o 'GET /esito[^ ]*' carico.log | tail -4; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; male=1; fi
               grep -aqE 'righe di WindowServer nel registro [1-9][0-9]+' serial-attesa.log || { echo "::error::registro di WindowServer vuoto: i blocchi non si contano"; male=1; }
               for c in TextEdit Calculator Safari 'System Information' Terminal; do grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
-              grep -aq 'HMLBN ESITO WindowServer sempre lo stesso SI' serial-attesa.log || { echo "::error::WindowServer ripartito"; male=1; }
+              for c in 'WindowServer sempre lo stesso' 'carico rete' 'carico finito' 'WindowServer dopo il carico' 'Safari dopo il carico'; do
+                grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
+              echo "ESITO pagina del carico: $(grep -o 'GET /esito[^ ]*' carico.log | tail -1 | cut -c12- || true)" | tee -a prova.txt; grep -aE 'HMLBN (ESITO (blocchi|carico)|carico: tutto|arresti)' serial-attesa.log || true
               b=$(grep -ao 'HMLBN ESITO blocchi dello schermo [0-9]*' serial-attesa.log | grep -o '[0-9]*$'); echo "blocchi dello schermo da 1 s in su: ${b:-?}"
               [ "$PARTE" = attesa-senza-vecchio ] || [ "${b:-9}" = 0 ] || { echo "::error::schermo ancora fermo $b volte"; male=1; }
               [ -z "${male:-}" ]; exit

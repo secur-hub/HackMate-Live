@@ -373,10 +373,9 @@ caricatore_aggiorna() {  # se serve: compila e mette
 	tenta bash "$0" caricatore && caricatore_metti "$@"
 }
 attesa_base() {  # l'attesa della grafica anche nella collezione della copia (AMD e grafica non Intel): stesso driver, stesso posto
-	local i=$W/m27/stick/stick.img ag r=0 che=correggi; ag=$(cd "$(dirname "$0")" && pwd)/attesa_grafica.py
-	[ "${HML_ATTESA_GRAFICA:-1}" != 0 ] || che=togli
-	case "$che $(python3 -I "$ag" immagine stato "$i" 2>/dev/null || true)" in "correggi corretta"|"togli originale") return 0 ;; esac
-	cp "$i" "$i.tmp" && python3 -I "$ag" immagine $che "$i.tmp" && mv "$i.tmp" "$i" || { r=$?; rm -f "$i.tmp"; return $r; }
+	local i=$W/m27/stick/stick.img ag r=0; ag=$(cd "$(dirname "$0")" && pwd)/attesa_grafica.py
+	! python3 -I "$ag" immagine controlla "$i" || return 0
+	cp "$i" "$i.tmp" && python3 -I "$ag" immagine metti "$i.tmp" && mv "$i.tmp" "$i" || { r=$?; rm -f "$i.tmp"; return $r; }
 }
 caricatori_uguali() {  # la copia e ogni caricatore pronto hanno lo stesso BOOTX64.EFI? Si leggono tutti
 	local f n vuole; vuole=$(caricatore_impronta "$W/m27/stick/stick.img") || { echo "il caricatore della copia non si legge"; return 1; }
@@ -806,10 +805,10 @@ if [ "$FASE" = intel ]; then
 			log "OpenGL accelerato Intel non preparato: i driver Intel nel caricatore restano"
 		fi
 	fi
-	# l'attesa della grafica (attesa_grafica.py), letta dal caricatore com'è adesso. Uno già pronto ce l'ha: con
-	# HML_ATTESA_GRAFICA=0 si rimettono i byte di Apple.
+	# l'attesa della grafica (attesa_grafica.py), letta dal caricatore com'è adesso. Uno già pronto può
+	# averla: se l'interruttore è spento si rimettono i byte di Apple.
 	AG=$(cd "$(dirname "$0")" && pwd)/attesa_grafica.py
-	[ "${HML_ATTESA_GRAFICA:-1}" != 0 ] || python3 -I "$AG" immagine togli "$M/stick/stick.img" || true
+	[ "$(python3 -I "$AG" voluta)" != originale ] || python3 -I "$AG" immagine metti "$M/stick/stick.img" || true
 	attesa=$(python3 -I "$AG" immagine stato "$M/stick/stick.img" 2>/dev/null) || true
 	# la guida legge da qui che cosa c'è nel caricatore (e, con metal=1 e opengl=1, che cosa va nel disco)
 	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\nattesa=%s\npatch=%s\n' \

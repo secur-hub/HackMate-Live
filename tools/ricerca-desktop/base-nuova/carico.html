@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>carico</title>
+<video id=v src=video.mp4 autoplay muted loop playsinline width=640></video><canvas id=c width=800 height=500></canvas><script>
+// solo per le prove (prova.sh, modo attesa): video e disegno insieme; ogni 20 secondi dice all'host a che punto sono
+var g=c.getContext('webgl'),d=g?null:c.getContext('2d'),n=0,t0=performance.now();
+function f(t){n++;if(g){g.clearColor((n%60)/60,.5,1-(n%60)/60,1);g.clear(g.COLOR_BUFFER_BIT)}
+else{d.fillStyle='hsl('+n%360+',80%,50%)';for(var i=0;i<60;i++)d.fillRect((i*37+n*3)%800,(i*53+n)%500,60,40)}requestAnimationFrame(f)}
+requestAnimationFrame(f);v.play();
+setInterval(function(){fetch('/esito?secondi='+Math.round((performance.now()-t0)/1000)+'&fotogrammi='+n+'&video='+v.currentTime.toFixed(1)+'&webgl='+(g?1:0)).catch(function(){})},20000)
+</script>

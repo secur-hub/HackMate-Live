@@ -1,7 +1,7 @@
 #!/bin/sh
 # HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
 # Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
-# (come breve, più la grafica Intel), attesa (cinque programmi e i blocchi dello schermo), calda, accesa e dmg (dischi.sh), accesso (niente accesso
+# (come breve, più la grafica Intel), attesa (cinque programmi, i blocchi dello schermo e otto minuti di carico), calda, accesa e dmg (dischi.sh), accesso (niente accesso
 # automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
 riapri() { exec >/dev/console 2>&1; }
 riapri
@@ -75,6 +75,24 @@ PAGINA
   for x in WebContent GPU Networking; do a=$(quanti "com.apple.WebKit.$x"); [ "$a" -gt 0 ] && echo "HMLBN ESITO WebKit $x SI ($a)" || echo "HMLBN ESITO WebKit $x NO"; done
   touch $f/basta; kill $s 2>/dev/null; }
 
+blocchi() { # blocchi NOME DA_QUANDO...: le volte che WindowServer dice di essere rimasto fermo da un secondo in su
+  c=$1; shift; fermo 600 /usr/bin/log show "$@" --style compact --predicate 'process == "WindowServer"' >/tmp/hml-ws 2>/dev/null; riapri
+  echo "HMLBN righe di WindowServer nel registro $(wc -l </tmp/hml-ws | tr -d ' ')"
+  grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b; sort -k4 -rn /tmp/hml-b | head -20 | p "$c"
+  echo "HMLBN ESITO $c $(wc -l </tmp/hml-b | tr -d ' ')"; }
+carico() { # otto minuti: video e disegno in Safari, rete senza sosta e finestre aperte e chiuse, tutto insieme
+  s=http://10.0.2.2:8099; f=/tmp/hml-c; rm -rf $f; mkdir -p $f; t0=$(dall)
+  fermo 60 /usr/bin/curl -sf -m 50 -o /dev/null $s/ && echo "HMLBN ESITO carico rete SI" || echo "HMLBN ESITO carico rete NO"
+  ( a=$(/bin/date +%s); while [ ! -e $f/basta ]; do sleep 1; b=$(/bin/date +%s); [ $((b - a)) -lt 5 ] || echo "tutto fermo $((b - a)) s" >>$f/fermi; a=$b; done ) &
+  ( while [ ! -e $f/basta ]; do /usr/bin/curl -s -m 60 -o /dev/null -w '%{size_download}\n' $s/dati >>$f/rete || sleep 2; done ) 2>/dev/null &
+  /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari $s/ 2>&1 | p carico; g=0
+  while [ $(($(dall) - t0)) -lt 480 ]; do
+    for x in TextEdit Calculator 'System Information' Terminal; do /usr/bin/pkill -x "$x"; sleep 2; fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p carico; sleep 6; done
+    g=$((g + 1)); riapri; echo "HMLBN carico: giro $g a $(dall) s"; done
+  touch $f/basta; sleep 3; : >>$f/fermi; p carico <$f/fermi
+  echo "HMLBN ESITO carico finito SI ($g giri, $(awk '{n += $1} END {printf "%d", n / 1048576}' $f/rete) MB dalla rete, fermo $(wc -l <$f/fermi | tr -d ' ') volte)"
+  vivo Safari && echo "HMLBN ESITO Safari dopo il carico SI" || echo "HMLBN ESITO Safari dopo il carico NO"; }
+
 case $MODO in
 calda|accesa|dmg) . $Q/dischi.sh ;;
 accesso) dopo_accesso ;;
@@ -86,10 +104,10 @@ attesa)
     fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p "$x"; echo "HMLBN $x: open torna dopo $(($(dall) - t)) s"; sleep 40
     vivo "$x" && echo "HMLBN ESITO $x SI" || echo "HMLBN ESITO $x NO"; done
   [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer sempre lo stesso SI" || echo "HMLBN ESITO WindowServer sempre lo stesso NO"
-  fermo 600 /usr/bin/log show --last boot --style compact --predicate 'process == "WindowServer"' >/tmp/hml-ws 2>/dev/null; riapri
-  echo "HMLBN righe di WindowServer nel registro $(wc -l </tmp/hml-ws | tr -d ' ')"
-  grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b; p blocco </tmp/hml-b
-  echo "HMLBN ESITO blocchi dello schermo $(wc -l </tmp/hml-b | tr -d ' ')"
+  blocchi 'blocchi dello schermo' --last boot
+  da=$(/bin/date '+%Y-%m-%d %H:%M:%S'); carico
+  [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer dopo il carico SI" || echo "HMLBN ESITO WindowServer dopo il carico NO"
+  blocchi 'blocchi sotto carico' --start "$da"
   for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze ;;
 usb)
   for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done
