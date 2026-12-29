@@ -68,6 +68,11 @@ on:
         type: choice
         options: ["no", si, "si-con-fix39", diagnosi]
         default: "no"
+      due_monitor:
+        description: "Solo per skl: la correzione due-monitor.py nel driver dello schermo (HML_DUE_MONITOR)"
+        type: choice
+        options: ["no", si]
+        default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -91,7 +96,7 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       PIATTAFORMA: ${{ github.event.inputs.piattaforma }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
-      DUE_MONITOR: ${{ github.event.inputs.modello == 'skl' && '1' || '0' }}    # solo in questo ramo: due-monitor.py
+      DUE_MONITOR: ${{ github.event.inputs.due_monitor == 'si' && '1' || '0' }}    # due-monitor.py, solo con modello=skl
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
@@ -110,7 +115,7 @@ jobs:
           grep -q AuthenticAMD /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f due_monitor="${{ github.event.inputs.due_monitor || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
