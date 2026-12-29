@@ -192,11 +192,14 @@ static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.share
     self.aperto = YES;
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
-    // si smonta prima di spegnere il server, e mai nel filo principale: macOS può aspettare una risposta proprio da lui
-    if (!tutte().count) return NSTerminateNow;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ for (Immagine *m in tutte()) smonta(m);
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [NSApp replyToApplicationShouldTerminate:YES]; }); CFRunLoopWakeUp(CFRunLoopGetMain()); });
-    return NSTerminateLater;
+    // si smonta prima di spegnere il server. Il lavoro va in un altro filo e qui si continua a rispondere: DiskArbitration
+    // chiede il permesso di smontare anche a noi, e in attesa ferma (o con NSTerminateLater) macOS 26 aspetta a vuoto
+    NSDate *basta = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (self.lavori && basta.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    __block BOOL finito = !tutte().count;
+    if (!finito) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ for (Immagine *m in tutte()) smonta(m); dispatch_async(dispatch_get_main_queue(), ^{ finito = YES; }); });
+    while (!finito) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    return NSTerminateNow;
 }
 @end
 

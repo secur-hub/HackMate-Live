@@ -25,7 +25,7 @@ lim 30 diskutil eject /Volumes/ProvaAPFS >/dev/null; sleep 9; esito "resta acces
 lim 30 diskutil eject /Volumes/ProvaBZ >/dev/null; aspetta 15 '! pgrep -xq apri-dmg'; esito "si chiude da sola" "$(pgrep -x apri-dmg)" ""
 "$X" --chi; lim 40 "$X" --predefinita; "$X" --chi; echo "== (il cambio chiede conferma a chi è davanti allo schermo)"
 lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ] && pgrep -xq apri-dmg'; esito "riaperta dopo la chiusura" "$(pgrep -xq apri-dmg && ls /Volumes | grep -c ProvaHFS)" 1
-chiudi; aspetta 30 '! pgrep -xq apri-dmg'; esito "uscita: espelle prima" "$(ls /Volumes | grep -c ProvaHFS)" 0
-lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ]'; (cd /Volumes/ProvaHFS && exec sleep 60) & sleep 2; chiudi; aspetta 40 '! pgrep -xq apri-dmg'; esito "uscita con il disco in uso" "$(pgrep -x apri-dmg; ls /Volumes | grep ProvaHFS)" ""
+T=$(date +%s); chiudi; aspetta 40 '! pgrep -xq apri-dmg'; echo "== chiusa in $(( $(date +%s) - T )) s"; esito "uscita: espelle prima" "$(ls /Volumes | grep -c ProvaHFS)" 0
+lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ]'; (cd /Volumes/ProvaHFS && exec sleep 60) & sleep 2; T=$(date +%s); chiudi; aspetta 40 '! pgrep -xq apri-dmg'; echo "== chiusa in $(( $(date +%s) - T )) s"; esito "uscita con il disco in uso" "$(pgrep -x apri-dmg; ls /Volumes | grep ProvaHFS)" ""
 lim 40 "$X" --ripristina; esito "ritorno ad Apple" "$("$X" --chi | grep -c DiskImageMounter)" 1
 exit $M
