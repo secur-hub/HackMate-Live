@@ -21,8 +21,17 @@ una() { # VARIANTE MODO
     echo "   ms a giro:             $(tr -d '\r' < "$f" | awk '/^GIRO/{printf " %s", $3}')"
     echo "   compilatore Apple, s:  $t"
     # per ogni giro: compilati, di cui con un sorgente mai visto prima, e collegati
-    tr -d '\r' < "$R/$n.log" | awk '/^GIRO/{if(g!="")r=r" "c"/"u"/"l; g=$2; c=u=l=0} /^HMLG C/{c++; tc++; tm+=$5; if(!($3 in v)){v[$3]=1; u++; tu++}} /^HMLG L/{l++; tl++; tn+=$3} /^HMLG X/{x++} END{print "   compilati/nuovi/collegati:" r; printf "   totale: %d compilati (%.0f ms), %d sorgenti diversi, %d collegati (%.0f ms), %d contesti\n", tc, tm, tu, tl, tn, x}'
+    tr -d '\r' < "$R/$n.log" | awk '/^GIRO/{if(g!="")r=r" "c"/"u"/"l; g=$2; c=u=l=0} /^HMLG C/{c++; tc++; tm+=$5; if(!($3 in v)){v[$3]=1; u++; tu++}} /^HMLG L/{l++; tl++; tn+=$3} /^HMLG X/{x++} /^HMLG D/{d++} END{print "   compilati/nuovi/collegati:" r; printf "   totale: %d disegni, %d compilati (%.0f ms), %d sorgenti diversi, %d collegati (%.0f ms), %d contesti\n", d, tc, tm, tu, tl, tn, x}'
     tr -d '\r' < "$f" | grep -E '^ERRORE'; grep -aE 'err:' "$R/$n.log" | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-f]+/#/g' | sort | uniq -c | sort -rn | head -3 | cut -c1-200
 }
+# con SORGENTI si salvano gli shader scritti da wined3d; con CHIAMATE l'elenco delle chiamate OpenGL di un fotogramma
+[ -z "${SORGENTI:-}" ] || { mkdir -p "$SORGENTI"; HML_SORGENTI=$(cd "$SORGENTI" && pwd); export HML_SORGENTI; }
 for m in $4; do for v in $3; do monta "$v"; una "$v" "$m"; done; done
+if [ -n "${CHIAMATE:-}" ]; then
+    mkdir -p "$W/via-c"; : > "$W/via-c/via-0"; : > "$W/via-c/via-1"
+    DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" WINEDEBUG=+opengl "$M/bin/wine" "$W/ridisegna.exe" fermo 2 "Z:$W/via-c" > /dev/null 2> "$R/chiamate.grezze" < /dev/null
+    tr -d '\r' < "$R/chiamate.grezze" | awk '/^GIRO 1/{v=1} /^GIRO fine/{v=0} v' | grep -aE 'trace:opengl:gl|GIRO' | sed -E 's/^[0-9a-f]+:trace:opengl://' > "$R/chiamate.txt"; rm "$R/chiamate.grezze"
+    echo "== chiamate OpenGL nel secondo giro"; awk '{print $1}' "$R/chiamate.txt" | sort | uniq -c | sort -rn | head -70
+    echo "== fra gli ultimi disegni"; tail -400 "$R/chiamate.txt" | cut -c1-170
+fi
 "$M/bin/wineserver" -k; echo "PROVE FINITE"

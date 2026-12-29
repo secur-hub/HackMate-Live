@@ -34,9 +34,20 @@ static void aggancia() {
     BENE(X->CreateBitmapFromDxgiSurface(s, &p, &b)); X->SetTarget(b); b->Release(); s->Release();
 }
 /* la stessa scena per tutti: tinta unita, due sfumature, immagine, linee, curve, testo, un livello */
-static float L; static void scena(ID2D1RenderTarget *t, int i) {      // L: larghezza, perché GetSize fra compilatori diversi non è affidabile
+static const char *solo; static float L; static void scena(ID2D1RenderTarget *t, int i) {      // L: larghezza, perché GetSize fra compilatori diversi non è affidabile
     float w = L; D2D1_COLOR_F bianco = {1, 1, 1, 1}, verde = {0.1f, 0.4f, 0.2f + (i % 5) * 0.1f, 1}; t->Clear(&bianco); ID2D1SolidColorBrush *n; BENE(t->CreateSolidColorBrush(&verde, NULL, &n));
-    D2D1_RECT_F r = {0, 0, w, 40}; t->FillRectangle(&r, n); for (int k = 0; k < 12; k++) { D2D1_POINT_2F a = {0, 60.f + k * 20}, b = {w, 60.f + k * 20}; t->DrawLine(a, b, n, 1, NULL); }
+    D2D1_RECT_F r = {0, 0, w, 40};
+    if (solo) {      // dodici volte una cosa sola: quale fa lavorare il compilatore a ogni disegno?
+        static UINT32 px[64 * 64]; for (int k = 0; k < 4096; k++) px[k] = 0xff000000 | k * 4099; ID2D1Bitmap *m = NULL; D2D1_BITMAP_PROPERTIES bp = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}, 96, 96}; D2D1_SIZE_U lato = {64, 64};
+        for (int k = 0; k < 12; k++) {
+            r = {20.f + k * 5, 20.f + k * 20, 200.f + k * 5, 36.f + k * 20}; D2D1_POINT_2F a = {0, 60.f + k * 20}, b = {w, 60.f + k * 20}; D2D1_ELLIPSE e = {{100.f + k * 9, 180}, 60, 60};
+            if (!strcmp(solo, "rettangolo")) t->FillRectangle(&r, n); if (!strcmp(solo, "linea")) t->DrawLine(a, b, n, 1, NULL); if (!strcmp(solo, "ellisse")) t->FillEllipse(&e, n); if (!strcmp(solo, "testo")) t->DrawText(L"Foglio", 6, TF, &r, n, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            if (!strcmp(solo, "immagine") && !m) BENE(t->CreateBitmap(lato, px, 256, &bp, &m)); if (!strcmp(solo, "immagini")) { via(m); BENE(t->CreateBitmap(lato, px, 256, &bp, &m)); } if (m) t->DrawBitmap(m, &r, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, NULL);
+            if (!strcmp(solo, "alterna")) { if (!m) BENE(t->CreateBitmap(lato, px, 256, &bp, &m)); t->FillRectangle(&r, n); }
+        }
+        via(m); n->Release(); return;
+    }
+    t->FillRectangle(&r, n); for (int k = 0; k < 12; k++) { D2D1_POINT_2F a = {0, 60.f + k * 20}, b = {w, 60.f + k * 20}; t->DrawLine(a, b, n, 1, NULL); }
     D2D1_GRADIENT_STOP g[2] = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}}; ID2D1GradientStopCollection *c; BENE(t->CreateGradientStopCollection(g, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c));
     ID2D1LinearGradientBrush *l; D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES lp = {{20, 0}, {w - 20, 0}}; BENE(t->CreateLinearGradientBrush(&lp, NULL, c, &l)); r = {20, 60, w - 20, 100}; t->FillRectangle(&r, l);
     ID2D1RadialGradientBrush *q; D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES rp = {{100, 180}, {0, 0}, 60, 60}; BENE(t->CreateRadialGradientBrush(&rp, NULL, c, &q)); D2D1_ELLIPSE e = {{100, 180}, 60, 60}; t->FillEllipse(&e, q); t->DrawEllipse(&e, n, 2, NULL);
@@ -57,13 +68,13 @@ static void fine_disegno() {     // rilegge un punto: così il disegno è finito
     BENE(D->CreateTexture2D(&d, NULL, &x)); D3D11_BOX q = {5, 5, 0, 6, 6, 1}; C->CopySubresourceRegion(x, 0, 0, 0, 0, b, 0, &q); D3D11_MAPPED_SUBRESOURCE m; BENE(C->Map(x, 0, D3D11_MAP_READ, 0, &m)); C->Unmap(x, 0); x->Release(); b->Release();
 }
 int main(int argc, char **argv) {
-    setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0); QueryPerformanceFrequency(&freq); if (argc < 4) return 9; const char *modo = argv[1]; int giri = atoi(argv[2]);
+    setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0); QueryPerformanceFrequency(&freq); if (argc < 4) return 9; const char *modo = argv[1]; int giri = atoi(argv[2]); if (!strncmp(modo, "solo-", 5)) solo = modo + 5;
 #define E(n) (!strcmp(modo, n))
     BENE(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)); BENE(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), NULL, (void **)&F)); BENE(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown **)&W));
     BENE(W->CreateTextFormat(L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18, L"it-it", &TF)); H = finestra(700, 500); smaltisci();
     ID2D1HwndRenderTarget *hw = NULL; bool hwnd = E("hwnd") || E("hwnd-nuovo"); D2D1_RENDER_TARGET_PROPERTIES rp = {D2D1_RENDER_TARGET_TYPE_DEFAULT, {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}, 96, 96, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT};
     for (int g = 0; g < giri; g++) {
-        fprintf(stderr, "GIRO %d\n", g); double a = ora(); int w = 700 + g % 7 * 37, h = 500 + g % 5 * 23; if (E("fermo")) { w = 700; h = 500; }
+        fprintf(stderr, "GIRO %d\n", g); double a = ora(); int w = 700 + g % 7 * 37, h = 500 + g % 5 * 23; if (E("fermo") || solo) { w = 700; h = 500; }
         SetWindowPos(H, NULL, 40 + g % 6 * 25, 60 + g % 4 * 15, w, h, SWP_NOZORDER | SWP_NOACTIVATE); smaltisci(); RECT r; GetClientRect(H, &r); D2D1_SIZE_U z = {(UINT32)r.right, (UINT32)r.bottom}; L = (float)r.right;
         if (hwnd) {
             if (hw && E("hwnd-nuovo")) via(hw); if (hw) BENE(hw->Resize(&z)); else { D2D1_HWND_RENDER_TARGET_PROPERTIES hp = {H, z, D2D1_PRESENT_OPTIONS_IMMEDIATELY}; BENE(F->CreateHwndRenderTarget(&rp, &hp, &hw)); }

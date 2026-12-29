@@ -328,10 +328,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { nome: contesti, modi: "fermo tiene contesto effetti", varianti: "50 54 58" }
-          - { nome: finestre, modi: "compatibile dxgi hwnd hwnd-nuovo finestra dispositivo", varianti: "58 54" }
-          - { nome: disegno }
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"solo","giri":4,"varianti":"58","modi":"solo-rettangolo solo-linea solo-ellisse solo-testo solo-immagine solo-immagini solo-alterna"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
     name: ricompila (${{ matrix.nome }})
     runs-on: macos-15-intel
     timeout-minutes: 120
@@ -347,10 +344,16 @@ jobs:
           export WINEPREFIX="$PWD/p/motore/template" WINEDEBUG=-all; p/motore/bin/wine regedit /S unito/office.reg; p/motore/bin/wineserver -w
           clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -Wall -dynamiclib -framework OpenGL -o p/conta-gl.dylib tools/office-patch/ricompila/conta-gl.c
       - name: Giri di finestra
-        if: matrix.nome != 'disegno'
+        if: matrix.modi
         run: |
-          bash tools/office-patch/ricompila/prova.sh p registri "${{ matrix.varianti }}" "${{ matrix.modi }}" 10 2>&1 | tee giri.txt
+          bash tools/office-patch/ricompila/prova.sh p registri "${{ matrix.varianti }}" "${{ matrix.modi }}" ${{ matrix.giri }} 2>&1 | tee giri.txt
           { echo '```'; cat giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'PROVE FINITE' giri.txt
+      - name: Quale cambio di stato fa ricompilare l'OpenGL di Apple, fuori da Wine
+        if: matrix.nome == 'stati'
+        run: |
+          SORGENTI=p/sorgenti CHIAMATE=1 bash tools/office-patch/ricompila/prova.sh p registri 58 fermo 2 2>&1 | tee giri.txt; mkdir -p registri/sorgenti; cp p/sorgenti/* registri/sorgenti/
+          clang -arch x86_64 -O1 -Wall -framework OpenGL -o stati tools/office-patch/ricompila/stati.c
+          ./stati p/sorgenti 2>&1 | tee stati.txt; { echo '```'; cat stati.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'STATI FINITI' stati.txt
       - name: Prove di disegno, prima e dopo gli shader condivisi
         if: matrix.nome == 'disegno'
         run: |
@@ -362,7 +365,7 @@ jobs:
           bash tools/office-patch/confronta.sh registri "d54 d58" d58 > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "registri-ricompila-${{ matrix.nome }}", path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: "registri-ricompila-${{ matrix.nome }}", path: "registri/*.txt\nregistri/*.log\nregistri/sorgenti/*", retention-days: 14, if-no-files-found: ignore }
 
   pacco-ss32:     # solo con [ss32]: motore già pronto, Wine di Gcenx com'è e wow64cpu.dll con e senza la patch 57. Non serve un Mac
     if: contains(github.event.head_commit.message, '[ss32]')
