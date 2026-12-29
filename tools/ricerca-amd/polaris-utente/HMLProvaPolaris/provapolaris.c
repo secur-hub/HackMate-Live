@@ -474,11 +474,23 @@ static void giusti(const char *che, void *buf, uint32_t atteso)
 	const volatile uint32_t *v = (const volatile uint32_t *)M0(buf, "contents");
 	int n = 0;
 	if (!v) {
-		p("%s: contenuto non leggibile", che);
+		p("%s: contenuto non leggibile, parole giuste 0", che);
 		return;
 	}
 	for (int i = 0; i < DIM / 4; i++) n += v[i] == atteso;
-	p("%s: parole giuste %d su %d (attesa %#x, prima %#x, di mezzo %#x)", che, n, DIM / 4, atteso, v[0], v[DIM / 8 + LATO / 2]);
+	p("%s: parole giuste %d su %d (attesa %#x; lette, la prima %#x, una di mezzo %#x)", che, n, DIM / 4, atteso, v[0], v[DIM / 8 + LATO / 2]);
+}
+
+/* prima di mandare il lavoro: il buffer d'arrivo deve essere tutto diverso dal valore atteso, se no non prova niente */
+static int partenza(const char *che, void *buf, uint32_t byte, uint32_t atteso)
+{
+	volatile uint32_t *v = (volatile uint32_t *)M0(buf, "contents");
+	int n = 0;
+	if (!v) return 0;
+	memset((void *)v, (int)byte, DIM);
+	for (int i = 0; i < DIM / 4; i++) n += v[i] == atteso;
+	p("%s: buffer d'arrivo riempito con %#x, parole gia' uguali all'attesa %d", che, v[0], n);
+	return n == 0;
 }
 
 static void *nuovo_buf(void *dev, int byte)
@@ -555,6 +567,7 @@ static int lavoro(void)
 	p("coda %s, buffer %s", coda ? "si" : "NO", a1 && a2 ? "si" : "NO");
 	if (!coda || !a1 || !a2) return 5;
 
+	partenza("riempimento", a1, 0x11, 0x5A5A5A5A);
 	void *cb = M0(coda, "commandBuffer"), *e = M0(cb, "blitCommandEncoder");
 	((void (*)(void *, void *, void *, tratto, unsigned char))msg)(e, S("fillBuffer:range:value:"), a1, (tratto){0, DIM}, 0x5A);
 	M0(e, "endEncoding");
@@ -562,6 +575,7 @@ static int lavoro(void)
 
 	/* la sorgente la scrive il processore: la copia si giudica anche se il riempimento non è riuscito */
 	memset(M0(a1, "contents"), 0x3C, DIM);
+	partenza("copia", a2, 0x22, 0x3C3C3C3C);
 	cb = M0(coda, "commandBuffer");
 	e = M0(cb, "blitCommandEncoder");
 	((void (*)(void *, void *, void *, ul, void *, ul, ul))msg)(e,
