@@ -22,8 +22,10 @@ import hmlaggiorna as ag  # noqa: E402
 import installato  # noqa: E402
 from hmlfat import Fat  # noqa: E402
 
-EFI, LAVORO, MINUTI = 20480, Path("/work"), 30
+EFI, LAVORO, MINUTI = 20480, Path("/work"), 35
 DISCO, CARICATORE, REV, CPU = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+# fermo qui per 4 minuti: il kernel non parte con questo processore simulato, inutile aspettare la fine
+FERMO = "kernel copied, jumping"
 esiti: list[tuple[bool, str]] = []
 
 
@@ -78,13 +80,17 @@ def accendi(nome: str, minuti: float, fino: tuple = ()) -> tuple[str, str]:
     log.unlink(missing_ok=True)
     (LAVORO / "mon.sock").unlink(missing_ok=True)
     subprocess.run(["docker", "run", "-d", "--name", "vm", "--privileged", "--device", "/dev/kvm", "-v", "/work:/work", "hml-qemu",
-                    "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", CPU, "-m", "8G", "-smp", "1", "-vga", "std",
+                    "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", CPU, "-m", "8G", "-smp", "1", "-vga", "none",
                     "-display", "none", "-global", "driver=cfi.pflash01,property=secure,value=on",
+                    # come prova-base-nuova.yml, che arriva alla scrivania: scheda video dietro una porta PCIe, disco SATA
+                    "-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
+                    "-device", "pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0",
+                    "-device", "VGA,bus=peg,edid=on,xres=1920,yres=1080",
                     "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd",
                     "-drive", "if=pflash,format=raw,file=/work/vars.fd", "-monitor", "unix:/work/mon.sock,server,nowait",
                     "-serial", f"file:{log}", "-no-reboot", "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0,port=3",
-                    "-device", "usb-mouse,bus=xhci.0,port=4", "-drive", f"file={DISCO},format=raw,if=none,id=usb,cache=unsafe",
-                    "-device", "usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0"], check=True, stdout=subprocess.DEVNULL)
+                    "-device", "usb-mouse,bus=xhci.0,port=4", "-drive", f"file={DISCO},format=raw,if=none,id=d2,cache=unsafe",
+                    "-device", "ide-hd,drive=d2,bus=ide.2,bootindex=0"], check=True, stdout=subprocess.DEVNULL)
     start, come, colori = time.time(), "", 0
     passati = 0
     while time.time() - start < minuti * 60:
@@ -97,6 +103,9 @@ def accendi(nome: str, minuti: float, fino: tuple = ()) -> tuple[str, str]:
         if any(f in testo for f in fino):
             time.sleep(10)
             come = "messaggio"
+            break
+        if time.time() - start > 240 and FERMO in testo[-400:]:
+            print("    il kernel non è partito", flush=True)
             break
         colori = schermo()
         if (time.time() - start) // 120 > passati:
@@ -131,6 +140,7 @@ def cambia(xkc: bytes, serial: str) -> tuple[bytes, str, str]:
         if spot:
             new = text[:spot] + text[spot].upper() + text[spot + 1:]
             return xkc[:m.start()] + new.encode() + xkc[m.end():], text, new
+    print("righe dei driver nella seriale:\n" + "\n".join("  " + r[:160] for r in serial.splitlines() if "Anathema" in r)[:3000])
     raise SystemExit("nessun messaggio dei driver adatto nella seriale")
 
 

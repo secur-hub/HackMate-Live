@@ -182,5 +182,6 @@ jobs:
         run: |
           sudo apt-get install -y -qq gdisk >/dev/null
           printf 'FROM alpine:3.25\nRUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf\n' | sudo docker build -q -t hml-qemu - >/dev/null
-          if grep -q AuthenticAMD /proc/cpuinfo; then cpu=EPYC-Rome,kvm=on; else cpu=Cascadelake-Server-v5,kvm=on; fi
+          # i due processori simulati con cui macOS 27 arriva in fondo: prova-igpu-macos.yml (AMD) e prova-base-nuova.yml (Intel)
+          if grep -q AuthenticAMD /proc/cpuinfo; then cpu=EPYC-Rome,kvm=on; else cpu=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; fi
           sudo python3 -u tools/simulatore-aggiorna/prova.py /work/usb.raw /work/m27/stick/stick.img "$ANATHEMA_REV" "$cpu"
