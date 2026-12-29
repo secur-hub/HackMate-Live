@@ -18,6 +18,7 @@ concurrency:
 env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
+  DISEGNO_DA: "52394976758"             # wine-office con Direct2D 51-54: si usa solo nell'ultima prova
   UNITO_DA: "52348156052"               # wine-unito finale: patch per Office 01-50, 60-65 e 70
 
 jobs:
@@ -203,9 +204,9 @@ jobs:
           for l in installa word-1 excel-1 powerpoint-1 word-2 excel-2 powerpoint-2 word-filo word-uno; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
           [ -f r/registri/installa.log ] && python3 -I "$Q/riassunto.py" guasti r/registri/installa.log
           for l in word-1 word-uno; do [ -f r/registri/$l.log ] && { echo "== disegno: $l"; python3 -I "$Q/riassunto.py" disegno r/registri/$l.log; }; done
-          for l in word-1 excel-1 powerpoint-1 word-2 excel-2 powerpoint-2 word-filo; do [ -f r/registri/$l-campione.log ] && { echo "== Direct3D fermo: $l"; python3 -I "$Q/riassunto.py" campione r/registri/$l-campione.log; echo "-- dopo 10 s"; python3 -I "$Q/riassunto.py" campione r/registri/$l-campione2.log; python3 -I "$Q/riassunto.py" fili r/registri/$l-fili.log; }; done
+          for l in word-1 excel-1 powerpoint-1 word-2 excel-2 powerpoint-2 word-uno; do [ -f r/registri/$l-campione.log ] && { echo "== Direct3D fermo: $l"; python3 -I "$Q/riassunto.py" campione r/registri/$l-campione.log; echo "-- dopo 10 s"; python3 -I "$Q/riassunto.py" campione r/registri/$l-campione2.log; python3 -I "$Q/riassunto.py" fili r/registri/$l-fili.log; }; done
           [ -f r/registri/powerpoint-2.log ] && { echo "== PowerPoint 2, prima della caduta"; python3 -I "$Q/riassunto.py" eccezioni r/registri/powerpoint-2.log; python3 -I "$Q/riassunto.py" dopo r/registri/powerpoint-2.log scaletta.rtf; }
-          [ -f r/registri/perche-prova.log ] && { echo "== Excel e il nostro file"; python3 -I "$Q/riassunto.py" dopo r/registri/perche-prova.log prova.csv; }
+          [ -f r/registri/perche-prova.log ] && { echo "== Excel e il nostro file"; python3 -I "$Q/riassunto.py" dopo r/registri/perche-prova.log prova.csv | head -40; echo "== Excel con le cartelle create"; python3 -I "$Q/riassunto.py" dopo r/registri/perche-prova2.log prova2.csv | head -60; }
           echo "== registri di Office"; python3 -I "$Q/riassunto.py" office r/pfx/drive_c/registri r/pfx/drive_c/users | tail -120
           echo "== disegno"; grep -v ' s: ' schermo.log || true
           echo "== schermo"; grep ' s: ' schermo.log | awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' | awk 'n++%6==0' | tail -40

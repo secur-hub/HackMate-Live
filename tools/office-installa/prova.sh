@@ -160,6 +160,10 @@ avanti() { # programma
 consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); sleep 60
   b=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); m=$(ps -axo rss,args | grep -i "$1" | grep -v grep | awk '{k+=$1}END{printf "%.0f", k/1024}')
   echo "CONSUMO $2: memoria $m MB, processore $(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.0f", (b-a)/0.6}')% di uno"; }
+# Le cartelle personali di Windows dell'utente: ci sono, e dove portano? Mai il nome dell'utente
+cartelle() { local io=$(id -un) d k; echo "== cartelle dell'utente"; echo "utenti nel modello: $(ls "$W/run/template/drive_c/users" | sed "s/^$io\$/lo stesso di adesso/" | tr '\n' ' ')"
+  for d in Desktop Documents Downloads Music Pictures Videos Favorites AppData/Roaming AppData/Local Temp; do k="$C/users/$io/$d"
+    echo "  $d: $([ -L "$k" ] && echo 'collegamento, '; [ -d "$k" ] && echo "c'è" || echo manca); nel Mac: $([ -d "$HOME/$d" ] && echo "c'è" || echo manca)" | tr -s '\n' ' '; echo; done; }
 chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; }
 if [ "$PROVE" = stabile ]; then
   for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"
@@ -173,12 +177,14 @@ if [ "$PROVE" = uso ]; then
   printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
   # I Mac di GitHub non hanno stampanti: deve bastare quella di riserva del motore, «PDF (Wine)»
   lpstat -p 2>&1 | cut -c1-80; wine reg query 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows' /v Device 2>/dev/null | grep REG_SZ
-  # In macOS 27, nel simulatore senza rete, i documenti non si aprono. Qui sì: è la rete? La si toglie solo ai programmi di Wine
-  senza_rete() { sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip))(deny network-inbound (local ip))' /usr/bin/env DYLD_INSERT_LIBRARIES="$LIB" "$W/run/bin/wine" "$@"; }
-  sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip))' /usr/bin/curl -sI -m 10 https://officecdn.microsoft.com > /dev/null; echo "senza rete: curl esce con $? (0 vorrebbe dire che la rete c'è ancora)"
-  for x in con senza; do spegni; w=wine; [ $x = con ] || w=senza_rete
-    WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all $w 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' 'C:\prova.csv' > "$R/rete-$x.log" 2>&1 < /dev/null & sleep 75
-    echo "== Excel $x rete"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130; CLASSI=NUIDialog misura | grep '^  \['; riassunto dopo "$R/rete-$x.log" prova.csv; chiudi_office; done; spegni
+  # Senza rete Excel apre lo stesso il file (giro 52396499879). In macOS 27 manca la Scrivania di Windows dell'utente: è quella la causa?
+  # Qui si toglie apposta, e poi si rimette
+  cartelle; D="$C/users/$(id -un)/Desktop"
+  for x in con senza; do spegni; [ $x = con ] || mv "$D" "$D-via"
+    WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all wine 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' 'C:\prova.csv' > "$R/scrivania-$x.log" 2>&1 < /dev/null & sleep 75
+    echo "== Excel $x Scrivania"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130; CLASSI=NUIDialog misura | grep '^  \['; riassunto dopo "$R/scrivania-$x.log" prova.csv | grep -E '^--|Desktop' | head -12; chiudi_office
+    WINEDEBUG=err+all,fixme+all,warn+all,+seh,+file,+loaddll ATTESE='30 45' apri powerpoint-$x POWERPNT 'C:\scaletta.rtf' | grep -E '^(==|AVVIO|--.*caduto)|Unhandled|=>|^  POWERPNT.EXE \[(PPT|NUID)'; done
+  spegni; [ -e "$D" ] || mv "$D-via" "$D"
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
     printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all,+loaddll} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
@@ -205,10 +211,12 @@ if [ "$PROVE" = uso ]; then
   }
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
-  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr,+loaddll prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva con nome' 'salva una copia' PDF; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+storage,+debugstr,+loaddll,+d2d,+d3d11,+dxgi,+gdi,+bitmap,+dc,+file prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva con nome' 'salva una copia' PDF; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  # Con la libreria Direct2D nuova (patch 51-54), che non è ancora nel motore
+  spegni; find "$W/run/lib" "$C/windows/system32" -name d2d1.dll -not -path '*i386*' | while read -r f; do rm -f "$f"; cp "$W/pezzi/d2d1-prova.dll" "$f"; echo "Direct2D di prova: ${f#$W/}"; done
   # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file
   V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
-  WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25' apri word-uno WINWORD 'C:\prova.rtf' | grep -E '^(==|AVVIO|--)'
+  WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf' | grep -E '^(==|AVVIO|--|misura|  (schede|documento))'
   LC_ALL=C grep -aE 'd2d_effect_|d2d_transform_graph_|d2d_effect_context_|d2d_blend_transform_|DrawImage|CreateEffect|GetImageLocalBounds|GetImageWorldBounds|PushAxisAlignedClip|(fixme|warn|err):d2d' "$R/word-uno.log" | grep -avE 'RegisterEffectFromStr' | cut -c1-260 > "$R/effetti.txt"
   echo "== effetti di Direct2D: prime 300 righe di $(wc -l < "$R/effetti.txt" | tr -d ' ')"; head -300 "$R/effetti.txt"
   echo "== effetti di Direct2D, contati"; perl -pe 's/^([0-9a-f]{4}:)+//; s/\{[0-9a-f-]{36}\}(*SKIP)(*F)|0x[0-9a-f]+|\b[0-9a-f]{8,16}\b|(?<![\w#])-?\d+(\.\d+)?(e[-+]?\d+)?\b/#/gi' "$R/effetti.txt" | LC_ALL=C sort | uniq -c | sort -rn | head -400
@@ -222,12 +230,14 @@ printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'
 # In macOS 27 Excel dice che non può accedere al nostro file, Word apre un documento vuoto. Che cosa risponde Wine, e cambia qualcosa se il file è altrove?
 perche() {
-  local io=$(id -un) f n; local D="$C/users/$io/Documents"; mkdir -p "$D"; cp "$C/prova.csv" "$D/prova2.csv"; cp "$C/prova.csv" "$HOME/prova3.csv"
+  local io=$(id -un) f n d; cartelle
   echo "== documenti"; mount | grep -E 'on (/|/Volumes/[A-Z]+) ' | cut -c1-160; ls -lO@e "$C/prova.csv" | cut -c1-120 | sed "s/$io/utente/g"
-  for f in 'C:\prova.csv' "C:\\users\\$io\\Documents\\prova2.csv" "Z:$(echo "$HOME/prova3.csv" | tr / '\\')"; do n=${f##*\\}; n=${n%.csv}; usa guarda "$f" | sed "s/$io/utente/g"
+  # Prima com'è, poi con le cartelle personali create: cambia solo quello
+  for n in prova prova2; do f="C:\\$n.csv"; if [ $n = prova2 ]; then cp "$C/prova.csv" "$C/prova2.csv"; spegni
+      for d in Desktop Documents Downloads Music Pictures Videos; do d="$C/users/$io/$d"; [ -d "$d" ] || { [ ! -L "$d" ] || rm "$d"; mkdir -p "$d"; }; done; cartelle; fi
     WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all wine 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' "$f" > "$R/perche-$n.log" 2>&1 < /dev/null & sleep 60
     echo "-- $n"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130
-    LC_ALL=C grep -aiE "$n\\.csv|volume:" "$R/perche-$n.log" | sed -E "s/$io/utente/g; s/^([0-9a-f]{4}:)+//" | cut -c1-210 | uniq | head -40; pkill -9 -f EXCEL.EXE; sleep 4; done; rm -f "$HOME/prova3.csv"
+    LC_ALL=C grep -aiE "$n\\.csv|volume:" "$R/perche-$n.log" | sed -E "s/$io/utente/g; s/^([0-9a-f]{4}:)+//" | cut -c1-210 | uniq | head -14; pkill -9 -f EXCEL.EXE; sleep 4; done
 }
 [ -z "${SENZA_PYTHON:-}" ] || perche
 for g in 1 2; do

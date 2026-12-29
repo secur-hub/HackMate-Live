@@ -40,16 +40,19 @@ elif sys.argv[1] == 'tratto':
     # Che cosa succede in Wine fra due segni lasciati da uso.exe: tratto FILE TESTO_DEL_SEGNO_FINALE
     r = leggi(sys.argv[2]); seg = [i for i, l in enumerate(r) if 'HMLSEGNO' in l]; fine = [i for i in seg if sys.argv[3] in r[i]][:1]
     if fine:
-        inizio = max([i for i in seg if i < fine[0]] or [0]); P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:){1,2}', '', l))[:190]
+        inizio = max([i for i in seg if i < fine[0]] or [0]); P = lambda l: re.sub(r'(?!(0x)?(8[08][0-9a-f]{6}|c0000[0-9a-f]{3})\b)(0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b)', '#', re.sub(r'^([0-9a-f]{4}:){1,2}', '', l))[:190]
         t = [l for l in r[inizio + 1:fine[0]] if l.strip() and not re.search(r' (rip|rax|rsi|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\.ini|glsl|WinEventHook|EtwEvent|trace:seh:(?!dispatch_exception code)|skip_dword|xmlreader_IsDefault|:nsi:', l)]
         c = collections.Counter(P(l) for l in t); print(f'-- fino a «{sys.argv[3]}»: {len(t)} righe, {len(c)} diverse; errori e segnaposti:')
         for k, v in [x for x in c.items() if re.match(r'(err|fixme):', x[0])][:50]: print(f'{v:6} {k}')
         # Che cosa ha fatto lo stesso filo subito prima di ogni eccezione C++
-        for n in [n for n, l in enumerate(t) if 'dispatch_exception code=e06d7363' in l][:4]:
-            filo = re.findall(r'^(?:[0-9a-f]{4}:)*', t[n])[0]; print('-- prima di un\'eccezione C++, stesso filo:'); [print('   ', P(l)) for l in [l for l in t[:n + 1] if l.startswith(filo)][-22:]]
+        # (la prima di ogni gruppo: le altre sono la stessa che risale), e le risposte con un codice di errore di tutto il tratto
+        e = [n for n, l in enumerate(t) if 'dispatch_exception code=e06d7363' in l]; N = re.compile(r'Rtl(Dos|Get)|NtQueryObject|Nt(Read|Write)File|get_nt_and_unix_names|_(AddRef|Release) |append_entry|storage:stream|:seh:')
+        for n in [n for k, n in enumerate(e) if not k or n - e[k - 1] > 25][:4]:
+            filo = re.match(r'^(?:[0-9a-f]{4}:)*', t[n])[0]; print(f'-- prima dell\'eccezione alla riga {n}, stesso filo:'); [print('   ', P(l)) for l in [l for l in t[:n + 1] if l.startswith(filo) and not N.search(l)][-45:]]
+        c = collections.Counter(P(l) for l in t if re.search(r'\b(0x)?(8[08][0-9a-f]{6}|c00000[0-9a-f]{2})\b|[Ff]ailed|invalid', l)); print('-- risposte con un errore:'); [print(f'{v:6} {k}') for k, v in c.most_common(30)]
 elif sys.argv[1] == 'eccezioni':
     # Le ultime chiamate a Wine dello stesso filo prima delle prime eccezioni C++, senza indirizzi né registri del processore
-    P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:)+', '', l))[:200]
+    P = lambda l: re.sub(r'(?!(0x)?(8[08][0-9a-f]{6}|c0000[0-9a-f]{3})\b)(0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b)', '#', re.sub(r'^([0-9a-f]{4}:)+', '', l))[:200]
     r = [l for l in leggi(sys.argv[2]) if l.strip() and not re.search(r' (rip|rax|rsi|r8|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\\.ini|glsl|WinEventHook|EtwEvent|trace:seh:(?!dispatch_exception code)|skip_dword|xmlreader_IsDefault|:nsi:', l)]
     e = [n for n, l in enumerate(r) if 'dispatch_exception code=e06d7363' in l]; print('-- eccezioni C++:', len(e))
     N = re.compile(r'Rtl(Dos|Get)|NtQueryObject|Nt(Read|Write)File|get_nt_and_unix_names|:font:')
