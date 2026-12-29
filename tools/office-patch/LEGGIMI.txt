@@ -15,7 +15,8 @@ due correzioni di https://github.com/idiazraz/arrack (cdfc9b1) e quelle di patch
 Si ricompila con compila.sh. Le patch «winemac» cambiano winemac.so, che qui dentro non c'è: la porta il motore unico (o m27/winemac.sh).
 
 Office disegna con la scheda (DisableHardwareAcceleration=0, il valore consigliato). Le patch da 51 a 54 servono alla riserva,
-quando Office disegna senza: provate con programmi nostri, non ancora con Office vero.
+quando Office disegna senza. Con Word vero su macOS 15 (un solo avvio, giro 52418915416) schede e documento ora si vedono; non è
+ancora detto che sia stabile, e in macOS 27 non sono provate: lì, senza queste patch, Word con il valore 1 si è fermato all'avvio.
 
 I numeri 55 e 56 (dnsapi e wineboot, attesa di 5 secondi sul nome del computer) sono stati ritirati senza provarli: fanno la stessa
 cosa delle patch 71 e 72 di prova/office-minori (fd4b66b), che coprono anche i nomi senza punto. Non vanno messe insieme.
