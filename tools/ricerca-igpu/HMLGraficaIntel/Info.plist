@@ -139,6 +139,21 @@
 			<key>hml-lspcon-pcon</key>
 			<integer>1</integer>
 		</dict>
+		<key>UHD630-fisso</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.hackmate-live.grafica-intel</string>
+			<key>IOClass</key>
+			<string>HMLGraficaIntel</string>
+			<key>IOMatchCategory</key>
+			<string>HMLGraficaIntel</string>
+			<key>IOPCIMatch</key>
+			<string>0x3E928086 0x3E988086 0x3E918086</string>
+			<key>IOProbeScore</key>
+			<integer>200000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+		</dict>
 		<key>NUC8-UHD620</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
