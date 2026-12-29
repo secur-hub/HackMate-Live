@@ -27,7 +27,9 @@ inserisci() {    # inserisci IMMAGINE: chiede da fuori, aspetta il disco in /dev
     sleep 1; i=$((i + 1)); D=$(dischi | grep -vxF "$prima" | head -1)
   done
 }
-togli() { i=0; while [ -n "$D" ] && [ -e "/dev/$D" ] && [ $i -lt 45 ]; do [ $((i % 15)) = 0 ] && d "TOGLI $N"; sleep 1; i=$((i + 1)); done; [ -n "$D" ] || d "TOGLI $N"; sleep 5; }
+togli() {        # sempre: dopo «eject» il disco non è più in /dev ma la chiavetta è ancora nella presa (run 52421177452)
+  d "TOGLI $N"; i=0; while [ -n "$D" ] && [ -e "/dev/$D" ] && [ $i -lt 45 ]; do sleep 1; i=$((i + 1)); done; sleep 8
+}
 espelli() { limite 60 /usr/sbin/diskutil eject "$D" | p espulsa; togli; }
 prova() {        # prova TITOLO IMMAGINE ETICHETTA: una riga sola con tutti i numeri. Lascia la chiavetta inserita
   quando=$(date '+%Y-%m-%d %H:%M:%S'); da=$(date +%s); pid=$(demone); min=$(acceso)
