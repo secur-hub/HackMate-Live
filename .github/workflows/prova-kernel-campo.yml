@@ -65,7 +65,7 @@ jobs:
           dmg=$(ls "$LAVORO"/kdk/*_25G342.dmg)
           "$AM" kdk extract "$dmg" "$LAVORO/kdk/file" | tail -1
           rm -f "$dmg"
-          for k in AppleIntelKBLGraphics IOAcceleratorFamily2; do
+          for k in AppleIntelKBLGraphics IOAcceleratorFamily2 AppleIntelKBLGraphicsFramebuffer; do
             f=$(find "$LAVORO/kdk/file" -path "*/$k.kext/*" -type f -name "$k" | grep -v dSYM | head -1)
             [ -n "$f" ] || { echo "::error::$k non trovato nel KDK"; exit 1; }
             cp "$f" "$LAVORO/driver/$k"; stat -c '%n %s byte' "$LAVORO/driver/$k"
@@ -86,7 +86,7 @@ jobs:
         if: ${{ inputs.run == '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: PERSONALE-cifrato-kext-intel-tahoe
+          name: PERSONALE-cifrato-kext-intel-tahoe-schermo
           path: /home/runner/lavoro/cifrato/
           retention-days: 90
 
@@ -94,7 +94,7 @@ jobs:
         if: ${{ inputs.run != '' }}
         uses: actions/download-artifact@v4
         with:
-          name: PERSONALE-cifrato-kext-intel-tahoe
+          name: PERSONALE-cifrato-kext-intel-tahoe-schermo
           path: /home/runner/lavoro/cifrato
           run-id: ${{ inputs.run }}
           github-token: ${{ github.token }}
@@ -108,14 +108,11 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$LAVORO/cifrato/kext-intel-25G342.tar.zst.enc" |
             zstd -dq | tar -xf - -C "$LAVORO/driver"
 
-      - name: Analisi (solo nomi e numeri)
-        env:
-          OPZIONI: ${{ inputs.opzioni }}
+      - name: Due monitor (solo nomi e numeri)
         run: |
           set -o pipefail
-          IFS=';' read -ra opz <<< "$OPZIONI"
-          time "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/kernel-campo.py --kext "$LAVORO/driver/AppleIntelKBLGraphics" \
-            --kext "$LAVORO/driver/IOAcceleratorFamily2" "${opz[@]}" | tee "$LAVORO/rapporto-kernel-campo.txt"
+          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/due-monitor-analisi.py "$LAVORO/driver/AppleIntelKBLGraphicsFramebuffer" |
+            tee "$LAVORO/rapporto-kernel-campo.txt"
 
       - name: Rapporto (solo testo)
         if: always()
