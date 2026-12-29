@@ -24,8 +24,8 @@ SCHEDE = {
                 "sacrificabili": (8, 7, 6, 5), "quante_usb2": 15},
     # ASUS PRIME Z270-P, dalla mappa delle porte che un PC vero usa con OpenCore: 9 prese, 14 porte su 26 (USB 2 1-16, USB 3
     # 17-26). Il caricatore tiene tutte le dieci USB 3, anche le cinque senza presa, e restano fuori le USB 2 4-8 e
-    # 11-16, fra cui le due prese frontali. Il controllore 8086:a2af è quello di questo chipset, da confermare sul PC: con
-    # un altro numero la voce non scatta.
+    # 11-16. Vista su un PC vero: con questa riga due porte prima spente, la 5 e la 12, vedono le chiavette, e mouse e
+    # tastiera vanno; 6, 7, 8 e 11 non sono ancora provate. Con un altro controllore la voce non scatta.
     "PRIME Z270-P": {"id": "0x8086:0xa2af", "usb3": (17, 21, 22, 23, 24), "coppie": (1, 5, 6, 7, 8),
                      "usb2": (1, *range(5, 13)), "sacrificabili": (), "quante_usb2": 16},
 }
