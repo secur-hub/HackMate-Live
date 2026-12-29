@@ -20,6 +20,8 @@
 #   porte-mappa   la stessa macchina con una mappa scritta sbagliata: tastiera e mouse con il caricatore della copia e con quello corretto
 #   porte-corrente   solo il caricatore (va bene anche una macchina AMD): la corrente tolta a ogni scrittura sulla partizione EFI
 #   porte-vecchio, porte-mappa-vecchio, porte-corrente-vecchio   le stesse con una copia d7a1104
+#   corredo-finto   i passi veri di chiavetta-completa.yml, dalla copia nuova all'immagine finita, con i driver Intel finti e i
+#            pezzi Metal della chiavetta 1.12: niente licenze, niente scaricato da Apple. Da fare PRIMA della chiavetta completa
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -58,8 +60,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
-          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac")]))
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "corredo-finto", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "corredo-finto")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
         if: ${{ contains(inputs.parti, 'caricatore') }}
@@ -95,6 +97,47 @@ jobs:
           mkdir /tmp/s; sudo GRUPPO=dischi bash $D/chiavette.sh crea /tmp/s; sudo GRUPPO=dischi bash $D/chiavette.sh guarda /tmp/s | tee /tmp/s.txt
           [ "$(grep -c 'dopo: .*da controllare' /tmp/s.txt)" = 1 ]; [ "$(grep -c 'intatto SI' /tmp/s.txt)" = 3 ]
           mkdir /tmp/d; sudo bash $D/chiavette.sh dmg /tmp/d; cat /tmp/d/attese; for f in /tmp/d/*.dmg; do 7z t "$f" | tail -4; done; cd tests && python3 -m unittest test_base_nuova
+
+  corredo-finto:
+    if: ${{ contains(inputs.parti, 'corredo-finto') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env: { ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5, B: tools/ricerca-desktop/base-nuova }
+    steps:
+      - uses: actions/checkout@v4
+      - name: I passi della chiavetta completa, senza Apple
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA_DA: ${{ inputs.copia_nuova }}
+          ISO_DA: "52432690248"      # una ISO della 1.13: qui serve solo per fare l'immagine
+          AUDIO: ""
+          DRIVER: "true"
+          PIU: "skl|59120000|BCD||re|ioaudiohda skl|59160000|no|19,9|wifi|ioaudiohda cfl||no||anawifi|ioaudiohda skl|59120000|CD||re|ioaudiohda"
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          fa() { echo "=== [$(date -u +%H:%M:%S)] PASSO $1"; python3 $B/passo-workflow.py .github/workflows/chiavetta-completa.yml "$1" > /tmp/passo.sh
+            bash -e /tmp/passo.sh || { echo "::error::si ferma al passo «$1»"; exit 1; }; echo "ESITO passo «$1» SI" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y -qq python3-yaml >/dev/null; fa "Spazio di lavoro"
+          # i pezzi Metal già fatti, dalla nostra chiavetta 1.12
+          sudo apt-get install -y -qq p7zip-full >/dev/null
+          for t in 1 2 3; do gh run download "$CHIAVETTA_VECCHIA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D /work/arc && break; rm -rf /work/arc; sleep 20; done
+          LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z hackmate-live-macos27.img >/dev/null; rm -rf /work/arc
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; sudo mkdir -p /mnt/m27; sudo mount -o ro "$(sudo blkid -L HML-MACOS27)" /mnt/m27
+          mkdir /work/metal-gia-fatto; sudo cp -a /mnt/m27/alpine/work/metal/radice /mnt/m27/alpine/work/metal/anathema-media /work/metal-gia-fatto/; sudo umount /mnt/m27; sudo losetup -d "$L"; rm -rf /work/chiavetta
+          # solo qui: i due script che scaricano da Apple diventano quelli finti, prima che i passi li copino
+          cp $B/finti/chiavetta-intel.sh $B/finti/metal-pezzi.sh tools/ricerca-igpu/
+          for p in "ISO di HackMate-Live" "Copia personale cifrata" "Apertura della copia" "Corredo: driver Intel"; do fa "$p"; done
+          sudo grep -q 'FINTO' /work/logs/corredo-cfl_base_no_intera_rete0.log; sudo cat /work/logs/riepilogo.txt
+          for p in "Partizione di macOS 27" "Collaudo senza rete" "Immagine della chiavetta"; do fa "$p"; done
+          # l'immagine finita si apre e dentro c'è tutto quello che cerca la guida
+          L=$(sudo losetup -P --find --show /work/uscita/hackmate-live-macos27.img); sudo udevadm settle || true; sudo mount -o ro "$(sudo blkid -L HML-MACOS27)" /mnt/m27; M=/mnt/m27/alpine/work/m27
+          n=$(sudo ls $M/corredo | grep -c 'img.zst$'); echo "caricatori: $n"; sudo cat $M/caricatore; sudo grep "^$ANATHEMA_REV correzioni=" $M/corredo/anathema; sudo ls -l $M $M/stick $M/deb /mnt/m27/alpine/work/metal
+          [ "$n" -ge 25 ]; [ ! -e $M/stick/stick.img.originale ]; echo "ESITO immagine finita con $n caricatori SI" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Registri dei passi (solo testo), se si è fermata
+        if: failure()
+        run: for f in $(sudo ls -t /work/logs/*.log /work/dati/alpine/work/logs/*.log 2>/dev/null | head -3); do echo "== $f"; sudo tail -40 "$f" | cut -c1-300; done; df -h /work
 
   dmg-mac:
     if: ${{ contains(inputs.parti, 'dmg-mac') }}

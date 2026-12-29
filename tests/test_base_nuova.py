@@ -27,6 +27,21 @@ class Workflow(unittest.TestCase):
     def test_same_anathema_as_the_live(self):
         self.assertIn(f"NUOVA: {hana.ANATHEMA_REV} ", self.prova)
 
+    def test_the_trial_without_apple_runs_the_real_steps(self):
+        vera = (REPO / ".github/workflows/chiavetta-completa.yml").read_text(encoding="utf-8")
+        passi = re.findall(r'^ +- name: "?(.*?)"?$', vera, re.M)
+        job = self.prova[self.prova.index("  corredo-finto:\n"):self.prova.index("  dmg-mac:\n")]
+        usati = [n for riga in re.findall(r'for p in ("[^\n]*"); do fa', job) for n in re.findall(r'"([^"]+)"', riga)]
+        usati += re.findall(r'^ +(?:python3.*; )?fa "([^"]+)"', job, re.M)
+        self.assertEqual(len(usati), 8)
+        for nome in usati:
+            self.assertEqual(len([p for p in passi if p.startswith(nome)]), 1, nome)
+        for f in ("chiavetta-intel.sh", "metal-pezzi.sh"):      # the only two that download from Apple
+            self.assertIn(f"$B/finti/{f}", job)
+            finto = (QUI / "finti" / f).read_text(encoding="utf-8")
+            self.assertNotRegex(finto, r"(?m)^[^#]*(apk add|curl|https?://)")
+            self.assertTrue((REPO / "tools/ricerca-igpu" / f).is_file())
+
     def test_nothing_from_apple_and_no_pictures(self):
         for word in ("LICENZE_APPLE", "licenze_apple", "swcdn", "screendump"):
             self.assertNotIn(word, self.prova + self.guest)
