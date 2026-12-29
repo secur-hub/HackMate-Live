@@ -34,6 +34,10 @@ metti_d2d1() { local a; for a in x86_64 i386; do cp "$W/pezzi/$1/$a-windows/d2d1
 curve() { local i e; for e in curve curve32; do for i in 0 1 2 3 4 5 6 7 8 9 10 11; do WINEDEBUG=-all entro 25 wine "$W/$e.exe" $i > "$R/curve.txt" 2>/dev/null; tr -d '\r' < "$R/curve.txt"; [ -s "$R/curve.txt" ] && [ -n "$(tail -c1 "$R/curve.txt")" ] && { echo 'non finito in 25 s'; pkill -9 -f "$e[.]exe"; }; done; done; }
 if [ -d "$W/pezzi/d2d1" ]; then
   echo "== forme con la d2d1 corretta"; metti_d2d1 d2d1; curve
+  # nella prova 52607130729 questo caso a 32 bit una volta non è finito in 25 s: calcolava o era fermo?
+  echo "== lo stesso cerchio al contrario, a 32 bit, più volte"; for i in 1 2 3 4 5 6; do rm -f "$R/curva7.txt"; (WINEDEBUG=-all entro 90 wine "$W/curve32.exe" 7 > "$R/curva7.txt" 2>/dev/null) & p7=$!; sleep 20
+    kill -0 $p7 2>/dev/null && { echo "volta $i, dopo 20 s ancora in corso, processore usato: $(ps -axo time=,command= | grep 'curve32[.]exe' | awk '{print $1}' | tr '\n' ' ')"; }
+    wait $p7 2>/dev/null; echo "volta $i: $(tr -d '\r' < "$R/curva7.txt" | tail -1)"; pkill -9 -f 'curve32[.]exe'; done
   [ -z "${HMLFINTO:-}" ] || { echo "== forme con la d2d1 del motore"; metti_d2d1 d2d1-prima; curve; }
   metti_d2d1 d2d1-misura; rm -f "$C/forme.txt"; [ -z "${HMLFINTO:-}" ] || { echo "== forme con la d2d1 di misura"; curve; sleep 25; riassunto forme "$C/forme.txt"; rm -f "$C/forme.txt"; }
 fi
