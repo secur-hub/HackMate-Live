@@ -7,7 +7,7 @@ D=$1 UNITO=$2; Q=$(cd "$(dirname "$0")" && pwd); L=$D/lavoro; mkdir -p "$L"; cd 
 gh run download "$MOTORE_DA" -R "$REPO" -n wine-m27 -D m & a=$!
 gh run download "$UNITO" -R "$REPO" -n wine-unito -D unito
 [ -f unito/monta.sh ] || { mkdir -p u; for t in unito/*.t*gz; do tar xzf "$t" -C u; done; rm -rf unito; mv "$(dirname "$(find u -name monta.sh | head -1)")" unito; }
-gh run download "$UNITO" -R "$REPO" -n programmi-prove; tar xzf prove.tgz
+gh run download "$PROGRAMMI_DA" -R "$REPO" -n programmi-prove; tar xzf prove.tgz
 mkdir -p "$L/pezzi/solo-senza-scheda-grafica"; cp "$(find . -name opengl-processore.dylib | head -1)" "$L/pezzi/solo-senza-scheda-grafica/"; cp unito/office.reg "$L/pezzi/"
 v() { curl -fsSL --retry 3 -o "$3" "$2"; echo "$1  $3" | shasum -a 256 -c -; }
 G=https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4
@@ -15,7 +15,6 @@ v e590b7d988a32d6aa4cf1d8aa3aa3d33766fdd4cf4c89c2dcc2095ecb28d066f $G-x86_64.msi
 v 26cecc47706b091908f7f814bddb074c61beb8063318e9efc5a7f789857793d6 $G-x86.msi "$L/wine-gecko-2.47.4-x86.msi"
 wait $a; tar xzf m/wine-m27.tar.gz -C "$L"; rm -rf m
 bash unito/monta.sh "$L/run"
-gh run download "$DISEGNO_DA" -R "$REPO" -n wine-office -D disegno; cp disegno/lib/wine/x86_64-windows/d2d1.dll "$L/pezzi/d2d1-prova.dll"
 gh run download "$GITHUB_RUN_ID" -R "$REPO" -n office-nostre -D nostre; cp nostre/*.exe "$L/"
 mkdir "$L/attrezzi"; cp "$Q"/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
 COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe uso.exe attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
