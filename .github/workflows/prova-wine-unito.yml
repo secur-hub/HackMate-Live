@@ -69,6 +69,7 @@ jobs:
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/blocco${a#*:}.exe $F/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/disegno${a#*:}.exe altri/disegno-prove/disegno.cpp -ld3d9 -ld3d11 -ldxgi -ld2d1 -lopengl32 -lgdi32 -luser32 -luuid -ldxguid
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
           done
           clang -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/conta $F/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
@@ -366,7 +367,7 @@ jobs:
         with: { name: m27-disegno, path: pacchi/disegno.tar.gz, retention-days: 3, compression-level: 0 }
 
   macos27:
-    name: "macos27-${{ matrix.tipo }}"
+    name: "macos27-${{ matrix.tipo }}${{ matrix.nome }}"
     if: contains(github.event.head_commit.message, 'macOS 27')
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -377,6 +378,9 @@ jobs:
           - { tipo: velocita, cartella: hml-wine, daemon: org.hackmate.wine, da: tools/arrack-m27, segno: HMLWINE1, fine: "HMLWINE CHIUSO", minuti: 110 }
           - { tipo: finestre, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 90 }
           - { tipo: disegno, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 130 }
+          # a 32 bit due volte: su quale processore si finisce non si sceglie, e i difetti a 32 bit si sono visti solo su AMD
+          - { tipo: disegno, nome: -32bit-1, bit: 32, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 150 }
+          - { tipo: disegno, nome: -32bit-2, bit: 32, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 150 }
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
@@ -387,6 +391,7 @@ jobs:
       SEGNO: "${{ matrix.segno }}"
       FINE: "${{ matrix.fine }}"
       MINUTI: "${{ matrix.minuti }}"
+      BIT: "${{ matrix.bit || 64 }}"
     steps:
       - uses: actions/checkout@v4
       - run: bash tools/wine-unito/prendi.sh altri
@@ -451,6 +456,7 @@ jobs:
           sudo python3 -I tools/arrack-m27/accesso.py /work/m27/credentials $v $T/kcpassword $T/nuovo.plist
           ops=()
           for d in /usr/local "/usr/local/$CARTELLA"; do $AM "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0); done
+          echo "$BIT" > $T/bit; ops+=(put "/usr/local/$CARTELLA/bit" --from $T/bit --mode 644 --owner 0:0)
           ops+=(put "/usr/local/$CARTELLA/prova.sh" --from "$DA/prova.sh" --mode 755 --owner 0:0
                 put "/Library/LaunchDaemons/$DAEMON.plist" --from "$DA/$DAEMON.plist" --mode 644 --owner 0:0
                 put /etc/kcpassword --from $T/kcpassword --mode 600 --owner 0:0 put $L --from $T/nuovo.plist --mode 644 --owner 0:0)
@@ -491,8 +497,9 @@ jobs:
         if: always()
         run: |
           Q=$PWD; cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0; sudo rm -f /work/f.ppm
+          echo "macos27-$TIPO, $BIT bit, processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p rapporto/registri; dd if=wine.raw bs=1M skip=3072 count=900 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
-          grep -aE 'HMLWINE|HMLX|HMLB|HML-[a-z]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-300 | tee righe.txt
+          grep -aE 'HMLWINE|HMLX|HMLB|HMLP|HML-[a-z]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-300 | tee righe.txt
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true; e=0
           if [ "$TIPO" = finestre ]; then
@@ -500,10 +507,12 @@ jobs:
             # sei modi, 52 fasi; poi d3d11 altre dieci volte con ogni motore, nove fasi l'una
             grep -q 'CONTA unito: giuste 142 sbagliate 0' punti.txt || e=1
           elif [ "$TIPO" = disegno ]; then
-            grep -v '^SI' punti.txt || true; { echo '```'; grep -v '^SI' punti.txt; awk '/^HMLB/{print $2, $3}' righe.txt | sort | uniq -c; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            grep -v '^SI' punti.txt || true; { echo '```'; grep -v '^SI' punti.txt; awk '/^HMLB /{print $2, $3}' righe.txt | sort | uniq -c; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             # 240 casi di copia e 120 di misure, con al più uno in ritardo ogni 50; poi 70 prove dei blocchi
             awk '/^CONTA/{if ($3=="SI") s+=$4; else if ($3=="TARDI") t+=$4; else p+=$4} END {print "disegno: giusti " s+0 ", in ritardo " t+0 ", persi " p+0; exit !(s+t==360 && p+0==0 && t<=7)}' punti.txt || e=1
-            awk '/^HMLB/{n++; if ($3!="ok") b++} END {print "prove finite bene " n-b " su " n+0; exit !(n==72 && b+0==0)}' righe.txt || e=1
+            # a 32 bit altre sei, con la finestra minimizzata; il motore deve aver letto i bit giusti
+            grep -q "^HMLB_BIT $BIT" righe.txt || { echo "::error::non ha girato a $BIT bit"; e=1; }
+            awk -v q=$([ "$BIT" = 32 ] && echo 78 || echo 72) '/^HMLB /{n++; if ($3!="ok") b++} END {print "prove finite bene " n-b " su " n+0; exit !(n==q && b+0==0)}' righe.txt || e=1
           else
             python3 "$Q/tools/wine-unito/m27/dati.py" rapporto/registri > rapporto/macos27.json && python3 "$Q/tools/arrack-velocita/banco.py" tabella rapporto/macos27.json --base veloce --tutte || true
             { echo '```'; grep ESITO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; ! grep 'ESITO.*NO (' righe.txt || e=1
@@ -511,4 +520,4 @@ jobs:
           grep -aq "$FINE" serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "registri-m27-${{ matrix.tipo }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
+        with: { name: "registri-m27-${{ matrix.tipo }}${{ matrix.nome }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
