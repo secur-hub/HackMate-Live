@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rootfs-overlay/usr/local/lib/hackmate-live/anathema"))
 import attesa_grafica as ag  # noqa: E402
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs  # noqa: E402
-from unicorn import UC_ARCH_X86, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED, UC_MODE_64, Uc  # noqa: E402
+from unicorn import UC_ARCH_X86, UC_HOOK_MEM_UNMAPPED, UC_MODE_64, Uc  # noqa: E402
 from unicorn import x86_const as x  # noqa: E402
 
 xkc = Path(sys.argv[1]).read_bytes()
@@ -93,7 +93,7 @@ for _, da in chiamanti:
 
 def esegui(da, fino, rax):
     """Da un punto della funzione al suo ritorno: (rax, chiamate saltate)."""
-    passo, passo_dopo = [], [0]
+    passo = []
     uc, chiamate, passi = Uc(UC_ARCH_X86, UC_MODE_64), [], [0]
     mappa = (len(xkc) + 0x4000) & ~0xFFF
     uc.mem_map(base, mappa)
@@ -117,36 +117,41 @@ def esegui(da, fino, rax):
     for r in (x.UC_X86_REG_RBX, x.UC_X86_REG_R12, x.UC_X86_REG_R13, x.UC_X86_REG_R14, x.UC_X86_REG_R15):
         uc.reg_write(r, pila + 0x1000)
 
-    def codice(uc, va, lungo, _):
-        if va == ritorno:
-            uc.emu_stop()
-            return
+    def vuota(uc, _, va, *__):
+        uc.mem_map(va & ~0xFFF, 0x2000)
+        return True
+    uc.hook_add(UC_HOOK_MEM_UNMAPPED, vuota)
+    # un'istruzione per volta: una chiamata non si esegue, torna zero e si passa oltre
+    va, perche = da, ""
+    while va != ritorno and passi[0] < 5000:
+        ins = next(cs.disasm(bytes(uc.mem_read(va, 15)), va), None)
+        if ins is None:
+            perche = f"istruzione non letta a {va - funzione:+#x} dall'inizio della funzione"
+            break
         passi[0] += 1
-        ins = next(cs.disasm(bytes(uc.mem_read(va, lungo)), va))
-        if passo and passo[-1].startswith("j"):
-            passo[-1] += " (salta)" if va != passo_dopo[0] else " (non salta)"
-        passo_dopo[0] = va + lungo
-        if ins.mnemonic != "call":
-            passo.append(ins.mnemonic)
+        dopo_di_lei = va + ins.size
         if ins.mnemonic == "call":
             passo.append("chiamata")
             chiamate.append(nome(int(ins.op_str, 0)) if ins.op_str.startswith("0x") else "metodo di un oggetto")
             uc.reg_write(x.UC_X86_REG_RAX, 0)
-            uc.reg_write(x.UC_X86_REG_RIP, va + lungo)
-
-    def vuota(uc, _, va, *__):
-        uc.mem_map(va & ~0xFFF, 0x2000)
-        return True
-    uc.hook_add(UC_HOOK_CODE, codice)
-    uc.hook_add(UC_HOOK_MEM_UNMAPPED, vuota)
-    uc.emu_start(da, ritorno, count=5000)
-    return uc.reg_read(x.UC_X86_REG_RAX), chiamate, passi[0], uc.reg_read(x.UC_X86_REG_RIP) == ritorno, passo
+            va = dopo_di_lei
+            continue
+        uc.emu_start(va, 0, count=1)
+        va = uc.reg_read(x.UC_X86_REG_RIP)
+        conosciuti = ins.op_str if ins.mnemonic in ("test", "xor", "cmp") else ""
+        passo.append(ins.mnemonic + (f" ({conosciuti})" if conosciuti else "") + ((" (salta)" if va != dopo_di_lei else " (non salta)") if ins.mnemonic.startswith("j") else ""))
+    return uc.reg_read(x.UC_X86_REG_RAX), chiamate, passi[0], va == ritorno, passo + ([perche] if perche else [])
 
 
 risposta, chiamate, passi, tornata, passo = esegui(dopo, fine, 0)
 print("  i passi dopo la chiamata, solo i nomi: " + ", ".join(passo[:60]))
+intera = list(cs.disasm(xkc[64 + funzione - base:64 + fine - base], funzione))
+print("  la funzione, solo i nomi: " + ", ".join(("[qui torna l'attesa] " if q.address == dopo else "") + q.mnemonic for q in intera[:70]))
 print(f"  servizio non trovato: torna {'SI' if tornata else 'NO'} dopo {passi} istruzioni, risposta {risposta:#x}, funzioni chiamate {chiamate}")
 print("ESITO senza servizio la risposta è zero " + ("SI" if tornata and risposta == 0 else "NO"))
+for _, da in chiamanti:     # che cosa fa con la risposta chi ha chiamato
+    poi = list(cs.disasm(xkc[64 + da + 5 - base:64 + da + 45 - base], da + 5))[:8]
+    print("  chi chiama, subito dopo: " + ", ".join(q.mnemonic + (f" ({q.op_str})" if q.mnemonic in ("test", "xor", "cmp") else "") for q in poi))
 nuova = ag.corretta(xkc)
 diversi = [i for i, (p, q) in enumerate(zip(ag.originale(xkc), nuova)) if p != q]
 print(f"ESITO cambia solo il limite {'SI' if posto + 2 <= min(diversi) and max(diversi) < posto + 10 and len(nuova) == len(xkc) else 'NO'} ({len(diversi)} byte)")

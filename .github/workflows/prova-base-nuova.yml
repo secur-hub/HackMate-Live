@@ -188,7 +188,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq llvm zstd >/dev/null; python3 -m venv /work/v && /work/v/bin/pip install -q capstone unicorn
           G=rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py; mkdir -p /work/rapporto; export MTOOLS_SKIP_CHECK=1
-          { for f in $(sudo find "$A/work/m27/corredo" -name '*.zst' | sort) "$A/work/m27/stick/stick.img"; do
+          { for f in $(sudo find "$A/work/m27/corredo" -name '*rete0.img.zst' | sort | tail -1) "$A/work/m27/stick/stick.img"; do      # tutti e 31: 52427292543
               case $f in *.zst) sudo zstd -dqcf "$f" ;; *) sudo cat "$f" ;; esac > /work/c.img
               p=$(python3 -I $G immagine stato /work/c.img || true); python3 -I $G immagine correggi /work/c.img >/dev/null || { echo "ESITO $(basename "$f"): NO, $p"; continue; }
               echo "ESITO $(basename "$f"): $p, poi $(python3 -I $G immagine stato /work/c.img || true)"; done
