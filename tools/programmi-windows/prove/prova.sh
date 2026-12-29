@@ -25,7 +25,7 @@ chiudi_app() { osascript -e 'quit app "Programmi Windows"' > /dev/null 2>&1 || t
 spegni() { for a in Programmi Giochi; do [ ! -d "$B/$a" ] || WINEPREFIX="$B/$a" "$APP/Contents/Resources/motore/bin/wineserver" -k 2>/dev/null; done; pkill -f 'Contents/MacOS/avvia' 2>/dev/null; sleep 3; }
 avvii() { tr -d '\r' < "$1" 2>/dev/null; }
 fine() { echo "== esiti"; cat "$R/esiti.txt"; { echo "### $G"; echo '```'; cat "$R/esiti.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  cp "$B"/Registri/*.log "$R/" 2>/dev/null; chiudi_app; spegni; launchctl unsetenv HML_PROVA; ! grep -q '^NO' "$R/esiti.txt"; exit $?; }
+  for f in "$B"/Registri/*.log; do [ ! -f "$f" ] || cp "$f" "$R/$(basename "$f" | tr '?*"<>|:' -)"; done; chiudi_app; spegni; launchctl unsetenv HML_PROVA; ! grep -q '^NO' "$R/esiti.txt"; exit $?; }
 trap fine EXIT
 
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
@@ -124,6 +124,7 @@ robusta() {
   app; rispondi "ripara=Ripara" "forza=Chiudi di forza" "ricomincia=Annulla"; segna; comando "ripara Programmi"; prova "lo dice, senza restare fermo" aspetta 400 dopo 'guaio Programmi'; comando ricomincia Programmi; prova "la via d'uscita c'è, e si può dire di no" aspetta 10 dopo 'risposta ricomincia: Annulla'; prova "se si annulla non succede niente" test -f "$B/Programmi/drive_c/mio.txt" -a ! -e "$B/Messi da parte/Programmi"*
   rispondi "ricomincia=Ricomincia da capo"; segna; comando ricomincia Programmi; prova "con il sì si riparte da un ambiente nuovo" aspetta 300 dopo 'creato Programmi'; prova "quello di prima è conservato" bash -c "ls '$B/Messi da parte/'*/drive_c/mio.txt"
   prova "e si installa di nuovo" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
+  prova "le copie del registro di prima non restano per il nuovo" bash -c "! grep -rqs 'Prova Lenta' '$B/Copie del registro/Programmi' && ls -d '$B/Messi da parte/Copie del registro di Programmi'*"
   prova "durante tutto questo Giochi è rimasto aperto" vede ffff00
 }
 

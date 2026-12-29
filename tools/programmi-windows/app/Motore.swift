@@ -179,6 +179,9 @@ final class Motore {
             passo("Controllo e salvo (3 di 3)"); m.server("-k"); m.server("-w")
             try m.archivioStato.scrivi(Stato(motore: Self.versione, creato: Date()))
             guard m.sano else { throw Guaio(titolo: "La creazione di «\(ambiente.nome)» non è riuscita", consiglio: "Controlla di avere spazio sul disco e riprova.", registro: r) }
+            // le copie del registro di un ambiente di prima non valgono per questo: «Ripara» non deve rimetterle
+            let c = Posti.copie(ambiente)
+            if fm.fileExists(atPath: c.path) { try fm.createDirectory(at: Posti.daParte, withIntermediateDirectories: true); try fm.moveItem(at: c, to: Posti.daParte.appendingPathComponent("Copie del registro di \(ambiente.nome) \(Int(Date().timeIntervalSince1970))")) }
             try fm.moveItem(at: qui, to: prefisso)
         } catch {
             m.server("-k"); m.server("-w"); try? fm.removeItem(at: qui)
