@@ -257,6 +257,8 @@ struct HmlAmd {
     uint32_t cp_rptr;           /* Polaris: anello grafico, in parole */
     bool motore_dentro, motore_fermo[3];
     uint32_t motore_logged, vm_logged;
+    uint32_t guasto;            /* prove del ritorno: 1 = motori che non eseguono (il driver va in panic), 2 = la TLB non risponde mai */
+    bool guasto_detto;
     uint64_t cp_op[256], sdma_op[256], disegni;
     uint64_t vm_ib[16], vm_disegni[16], vm_calcoli[16], vm_somma;   /* per contesto (VMID): 0 = kernel, altri = programmi */
     uint32_t schermo_h[6];
@@ -1325,6 +1327,15 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
             p_motori_scritto(s, off, v);
         }
         if (sp == SP_MMIO && off == P_VM_INV_REQUEST) {
+            if (s->guasto == 2) {               /* il bit chiesto resta acceso: il driver aspetta per sempre */
+                if (!s->guasto_detto) {
+                    s->guasto_detto = true;
+                    SAY("GUASTO 2 in atto: la TLB non risponde [%.0f s]", qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+                }
+                store_set(s, SP_MMIO, P_VM_INV_REQUEST, v);
+                store_set(s, SP_MMIO, P_VM_INV_RESPONSE, 0);
+                return;
+            }
             /* finita: la risposta ha i bit chiesti e la richiesta torna 0. Con la richiesta ferma a 1 il driver di macOS
              * la rileggeva senza scadenza, 53 milioni di volte (run 52523762160) */
             store_set(s, SP_MMIO, P_VM_INV_RESPONSE, v);
@@ -2008,6 +2019,13 @@ static void p_sdma_corri(HmlAmd *s, int i)
 
 static void p_motori(HmlAmd *s)
 {
+    if (s->guasto == 1) {
+        if (!s->guasto_detto) {
+            s->guasto_detto = true;
+            SAY("GUASTO 1 in atto: lavoro nuovo per i motori, non eseguito [%.0f s]", qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+        }
+        return;
+    }
     if (s->motore_dentro) {
         return;                                 /* un pacchetto che scrive un registro dei motori */
     }
@@ -2514,6 +2532,7 @@ static const Property hml_amd_properties[] = {
     DEFINE_PROP_STRING("modello", HmlAmd, modello),                  /* navi21 (predefinito), polaris = rx580, rx570 */
     DEFINE_PROP_UINT32("monitor", HmlAmd, hpd_mask, 0),              /* Polaris: connettori con un monitor acceso (bit n: HPD e EDID su DDC n+1) */
     DEFINE_PROP_UINT32("monitor-ddc", HmlAmd, ddc_mask, 0),          /* linee DDC con il monitor, se diverse da `monitor` */
+    DEFINE_PROP_UINT32("guasto", HmlAmd, guasto, 0),
     DEFINE_PROP_BOOL("rom-privata", HmlAmd, rom_privata, false),     /* vbios vero: nessun suo valore nel registro */
     DEFINE_PROP_UINT32("rev-interna", HmlAmd, strap_rev, 1),         /* Polaris: PCIE_EFUSE4 (rev_id di amdgpu) */
     DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),

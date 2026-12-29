@@ -1,0 +1,114 @@
+#!/bin/bash
+# Il giro di sicurezza per il «PC B85», nel simulatore: la collezione con i kext AMD si usa per UN avvio (xkc-try.bin, la
+# prova del caricatore di Anathema), quell'avvio si rompe apposta, e si guarda se macOS torna da solo alla collezione
+# stabile e che cosa resta scritto. Lo lancia prova-amd-metal.yml con giro=si, come root, da /work, con:
+#   usb.raw           disco con macOS e il caricatore STABILE (senza kext AMD); partizione EFI a 20480
+#   xkc-amd.bin       la collezione con i kext AMD
+#   polaris/          pezzi Metal di Polaris (radice) e anathema-media
+#   privata/rom       ROM vera, letta solo da QEMU
+#   giro-pezzi/       prova.sh, plist, accesso automatico (prova.sh in modo «breve» apre TextEdit e Safari con una pagina)
+# Avvii: senza   stabile, disco com'era: il confronto                con   stabile, più i pezzi Metal nel disco
+#        panic   scheda con i motori fermi: panic del driver AMD     blocco  la TLB non risponde: il driver aspetta per sempre
+#        reset   blocco totale (processore fermo) e tasto di reset   spento  blocco totale e corrente tolta
+# Nel blocco totale il processore lo ferma il monitor di QEMU: niente gira più, nemmeno il watchdog. Un PC vero col reset
+# perde anche quello che era ancora nelle cache del processore: qui non si vede.
+# Esce con 0 se il giro è arrivato in fondo, anche con esiti NO: gli esiti sono le righe «GIRO».
+set -u
+cd /work; export MTOOLS_SKIP_CHECK=1
+E=usb.raw@@20480; AM=/work/polaris/anathema-media
+CPU=${CPU:?serve il processore per QEMU}; mkdir -p giro; : > giro/esiti.txt
+mon() { echo "$1" | socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
+dico() { echo "GIRO $*" | tee -a giro/esiti.txt; }
+se() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t SI"; else dico "$n: $t NO"; fi; }
+partenze() { grep -ao 'anathema-xboot: start' "giro/$1.seriale" 2>/dev/null | wc -l; }
+volume() { local n; for n in 1 2 3 4 5; do "$AM" apfs-edit "usb.raw@p$n" 2>&1 | grep -a editable | grep -q M27 && { echo "usb.raw@p$n"; return 0; }; done; return 1; }
+am() { "$AM" apfs-edit "$DOVE" --volume M27 "$@"; }
+
+metti() { # metti CARTELLA: tutti i suoi file nel volume di macOS, allo stesso percorso
+	local r=$1 d f ops=() modo
+	while IFS= read -r d; do d=${d#"$r"}; [ -n "$d" ] || continue; am stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0); done < <(find "$r" -type d | sort)
+	while IFS= read -r f; do modo=644; [ ! -x "$f" ] || modo=755; case $f in */kcpassword) modo=600 ;; esac
+		ops+=(put "${f#"$r"}" --from "$f" --mode $modo --owner 0:0); done < <(find "$r" -type f | sort)
+	am "${ops[@]}" | tail -2 || return 1
+	while IFS= read -r f; do am stat "${f#"$r"}" >/dev/null 2>&1 || { echo "manca ${f#"$r"}"; return 1; }; done < <(find "$r" -type f)
+	echo "messi $(find "$r" -type f | wc -l) file"; }
+modo() { printf '%s\n' "$1" > giro/modo; am put /usr/local/hml-b85/modo --from giro/modo --mode 644 --owner 0:0 >/dev/null; }
+
+arma() { # arma SECONDI: la collezione AMD per il solo prossimo avvio, e dopo quanti secondi il caricatore fa scattare il panic
+	mdel -i $E ::/anathema/xkc-tried.bin >/dev/null 2>&1
+	printf '%s\n' "$1" > giro/secondi
+	mcopy -o -i $E xkc-amd.bin ::/anathema/xkc-try.bin && mcopy -o -i $E giro/secondi ::/anathema/xwatchdog-try \
+		&& mcopy -o -i $E giro/secondi ::/anathema/xreport || { echo "::error::la collezione di prova non sta nella partizione EFI"; mdir -i $E ::/anathema | tail -3; return 1; }
+	cmp -s <(mcopy -n -i $E ::/anathema/xkc-try.bin -) xkc-amd.bin || { echo "::error::xkc-try.bin riletto diverso"; return 1; }; }
+
+salva() { # salva NOME: che cosa c'è nella partizione EFI adesso (il caricatore riscrive kernel-prev.log a ogni partenza)
+	local f; mkdir -p "giro/efi-$1"
+	for f in kernel-prev.log report.txt; do mcopy -n -o -i $E "::/anathema/$f" "giro/efi-$1/$f" 2>/dev/null; done
+	mdir -b -i $E ::/anathema > "giro/efi-$1/elenco" 2>/dev/null; }
+
+avvia() { # avvia NOME MINUTI GUASTO SALVA_ALLA_PARTENZA [reset|spento]
+	local n=$1 t0 t=0 tc=0 fermato= salvato= q
+	rm -f mon.sock; : > "giro/$n.seriale"; t0=$(date +%s); echo "== avvio $n (al massimo $2 minuti, guasto $3) alle $(date -u +%H:%M)"
+	docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-amd timeout $(($2 * 60)) qemu-system-x86_64 \
+		-machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -global driver=cfi.pflash01,property=secure,value=on \
+		-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+		-monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci -m 8G -smp 1 -vga std -serial "file:/work/giro/$n.seriale" -nic none \
+		-device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+		-drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
+		-device "hml-amd,id=amd,addr=05.0,bar64=off,modello=rx570,vbios=/work/privata/rom,rom-privata=on,memsize-mb=8192,sub-vendor=0x1043,sub-id=0x0519,revisione=0xEF,monitor=8,monitor-ddc=4,righe=2000,guasto=$3" \
+		2> "giro/$n.scheda" & q=$!
+	while kill -0 $q 2>/dev/null; do
+		sleep 5
+		if [ -z "$salvato" ] && [ "$(partenze "$n")" -ge "$4" ]; then t=$((t + 5)); [ $t -lt 60 ] || { salva "$n"; salvato=1; echo "$(($(date +%s) - t0)) s: partizione EFI letta"; }; fi
+		if [ -n "${5:-}" ] && [ -z "$fermato" ] && grep -aq 'GUASTO 2 in atto' "giro/$n.scheda"; then
+			sleep 30; mon stop; fermato=1; echo "$(($(date +%s) - t0)) s: blocco totale"; sleep 10
+			if [ "$5" = reset ]; then mon system_reset; sleep 1; mon cont; else mon quit; fi
+		fi
+		if grep -aq 'HMLBN CHIUSO' "giro/$n.seriale"; then tc=$((tc + 5)); [ $tc -lt 150 ] || mon quit; fi
+		[ "$(partenze "$n")" -lt 6 ] || { echo "::error::$n: sei partenze di fila, fermo"; mon quit; sleep 5; }
+	done
+	wait $q; chmod a+r giro/*; echo "$n: acceso $(($(date +%s) - t0)) s, partenze $(partenze "$n")"
+	# un pezzo per partenza: NOME.1 la prima, NOME.2 la seconda...
+	awk -v b="giro/$n." 'BEGIN{k=0} /anathema-xboot: start/{k++} {print > (b k)}' "giro/$n.seriale"; }
+
+stabile() { # stabile NOME PEZZO: quella partenza è della collezione stabile e arriva alla scrivania
+	se "$1" "partenza stabile, nessun kext AMD" sh -c "[ -s '$2' ] && ! grep -aqE 'AMDRadeonX4000|AMD9500Controller' '$2'"
+	se "$1" "scrivania" grep -aq 'HMLBN ESITO scrivania SI' "$2"; }
+giudica() { # giudica NOME GUASTO: dopo un avvio di prova andato male
+	local n=$1 d=giro/efi-$1
+	se "$n" "i kext AMD sono partiti nell'avvio di prova" grep -aqE 'AMDRadeonX4000' "giro/$n.1"
+	se "$n" "guasto avvenuto" grep -aq "GUASTO $2 in atto" "giro/$n.scheda"
+	se "$n" "la collezione di prova è stata usata una volta sola" sh -c "grep -q 'xkc-tried.bin' $d/elenco && ! grep -q 'xkc-try.bin' $d/elenco"
+	[ "$n" = spento ] || { se "$n" "ripartito da solo o con il reset" [ "$(partenze "$n")" -ge 2 ]; stabile "$n" "giro/$n.2"; }; }
+registri() { # registri NOME: che cosa resta dell'avvio fallito, letto dopo la partenza stabile
+	local d=giro/efi-$1
+	dico "$1: kernel-prev.log $(stat -c %s $d/kernel-prev.log 2>/dev/null || echo 0) byte, report.txt $(stat -c %s $d/report.txt 2>/dev/null || echo 0) byte"
+	se "$1" "nel registro ci sono i kext AMD" grep -aq AMDRadeonX4000 $d/kernel-prev.log
+	se "$1" "nel registro c'è il panic" grep -aq 'panic(' $d/kernel-prev.log
+	grep -a -m1 -o 'panic(.*' $d/kernel-prev.log 2>/dev/null | cut -c1-230 | sed "s/^/   $1: /"; }
+
+[ -s xkc-amd.bin ] && [ -s privata/rom ] || { echo "::error::mancano la collezione AMD o la ROM"; exit 1; }
+DOVE=$(volume) || { echo "::error::nessun volume M27 modificabile"; exit 1; }
+docker run --rm -v /work:/work hml-qemu-amd cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+dico "collezione stabile $(mcopy -n -i $E ::/anathema/xkc.bin - | wc -c) byte, collezione AMD $(stat -c %s xkc-amd.bin) byte, $(mdir -i $E ::/anathema | tail -1 | tr -s ' ')"
+# accesso automatico, solo in questo disco: si aggiunge alle preferenze che la copia ha già
+L=/Library/Preferences/com.apple.loginwindow.plist; v=-
+am get $L --out giro/vecchio.plist >/dev/null 2>&1 && v=giro/vecchio.plist
+python3 -I giro-accesso.py m27/credentials $v giro-pezzi/etc/kcpassword giro-pezzi$L || exit 1
+metti giro-pezzi || exit 1; rm -rf giro-pezzi/etc giro/vecchio.plist
+
+modo breve; avvia senza 50 0 1; stabile senza giro/senza.1
+# il programma di prova di Metal resta fuori: qui conta il disco come sarebbe sul PC
+rm -rf polaris/radice/usr/local/hml-polaris polaris/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist
+metti polaris/radice || exit 1
+avvia con 50 0 1; stabile con giro/con.1
+for n in senza con; do grep -aoE 'HMLBN ESITO [^(]*(SI|NO)' "giro/$n.seriale" | sort -u | grep -vE 'disco allargato' > "giro/$n.esiti"; sed "s/^HMLBN ESITO/GIRO $n:/" "giro/$n.esiti" | tee -a giro/esiti.txt; grep -a 'HMLBN arresti' "giro/$n.seriale" | sort -u | cut -c1-200; done
+se con "stessi esiti di prima (scrivania, TextEdit, Safari, WebKit)" sh -c '[ -s giro/senza.esiti ] && cmp -s giro/senza.esiti giro/con.esiti'
+
+modo solo
+arma 900 && { avvia panic 40 1 2; giudica panic 1; registri panic; }
+arma 420 && { avvia blocco 40 2 2; giudica blocco 2; registri blocco; se blocco "il panic è quello del watchdog" grep -aq 'anathema watchdog' giro/efi-blocco/kernel-prev.log; }
+arma 1800 && { avvia reset 40 2 2 reset; giudica reset 2; registri reset; }
+arma 1800 && { avvia spento 20 2 9 spento; avvia spento-dopo 25 0 1; cp giro/efi-spento-dopo/* giro/efi-spento/ 2>/dev/null || { mkdir -p giro/efi-spento; cp giro/efi-spento-dopo/* giro/efi-spento/; }
+	giudica spento 2; stabile spento giro/spento-dopo.1; registri spento; }
+echo "== esiti"; cat giro/esiti.txt

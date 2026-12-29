@@ -13,6 +13,9 @@
 #   4. punti accesi sul CRTC: NON attesi. Disegni e calcoli sono contati e non eseguiti: schermo nero qui non dice niente
 #      di quello vero, e un'immagine giusta si può vedere solo sul PC.
 #
+# Con giro=si, invece, la prova di sicurezza per il PC (tools/simulatore-amd/giro.sh): scrivania e Safari con la collezione
+# stabile, senza e con i pezzi Metal nel disco; poi la collezione AMD usata per un avvio solo e rotta in quattro modi.
+#
 # Da Apple: KDK di macOS 27.3 e di Tahoe 26.7.3 (25G342), intestazioni dell'SDK, e dall'installatore di Tahoe 26.7.3 la
 # licenza, System/Library/Extensions e la cache dyld x86_64h. Restano sul runner, come la ROM: escono solo registri di testo.
 name: prova-amd-metal
@@ -29,6 +32,16 @@ on:
         type: choice
         options: ["si", "no"]
         default: "si"
+      base:
+        description: "Anathema: 070cf06 = 0.1.5, la base della chiavetta 1.13 (copia 52402174656); d7a1104 = la base della 1.12 (copia 51586887077)"
+        type: choice
+        options: ["070cf06", "d7a1104"]
+        default: "070cf06"
+      giro:
+        description: "si = il giro di sicurezza (avvio di prova, guasto, ritorno alla collezione stabile, registri) invece della prova di Metal; minuti e argomenti non contano"
+        type: choice
+        options: ["no", "si"]
+        default: "no"
       minuti:
         description: "Per quanti minuti far girare macOS"
         type: string
@@ -54,10 +67,12 @@ jobs:
   prova:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 350
     env:
-      ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77   # quella della copia 51586887077, con la lista di fiducia
-      COPIA_DA: "51586887077"
+      # caricatore, strumenti e collezione vanno in coppia con la copia; tutte e due hanno la lista di fiducia
+      ANATHEMA_REV: ${{ github.event.inputs.base == 'd7a1104' && 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' || '070cf06ac279470e83da11e4fde85b65909a51d5' }}
+      COPIA_DA: ${{ github.event.inputs.base == 'd7a1104' && '51586887077' || '52402174656' }}
+      GIRO: ${{ github.event.inputs.giro }}
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
       HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
@@ -219,6 +234,11 @@ jobs:
       - name: Disco con macOS 27 (scritto come fa la live) e pezzi di Polaris
         run: |
           set -o pipefail
+          if [ "$GIRO" = si ]; then      # nel disco va il caricatore stabile; la collezione AMD resta da parte
+            export MTOOLS_SKIP_CHECK=1; command -v mcopy >/dev/null || sudo apt-get install -y -qq mtools
+            sudo mcopy -n -i /work/m27/stick/stick.img ::/anathema/xkc.bin /work/xkc-amd.bin
+            sudo cp /work/m27/stick/stick.img.originale /work/m27/stick/stick.img; ls -l /work/xkc-amd.bin
+          fi
           truncate -s 40G /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw)
           sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -e HML_DISCO_INTERO=0 -v /work:/work \
@@ -226,6 +246,7 @@ jobs:
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
           sudo losetup -d "$loop"
           sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
+          [ "$GIRO" = no ] || exit 0      # i pezzi li mette giro.sh, dopo il primo avvio di confronto
           # come prova-gl-intel: una sola transazione di apfs-edit, cartelle che mancano create, root:wheel
           AM=/work/polaris/anathema-media; R=/work/polaris/radice
           dove=
@@ -267,7 +288,20 @@ jobs:
             || { rm -f /work/privata/rom; echo "::error::ROM_RX570 non è la ROM attesa (impronta diversa)."; exit 1; }
           echo "ROM vera pronta: $(stat -c %s /work/privata/rom) byte, impronta giusta"
 
+      - name: Giro di sicurezza (avvio di prova, guasti, ritorno)
+        if: env.GIRO == 'si'
+        run: |
+          H=/work/giro-pezzi; Q=$H/usr/local/hml-b85; mkdir -p "$Q" "$H/Library/LaunchDaemons" "$H/Library/Preferences" "$H/Library/Logs/HackMate" "$H/etc"
+          cp tools/ricerca-desktop/base-nuova/prova.sh "$Q/"; chmod 755 "$Q/prova.sh"; : > "$Q/attese"; echo breve > "$Q/modo"
+          cp tools/ricerca-desktop/b85/org.hackmate.b85.plist "$H/Library/LaunchDaemons/"
+          # qui il disco non si allarga (HML_DISCO_INTERO=0): senza questa riga prova.sh aspetterebbe dieci minuti per volta
+          echo 'Il servizio si toglie (non usato in questa prova)' > "$H/Library/Logs/HackMate/allarga-disco.log"
+          cp tools/ricerca-desktop/b85/accesso.py /work/giro-accesso.py
+          case $CPU_QEMU in *vendor=*) C=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc ;; *) C=$CPU_QEMU ;; esac      # macchina Intel: il processore del PC B85
+          sudo CPU="$C" bash tools/simulatore-amd/giro.sh
+
       - name: macOS 27 con i kext AMD (QEMU 11.1.4, schermo VGA; con scheda=73bf anche la finta Navi 21)
+        if: env.GIRO == 'no'
         run: |
           cd /work
           secs=$((MINUTI * 60)); t0=$(date +%s)
@@ -350,8 +384,24 @@ jobs:
           echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
           [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
 
+      - name: Registri del giro (solo testo)
+        if: always() && env.GIRO == 'si'
+        run: |
+          cd /work/giro 2>/dev/null || exit 0
+          sudo chmod -R a+rX .
+          [ -s /work/privata/rom ] || { echo "::error::ROM già tolta: i registri non si possono controllare, non si pubblicano"; exit 1; }
+          python3 -I "$GITHUB_WORKSPACE/tools/simulatore-amd/controlla-privata.py" /work/privata/rom ./*.seriale ./*.scheda efi-*/*.* \
+            || { sudo rm -rf /work/giro /work/rapporto /work/privata; echo "::error::Nei registri c'era un pezzo della ROM vera: registri buttati."; exit 1; }
+          sudo rm -rf /work/privata
+          echo "== esiti"; cat esiti.txt; cp esiti.txt "$RUNNER_TEMP/esiti.txt"
+          for n in panic blocco reset spento-dopo; do echo "== rapporto del caricatore dopo «$n» (ripulito da lui)"; head -60 "efi-$n/report.txt" 2>/dev/null | cut -c1-200; done
+          for f in *.scheda; do echo "== $f"; grep -aE "GUASTO|AVVISO|error" "$f" | cut -c1-200 | head -5; done
+          for f in *.seriale; do echo "== $f: $(wc -l < "$f") righe"; grep -aE "HMLBN|^panic\(" "$f" | awk '!s[$0]++' | cut -c1-220 | head -60; done
+          # kernel-prev.log è grezzo: resta sul runner
+          mkdir -p /work/rapporto && cp ./*.seriale ./*.scheda esiti.txt /work/rapporto/; for n in panic blocco reset spento-dopo; do cp "efi-$n/report.txt" "/work/rapporto/report-$n.txt" 2>/dev/null || true; done
+
       - name: Registri (solo testo)
-        if: always()
+        if: always() && env.GIRO == 'no'
         run: |
           cd /work 2>/dev/null || exit 0
           sudo chmod a+r serial.log qemu.log kcbuild-amd.log mappa-amd.txt andamento.txt 2>/dev/null || true

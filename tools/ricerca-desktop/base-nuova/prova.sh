@@ -1,0 +1,192 @@
+#!/bin/sh
+# HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
+# Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
+# (come breve, più la grafica Intel), attesa (cinque programmi, i blocchi dello schermo e otto minuti di carico), calda, accesa e dmg (dischi.sh), accesso (niente accesso
+# automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
+riapri() { exec >/dev/console 2>&1; }
+riapri
+# il kernel scrive sulla stessa console e può spezzare una riga: gli esiti si ripetono tutti alla fine
+echo() { command echo "$@"; case $1 in "HMLBN ESITO "*|"HMLBN IMPRONTA "*) command echo "$1" >>$Q/esiti ;; esac; }
+p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLBN %s %.230s\n' "$1" "$l"; done; }
+dall() { /bin/ps -o etime= -p 1 2>/dev/null | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); print s}'; }
+fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la prova
+  t=$1; shift; "$@" & q=$!; i=0
+  while kill -0 $q 2>/dev/null; do sleep 1; i=$((i + 1)); [ $i -lt "$t" ] || { kill -9 $q; echo "FERMATO dopo $t s"; break; }; done
+  wait $q 2>/dev/null; r=$?; [ $r = 0 ] || echo "uscita $r dopo $i s"; return $r; }
+vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
+impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
+Q=/usr/local/hml-b85; MODO=$(cat $Q/modo); rm -f $Q/esiti
+DURA=480; case $MODO in attesa-lunga) MODO=attesa DURA=3600 ;; attesa-media) MODO=attesa DURA=1500 ;; pause) MODO=attesa DURA=0 ;; esac
+echo "HMLBN inizio $MODO a $(dall) s"
+[ "$MODO" != accesso ] || . $Q/accesso.sh
+i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
+if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
+case $MODO in calda*) ;; *) sleep 40 ;; esac      # «calda» vuole la chiavetta appena c'è la Scrivania
+riapri
+
+parte_di() { /usr/sbin/diskutil list 2>/dev/null | awk -v n="$1" '{for (i = 1; i < NF; i++) if ($i == n) {print $NF; exit}}'; }
+montato() { /sbin/mount | grep -q " on /Volumes/$1 "; }
+aspetta() { # aspetta SECONDI COMANDO...
+  t=$1; shift; i=0; while [ $i -lt "$t" ]; do "$@" && return 0; sleep 2; i=$((i + 2)); done; return 1; }
+c_e() { [ -n "$(parte_di "$1")" ]; }
+smontato() { ! montato "$1"; }
+
+chiavetta() { # chiavetta NOME: la infila l'host quando legge PRONTO
+  n=$1; v=/Volumes/$n; echo "HMLBN PRONTO $n"
+  aspetta 90 c_e "$n" || { echo "HMLBN ESITO $n vista NO"; /usr/sbin/diskutil list external 2>&1 | grep -v -i uuid | p "$n"; return; }
+  d=$(parte_di "$n"); echo "HMLBN ESITO $n vista SI ($d)"
+  if aspetta 40 montato "$n"; then echo "HMLBN ESITO $n aperta da sola SI"
+  else echo "HMLBN ESITO $n aperta da sola NO"; fermo 60 /usr/sbin/diskutil mount "$d" 2>&1 | p "$n"; fi
+  montato "$n" || { echo "HMLBN ESITO $n aperta NO"; return; }
+  /sbin/mount | grep " on $v " | sed 's/^[^(]*//' | p "$n"
+  a=$(awk -v n="$n" '$1 == n {print $2}' $Q/attese)
+  if [ -n "$a" ]; then
+    [ "$(impronta $v/leggi.bin)" = "$a" ] && echo "HMLBN ESITO $n lettura SI" || { echo "HMLBN ESITO $n lettura NO"; /bin/ls -l $v 2>&1 | p "$n"; }
+  else echo "HMLBN ESITO $n lettura (nessun file di partenza)"; fi
+  fermo 120 /bin/dd if=/dev/urandom of=$v/scritto.bin bs=1048576 count=16 2>&1 | p "$n"; /bin/sync; h=$(impronta $v/scritto.bin)
+  fermo 60 /usr/sbin/diskutil unmount "$d" 2>&1 | p "$n"; aspetta 20 smontato "$n" || echo "HMLBN $n non si chiude"
+  fermo 60 /usr/sbin/diskutil mount "$d" 2>&1 | p "$n"
+  if [ ${#h} = 64 ] && montato "$n" && [ "$(impronta $v/scritto.bin)" = "$h" ]; then echo "HMLBN ESITO $n scrittura SI"; echo "HMLBN IMPRONTA $n $h"
+  else echo "HMLBN ESITO $n scrittura NO"; fi
+  fermo 60 /usr/sbin/diskutil eject "$d" 2>&1 | p "$n"; }
+
+finestre() {
+  u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+  for x in TextEdit Safari; do
+    /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a $x 2>&1 | p "$x"; sleep 45
+    vivo $x && echo "HMLBN ESITO $x SI" || echo "HMLBN ESITO $x NO"; done; }
+
+quanti() { /bin/ps -axo comm 2>/dev/null | grep -c "/$1\$"; }
+webkit() { # una pagina di prova servita da qui: WebKit la carica e la disegna (con la 3D) nei suoi processi in sandbox?
+  f=/tmp/hml-web; rm -rf $f; mkdir -p $f; : >$f/richieste
+  cat >$f/pagina <<'PAGINA'
+<!doctype html><meta charset=utf-8><title>prova</title><canvas id=c width=600 height=400></canvas><p id=t>prova</p><script>
+var g=c.getContext('webgl'),n=0,ok='no',s='nessuna',t0=performance.now();
+if(g){var e=g.getExtension('WEBGL_debug_renderer_info');s=g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)}
+function f(){n++;t.textContent='fotogramma '+n;if(g){g.clearColor(0,1,(n%50)/50,1);g.clear(g.COLOR_BUFFER_BIT);
+if(n==2){var b=new Uint8Array(4);g.readPixels(9,9,1,1,g.RGBA,g.UNSIGNED_BYTE,b);ok=b[0]==0&&b[1]==255?'si':'sbagliata'}}
+if(performance.now()-t0<150000&&n<600)requestAnimationFrame(f);else fetch('/esito?webgl='+ok+'&fotogrammi='+n+'&secondi='+Math.round((performance.now()-t0)/1000)+'&scheda='+encodeURIComponent(s))}
+f()</script>
+PAGINA
+  # un processo per connessione: Safari ne apre anche di vuote, in anticipo, e con «nc», una alla volta, la pagina poteva perdersi
+  cat >$f/server.pl <<'SERVER'
+use IO::Socket::INET; $SIG{CHLD} = 'IGNORE'; my $f = shift; $| = 1;
+open(P, '<', "$f/pagina"); my $p = join('', <P>); close P;
+my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 8099, Listen => 20, ReuseAddr => 1) or die "porta occupata: $!";
+while (1) { my $c = $s->accept or next; if (fork) { close $c; next }
+  my $r = eval { local $SIG{ALRM} = sub { die }; alarm 30; my $l = <$c>; while (defined(my $x = <$c>)) { last if $x =~ /^\r?\n$/ } $l };
+  $r = "connessione vuota\n" unless defined $r; open(L, '>>', "$f/richieste"); syswrite L, $r; close L;
+  print $c "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " . length($p) . "\r\nConnection: close\r\n\r\n$p" if $r =~ /^GET/; close $c; exit }
+SERVER
+  /usr/bin/perl $f/server.pl $f 2>&1 | p server & sleep 2
+  /usr/bin/curl -s -m 10 -o /dev/null http://127.0.0.1:8099/controllo && echo "HMLBN il server della pagina risponde" || echo "HMLBN il server della pagina NON risponde"
+  k=0; while [ $k -lt 3 ] && ! grep -q 'GET / ' $f/richieste; do k=$((k + 1))
+    /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari http://127.0.0.1:8099/ 2>&1 | p WebKit
+    i=0; while [ $i -lt 90 ] && ! grep -q 'GET / ' $f/richieste; do sleep 5; i=$((i + 5)); done; done
+  i=0; while [ $i -lt 240 ] && grep -q 'GET / ' $f/richieste && ! grep -q 'GET /esito' $f/richieste; do sleep 5; i=$((i + 5)); done
+  sort $f/richieste | tr -d '\r' | cut -c1-60 | uniq -c | p richieste
+  grep -q 'GET / ' $f/richieste && echo "HMLBN ESITO WebKit pagina SI (apertura $k)" || { echo "HMLBN ESITO WebKit pagina NO"
+    fermo 120 /usr/bin/log show --last 6m --style compact --predicate '(process == "Safari" OR process BEGINSWITH "com.apple.WebKit") AND (messageType == error OR messageType == fault)' 2>/dev/null \
+      | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -20 | p WebKit; }
+  grep -m1 'GET /esito' $f/richieste | tr -d '\r' | p WebKit
+  grep -q 'webgl=si' $f/richieste && echo "HMLBN ESITO WebKit WebGL SI" || echo "HMLBN ESITO WebKit WebGL NO"
+  for x in WebContent GPU Networking; do a=$(quanti "com.apple.WebKit.$x"); [ "$a" -gt 0 ] && echo "HMLBN ESITO WebKit $x SI ($a)" || echo "HMLBN ESITO WebKit $x NO"; done
+  /usr/bin/pkill -f $f/server.pl; }
+
+quale() { /usr/sbin/ioreg -w0 -r -c IOUSBHostDevice -d 1 2>/dev/null | grep -- '+-o' | sed 's/.*+-o //; s/  <.*//'; }
+blocchi() { # blocchi NOME DA_QUANDO...: le volte che WindowServer dice di essere rimasto fermo da un secondo in su
+  c=$1; shift; fermo 600 /usr/bin/log show "$@" --style compact --predicate 'process == "WindowServer"' >/tmp/hml-ws 2>/dev/null; riapri
+  echo "HMLBN righe di WindowServer nel registro $(wc -l </tmp/hml-ws | tr -d ' ')"
+  grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b
+  echo "HMLBN ESITO $c $(wc -l </tmp/hml-b | tr -d ' ')"
+  # un blocco solo lascia molte righe, una per ogni lavoro rimasto in coda, scritte insieme quando finisce: dura quanto la più lunga.
+  # L'attesa di Apple è di 10 secondi (anche due o tre di fila): da 9 in su si contano a parte dagli altri ritardi
+  awk '/callback delayed by [0-9]/ {split($2, o, ":"); t = o[1] * 3600 + o[2] * 60 + o[3]; d = $0; sub(/.*callback delayed by /, "", d); d += 0; if (d < 1) next
+    if (!n || t - u > 1 || t < u) {if (n) print m, q, n; m = 0; n = 0; q = substr($2, 1, 8)} n++; u = t; if (d > m) m = d} END {if (n) print m, q, n}' /tmp/hml-ws >/tmp/hml-g
+  sort -rn /tmp/hml-g | head -12 | awk '{print "fermo " $1 " s, finito alle " $2 ", righe " $3}' | p "$c"
+  echo "HMLBN ESITO $c, attese da 10 secondi $(awk '$1 >= 9' /tmp/hml-g | wc -l | tr -d ' ')"
+  echo "HMLBN ESITO $c, altri ritardi $(awk '$1 < 9' /tmp/hml-g | wc -l | tr -d ' ')"; }
+memoria() { # una riga: MB del sistema, della grafica e del programma più grosso, e le immagini nuove arrivate allo schermo finto (le conta l'host)
+  v=$(/usr/bin/vm_stat | awk '/page size of/ {k = $8 / 1048576} /^Pages free/ {l = $3} /^Pages speculative/ {l += $3} /^Pages wired/ {w = $4} /occupied by compressor/ {c = $5} /^Anonymous pages/ {a = $3} END {printf "libera %d fissa %d programmi %d compressa %d", l * k, w * k, a * k, c * k}')
+  g=$(/usr/sbin/ioreg -w0 -r -c IOAccelerator -d 1 2>/dev/null | grep -o '"[A-Za-z ]*system memory[A-Za-z ()]*"=[0-9]*' | awk -F= '{gsub(/"/, "", $1); printf " %s %d", $1, $2 / 1048576}')
+  z=$(/usr/sbin/sysctl -n vm.swapusage | awk '{print $6}'); r=$(/bin/ps -axo rss=,comm= | sort -rn | head -3 | awk '{n = split($0, x, "/"); printf " %s=%d", (n > 1 ? x[n] : $2), $1 / 1024}')
+  i=$(/usr/bin/curl -s -m 5 $s/schermo); echo "HMLBN memoria $(dall) s: $v scambio $z livello $(/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level) |$g |$r | schermo ${i:-?}"; }
+schermo_fermo() { # una volta sola: che cosa sta aspettando WindowServer quando allo schermo non arriva più niente
+  echo "HMLBN schermo fermo da due minuti a $(dall) s"; fermo 60 /usr/bin/sample WindowServer 2 -mayDie -file /tmp/hml-s >/dev/null 2>&1
+  # di ogni filo il nome e le tre chiamate più interne: dice che cosa aspetta
+  sed -n '/Call graph/,/Total number/p' /tmp/hml-s | awk '/ Thread_/ {f(); print; n = 0; next} NF {r[n++ % 3] = $0} END {f()} function f(j, i) {for (j = 0; j < 3 && j < n; j++) {i = r[(n - (n < 3 ? n : 3) + j) % 3]; sub(/^[ +!:|]*/, "    ", i); print i}}' | cut -c1-150 | head -90 | p campione
+  fermo 120 /usr/bin/log show --last 3m --style compact --predicate 'process == "WindowServer" AND (messageType == error OR messageType == fault)' 2>/dev/null \
+    | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -12 | p campione; }
+carico() { # otto minuti, un'ora con attesa-lunga: video e disegno in Safari, rete senza sosta e finestre aperte e chiuse, tutto insieme
+  s=http://10.0.2.2:8099; f=/tmp/hml-c; rm -rf $f; mkdir -p $f; t0=$(dall)
+  fermo 60 /usr/bin/curl -sf -m 50 -o /dev/null $s/ && echo "HMLBN ESITO carico rete SI" || echo "HMLBN ESITO carico rete NO"
+  ( a=$(/bin/date +%s); while [ ! -e $f/basta ]; do sleep 1; b=$(/bin/date +%s); [ $((b - a)) -lt 5 ] || echo "tutto fermo $((b - a)) s" >>$f/fermi; a=$b; done ) &
+  # rete sempre alla stessa velocità, se no chi ha la macchina più svelta ha anche più carico; e una riga di memoria al minuto
+  ( j=; q=0; while [ ! -e $f/basta ]; do memoria; if [ -n "$i" ] && [ "$i" = "$j" ]; then q=$((q + 1)); else q=0; fi; j=$i; [ $q != 2 ] || [ -e $f/visto ] || { touch $f/visto; schermo_fermo; }; sleep 60; done ) &
+  ( while [ ! -e $f/basta ]; do /usr/bin/curl -s -m 60 --limit-rate 5M -o /dev/null -w '%{size_download}\n' $s/dati >>$f/rete || sleep 2; done ) 2>/dev/null &
+  /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari $s/ 2>&1 | p carico; g=0
+  while [ $(($(dall) - t0)) -lt $DURA ]; do
+    for x in TextEdit Calculator 'System Information' Terminal; do /usr/bin/pkill -x "$x"; sleep 2; fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p carico; sleep 6; done
+    g=$((g + 1)); riapri; echo "HMLBN carico: giro $g a $(dall) s"; done
+  touch $f/basta; sleep 3; : >>$f/fermi; p carico <$f/fermi
+  echo "HMLBN ESITO carico finito SI ($g giri, $(awk '{n += $1} END {printf "%d", n / 1048576}' $f/rete) MB dalla rete, fermo $(wc -l <$f/fermi | tr -d ' ') volte)"
+  vivo Safari && echo "HMLBN ESITO Safari dopo il carico SI" || echo "HMLBN ESITO Safari dopo il carico NO"; }
+
+case $MODO in
+porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l'host adesso
+  quale | p collegati; quale | grep -qi keyboard && echo "HMLBN ESITO tastiera SI" || echo "HMLBN ESITO tastiera NO"
+  quale | grep -qi mouse && echo "HMLBN ESITO mouse SI" || echo "HMLBN ESITO mouse NO"
+  if [ -s $Q/attese ]; then
+    n=HMLFAT; come='dal principio'; aspetta 20 c_e $n || { come='a caldo'; echo "HMLBN METTI $n 1"; aspetta 90 c_e $n; }
+    if c_e $n; then
+      echo "HMLBN ESITO presa vista SI ($come)"; aspetta 40 montato $n && echo "HMLBN ESITO $n aperta da sola SI" || echo "HMLBN ESITO $n aperta da sola NO"
+      montato $n || fermo 60 /usr/sbin/diskutil mount "$(parte_di $n)" 2>&1 | p $n
+      [ "$(impronta /Volumes/$n/leggi.bin)" = "$(awk -v n=$n '$1 == n {print $2}' $Q/attese)" ] && echo "HMLBN ESITO $n lettura SI" || echo "HMLBN ESITO $n lettura NO"
+      fermo 60 /usr/sbin/diskutil eject "$(parte_di $n)" 2>&1 | p $n
+    else echo "HMLBN ESITO presa vista NO ($come)"; quale | p collegati; fi
+  fi ;;
+calda|calda-sveglia|accesa|dmg) . $Q/dischi.sh ;;
+cestino) . $Q/cestino.sh ;;
+accesso) dopo_accesso ;;
+breve) finestre; webkit ;;
+attesa)
+  # quanto resta fermo lo schermo aprendo i programmi: lo scrive WindowServer nel registro di sistema
+  u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null); w=$(/usr/bin/pgrep -x WindowServer)
+  # nessuno tocca il mouse: senza questo dopo 20 minuti parte il salvaschermo, la sessione si blocca e il carico non si disegna più
+  /usr/bin/sudo -u "$u" /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 0; /usr/bin/pmset -a displaysleep 0 sleep 0 | p energia
+  /usr/bin/caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
+  for x in TextEdit Calculator Safari 'System Information' Terminal; do riapri; t=$(dall)
+    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p "$x"; echo "HMLBN $x: open torna dopo $(($(dall) - t)) s"; sleep 40
+    vivo "$x" && echo "HMLBN ESITO $x SI" || echo "HMLBN ESITO $x NO"; done
+  [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer sempre lo stesso SI" || echo "HMLBN ESITO WindowServer sempre lo stesso NO"
+  blocchi 'blocchi dello schermo' --last boot
+  da=$(/bin/date '+%Y-%m-%d %H:%M:%S'); carico
+  [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer dopo il carico SI" || echo "HMLBN ESITO WindowServer dopo il carico NO"
+  blocchi 'blocchi sotto carico' --start "$da"
+  for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze ;;
+usb)
+  for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done
+  # NTFS: macOS può non aprirla o aprirla in sola lettura; conta che il resto continui a rispondere
+  riapri; n=HMLNTFS; echo "HMLBN PRONTO $n"; aspetta 90 c_e $n && echo "HMLBN $n vista" || echo "HMLBN $n non vista per nome"
+  sleep 40; /sbin/mount | grep " on /Volumes/$n " | sed 's/^[^(]*//' | p $n
+  fermo 60 /usr/sbin/diskutil list >/tmp/hml-l 2>&1 && fermo 30 /bin/ls /Volumes >/dev/null 2>&1 && vivo Finder && vivo WindowServer \
+    && echo "HMLBN ESITO $n non blocca niente SI" || echo "HMLBN ESITO $n non blocca niente NO"
+  grep -v -i uuid /tmp/hml-l | p dischi ;;
+metal)
+  finestre; webkit
+  for c in AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
+  sleep 60; /bin/sync ;;
+esac
+riapri
+/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -E '\.(ips|panic)$' | sed -E 's/-[0-9]{4}.*//' | sort | uniq -c | p arresti
+# chi è stato chiuso per la memoria, e perché
+for x in /Library/Logs/DiagnosticReports/JetsamEvent*.ips; do [ -f "$x" ] || continue
+  { grep -oE -m1 '"timestamp" ?: ?"[0-9: .-]*' "$x"; grep -m1 -o '"largestProcess" *: *"[^"]*"' "$x"; tr -d '\n' <"$x" | awk 'BEGIN {RS = "}"} /"reason"/ {print}' | grep -oE '"(name|reason|rpages|lifetimeMax)" *: *("[^"]*"|[0-9]+)' | head -40; } | tr '\n' ' ' | cut -c1-1500 | fold -w 210 | p memoria-finita; done
+# il servizio che allarga macOS a tutto il disco: finché non dice com'è finita non si spegne
+D=/Library/Logs/HackMate/allarga-disco.log; i=0
+while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
+grep -q 'Fatto: macOS ora usa tutto il disco' $D 2>/dev/null && echo "HMLBN ESITO disco allargato SI" || echo "HMLBN ESITO disco allargato NO"
+echo "HMLBN ESITO processori $(/usr/sbin/sysctl -n hw.activecpu)"
+sleep 2; while IFS= read -r l; do printf '\n%s\n' "$l"; done <$Q/esiti; rm -f $Q/esiti
+echo "HMLBN CHIUSO a $(dall) s"
+sleep 15; /sbin/shutdown -h now

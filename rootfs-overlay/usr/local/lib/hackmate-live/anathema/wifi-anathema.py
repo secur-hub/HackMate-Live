@@ -5,7 +5,7 @@ AnathemaWiFi (Anathema, BSD-3-Clause) guida le Intel Wi-Fi 5, 6 e 6E (9260, 9560
 macOS è una scheda Ethernet: la rete a cui collegarsi la legge dagli argomenti di avvio anxwifi_ssid= e anxwifi_psk=,
 che stanno in \\anathema\\xargs.txt nella partizione EFI. Un argomento finisce al primo spazio, quindi nome e password si
 scrivono con %XX per gli spazi, il segno di percento e ogni byte che non sia un carattere ASCII visibile; il driver li
-rilegge così con la correzione patches/d7a1104/05-wifi-nome-con-spazi.patch.
+rilegge così con la correzione patches/VERSIONE/05-wifi-nome-con-spazi.patch.
 
   wifi-anathema.py controlla COLLEZIONE  il driver e il firmware Intel della 9560 ci sono, e la collezione finisce prima
                                          dell'area dei registri del caricatore?

@@ -47,9 +47,10 @@
 #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
 #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
 #   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
-#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1, come finora), tutti, oppure un
+#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1), tutti, oppure un
 #                     numero. In «completa» tutti/numero vuol dire M27_CPUS=0 al passo 70; in «scrivi» si cambia
-#                     \anathema\xargs.txt sul disco appena scritto. Non impostata: il caricatore resta com'è.
+#                     \anathema\xargs.txt sul disco appena scritto (la guida chiede «tutti», e la riga a un processore
+#                     resta in xargs-prima.txt). Non impostata: il caricatore resta com'è.
 #
 # Nulla di Apple esce da /work: i registri in /work/logs sono solo testo prodotto dagli script.
 set -euo pipefail
@@ -74,6 +75,25 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 		| tee -a "$LOGS/riepilogo.txt"
 	return $rc
 }
+copia_giusta() {  # copia_giusta CARTELLA: la copia lì dentro è fatta con questa versione di Anathema (copia-rev)? I
+	# driver e il caricatore nuovi su un macOS preparato con un'altra versione non vanno insieme: meglio fermarsi prima.
+	local r nome=anathema-risultato-${ANATHEMA_REV:0:7}.tar.zst.aes
+	r=$(head -c 64 "$1/copia-rev" 2>/dev/null | tr -d ' \r\n') || r=
+	if [[ $r =~ ^[0-9a-f]{7,40}$ && $ANATHEMA_REV == "$r"* ]]; then echo "copia di Anathema ${r:0:7}: è la versione di questa live"; return 0; fi
+	if [[ $r =~ ^[0-9a-f]{7,40}$ ]]; then
+		echo "Questa copia di macOS 27 è fatta con un'altra versione di Anathema: ${r:0:7}, qui serve ${ANATHEMA_REV:0:7}."
+		echo "This macOS 27 copy was made with another version of Anathema: ${r:0:7}, this live needs ${ANATHEMA_REV:0:7}."
+	else
+		echo "Non si sa con quale versione di Anathema è fatta questa copia di macOS 27: qui serve ${ANATHEMA_REV:0:7}."
+		echo "The Anathema version of this macOS 27 copy is unknown: this live needs ${ANATHEMA_REV:0:7}."
+	fi
+	echo "Mi fermo senza cambiare niente. Elimina l'area di lavoro e rifai la copia, oppure scarica di nuovo quella giusta senza cambiarle nome: $nome (o lo .zip di GitHub)."
+	echo "Stopping, nothing was changed. Delete the work area and build the copy again, or download the right one again and keep its name: $nome (or the GitHub .zip)."
+	return 1
+}
+copia_ferma() {  # prima di usare la copia in $M: se è di un'altra versione, o non si sa, finisce qui con uscita 8
+	passo copia-versione copia_giusta "$M" || exit 8
+}
 lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompilatore (m27aot) compila insieme.
 	# Ogni pezzo di un programma grande può chiedere qualche GB a clang: un lavoro ogni 3 GB, tenendone 4 per la live e
 	# il sistema, mai più dei processori. Con 16 GB e 4 processori (le macchine di GitHub, collaudate) restano 4; con
@@ -95,6 +115,10 @@ metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS
 		$(adattatore_inserisci) --ambiente HML_METAL_TRACCIA=1 \
 		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
 	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
+	(cd "$W/metal/radice" 2>/dev/null && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume metal messo "$W/metal/radice"
+	# e quello che metal-installa.py e metal-iop.py cambiano nei file di macOS
+	printf '%s\n' /System/Library/LaunchDaemons/com.apple.WindowServer.plist /Library/Preferences/com.apple.CoreDisplay.plist \
+		'/System/Library/dyld/dyld_shared_cache_x86_64*' | nel_volume metal cambiato
 	sync
 }
 # L'adattatore Metal (HMLMetalAdattatore, i 12 metodi tolti in macOS 27) arriva in WindowServer in due modi:
@@ -145,6 +169,15 @@ con_metal() {
 # size must be different than the existing size» (prova 52031791669).
 # Si fa solo se dopo la partizione restano almeno 2 GiB. HML_DISCO_INTERO=0 lascia il disco come prima.
 DISCO_MIN_LIBERO=4194304          # settori da 512 byte: 2 GiB
+nel_volume() {  # nel_volume PEZZO messo|cambiato [RADICE]: i percorsi (uno per riga) scritti nel volume M27, per
+	# installato.py; con RADICE (la cartella da cui vengono) anche lo SHA-256 di ognuno
+	local f s
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		s=; [ -z "${3:-}" ] || s=$(sha256sum <"$3$f" | cut -d' ' -f1) || s=
+		printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$s" "$f" >>"$W/m27/nel-volume.txt" || true
+	done
+}
 gpt_campo() { sed -n "s/^$1: *//p" | head -n 1; }
 gpt_ultimo() { sgdisk -p "$1" | sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p'; }
 disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usabile
@@ -153,10 +186,8 @@ disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usa
 	[ -n "$fine" ] || { echo 0; return; }
 	echo $(($(gpt_ultimo "$1") - fine))
 }
-servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
-	local dev=$1 qui am= dove= n r d ops=()
-	qui=$(cd "$(dirname "$0")" && pwd)/disco-intero
-	[ -f "$qui/allarga-disco.sh" ] && [ -f "$qui/org.hackmate.allarga-disco.plist" ] || { echo "manca $qui"; return 1; }
+volume_m27() {  # volume_m27 DISCO: l'attrezzo che scrive nel volume di macOS (am) e la partizione dove sta M27 (dove)
+	local dev=$1 n r; am= dove=
 	for r in "$W/metal/anathema-media" "$W/kci/src/target/release/anathema-media" "$SRC/target/release/anathema-media"; do
 		[ -x "$r" ] && { am=$r; break; }
 	done
@@ -166,6 +197,68 @@ servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenito
 		if printf '%s' "$r" | grep -q editable && printf '%s' "$r" | grep -q M27; then dove=$dev@p$n; break; fi
 	done
 	[ -n "$dove" ] || { echo "volume M27 non trovato"; return 1; }
+}
+# Aggiunte al sistema installato: AGGANCIO per tutto quello che la live vuole mettere nel macOS appena scritto.
+#   anathema/nel-disco/NOME/radice/...   una cartella pronta: ogni file va allo stesso percorso nel volume M27
+#   HML_NEL_DISCO="NOME ..."             quali mettere (nomi con a-z 0-9 e -); vuoto = nessuna, il disco resta come prima
+# Proprietario root:wheel (0:0), permessi 755 per le cartelle, i file eseguibili (anche Contents/MacOS) e i .sh, 644 per
+# gli altri. Solo roba con il nostro nome: /usr/local/hackmate*, /Library/Application Support/HackMate*,
+# /Library/Logs/HackMate*, /Applications/HackMate*.app e i servizi org.hackmate.*.plist in /Library/LaunchDaemons e
+# LaunchAgents. Mai com.apple.*, mai sopra un file che c'è già. «assistenza» non può mettere niente in LaunchDaemons e
+# LaunchAgents: parte solo se la apre l'utente. Niente file di sistema né /System, quindi
+# la lista di fiducia di AnathemaAMFI e il volume di sistema restano com'erano. Servizi e script fatti girare dai programmi
+# di macOS (/bin/bash) sono provati (disco-intero); un programma nostro compilato non è in quella lista e va provato a
+# parte. Se non riesce macOS parte lo stesso; che cosa è andato a posto sta in m27/scritto.txt (aggiunte=).
+nel_disco_ammesso() {  # nel_disco_ammesso NOME PERCORSO [cartella]: è fra quelli dove quell'aggiunta può scrivere?
+	case /${2,,}/ in
+	*/../*|*/./*|*//*|*/com.apple.*) return 1 ;;
+	*/launchdaemons/*|*/launchagents/*) [ "$1" != assistenza ] || return 1 ;;
+	esac
+	case $2 in      # solo roba con il nostro nome
+	Applications/HackMate*.app/?*|usr/local/hackmate*/?*|"Library/Application Support/HackMate"*/?*|Library/Logs/HackMate*/?*) return 0 ;;
+	Library/LaunchDaemons/*/*|Library/LaunchAgents/*/*) return 1 ;;
+	Library/LaunchDaemons/org.hackmate.?*.plist|Library/LaunchAgents/org.hackmate.?*.plist) return 0 ;;
+	esac
+	[ "${3:-}" = cartella ] || return 1
+	case $2 in      # le nostre cartelle, e quelle di macOS che le contengono (vuote non aggiungono niente)
+	Applications/HackMate*.app|usr/local/hackmate*|"Library/Application Support/HackMate"*|Library/Logs/HackMate*) ;;
+	Applications|usr|usr/local|Library|Library/LaunchDaemons|Library/LaunchAgents|"Library/Application Support"|Library/Logs) ;;
+	*) return 1 ;;
+	esac
+}
+nel_disco() {  # nel_disco DISCO NOME: la cartella nel-disco/NOME/radice nel volume M27 (con apfs-edit)
+	local dev=$1 nome=$2 base am dove f modo ops=() file=()
+	case $nome in ''|*[!a-z0-9-]*) echo "nome non valido: $nome"; return 1 ;; esac
+	base=$(cd "$(dirname "$0")" && pwd)/nel-disco/$nome/radice
+	[ -d "$base" ] || { echo "manca $base"; return 1; }
+	[ -z "$(find "$base" ! -type d ! -type f)" ] || { echo "$nome: solo cartelle e file normali"; return 1; }
+	volume_m27 "$dev" || return 1
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		if [ -d "$base/$f" ]; then modo=cartella; else modo=file; fi
+		nel_disco_ammesso "$nome" "$f" "$modo" || { echo "$nome: /$f non è fra le cartelle ammesse"; return 1; }
+		if [ -d "$base/$f" ]; then
+			if ! "$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1; then ops+=(mkdir "/$f" --mode 755 --owner 0:0)
+			else case $f in Applications/*) echo "$nome: /$f c'è già nel disco, non lo tocco"; return 1 ;; esac; fi
+		else
+			! "$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1 || { echo "$nome: /$f c'è già nel disco, non lo tocco"; return 1; }
+			modo=644; case $f in *.sh|*/Contents/MacOS/*) modo=755 ;; *) [ ! -x "$base/$f" ] || modo=755 ;; esac
+			ops+=(put "/$f" --from "$base/$f" --mode $modo --owner 0:0); file+=("/$f")
+		fi
+	done <<<"$(cd "$base" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort)"     # prima le cartelle, poi il contenuto
+	[ ${#file[@]} -gt 0 ] || { echo "$nome: cartella vuota"; return 1; }
+	"$am" apfs-edit "$dove" --volume M27 "${ops[@]}" | tail -n 3 || return 1
+	for f in "${file[@]}"; do
+		"$am" apfs-edit "$dove" --volume M27 stat "$f" >/dev/null 2>&1 || { echo "$f non è nel volume"; return 1; }
+	done
+	printf '%s\n' "${file[@]}" | nel_volume "$nome" messo "$base/"
+	sync; echo "$nome: ${#file[@]} file nel volume M27 ($dove)"
+}
+servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
+	local dev=$1 qui am dove r d ops=()
+	qui=$(cd "$(dirname "$0")" && pwd)/disco-intero
+	[ -f "$qui/allarga-disco.sh" ] && [ -f "$qui/org.hackmate.allarga-disco.plist" ] || { echo "manca $qui"; return 1; }
+	volume_m27 "$dev" || return 1
 	for d in /usr/local /usr/local/hackmate /Library/LaunchDaemons /Library/Logs /Library/Logs/HackMate; do
 		"$am" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0)
 	done
@@ -176,6 +269,9 @@ servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenito
 	for r in /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist; do
 		"$am" apfs-edit "$dove" --volume M27 stat "$r" >/dev/null 2>&1 || { echo "$r non è nel volume"; return 1; }
 	done
+	# questi due si tolgono da soli dopo il primo avvio
+	printf '%s\n' /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist \
+		| nel_volume disco-intero messo
 	echo "servizio org.hackmate.allarga-disco nel volume M27 ($dove)"
 }
 disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo avvio, se dopo la partizione c'è spazio
@@ -188,6 +284,22 @@ disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo a
 	servizio_disco "$1" || return 1
 	sync
 	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
+}
+accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCESSO) nel record dell'utente di macOS.
+	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Se il programma si interrompe si rilegge il disco e si decide
+	# da quello che c'è (accesso-macos.py quale). Il record passa da /dev/shm (memoria), non dalla chiavetta.
+	local dev=$1 am dove t r utente che
+	utente=$(head -n 1 "$W/m27/credentials/user" 2>/dev/null) || utente=
+	[ -n "$utente" ] || { echo "la copia non dice come si chiama l'utente"; return 1; }
+	volume_m27 "$dev" || return 1
+	t=$(umask 077; mktemp -d /dev/shm/hml.XXXXXX 2>/dev/null || mktemp -d "$W/accesso.XXXXXX") || return 1
+	for che in cambia quale; do
+		r=0
+		printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" $che "$am" "$dove" "$utente" "$t" "$W/m27/credentials/password" || r=$?
+		case $r in 0|3) break ;; esac
+	done
+	rm -rf "${t:?}"; sync
+	case $r in 0) return 0 ;; 3) return 1 ;; *) return 2 ;; esac
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
@@ -208,9 +320,18 @@ corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo 
 	[ "$(portatile_valore)" = "$(portatile_auto)" ] || p=_portatile$(portatile_valore)
 	printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}${a:+_audio-$a}$p.img.zst"
 }
+patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto, stessi file e ordine di patch_mark() in hmlanathema.py
+	local LC_ALL=C p b; b=$(cd "$(dirname "$0")" && pwd)
+	for p in "$b"/patches/"${ANATHEMA_REV:0:7}"/*.patch "$b"/intel/chiavetta-intel.sh "$b"/intel/HMLGraficaIntel/* \
+		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py; do
+		[ -f "$p" ] || continue
+		printf '%s\n' "${p##*/}"; cat "$p"
+	done | sha256sum | cut -c1-16
+}
+corredo_segno() { printf '%s' "$ANATHEMA_REV correzioni=$(patch_impronta)"; }
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
 	local d=$W/m27/corredo
-	[ -f "$d/$(corredo_nome)" ] && [ "$(cat "$d/anathema" 2>/dev/null)" = "$ANATHEMA_REV" ] && cmp -s "$d/target_uuid" "$W/m27/target_uuid"
+	[ -f "$d/$(corredo_nome)" ] && [ "$(cat "$d/anathema" 2>/dev/null)" = "$(corredo_segno)" ] && cmp -s "$d/target_uuid" "$W/m27/target_uuid"
 }
 corredo_usa() {  # copia e poi cambio di nome, come chiavetta-intel.sh: mai un caricatore a metà
 	local s=$W/m27/stick
@@ -243,12 +364,20 @@ xargs_cpu() {  # xargs_cpu RIGA VALORE: la stessa riga, con cpus= secondo VALORE
 		printf "%s", out
 	}'
 }
+cpu_letto() {  # cpu_letto IMMAGINE[@@OFFSET]: quanti processori chiede \anathema\xargs.txt (il kernel prende il primo cpus=)
+	MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt - 2>/dev/null | tr -s ' \t\r\n' '\n' \
+		| awk -F= '!f && /^cpus=[0-9]+$/ { n = $2 + 0; f = 1 } END { if (NR) print n ? n : "tutti" }'
+}
 cpu_caricatore() {  # cpu_caricatore IMMAGINE[@@OFFSET]: \anathema\xargs.txt secondo HML_CPUS (niente se non è impostato)
 	local v cur new
 	v=$(cpu_valore) || return 2
 	[ -n "$v" ] || return 0
 	cur=$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -) || { echo "xargs.txt non letto"; return 1; }
 	new=$(xargs_cpu "$cur" "$v")
+	if [ "$v" != 1 ]; then   # la riga a un processore resta accanto, per tornarci dalla chiavetta (hana.cpu_back) o a mano
+		xargs_cpu "$cur" 1 >"$W/xargs-cpu.tmp"
+		MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs-prima.txt || return 1
+	fi
 	if [ "$new" = "$cur" ]; then echo "processori: già $v"; return 0; fi
 	printf '%s' "$new" >"$W/xargs-cpu.tmp"
 	MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs.txt || return 1
@@ -322,7 +451,7 @@ PY
 			}
 			scarica() {  # riprende da dove era arrivato; ogni 30 secondi dice quanto ha scaricato
 				if [ -n "$DRIVE" ]; then URL=$(drive_link) || return 1; fi
-				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -o "$FILE" "$URL" & local pid=$! n=0
+				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -D "$FILE.testate" -o "$FILE" "$URL" & local pid=$! n=0
 				while kill -0 $pid 2>/dev/null; do   # controlla spesso, scrive ogni 30 secondi
 					sleep 2; n=$((n + 1))
 					[ $((n % 15)) = 0 ] && echo "scaricati $(du -h "$FILE" 2>/dev/null | cut -f1)" >&3
@@ -335,7 +464,7 @@ PY
 			fi
 			passo importa-download tenta scarica || { echo "il download non è riuscito"; exit 4; }
 			if head -c 1024 "$FILE" | grep -qi '<html\|<!doctype'; then
-				rm -f "$FILE"; echo "il link porta a una pagina web, non direttamente al file"
+				rm -f "${FILE:?}" "${FILE:?}.testate"; echo "il link porta a una pagina web, non direttamente al file"
 				printf '%-28s %s  %4d min\n' importa-download "ERRORE 9" 0 >>"$LOGS/riepilogo.txt"; exit 4
 			fi
 			: >"$FILE.completo"
@@ -351,6 +480,18 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		*) cat "$FILE" ;;
 		esac
 	}
+	nome_vero() {  # il nome che dà il sito (Google Drive non lo mette nell'indirizzo), altrimenti quello del file
+		local n=
+		[ -z "$SCARICATA" ] || n=$(tr -d '\r' 2>/dev/null <"$FILE.testate" \
+			| sed -n 's/^[Cc]ontent-[Dd]isposition:.*filename="\{0,1\}\([^";]*\).*/\1/p' | tail -n 1) || n=
+		printf '%s\n' "${n:-${FILE##*/}}"
+	}
+	copia_rev() {  # le 7 cifre nel nome anathema-risultato-XXXXXXX.tar.zst.aes, anche dentro lo .zip
+		{ case $(head -c 2 "$FILE") in
+		PK) python3 -I -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$FILE" ;;
+		*) nome_vero ;;
+		esac; } | sed -n 's/^\(.*\/\)\{0,1\}anathema-risultato-\([0-9a-f]\{7\}\)\.tar\.zst\.aes$/\2/p' | head -n 1
+	}
 	# stessi parametri della prova su GitHub: AES-256-CBC, PBKDF2 con 200000 iterazioni
 	apri() { leggi | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:HML_CHIAVE | zstd -d -q; }
 	M=$W/m27; N=$W/importa.tmp
@@ -359,6 +500,11 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 	risultato)
 		importa() { apri | tar -x -C "$N" && [ -f "$N/deb/pipe273.target.qcow2" ] && [ -f "$N/stick/stick.img" ]; }
 		passo importa-copia importa || { rm -rf "$N"; echo "la copia non si apre: password sbagliata o file incompleto"; exit 3; }
+		# con quale versione di Anathema è fatta: la scrive anathema-prova nella copia, prima c'era solo nel nome del file.
+		# Una copia sbagliata non prende il posto di quella che c'è già; se è stata scaricata va riscaricata.
+		[ -s "$N/copia-rev" ] || copia_rev >"$N/copia-rev" || true
+		passo copia-versione copia_giusta "$N" || {
+			rm -rf "$N"; [ -z "$SCARICATA" ] || rm -f "$SCARICATA" "$SCARICATA.completo" "$SCARICATA.testate"; exit 8; }
 		mkdir -p "$M/deb" "$M/stick" "$M/credentials"
 		# un caricatore con i driver Intel fatto per la copia di prima non vale per questa
 		rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"
@@ -368,6 +514,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		# versioni non rifà il caricatore (fase intel). Una lista rimasta da un'altra copia non vale per questa.
 		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
 		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
+		mv -f "$N/copia-rev" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -379,7 +526,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 	esac
 	rm -rf "$N"
 	# il file scaricato non serve più (se la password era sbagliata resta, per riprovare senza riscaricarlo)
-	[ -n "$SCARICATA" ] && rm -f "$SCARICATA" "$SCARICATA.completo"
+	[ -n "$SCARICATA" ] && rm -f "$SCARICATA" "$SCARICATA.completo" "$SCARICATA.testate"
 	log "fatto: copia importata ($TIPO)"
 	exit 0
 fi
@@ -391,6 +538,11 @@ fi
 if [ "$FASE" = scrivi ]; then
 	DEV=${2:?serve il disco di destinazione, es. /dev/sdb}
 	M=$W/m27; DISK=$M/deb/pipe273.target.qcow2; STICK=$M/stick/stick.img
+	# HML_ACCESSO=base o scelta: la password per entrare in macOS è la prima riga di stdin (mai negli argomenti, nelle
+	# variabili dei programmi o nei registri). Vuoto: sul disco resta quella della copia.
+	ACCESSO=; export -n ACCESSO
+	case ${HML_ACCESSO:-} in '') ;; base|scelta) IFS= read -r ACCESSO || true ;; *) echo "HML_ACCESSO: base, scelta o vuoto"; exit 2 ;; esac
+	[ ! -f "$DISK" ] || copia_ferma     # prima di toccare il disco scelto
 	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
 	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
 	for t in qemu-img sgdisk mcopy python3 blockdev; do
@@ -400,6 +552,16 @@ if [ "$FASE" = scrivi ]; then
 	need=$(qemu-img info --output=json "$DISK" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
 	have=$(blockdev --getsize64 "$DEV")
 	[ "$have" -ge "$need" ] || { echo "$DEV è troppo piccolo: servono $need byte, ne ha $have"; exit 2; }
+	disco_giusto() {  # quello che l'utente ha visto e confermato: un nome (sdb) può passare a un altro disco
+		local m s
+		s=$(blockdev --getsize64 "$DEV") || return 1
+		m=$(cat "/sys/block/${DEV##*/}/device/model" 2>/dev/null | tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//')
+		if [ "$s" = "$HML_DISCO_MISURA" ] && [ "$m" = "${HML_DISCO_MODELLO:-}" ]; then echo "$DEV: è il disco scelto"; return 0; fi
+		echo "$DEV non è più il disco scelto: atteso «${HML_DISCO_MODELLO:-}» da $HML_DISCO_MISURA byte, trovato «$m» da $s."
+		echo "Non è stato scritto niente: torna alla guida e scegli di nuovo il disco."; return 1
+	}
+	if [ -n "${HML_DISCO_MISURA:-}" ]; then passo usb-controllo disco_giusto || exit 2; fi   # subito prima di scrivere
+	gl_scritto=0; rm -f "$M/scritto.txt" "$M/nel-volume.txt"
 	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
 	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
@@ -408,6 +570,12 @@ if [ "$FASE" = scrivi ]; then
 	# processori (HML_CPUS, sperimentale): solo sul disco appena scritto, la copia resta com'è
 	if [ -n "${HML_CPUS:-}" ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
+	fi
+	cpu_scritto=$(cpu_letto "$DEV@@20480") || cpu_scritto=
+	# porte USB (usbmap.txt): solo per le schede madri che usb-porte.py conosce, le altre restano alla scelta del caricatore
+	if python3 -I "$(cd "$(dirname "$0")" && pwd)/usb-porte.py" >"$W/usbmap.txt"; then
+		passo usb-porte bash -c "MTOOLS_SKIP_CHECK=1 mcopy -o -i '$DEV@@20480' '$W/usbmap.txt' ::/anathema/usbmap.txt" \
+			|| echo "usbmap.txt non scritto: le porte USB le sceglie il caricatore"
 	fi
 	sync
 	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta.
@@ -428,8 +596,9 @@ if [ "$FASE" = scrivi ]; then
 	# OpenGL accelerato Intel (facoltativo, preparato dal passo «Driver Intel»): nel volume di macOS 27 appena scritto.
 	# Se non riesce macOS 27 parte lo stesso, senza.
 	if grep -qx 'opengl=1' "$M/intel.txt" 2>/dev/null && [ -f "$(dirname "$0")/intel/opengl-intel.sh" ]; then
-		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" \
+		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" && gl_scritto=1 \
 			|| log "OpenGL accelerato Intel non copiato: macOS 27 resta senza"
+		[ "$gl_scritto" = 0 ] || (cd "$M/gl/radice" && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume opengl messo "$M/gl/radice"
 		sync
 	fi
 	# disco intero: macOS si allarga da solo a tutto il disco al primo avvio (se non riesce, il disco parte lo stesso)
@@ -437,6 +606,26 @@ if [ "$FASE" = scrivi ]; then
 	if [ "${HML_DISCO_INTERO:-1}" != 0 ]; then
 		passo usb-disco-intero disco_intero "$DEV" || echo "disco intero non preparato: macOS parte con circa 36 GB"
 	fi
+	# la password per entrare in macOS (accesso-macos.py): se non si riesce a metterla vale quella della copia, e la guida lo dice.
+	# Prima delle aggiunte: fra loro c'è chi scrive sul disco quale password vale (HML_ACCESSO=base, scelta o copia, mai la password)
+	accesso=copia
+	if [ -n "${HML_ACCESSO:-}" ]; then
+		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
+		ACCESSO=
+		case $esito in 0) accesso=$HML_ACCESSO ;; 1) ;; *) accesso=incerta-$HML_ACCESSO ;; esac      # incerta: la guida le mostra tutte e due
+		# rimasta (o forse rimasta) quella della copia: chi legge deve saperlo, perché non può provarla
+		if [ $accesso != "$HML_ACCESSO" ]; then
+			for nome in "$(dirname "$0")"/nel-disco/*/radice/usr/local/hackmate/*.conf; do
+				[ ! -f "$nome" ] || sed -i "s/^HML_ACCESSO=.*/HML_ACCESSO='copia'/" "$nome"
+			done
+		fi
+	fi
+	# le aggiunte della live al sistema installato (HML_NEL_DISCO, vedi nel_disco)
+	aggiunte=
+	for nome in ${HML_NEL_DISCO:-}; do
+		if passo "usb-aggiunta-$nome" nel_disco "$DEV" "$nome"; then aggiunte="$aggiunte${aggiunte:+,}$nome"
+		else echo "«$nome» non messo nel disco: macOS parte lo stesso, senza"; fi
+	done
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
 	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
@@ -450,6 +639,14 @@ if [ "$FASE" = scrivi ]; then
 			log "voce di avvio non aggiunta: si sceglie il disco dal menu di avvio del PC"
 		fi
 	fi
+	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; } >"$M/scritto.txt"
+	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
+	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
+	then echo "installato=1" >>"$M/scritto.txt"
+	else echo "hackmate-installato.json non scritto: macOS parte lo stesso, ma quel disco non si potrà aggiornare senza reinstallare"
+		echo "installato=0" >>"$M/scritto.txt"; fi
+	sync
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi
@@ -459,6 +656,7 @@ if [ "$FASE" = corredo ]; then
 	[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
 	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel; D=$M/corredo
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
+	copia_ferma
 	# HML_AUDIO: un driver audio solo (lo controlla chiavetta-intel.sh: qui ci si ferma prima di cominciare)
 	case $(audio_nome) in ""|ioaudiohda|anathemahda) ;; *) echo "HML_AUDIO per il corredo: ioaudiohda, anathemahda o 1 (uno solo), oppure vuoto"; exit 3 ;; esac
 	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
@@ -493,15 +691,17 @@ if [ "$FASE" = corredo ]; then
 	done
 	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
 	passo metal-pezzi con_metal || exit 6
-	cp "$M/target_uuid" "$D/target_uuid"; printf '%s' "$ANATHEMA_REV" >"$D/anathema"   # per ultimi: senza, il corredo non vale
+	cp "$M/target_uuid" "$D/target_uuid"; corredo_segno >"$D/anathema"   # per ultimi: senza, il corredo non vale
 	du -sh "$D"
 	log "fatto: corredo con $(ls "$D" | grep -c zst) caricatori e i pezzi Metal"
 	exit 0
 fi
 
 if [ "$FASE" = intel ]; then
+	M=$W/m27
+	[ ! -f "$M/stick/stick.img" ] || copia_ferma     # prima di chiedere le licenze: con un'altra versione non servono
 	[ "${LICENZE_APPLE:-}" = AGREE ] || corredo_vale || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
-	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel
+	INTEL=$(cd "$(dirname "$0")" && pwd)/intel
 	[ -f "$INTEL/chiavetta-intel.sh" ] || { echo "in questa live mancano i driver Intel ($INTEL)"; exit 2; }
 	case $(audio_nome) in ""|ioaudiohda|anathemahda|gfxhda) ;; *)
 		echo "HML_AUDIO: ioaudiohda (IOAudioHDA, analogico e HDMI) oppure anathemahda o 1 (AnathemaHDA, solo analogico):"
@@ -538,12 +738,30 @@ if [ "$FASE" = intel ]; then
 		fi
 	fi
 	# la guida legge da qui che cosa c'è nel caricatore (e, con metal=1 e opengl=1, che cosa va nel disco)
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\n' \
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\n' \
 		"${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" \
-		"$(portatile_valore)" >"$M/intel.txt"
+		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" >"$M/intel.txt"
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0
+fi
+
+fatto() { [ -f "$M/.fatto-$1" ]; }
+segna() { : >"$M/.fatto-$1"; }
+# I passi già fatti valgono solo per la versione di Anathema che li ha fatti (m27/lavoro-rev, scritto qui sotto)
+lavoro_giusto() {
+	fatto 50 || fatto 81 || fatto 82 || [ -d "$M/root27" ] || [ -d "$M/aot" ] || return 0
+	[ "$(cat "$M/lavoro-rev" 2>/dev/null)" != "$ANATHEMA_REV" ] || return 0
+	echo "La costruzione lasciata a metà in quest'area è di un'altra versione di Anathema: qui serve ${ANATHEMA_REV:0:7}."
+	echo "Elimina l'area di lavoro e ricomincia."
+	echo "The unfinished build in this work area was made with another version of Anathema: this live needs ${ANATHEMA_REV:0:7}."
+	echo "Delete the work area and start again."
+	return 1
+}
+if [ "$FASE" = completa ]; then     # subito, prima di compilare gli strumenti
+	M=$W/m27; mkdir -p "$M"
+	passo copia-versione lavoro_giusto || exit 8
+	printf '%s\n' "$ANATHEMA_REV" >"$M/lavoro-rev"
 fi
 
 # --------------------------------------------------------------------------- 1. pacchetti
@@ -558,6 +776,8 @@ log "$(cd "$SRC" && rustc --version) / $(clang --version | head -1)"
 
 # --------------------------------------------------------------------------- 2. strumenti
 cd "$SRC"
+# i driver: da installer-v0.1.3 sono un sottomodulo al commit fissato dal codice principale (già scaricati = niente rete)
+passo driver-sorgenti sh "$(cd "$(dirname "$0")" && pwd)/sottomodulo.sh" "$SRC"
 # Correzioni al codice ufficiale che non sono ancora lì (patches/*.patch, ciascuna spiega perché).
 # Una patch già applicata (ripresa dopo un'interruzione) si riconosce e si salta.
 # Le patch sono per versione: patches/<prime 7 cifre di ANATHEMA_REV>/.
@@ -641,8 +861,6 @@ P=$SRC/tools/m27/r273/pipeline
 
 # Punti di ripresa: dopo i passi 50, 81 e 82 si cancella quello che non serve più (lo spazio dell'area di lavoro
 # non basta per tenere tutto), quindi una ripresa dopo un'interruzione deve saltare i passi già fatti.
-fatto() { [ -f "$M/.fatto-$1" ]; }
-segna() { : >"$M/.fatto-$1"; }
 
 passo sdk-intestazioni tenta python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
 # il KDK si estrae una volta sola: «kdk extract» rifiuta una cartella non vuota, quindi a una ripresa lo si salta,
@@ -697,6 +915,7 @@ if ! fatto 81; then
 fi
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
+	printf '%s\n' "$ANATHEMA_REV" >"$M/copia-rev"
 fi
 rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"   # il caricatore si rifà senza driver Intel
 # HML_CPUS=tutti o un numero: il passo 70 lascia fuori cpus=1 (M27_CPUS=0); un numero si aggiunge subito dopo
