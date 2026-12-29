@@ -10,6 +10,8 @@ Si toglie quando Anathema pubblica AppleMobileFileIntegrity con il suo metodo (R
   attesa_grafica.py stato XKC                       corretta, originale o sconosciuta
   attesa_grafica.py immagine stato IMMAGINE         lo stesso per la chiavetta o la partizione EFI (come per mtools)
   attesa_grafica.py immagine correggi|togli IMMAGINE
+  attesa_grafica.py voluta                          che cosa vuole l'interruttore qui sotto: corretta o originale
+  attesa_grafica.py immagine metti|controlla IMMAGINE       come vuole l'interruttore; controlla legge e basta
 Uscita 0: è come si voleva, riletto dall'immagine. 4: il punto non è quello atteso, non è stato scritto niente. 1: errore.
 
 Si importa senza effetti: stato(xkc), corretta(xkc), originale(xkc).
@@ -19,6 +21,10 @@ import plistlib
 import struct
 import subprocess
 import sys
+
+# L'INTERRUTTORE. False e la chiavetta esce senza la correzione: ogni collezione, anche quella della copia, resta con i byte di
+# Apple e i controlli finali lo pretendono. Non serve rifare la copia. HML_ATTESA_GRAFICA=0 o 1 vale di più, per le prove.
+ACCESA = True
 
 KEXT = "com.apple.iokit.IOAcceleratorFamily2"
 XKC = "::/anathema/xkc.bin"
@@ -84,6 +90,11 @@ def originale(xkc: bytes) -> bytes:
     return _con(xkc, APPLE)
 
 
+def voluta() -> str:
+    accesa = {"0": False, "1": True}.get(os.environ.get("HML_ATTESA_GRAFICA", ""), ACCESA)
+    return "corretta" if accesa else "originale"
+
+
 def _mtools(*args: str, dati: bytes | None = None) -> bytes:
     r = subprocess.run(["mcopy", *args], input=dati, capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
     if r.returncode:
@@ -97,6 +108,14 @@ def immagine(cosa: str, img: str) -> int:
     if cosa == "stato":
         print(com)
         return 0 if com == "corretta" else 4
+    if cosa == "controlla":     # spenta: va bene tutto quello che non abbiamo cambiato noi
+        print(f"{com}, voluta {voluta()}")
+        return 0 if com == voluta() or (voluta() == "originale" and com == "sconosciuta") else 4
+    if cosa == "metti":
+        if voluta() == "originale" and com == "sconosciuta":
+            print("attesa della grafica: correzione spenta, collezione lasciata com'era")
+            return 0
+        cosa = "correggi" if voluta() == "corretta" else "togli"
     voluto = "corretta" if cosa == "correggi" else "originale"
     if com == "sconosciuta":
         print("attesa della grafica: il punto non è quello atteso in IOAcceleratorFamily2, collezione lasciata com'era")
@@ -118,7 +137,10 @@ def main(a: list) -> int:
                 com = stato(f.read())
             print(com)
             return 0 if com == "corretta" else 4
-        if len(a) == 3 and a[0] == "immagine" and a[1] in ("stato", "correggi", "togli"):
+        if a == ["voluta"]:
+            print(voluta())
+            return 0
+        if len(a) == 3 and a[0] == "immagine" and a[1] in ("stato", "correggi", "togli", "metti", "controlla"):
             return immagine(a[1], a[2])
     except OSError as e:
         print(f"attesa della grafica: {e}", file=sys.stderr)

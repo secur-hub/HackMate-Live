@@ -104,7 +104,8 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   schermo è fermo: succede aprendo i programmi, con ogni grafica Intel (NUC compresi). Qui il limite diventa 1 ms; la risposta
   resta «permesso non concesso». Visto su un PC vero, HD 530: da 15 blocchi in 34 minuti a 0 nei primi 5. La applica
   `chiavetta-intel.sh` alla collezione finale, l'unico posto che ne costruisce una con la grafica Intel; `stato()` la riconosce
-  in una collezione già fatta, e `hackmate-installato.json` lo scrive in `attesa_grafica`. `HML_ATTESA_GRAFICA=0` la spegne.
+  in una collezione già fatta, e `hackmate-installato.json` lo scrive in `attesa_grafica`. L'interruttore è uno, `ACCESA` in `attesa_grafica.py`: con
+  `False` tutte le collezioni restano quelle di Apple e i controlli finali lo pretendono, senza rifare la copia.
   Anche la collezione della copia (AMD e grafica non Intel) ha lo stesso driver: `attesa_base` la corregge nella chiavetta completa
   (dove è obbligatoria) e, per una copia di prima, subito prima di scrivere il disco.
 - `patches/<versione>/` — correzioni al codice ufficiale che non sono ancora state accolte lì, una cartella per

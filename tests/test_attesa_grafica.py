@@ -1,4 +1,5 @@
 """anathema/attesa_grafica.py: the 10-second wait of IOAcceleratorFamily2 in the kext collection."""
+import io
 import os
 import plistlib
 import shutil
@@ -7,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 QUI = REPO / "rootfs-overlay/usr/local/lib/hackmate-live/anathema"
@@ -62,8 +65,42 @@ class Attesa(unittest.TestCase):
         corredo = costruisci[costruisci.index('if [ "$FASE" = corredo ]'):costruisci.index('if [ "$FASE" = intel ]')]
         self.assertIn("export HML_ATTESA_OBBLIGATORIA=1", corredo)
         completa = (REPO / ".github/workflows/chiavetta-completa.yml").read_text(encoding="utf-8")
-        self.assertIn('[ "$s" = corretta ] || { echo "::error::', completa)
-        self.assertIn('grep -x "attesa=corretta"', completa)
+        self.assertEqual(completa.count("attesa_grafica.py immagine controlla"), 2, "every loader, then the disk")
+        self.assertIn('grep -x "attesa=$(chroot "$A" python3 -I /hml/attesa_grafica.py voluta)"', completa)
+
+    def test_one_switch(self):
+        """ACCESA = False is all it takes: nothing else in the product decides by itself."""
+        source = (QUI / "attesa_grafica.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count("\nACCESA = "), 1)
+        for f in (QUI / "costruisci-in-alpine.sh", REPO / "tools/ricerca-igpu/chiavetta-intel.sh", REPO / ".github/workflows/chiavetta-completa.yml"):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotIn("HML_ATTESA_GRAFICA", text, f.name)
+            self.assertNotRegex(text, r"immagine togli|attesa=corretta", f.name)
+        dati = {}
+
+        def finto(*args, dati_=dati, dati=None):
+            if dati is None:
+                return dati_["img"]
+            dati_["img"] = dati
+            return b""
+        apple, nostra, strana = collezione(), ag.corretta(collezione()), b"altro"
+        saved = ag._mtools, ag.ACCESA
+        try:
+            ag._mtools = finto
+            for accesa, ambiente, prima, metti, dopo, controlla in (
+                    (True, "", apple, 0, nostra, 0), (True, "", nostra, 0, nostra, 0), (True, "", strana, 4, strana, 4),
+                    (False, "", apple, 0, apple, 0), (False, "", nostra, 0, apple, 0), (False, "", strana, 0, strana, 0),
+                    (True, "0", nostra, 0, apple, 0), (False, "1", apple, 0, nostra, 0)):
+                ag.ACCESA, dati["img"] = accesa, prima
+                with mock.patch.dict(os.environ, {"HML_ATTESA_GRAFICA": ambiente}), redirect_stdout(io.StringIO()):
+                    self.assertEqual(ag.main(["immagine", "metti", "x"]), metti, (accesa, ambiente))
+                    self.assertEqual(dati["img"], dopo, (accesa, ambiente))
+                    self.assertEqual(ag.main(["immagine", "controlla", "x"]), controlla)
+            ag.ACCESA, dati["img"] = False, nostra
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(ag.main(["immagine", "controlla", "x"]), 4, "one forgotten with the switch off is seen")
+        finally:
+            ag._mtools, ag.ACCESA = saved
 
     def test_the_copy_s_collection_too(self):
         """attesa_base: AMD and graphics other than Intel start with the copy's loader."""
@@ -73,8 +110,9 @@ class Attesa(unittest.TestCase):
             t = Path(t)
             img = t / "m27/stick/stick.img"
             img.parent.mkdir(parents=True)
-            finto = ("python3() { local s; s=$(cat \"$5\"); case $4 in stato) echo \"$s\"; [ \"$s\" = corretta ] || return 4 ;;\n"
-                     "*) [ \"$s\" != strana ] || return 4; [ $4 = togli ] && echo originale >\"$5\" || echo corretta >\"$5\" ;; esac; }\n")
+            finto = ("python3() { local s; s=$(cat \"$5\"); v=corretta; [ $HML_ATTESA_GRAFICA = 1 ] || v=originale\n"
+                     "case $4 in controlla) [ \"$s\" = $v ] || return 4 ;;\n"
+                     "*) [ \"$s\" != strana ] || return 4; echo $v >\"$5\" ;; esac; }\n")
             for prima, spenta, uscita, dopo in (("originale", "1", 0, "corretta"), ("corretta", "1", 0, "corretta"), ("strana", "1", 4, "strana"),
                                                 ("corretta", "0", 0, "originale"), ("originale", "0", 0, "originale")):
                 img.write_bytes(prima.encode() + b"\n")
@@ -90,13 +128,13 @@ class Attesa(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "bash")
     def test_missing_point_red_for_the_stick_but_not_on_the_pc(self):
         testo = (REPO / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
-        pezzo = testo[testo.index('if [ "${HML_ATTESA_GRAFICA:-1}" = 0 ]'):testo.index("# copia e poi cambio di nome")]
+        pezzo = testo[testo.index('if [ "$(python3 -I /hml/attesa_grafica.py voluta)" = originale ]'):testo.index("# copia e poi cambio di nome")]
         self.assertIn("M27_BUILD=//p", pezzo, "the system, not the KDK (26C60)")
         for build, esito, extra, uscita, parola in (
                 ("26C62", 0, {}, 0, "corretta nella collezione"), ("26C62", 4, {}, 0, "ATTENZIONE"), ("26D1", 0, {}, 0, "ATTENZIONE"),
                 ("26C62", 4, {"HML_ATTESA_OBBLIGATORIA": "1"}, 8, "obbligatoria"), ("26C62", 1, {}, 5, "non riscritta"),
                 ("26C62", 1, {"HML_ATTESA_GRAFICA": "0", "HML_ATTESA_OBBLIGATORIA": "1"}, 0, "lasciata a 10 secondi")):
-            prova = f"set -euo pipefail; sed() {{ echo {build}; }}; M=x; log() {{ echo \"$*\"; }}; python3() {{ return {esito}; }}\n{pezzo}\necho FINE"
+            prova = f"set -euo pipefail; sed() {{ echo {build}; }}; M=x; log() {{ echo \"$*\"; }}; python3() {{ [ $3 != voluta ] || {{ [ \"${{HML_ATTESA_GRAFICA:-1}}\" = 0 ] && echo originale || echo corretta; return; }}; return {esito}; }}\n{pezzo}\necho FINE"
             r = subprocess.run(["bash", "-c", prova], capture_output=True, text=True, env={"PATH": os.environ["PATH"], **extra})
             self.assertEqual((r.returncode, "FINE" in r.stdout), (uscita, uscita == 0), r.stdout + r.stderr)
             self.assertIn(parola, r.stdout)

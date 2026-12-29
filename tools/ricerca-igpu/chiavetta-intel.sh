@@ -480,9 +480,9 @@ fi
 # L'attesa di 10 s di IOAcceleratorFamily2, che ferma lo schermo quando si apre un programma (attesa_grafica.py). È l'ultima
 # cosa e si rilegge dalla chiavetta: ogni collezione con la grafica Intel passa di qui, anche quelle per aggiornare un disco.
 # Se il punto non è quello di macOS 27.3 (26C62) la collezione resta com'era e lo si dice: sul PC l'installazione prosegue;
-# con HML_ATTESA_OBBLIGATORIA=1 (chiavetta completa e prove) ci si ferma. HML_ATTESA_GRAFICA=0 la lascia com'è di Apple.
-if [ "${HML_ATTESA_GRAFICA:-1}" = 0 ]; then
-	log "attesa della grafica: lasciata a 10 secondi (HML_ATTESA_GRAFICA=0)"
+# con HML_ATTESA_OBBLIGATORIA=1 (chiavetta completa e prove) ci si ferma. L'interruttore è ACCESA in attesa_grafica.py.
+if [ "$(python3 -I /hml/attesa_grafica.py voluta)" = originale ]; then
+	log "attesa della grafica: lasciata a 10 secondi (correzione spenta)"
 else
 	S27=$(sed -n 's/^M27_BUILD=//p' tools/m27/r273/pipeline/builds.conf 2>/dev/null) || true      # il sistema; il KDK è 26C60, stesso kernel
 	rc=4; [ "$S27" != 26C62 ] || { rc=0; python3 -I /hml/attesa_grafica.py immagine correggi "$M/stick/stick.img" || rc=$?; }
