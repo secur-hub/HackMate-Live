@@ -36,9 +36,9 @@ on:
         type: string
         default: ""
       modello:
-        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8 (LSPCON); cfl-gt2 = UHD 620 dei NUC8 della serie BE (8086:3EA9, GT2 24 EU, stessa scheda madre e stesso LSPCON; driver CFL con HMLGraficaIntel che la presenta come 3E9B); skl = HD 530 di un PC Skylake (HDMI diretta, driver KBL con HMLGraficaIntel); kbl = HD 620 di un portatile Kaby Lake (8086:5916, solo pannello interno eDP 1920x1280)"
+        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8 (LSPCON); cfl-gt2 = UHD 620 dei NUC8 della serie BE (8086:3EA9, GT2 24 EU, stessa scheda madre e stesso LSPCON; driver CFL con HMLGraficaIntel che la presenta come 3E9B); cfl-desktop = UHD 630 di un PC fisso Coffee Lake (8086:3E92, GT2 24 EU, niente LSPCON, monitor DisplayPort sull'uscita B; driver CFL con la piattaforma 3e9b0007 se piattaforma è vuota, F30); skl = HD 530 di un PC Skylake (HDMI diretta, driver KBL con HMLGraficaIntel); kbl = HD 620 di un portatile Kaby Lake (8086:5916, solo pannello interno eDP 1920x1280)"
         type: choice
-        options: [cfl, cfl-gt2, skl, kbl]
+        options: [cfl, cfl-gt2, cfl-desktop, skl, kbl]
         default: cfl
       memoria:
         description: "Solo per kbl: memoria riservata alla grafica dal BIOS finto, in MB. 32 = come il Latitude 5285 vero, con il driver così com'è (ne chiede 35); 32-corretta = 32 MB e driver che ne chiede 29 (memoria-kbl.py)"
@@ -122,11 +122,13 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       # kbl: senza una scelta la piattaforma è 59160000 (portatile); quella di chiavetta-intel.sh per i driver KBL è 59120000,
       # da fisso, senza pannello interno
-      PIATTAFORMA: ${{ github.event.inputs.piattaforma || github.event.inputs.modello == 'kbl' && '59160000' || '' }}
+      # cfl-desktop (F30): senza una scelta 3e9b0007, la piattaforma da PC fisso con tre uscite DisplayPort (B, C, D)
+      PIATTAFORMA: ${{ github.event.inputs.piattaforma || github.event.inputs.modello == 'kbl' && '59160000' || github.event.inputs.modello == 'cfl-desktop' && '3e9b0007' || '' }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
       # chiavetta-intel.sh conosce cfl e skl: kbl usa gli stessi driver di skl, senza uscite da dichiarare HDMI
       # cfl-gt2 (UHD 620 dei NUC8): la stessa chiavetta di cfl, è HMLGraficaIntel a riconoscere la 3EA9
-      MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello == 'cfl-gt2' && 'cfl' || github.event.inputs.modello || 'cfl' }}
+      # cfl-desktop (UHD 630 da fisso): anche lei la chiavetta di cfl, con la piattaforma da fisso
+      MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello == 'cfl-gt2' && 'cfl' || github.event.inputs.modello == 'cfl-desktop' && 'cfl' || github.event.inputs.modello || 'cfl' }}
       HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
       MEMORIA: ${{ github.event.inputs.memoria || '64' }}
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
@@ -226,7 +228,7 @@ jobs:
           rustup target add x86_64-unknown-uefi >/dev/null
           (cd tools/simulatore-igpu/gop && cargo build -q --release)
           python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
-            8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; cfl-gt2) echo 3EA9;; *) echo 3EA5;; esac)"
+            8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; cfl-gt2) echo 3EA9;; cfl-desktop) echo 3E92;; *) echo 3EA5;; esac)"
           sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
 
@@ -354,7 +356,8 @@ jobs:
           sudo python3 -I - /work/kci/kdk/k_25G342/kdk_files/System/Library/Extensions /work/metal/radice <<'PY' || true
           import os, plistlib, re, sys
           ext, radice = sys.argv[1], sys.argv[2]
-          ids = {"3ea9": 0x3EA98086, "3e9b": 0x3E9B8086, "3ea5": 0x3EA58086, "3ea0": 0x3EA08086}
+          ids = {"3ea9": 0x3EA98086, "3e9b": 0x3E9B8086, "3ea5": 0x3EA58086, "3ea0": 0x3EA08086,
+                 "3e92": 0x3E928086, "3e98": 0x3E988086, "3e91": 0x3E918086}   # F30: le UHD 630 dei PC fissi
           def conta(path):
               try:
                   b = open(path, "rb").read()
@@ -371,12 +374,37 @@ jobs:
                   m = " ".join(str(p.get(x, "")) for x in ("IOPCIPrimaryMatch", "IOPCIMatch", "IOPCISecondaryMatch")).lower()
                   found = sorted(set(re.findall(r"0x([0-9a-f]{4})8086", m)))
                   if found:
-                      print(f"{k} / {name}: {' '.join(found)}; 3ea9 {'SÌ' if '3ea9' in found else 'no'}, 3e9b {'SÌ' if '3e9b' in found else 'no'}")
+                      print(f"{k} / {name}: {' '.join(found)}; " + ", ".join(f"{i} {'SÌ' if i in found else 'no'}" for i in ids))
               print(f"{k} (programma): {conta(os.path.join(d, 'MacOS', k))}")
           for dp, _, fs in os.walk(radice):
               for f in fs:
                   if f.endswith("MTLDriver"):
                       print(f"{f} (driver Metal ricostruito): {conta(os.path.join(dp, f))}")
+          # F30: le piattaforme da PC fisso nella tabella del driver dello schermo CFL (solo numeri): quante volte c'è
+          # l'identificativo a 32 bit e i valori a 64 e 32 bit caricati dalle istruzioni che seguono la prima volta
+          # (intestazione e tipo delle uscite, memoria riservata), come per 0x59120000 in chiavetta-intel.sh
+          import struct
+          fb = os.path.join(ext, "AppleIntelCFLGraphicsFramebuffer.kext", "Contents", "MacOS", "AppleIntelCFLGraphicsFramebuffer")
+          try:
+              b = open(fb, "rb").read()
+          except OSError:
+              b = b""
+          for plat in (0x3E9B0007, 0x3E920000, 0x3E910003, 0x3E920003, 0x3E9B0000, 0x3E9B0006, 0x3E920009, 0x3EA50000):
+              k = plat.to_bytes(4, "little")
+              i = b.find(k)
+              print(f"piattaforma {plat:#010x}: {b.count(k)} volte" + ("" if i < 0 else f", prima a {i:#x}"))
+              if i < 0:
+                  continue
+              w, v64, v32, j = b[i + 4:i + 700], [], [], 0
+              while j < len(w) - 10:
+                  if w[j] in (0x48, 0x49) and 0xB8 <= w[j + 1] <= 0xBF:      # mov r64, imm64
+                      v64.append(struct.unpack_from("<Q", w, j + 2)[0]); j += 10
+                  elif w[j] == 0xC7 and w[j + 1] == 0x05:                    # mov dword [rip+x], imm32
+                      v32.append(struct.unpack_from("<I", w, j + 6)[0]); j += 10
+                  else:
+                      j += 1
+              print("  valori a 64 bit dopo: " + " ".join(f"{x:016x}" for x in v64[:24]))
+              print("  valori a 32 bit dopo: " + " ".join(f"{x:08x}" for x in v32[:24]))
           PY
 
       - name: Disco con macOS 27 (scritto come fa la live)
@@ -491,6 +519,7 @@ jobs:
           case "$MODELLO" in
             skl) IGD="monitor=${{ github.event.inputs.presa_hdmi || 'B' }}" ;;
             kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
+            cfl-desktop) IGD="monitor=B" ;;     # F30: tabella video finta da PC fisso (hml-igd), monitor DisplayPort
             *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
           esac
           ( sleep 60; while true; do
@@ -675,7 +704,7 @@ jobs:
           echo "programmi di piattaforma per la lista: $(grep -ac 'platform binary by trust cache' serial.log); fuori lista con diritti riservati: $(grep -ac 'not platform code' serial.log)"
           # F28a: l'identità che vedono i driver (HMLGraficaIntel), la piattaforma e il convertitore LSPCON
           echo "== F28a: identità della scheda, piattaforma, LSPCON"
-          grep -aE "HMLGraficaIntel|PlatformID|Device ID|GPU SKU|3ea9|3EA9|3e9b|3E9B" serial.log | awk '!s[$0]++' | cut -c1-260 | head -40 || true
+          grep -aE "HMLGraficaIntel|PlatformID|Device ID|GPU SKU|3ea9|3EA9|3e9b|3E9B|3e92|3E92" serial.log | awk '!s[$0]++' | cut -c1-260 | head -40 || true
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           if [ "$(wc -l < serial.log 2>/dev/null || echo 0)" -lt 300 ]; then

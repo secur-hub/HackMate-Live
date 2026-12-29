@@ -103,6 +103,18 @@ nessun modello, e il chipset (Cannon Point-LP sui NUC8 veri) resta quello di QEM
 scheda (`gop`) accetta anche 3EA9. In `prova-igpu-macos` si sceglie con `modello=cfl-gt2`: la chiavetta è quella di
 `cfl` e HMLGraficaIntel presenta la scheda ai driver di Tahoe come 3E9B (UHD 630 GT2 dei Mac mini 2018).
 
+## La UHD 630 dei PC fissi (modello=cfl-desktop, F30, ramo `prova/f30`)
+
+I PC fissi Coffee Lake e Coffee Lake Refresh (per esempio i mini PC per ufficio con i5-8500T o i7-8700T) hanno la UHD
+630 GT2, 8086:3E92 (anche 3E98 e 3E91), senza il convertitore LSPCON dei NUC8: le prese DisplayPort sono collegate
+direttamente alla grafica e una eventuale HDMI è nativa. Con `modello=cfl-desktop` la finta grafica ha l'identità 3E92 e i
+fusibili di una GT2 (24 EU, come `cfl-gt2`), niente LSPCON e una tabella video finta da PC fisso: uscite B e C
+DisplayPort con il doppio modo (DP++), D solo HDMI (come la porta «flex» di molti mini PC), piedini del chipset Cannon
+Point. Il monitor è DisplayPort, sull'uscita B (con `monitor=C` sulla C). La ROM della scheda (`gop`) accetta anche
+3E92. Di base resta `cfl`. In `prova-igpu-macos` si sceglie con `modello=cfl-desktop`: la chiavetta è quella di `cfl`
+con la piattaforma da PC fisso 0x3E9B0007 (se l'input `piattaforma` è vuoto); il passo che conta gli ID nei driver di
+Tahoe conta anche 3E92, 3E98 e 3E91 e mostra i numeri delle piattaforme da fisso nel driver dello schermo.
+
 ## Disegno 3D di prova (disegno-3d=on, spento di base)
 
 Il motore 3D è «vuoto»: con Metal la scrivania la compone `CompositorMetal`, ma senza esecuzione degli shader lo

@@ -15,6 +15,9 @@
  *     PCON e sorgente DisplayPort con il collegamento addestrato; altrimenti resta nero e lo dice nel registro.
  * Variante cfl-gt2 (F28a, solo se chiesta con modello=cfl-gt2): la UHD 620 Coffee Lake-U GT2 di alcuni NUC8 della
  *     serie BE (8086:3EA9, 24 EU in una slice, niente eDRAM come qui per tutti), stessa scheda madre e stesso LSPCON.
+ * Variante cfl-desktop (F30, solo se chiesta con modello=cfl-desktop): la UHD 630 dei PC fissi Coffee Lake (8086:3E92,
+ *     GT2 da 24 EU come cfl-gt2), senza LSPCON: uscite B e C DisplayPort (DP++), D HDMI come la porta «flex» di molti
+ *     mini PC, monitor DisplayPort sull'uscita B; tabella video finta da PC fisso (default_vbt).
  * Altri modelli: skl (HD 530 di un PC Skylake, monitor HDMI senza convertitore) e kbl (HD 620 di un Dell Latitude 5285:
  *     pannello interno eDP sull'uscita A con il transcoder EDP, alimentazione del pannello e retroilluminazione).
  * La parte 3D è un motore «vuoto»: esegue i comandi con cui il driver si sincronizza (scritture in memoria,
@@ -246,6 +249,7 @@ struct HmlIgd {
     bool skl;
     bool kbl;                  /* portatile Kaby Lake: pannello eDP sull'uscita A. Mai insieme a skl */
     bool gt2;                  /* F28a, modello=cfl-gt2: UHD 620 dei NUC8 BE (8086:3EA9), per il resto come cfl */
+    bool desk;                 /* F30, modello=cfl-desktop: UHD 630 di un PC fisso (8086:3E92), GT2 come gt2, senza LSPCON */
     uint32_t stolen_mb;        /* «memoria rubata», dove il firmware tiene l'immagine dello schermo: 64 MB (o 32, solo kbl) */
     uint64_t stolen_size;
     int backlight;             /* ultima percentuale detta: -1 = ancora niente, 0 = spenta */
@@ -741,6 +745,7 @@ static bool kbl_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 static bool skl_model;             /* modello=skl: un dispositivo per processo, basta una variabile */
 static bool kbl_model;             /* modello=kbl: stessi piedini di skl */
 static int skl_hdmi_port = 1;      /* modello=skl: l'uscita con la presa HDMI della scheda madre (monitor=B|C|D) */
+static bool desk_model;            /* modello=cfl-desktop (F30): tabella video da PC fisso, senza LSPCON */
 
 static int gmbus_pin_port(int pin)
 {
@@ -2763,6 +2768,46 @@ static size_t default_vbt(uint8_t *out, size_t max)
     child[1][19] = 0x02;                                 /* DDC pin C */
     child[1][24] = 0x02;                                 /* dp */
     child[1][25] = 0x20;                                 /* AUX C */
+    if (desk_model) {
+        /* F30, PC fisso Coffee Lake (chipset Cannon Point, piedini 1 = B, 2 = C, 4 = D): B e C DisplayPort con il
+         * doppio modo (DP++, gli adattatori passivi verso HDMI), D solo HDMI (la porta «flex» dei mini PC). Un
+         * figlio in più rispetto al NUC8. */
+        uint8_t gen[5 + 3 * 39] = { 0x02, 0, 0, 0, 39 };
+        uint8_t *c = gen + 5;
+        static const uint8_t dvo[3] = { 7, 8, 3 }, pin[3] = { 0x01, 0x02, 0x04 }, aux[3] = { 0x10, 0x20, 0 };
+        for (int i = 0; i < 3; i++, c += 39) {
+            c[0] = 0x01 << i; c[1] = 0x01;               /* handle */
+            if (i < 2) {
+                c[2] = 0xD6; c[3] = 0x60;                /* DP dual mode (DP + HDMI) */
+                c[24] = 0x03;                            /* hdmi + dp */
+            } else {
+                c[2] = 0xD2; c[3] = 0x60;                /* HDMI */
+                c[24] = 0x01;                            /* hdmi */
+            }
+            c[16] = dvo[i];                              /* DVO_PORT_DPB, DVO_PORT_DPC, DVO_PORT_HDMID */
+            c[19] = pin[i];
+            c[25] = aux[i];
+        }
+        size_t bdb_len = 22 + 3 + sizeof(gen), total = 48 + bdb_len;
+        if (total > max) {
+            return 0;
+        }
+        memset(out, 0, total);
+        memcpy(out, "$VBT KABYLAKE      ", 20);
+        stw_le_p(out + 20, 100);
+        stw_le_p(out + 22, 48);
+        stw_le_p(out + 24, total);
+        stl_le_p(out + 28, 48);
+        uint8_t *b = out + 48;
+        memcpy(b, "BIOS_DATA_BLOCK ", 16);
+        stw_le_p(b + 16, 221);
+        stw_le_p(b + 18, 22);
+        stw_le_p(b + 20, bdb_len);
+        b[22] = 2;
+        stw_le_p(b + 23, sizeof(gen));
+        memcpy(b + 25, gen, sizeof(gen));
+        return total;
+    }
     if (skl_model) {
         /* la presa HDMI sull'uscita del monitor, la DisplayPort su un'altra; piedini Sunrise Point B=5 C=4 D=6 */
         static const uint8_t pin[4] = { 0, 0x05, 0x04, 0x06 }, aux[4] = { 0, 0x10, 0x20, 0x30 };
@@ -2878,12 +2923,19 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
 
     s->skl = s->model && !strcmp(s->model, "skl");
     s->kbl = s->model && !strcmp(s->model, "kbl");
-    s->gt2 = s->model && !strcmp(s->model, "cfl-gt2");
+    s->desk = s->model && !strcmp(s->model, "cfl-desktop");
+    s->gt2 = s->desk || (s->model && !strcmp(s->model, "cfl-gt2"));   /* F30: la UHD 630 da fisso è anche lei GT2 */
     if (s->model && *s->model && !s->skl && !s->kbl && !s->gt2 && strcmp(s->model, "cfl")) {
-        error_setg(errp, "hml-igd: modello sconosciuto: %s (cfl, cfl-gt2, skl o kbl)", s->model);
+        error_setg(errp, "hml-igd: modello sconosciuto: %s (cfl, cfl-gt2, cfl-desktop, skl o kbl)", s->model);
+        return;
+    }
+    if (s->desk && s->monitor_port && s->monitor_port[0] && toupper(s->monitor_port[0]) != 'B'
+        && toupper(s->monitor_port[0]) != 'C') {
+        error_setg(errp, "hml-igd: con modello=cfl-desktop il monitor DisplayPort va sull'uscita B o C");
         return;
     }
     skl_model = s->skl;
+    desk_model = s->desk;
     kbl_model = s->kbl;
     if (s->eu) {
         s->d3d = true;                                     /* eu=on usa lo stato 3D seguito da disegno-3d */
@@ -2930,7 +2982,7 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = monitor_index(s);
-    if (!s->skl && !s->kbl) {                           /* NUC8: LSPCON sull'uscita B */
+    if (!s->skl && !s->kbl && !s->desk) {               /* NUC8: LSPCON sull'uscita B (non sui PC fissi, F30) */
         s->sink[PORT_B].lspcon = true;
         lspcon_init(&s->sink[PORT_B], s->lspcon_mode_prop && !strcmp(s->lspcon_mode_prop, "pcon") ? 1 : 0,
                     s->lspcon_vendor);
@@ -2951,7 +3003,8 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->gm_port = -1;
 
     pci_config_set_vendor_id(dev->config, 0x8086);
-    pci_config_set_device_id(dev->config, s->kbl ? HML_KBL_DEVICE_ID : s->skl ? 0x1912 : s->gt2 ? 0x3EA9 : 0x3EA5);
+    pci_config_set_device_id(dev->config, s->kbl ? HML_KBL_DEVICE_ID : s->skl ? 0x1912 : s->desk ? 0x3E92 :
+                            s->gt2 ? 0x3EA9 : 0x3EA5);
     pci_config_set_class(dev->config, PCI_CLASS_DISPLAY_VGA);
     pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, s->kbl ? HML_KBL_SUBVENDOR_ID : 0x8086);
     pci_set_word(dev->config + PCI_SUBSYSTEM_ID, s->kbl ? HML_KBL_SUBDEVICE_ID : s->skl ? 0x2212 : 0x2074);
@@ -2993,6 +3046,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     if (s->kbl) {
         SAY("8086:%04X pronta (HD 620, Kaby Lake): monitor sull'uscita A, pannello interno eDP, %u MB di memoria riservata",
             HML_KBL_DEVICE_ID, s->stolen_mb);
+        return;
+    }
+    if (s->desk) {
+        SAY("8086:3E92 pronta (UHD 630, Coffee Lake da PC fisso, GT2): monitor DisplayPort sull'uscita %c, niente LSPCON; "
+            "B e C DisplayPort, D HDMI", 'A' + port);
         return;
     }
     SAY("8086:%04X pronta (%s): monitor sull'uscita %c, LSPCON %s all'avvio (%s)",

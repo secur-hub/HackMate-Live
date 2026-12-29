@@ -217,8 +217,9 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
             }
             let pci = p as *mut PciIo;
             let id = cfg32(pci, 0);
-            // Iris Plus 655 (NUC8), UHD 620 dei NUC8 (modello=cfl-gt2), HD 530 (modello=skl) o HD 620 (modello=kbl)
-            if id != 0x3EA5_8086 && id != 0x3EA9_8086 && id != 0x1912_8086 && id != 0x5916_8086 {
+            // Iris Plus 655 (NUC8), UHD 620 dei NUC8 (modello=cfl-gt2), UHD 630 da PC fisso (modello=cfl-desktop),
+            // HD 530 (modello=skl) o HD 620 (modello=kbl)
+            if id != 0x3EA5_8086 && id != 0x3EA9_8086 && id != 0x3E92_8086 && id != 0x1912_8086 && id != 0x5916_8086 {
                 continue;
             }
             if id == 0x5916_8086 {
