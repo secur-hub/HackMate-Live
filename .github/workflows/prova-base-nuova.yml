@@ -10,6 +10,8 @@
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
 #   metal    chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D)
+#   porte    copia nuova, controller con 21 porte: una chiavetta in una presa che macOS non crea (12), poi accesa con lei, poi di nuovo a caldo
+#   porte-mappa   la stessa macchina con una mappa scritta sbagliata: tastiera e mouse con il caricatore della copia e con quello corretto
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -48,7 +50,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "porte", "porte-mappa", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p != "secca"]))
           FINE
       - name: Chiavette finte, senza macOS
@@ -68,7 +70,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(needs.piano.outputs.parti) }}" } }
     name: ${{ matrix.parte }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 170
     env:
       PARTE: ${{ matrix.parte }}
       COPIA_NUOVA: ${{ inputs.copia_nuova }}
@@ -171,8 +173,8 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; *) echo breve ;; esac | sudo tee "$H/modo"
-          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; *) F= ;; esac
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
@@ -197,6 +199,14 @@ jobs:
           sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"
           if [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
           rm -rf /work/tmp; df -h /work | tail -1
+      - name: Caricatore con le correzioni di oggi (solo per le porte USB)
+        if: ${{ startsWith(matrix.parte, 'porte') }}
+        run: |
+          P=$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/${ANATHEMA_REV:0:7}
+          git init -q /work/ana && cd /work/ana && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          for p in "$P"/*.patch; do git apply "$p" && echo "applicata $(basename "$p")"; done
+          rustup target add x86_64-unknown-uefi >/dev/null 2>&1; RUSTFLAGS="-Clink-arg=/Brepro" cargo build -q --release --locked -p anathema-xboot --target x86_64-unknown-uefi 2>&1 | tail -5; [ "${PIPESTATUS[0]}" = 0 ]
+          cp target/x86_64-unknown-uefi/release/anathema-xboot.efi /work/caricatore.efi; ls -l /work/caricatore.efi; rm -rf /work/ana
       - name: macOS 27 nel simulatore
         run: |
           export MTOOLS_SKIP_CHECK=1; G=$GITHUB_WORKSPACE; LIVE=$G/rootfs-overlay/usr/local/lib/hackmate-live; cd /work
@@ -210,6 +220,9 @@ jobs:
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [ "$PARTE" = metal ]; then smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
             local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
+            local xhci=qemu-xhci,id=xhci,p2=6,p3=6 presa=1
+            case $PARTE in porte*) xhci=qemu-xhci,id=xhci,p2=15,p3=6,usb2-first=on presa=12 ;; esac
+            [ "$n" != piena ] || dischi+=(-drive file=usb/HMLFAT.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=12,drive=u0,id=s0,removable=on)
             for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
             ( fine=0; date +%s > "vista-$n"; while sleep 5; do
                 [[ $PARTE != accesso-* ]] || for x in 1 2 3 4; do
@@ -217,7 +230,7 @@ jobs:
                 # METTI IMMAGINE NUMERO e TOGLI NUMERO, sempre nella stessa porta: ogni volta un disco nuovo per QEMU, con lo stesso file
                 { sudo grep -aoE 'HMLBN (METTI HML[A-Z]+|TOGLI) [0-9]' "serial-$n.log" 2>/dev/null || true; } | awk '!v[$0]++' | while read -r _ che x y; do
                   k=$che-${y:-$x}; [ ! -e "fatto-$k" ] || continue; touch "fatto-$k"; echo "$(( $(date +%s) - t0 )) s: $che $x $y"
-                  if [ "$che" = TOGLI ]; then mon "device_del s$x"; else mon "drive_add 0 file=usb/$x.raw,format=raw,if=none,id=u$y"; sleep 1; mon "device_add usb-storage,bus=xhci.0,port=1,drive=u$y,id=s$y,removable=on"; fi; done
+                  if [ "$che" = TOGLI ]; then mon "device_del s$x"; else mon "drive_add 0 file=usb/$x.raw,format=raw,if=none,id=u$y"; sleep 1; mon "device_add usb-storage,bus=xhci.0,port=$presa,drive=u$y,id=s$y,removable=on"; fi; done
                 for v in $porte; do x=${v%:*}
                   if [ ! -e "messa-$x" ] && sudo grep -aq "HMLBN PRONTO HML$x" "serial-$n.log"; then touch "messa-$x"; sleep 2; mon "device_add usb-storage,bus=xhci.0,port=${v#*:},drive=u$x,id=s$x,removable=on"; echo "$(( $(date +%s) - t0 )) s: infilata HML$x"; fi; done
                 if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 18 ] || { mon quit; break; }; fi
@@ -228,7 +241,7 @@ jobs:
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log "${igd[@]}" \
               -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
-              -device qemu-xhci,id=xhci,p2=6,p3=6 -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 "${dischi[@]}" \
+              -device "$xhci" -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 "${dischi[@]}" \
               -drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap -device ide-hd,drive=d2,bus=ide.2,bootindex=0 2> "qemu-$n.log" || true
             kill $g 2>/dev/null || true; echo "acceso $(( $(date +%s) - t0 )) secondi"; sudo chmod a+r ./*.log; head -5 "qemu-$n.log"
             sudo mcopy -n -i mac.raw@@20480 ::/anathema/boot.log "boot-$n.txt" 2>/dev/null || true
@@ -240,7 +253,31 @@ jobs:
             sudo env PYTHONPATH="$LIVE" python3 "$G/$B/f9.py" "$L" "$1" | tee -a prova.txt || rc=1; [ "${PIPESTATUS[0]}" = 0 ] || rc=1; sudo losetup -d "$L"; return $rc; }
           scheda() { rm -rf esp; mkdir esp; sudo mcopy -s -n -i mac.raw@@20480 ::/EFI ::/anathema esp/; sudo chmod -R a+rX esp; python3 -I "$G/$B/scheda.py" esp "$1" "$ANATHEMA_REV" prova | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]; }
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
+          efi() { sudo mcopy -o -i mac.raw@@20480 "$1" "$2"; }
+          leggi() { echo "== $1, come l'ha lasciato l'avvio $2"; sudo mtype -i mac.raw@@20480 "::/anathema/$1" 2>/dev/null | tr -d '\r' || echo "(manca)"; }
+          righe() { grep -a 'usb map' "boot-$1.txt" | tr -d '\r' | cut -c1-200; }
+          vuoi() { grep -aq "HMLBN ESITO $2" "serial-$1.log" && echo "ESITO avvio $1: $3 SI" | tee -a prova.txt || { echo "::error::avvio $1: $3"; echo "ESITO avvio $1: $3 NO" | tee -a prova.txt; male=1; }; }
+          reg() { grep -aqE "$2" "boot-$1.txt" && echo "ESITO avvio $1: $3 SI" | tee -a prova.txt || { echo "::error::avvio $1: $3"; echo "ESITO avvio $1: $3 NO" | tee -a prova.txt; male=1; }; }
           case $PARTE in
+          porte)
+            efi caricatore.efi ::/EFI/BOOT/BOOTX64.EFI
+            for n in dimenticata piena ricordata; do rm -f fatto-*; avvia $n 40 4 || male=1; righe $n; leggi usbseen.txt $n; done
+            vuoi dimenticata 'presa vista NO' 'la presa mai usata non si vede, come oggi'
+            vuoi piena 'presa vista SI (dal principio)' 'inserita all.accensione si vede'
+            vuoi ricordata 'presa vista SI (a caldo)' 'la stessa presa, vuota all.accensione, ora si vede'
+            vuoi ricordata 'HMLFAT lettura SI' 'il file sulla chiavetta si legge'
+            for n in dimenticata piena ricordata; do vuoi $n 'tastiera SI' tastiera; vuoi $n 'mouse SI' mouse; done
+            reg ricordata 'ports used at earlier starts: .*12' 'il caricatore se ne ricorda'
+            [ -z "${male:-}" ] ;;
+          porte-mappa)
+            printf '1b36:000d 1,2,5,16-21\n' > mappa.txt; efi mappa.txt ::/anathema/usbmap.txt; head -c 700 /dev/urandom > rotto.txt; efi rotto.txt ::/anathema/usbseen.txt
+            avvia prima 40 4 || male=1; righe prima
+            efi caricatore.efi ::/EFI/BOOT/BOOTX64.EFI; avvia dopo 40 4 || male=1; righe dopo; leggi usbseen.txt dopo
+            vuoi prima 'tastiera NO' 'con il caricatore di oggi la mappa sbagliata toglie la tastiera'
+            vuoi dopo 'tastiera SI' 'con quello corretto la tastiera resta'; vuoi dopo 'mouse SI' 'e anche il mouse'
+            reg dopo 'port 3 kept' 'la porta della tastiera tenuta apposta'
+            leggi usbseen.txt dopo | grep -q ' 21 3,4$' && echo "ESITO memoria rovinata rifatta da capo SI" | tee -a prova.txt || { echo "::error::memoria rovinata"; male=1; }
+            [ -z "${male:-}" ] ;;
           usb)
             avvia usb 45 4
             for x in FAT EXFAT HFS; do for c in vista lettura scrittura; do grep -aqE "HMLBN ESITO HML$x $c (SI|\(nessun)" serial-usb.log || { echo "::error::HML$x: $c"; male=1; }; done; done

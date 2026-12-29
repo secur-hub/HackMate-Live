@@ -75,7 +75,21 @@ PAGINA
   for x in WebContent GPU Networking; do a=$(quanti "com.apple.WebKit.$x"); [ "$a" -gt 0 ] && echo "HMLBN ESITO WebKit $x SI ($a)" || echo "HMLBN ESITO WebKit $x NO"; done
   touch $f/basta; kill $s 2>/dev/null; }
 
+quale() { /usr/sbin/ioreg -w0 -r -c IOUSBHostDevice -d 1 2>/dev/null | grep -- '+-o' | sed 's/.*+-o //; s/  <.*//'; }
+
 case $MODO in
+porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l'host adesso
+  quale | p collegati; quale | grep -qi keyboard && echo "HMLBN ESITO tastiera SI" || echo "HMLBN ESITO tastiera NO"
+  quale | grep -qi mouse && echo "HMLBN ESITO mouse SI" || echo "HMLBN ESITO mouse NO"
+  if [ -s $Q/attese ]; then
+    n=HMLFAT; come='dal principio'; aspetta 20 c_e $n || { come='a caldo'; echo "HMLBN METTI $n 1"; aspetta 90 c_e $n; }
+    if c_e $n; then
+      echo "HMLBN ESITO presa vista SI ($come)"; aspetta 40 montato $n && echo "HMLBN ESITO $n aperta da sola SI" || echo "HMLBN ESITO $n aperta da sola NO"
+      montato $n || fermo 60 /usr/sbin/diskutil mount "$(parte_di $n)" 2>&1 | p $n
+      [ "$(impronta /Volumes/$n/leggi.bin)" = "$(awk -v n=$n '$1 == n {print $2}' $Q/attese)" ] && echo "HMLBN ESITO $n lettura SI" || echo "HMLBN ESITO $n lettura NO"
+      fermo 60 /usr/sbin/diskutil eject "$(parte_di $n)" 2>&1 | p $n
+    else echo "HMLBN ESITO presa vista NO ($come)"; quale | p collegati; fi
+  fi ;;
 calda|accesa|dmg) . $Q/dischi.sh ;;
 accesso) dopo_accesso ;;
 breve) finestre; webkit ;;
