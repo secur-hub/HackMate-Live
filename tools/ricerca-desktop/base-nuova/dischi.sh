@@ -28,12 +28,21 @@ a_mano() { # a_mano PROVA VOLUME PARTIZIONE: controllo veloce di Apple e montagg
   fermo 60 /sbin/mount -t $t -o rdonly "/dev/$3" $m 2>&1 | p "$1"
   dico "$1 si apre a mano" buono $m "$2"
   fermo 60 /sbin/umount $m >/dev/null 2>&1; }
+bloccato() { /usr/sbin/ioreg -l -w0 -n Root -d 1 2>/dev/null | grep -q '"IOConsoleLocked" = Yes'; }      # lo schermo chiede la password
+come_sta() { bloccato && echo "schermo bloccato" || echo "schermo aperto"; }
+perche_no() { # perche_no PROVA: il kernel ha un disco e /dev no? a che punto è diskarbitrationd? (niente UUID o numeri di serie)
+  echo "/dev prima: $(tr '\n' ' ' </tmp/hml-prima)" | p "$1"; echo "/dev adesso: $(nomi_dev | tr '\n' ' ')" | p "$1"
+  /usr/sbin/ioreg -w0 -l -r -c IOBlockStorageDriver 2>/dev/null | grep -E '\+-o |"(BSD Name|Content|Open|Size)" =' | sed 's/<class.*//' | tail -40 | cut -c1-150 | p "$1"
+  /bin/ps -axo pid,stat,etime,command 2>/dev/null | grep -E '[f]sck|[f]skit|[d]iskarb' | cut -c1-150 | p "$1"
+  fermo 40 /usr/sbin/diskutil list 2>&1 | grep -v -i uuid | p "$1"
+  registro "$1" 40; }
 inserita() { # inserita PROVA VOLUME NUMERO [mano]: l'host infila la chiavetta quando legge METTI e la toglie quando legge TOGLI
-  riapri; nomi_dev >/tmp/hml-prima; ora; echo "HMLBN $1: a $(dall) s dall'accensione"; due_volte "METTI $2 $3"
+  riapri; nomi_dev >/tmp/hml-prima; ora; echo "HMLBN $1: a $(dall) s dall'accensione, $(come_sta)"; due_volte "METTI $2 $3"
   i=0; while [ $i -lt 60 ] && ! nuovi_dev | grep -q s1; do sleep 2; i=$((i + 2)); done
-  d=$(nuovi_dev | grep s1 | head -1); [ -n "$d" ] || { echo "HMLBN ESITO $1 vista dal kernel NO"; due_volte "TOGLI $3"; return; }
+  d=$(nuovi_dev | grep s1 | head -1); [ -n "$d" ] || { echo "HMLBN ESITO $1 vista dal kernel NO"; perche_no "$1"; [ -z "${RESTA:-}" ] || return 1; due_volte "TOGLI $3"; return 1; }
   echo "HMLBN ESITO $1 vista dal kernel SI ($d)"
   guarda_chiavetta "$1" "$2" "$d"; [ -z "${4:-}" ] || a_mano "$1" "$2" "$d"
+  [ -z "${RESTA:-}" ] || montato "$2" || return 1
   montato "$2" && fermo 60 /usr/sbin/diskutil eject "$d" 2>&1 | p "$1"
   due_volte "TOGLI $3"; sleep 15; }
 
@@ -51,11 +60,22 @@ un_dmg() { # un_dmg STRADA VOLUME COMANDO...: aggancio (un disco nuovo in /dev) 
   [ ! -e "/dev/$d" ] || fermo 60 /usr/sbin/diskutil eject "$d" 2>&1 | p "$s"; }
 
 case $MODO in
-calda)
-  # prima possibile, poi la stessa il più tardi che sta nella prova; quella non espulsa per ultima, solo per confronto
+calda|calda-sveglia)
+  # prima possibile, poi la stessa il più tardi che sta nella prova; quella non espulsa per ultima, solo per confronto.
+  # Dopo venti minuti senza nessuno macOS blocca lo schermo: «calda» lo lascia fare, «calda-sveglia» no
+  [ $MODO = calda ] || { U=$(/usr/bin/stat -f %Su /dev/console); N=$(/usr/bin/id -u "$U"); /bin/launchctl asuser "$N" /usr/bin/sudo -u "$U" /usr/bin/caffeinate -dimsu & }
   inserita subito HMLMBR 1; inserita exfat HMLEXFAT 2
-  while a=$(dall); [ "$a" -lt 2700 ]; do sleep 60; riapri; done
-  inserita tardi HMLMBR 3 mano; inserita non-espulsa HMLFATSP 4 mano ;;
+  while a=$(dall); [ "$a" -lt 900 ]; do sleep 30; riapri; done; inserita mezza HMLMBR 3
+  while a=$(dall); [ "$a" -lt 2700 ]; do sleep 30; riapri; [ $MODO = calda-sveglia ] || ! bloccato || break; done
+  sleep 60; RESTA=1; inserita tardi HMLMBR 4; r=$?; RESTA=
+  if [ $r != 0 ] && bloccato; then      # la chiavetta resta infilata: l'host scrive la password, e si guarda se allora si apre da sola
+    for t in 2 3 4; do echo "HMLBN PRONTO ACCESSO$t"; i=0; while [ $i -lt 40 ] && bloccato; do sleep 5; i=$((i + 5)); done; bloccato || break; riapri; done
+    echo "HMLBN tardi: adesso $(come_sta)"; aspetta 90 montato HMLMBR; dico "tardi aperta dopo aver sbloccato lo schermo" montato HMLMBR
+    montato HMLMBR && dico "tardi lettura dopo aver sbloccato" buono /Volumes/HMLMBR HMLMBR || perche_no tardi
+    montato HMLMBR && fermo 60 /usr/sbin/diskutil eject HMLMBR 2>&1 | p tardi
+  fi
+  [ $r = 0 ] || { due_volte "TOGLI 4"; sleep 15; }
+  inserita non-espulsa HMLFATSP 5 mano ;;
 accesa)
   d=; for x in $(nomi_dev | grep 's1$'); do /bin/dd if="/dev/r$x" bs=512 count=1 2>/dev/null | grep -aq HMLMBR && d=$x; done
   if [ -n "$d" ]; then

@@ -20,7 +20,7 @@ echo "HMLBN inizio $MODO a $(dall) s"
 [ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
 if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
-[ $MODO = calda ] || sleep 40      # «calda» vuole la chiavetta appena c'è la Scrivania
+case $MODO in calda*) ;; *) sleep 40 ;; esac      # «calda» vuole la chiavetta appena c'è la Scrivania
 riapri
 
 parte_di() { /usr/sbin/diskutil list 2>/dev/null | awk -v n="$1" '{for (i = 1; i < NF; i++) if ($i == n) {print $NF; exit}}'; }
@@ -109,7 +109,7 @@ porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l
       fermo 60 /usr/sbin/diskutil eject "$(parte_di $n)" 2>&1 | p $n
     else echo "HMLBN ESITO presa vista NO ($come)"; quale | p collegati; fi
   fi ;;
-calda|accesa|dmg) . $Q/dischi.sh ;;
+calda|calda-sveglia|accesa|dmg) . $Q/dischi.sh ;;
 accesso) dopo_accesso ;;
 breve) finestre; webkit ;;
 attesa)

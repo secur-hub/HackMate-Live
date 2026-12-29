@@ -58,7 +58,7 @@ class Workflow(unittest.TestCase):
         for what in re.findall("'([^']+)'", wanted):
             self.assertIn(f"HMLBN ESITO {what} SI", entra)
         for line in ('dico "$1 aperta da sola"', 'dico "$s agganciato"', 'dico "$s montato"', '"METTI $2 $3"', '"TOGLI $3"',
-                     "inserita subito HMLMBR 1", "inserita exfat HMLEXFAT 2", "inserita tardi HMLMBR 3", "inserita rimessa HMLMBR 1",
+                     "inserita subito HMLMBR 1", "inserita exfat HMLEXFAT 2", "inserita tardi HMLMBR 4", "inserita rimessa HMLMBR 1",
                      "guarda_chiavetta accesa", "un_dmg hdiutil", "un_dmg diskutil", "un_dmg doppio-clic"):
             self.assertIn(line, dischi)
 

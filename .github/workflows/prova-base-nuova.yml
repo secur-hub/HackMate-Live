@@ -1,7 +1,8 @@
 # Una base nuova di Anathema nel simulatore, prima di pubblicarla. La chiama prova-desktop-a34.yml (input base_nuova): un
 # workflow nuovo non si può lanciare a mano finché non è su main. Ogni parte ha la sua macchina e non aspetta le altre:
 #   usb      copia nuova, 4 processori: chiavette FAT32, exFAT, HFS+ semplice e NTFS infilate a macOS acceso
-#   calda    copia nuova: FAT32 pulita appena c'è la Scrivania, exFAT, la stessa FAT32 dopo 45 minuti, infine una non espulsa
+#   calda    copia nuova: FAT32 pulita appena c'è la Scrivania, exFAT, la stessa a 15 minuti e poi con lo schermo bloccato, infine una non espulsa
+#   calda-sveglia   lo stesso senza lasciar bloccare lo schermo: l'ultima dopo 45 minuti
 #   accesa   copia nuova: la stessa FAT32 già inserita all'accensione, poi tolta e rimessa
 #   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
 #   dmg-mac  i nostri .dmg su un Mac vero di GitHub: hdiutil li accetta?
@@ -60,7 +61,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "corredo-finto", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "corredo-finto", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "corredo-finto")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -306,6 +307,7 @@ jobs:
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
             rm -rf $H' "$D" "$QUALE"
           printf '%s' "$PW" > /work/parola
+          [[ $PARTE != calda* ]] || sudo cat "$A/work/m27/credentials/password" | tr -d '\n' > /work/parola      # per sbloccare lo schermo: quella della copia, mai nei registri
           sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"
           if [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
           rm -rf /work/tmp; df -h /work | tail -1
@@ -325,7 +327,7 @@ jobs:
           tasti() { # tasti TENTATIVO: la password sulla tastiera finta, americana; dal secondo prima si sveglia o si pulisce il campo
             case $1 in 2) mon 'sendkey ret'; sleep 3 ;; 3) mon 'sendkey esc'; sleep 3; mon 'sendkey ret'; sleep 3 ;; 4) mon 'sendkey tab'; sleep 1 ;; esac
             [ "$1" = 1 ] || { mon 'sendkey meta_l-a'; sleep 1; mon 'sendkey backspace'; sleep 1; }
-            python3 -I "$G/$B/tasti.py" < parola | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
+            python3 -I "$G/$B/tasti.py" < parola 2>/dev/null | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [[ $PARTE = metal || $PARTE = attesa-* ]]; then smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
@@ -342,7 +344,7 @@ jobs:
             ( if [ -n "${TAGLIO:-}" ]; then      # la corrente se ne va TAGLIO secondi dopo che il caricatore ha guardato le porte
                 sudo bash -c 'while ! grep -aq "ports in use" "$0"; do sleep 0.005; done; sleep "$1"; pkill -KILL -x qemu-system-x86' "serial-$n.log" "$TAGLIO"; exit; fi
               fine=0; date +%s > "vista-$n"; while sleep 5; do
-                [[ $PARTE != accesso-* ]] || for x in 1 2 3 4; do
+                [[ $PARTE != accesso-* && $PARTE != calda* ]] || for x in 1 2 3 4; do
                   if [ ! -e "scritta-$x" ] && sudo grep -aq "HMLBN PRONTO ACCESSO$x" "serial-$n.log"; then touch "scritta-$x"; tasti $x; echo "$(( $(date +%s) - t0 )) s: password scritta, tentativo $x"; fi; done
                 # METTI IMMAGINE NUMERO e TOGLI NUMERO, sempre nella stessa porta: ogni volta un disco nuovo per QEMU, con lo stesso file
                 { sudo grep -aoE 'HMLBN (METTI HML[A-Z]+|TOGLI) [0-9]' "serial-$n.log" 2>/dev/null || true; } | awk '!v[$0]++' | while read -r _ che x y; do
@@ -422,7 +424,7 @@ jobs:
             sudo bash "$G/$B/chiavette.sh" guarda /work/usb /work/serial-usb.log | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] && [ -z "${male:-}" ] ;;
           calda*|accesa*)
             avvia "$PARTE" 75 4 || male=1; sudo GRUPPO=dischi bash "$G/$B/chiavette.sh" guarda /work/usb | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] || male=1
-            case $PARTE in calda*) v="subito exfat tardi" ;; *) v="accesa rimessa" ;; esac
+            case $PARTE in calda*) v="subito exfat mezza"; [[ $PARTE != calda-sveglia* ]] || v="$v tardi" ;; *) v="accesa rimessa" ;; esac
             for x in $v; do grep -aq "HMLBN ESITO $x aperta da sola SI" "serial-$PARTE.log" || { echo "::error::$x: la chiavetta pulita non si apre da sola"; male=1; }; done; [ -z "${male:-}" ] ;;
           dmg*)
             avvia "$PARTE" 60 4 || male=1
