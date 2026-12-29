@@ -606,17 +606,16 @@ if [ "$FASE" = scrivi ]; then
 		passo usb-disco-intero disco_intero "$DEV" || echo "disco intero non preparato: macOS parte con circa 36 GB"
 	fi
 	# la password per entrare in macOS (accesso-macos.py): se non si riesce a metterla vale quella della copia, e la guida lo dice.
-	# Prima delle aggiunte: fra loro c'è chi scrive sul disco quale password vale (HML_ACCESSO=base o scelta, mai la password)
+	# Prima delle aggiunte: fra loro c'è chi scrive sul disco quale password vale (HML_ACCESSO=base, scelta o copia, mai la password)
 	accesso=copia
 	if [ -n "${HML_ACCESSO:-}" ]; then
 		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
 		ACCESSO=
 		case $esito in 0) accesso=$HML_ACCESSO ;; 1) ;; *) accesso=incerta-$HML_ACCESSO ;; esac      # incerta: la guida le mostra tutte e due
-		# chi legge «base» crede che la password sia quella pubblica: se è rimasta quella casuale della copia non lo è
-		if [ $accesso = copia ]; then
-			HML_ACCESSO=scelta
+		# rimasta (o forse rimasta) quella della copia: chi legge deve saperlo, perché non può provarla
+		if [ $accesso != "$HML_ACCESSO" ]; then
 			for nome in "$(dirname "$0")"/nel-disco/*/radice/usr/local/hackmate/*.conf; do
-				[ ! -f "$nome" ] || sed -i "s/^HML_ACCESSO=.*/HML_ACCESSO='scelta'/" "$nome"
+				[ ! -f "$nome" ] || sed -i "s/^HML_ACCESSO=.*/HML_ACCESSO='copia'/" "$nome"
 			done
 		fi
 	fi
