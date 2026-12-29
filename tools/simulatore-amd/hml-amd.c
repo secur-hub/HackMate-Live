@@ -258,6 +258,7 @@ struct HmlAmd {
     bool motore_dentro, motore_fermo[3];
     uint32_t motore_logged, vm_logged;
     uint64_t cp_op[256], sdma_op[256], disegni;
+    uint64_t vm_ib[16], vm_disegni[16], vm_calcoli[16], vm_somma;   /* per contesto (VMID): 0 = kernel, altri = programmi */
     uint32_t schermo_h[6];
     GHashTable *cnt;            /* conteggi: chiave spazio<<48|offset -> Cnt */
     uint64_t mm_index, smn_index, smn_index1;
@@ -1727,6 +1728,7 @@ static uint32_t p_pm4(HmlAmd *s, unsigned vmid, const uint32_t *p, uint32_t n, i
         }
         len = p[3] & 0xFFFFF;
         v2 = livello ? vmid : p[3] >> 24 & 15;
+        s->vm_ib[v2 & 15]++;
         ib = g_new(uint32_t, len + 1);
         if (len && p_mem(s, v2, p_64(p[1] & ~3u, p[2] & 0xFFFF), ib, len * 4ull, false)) {
             for (k = 0; k < len; k++) {
@@ -1746,7 +1748,12 @@ static uint32_t p_pm4(HmlAmd *s, unsigned vmid, const uint32_t *p, uint32_t n, i
         }
         break;
     }
-    case 0x15: case 0x16: case 0x24: case 0x25: case 0x27: case 0x2C: case 0x2D: case 0x30: case 0x35: case 0x38:
+    case 0x15: case 0x16:
+        s->disegni++;
+        s->vm_calcoli[vmid & 15]++;
+        break;
+    case 0x24: case 0x25: case 0x27: case 0x2C: case 0x2D: case 0x30: case 0x35: case 0x38:
+        s->vm_disegni[vmid & 15]++;
         s->disegni++;                           /* disegno o calcolo: contato, non eseguito */
         break;
     }
@@ -2081,6 +2088,25 @@ static void p_schermo(HmlAmd *s)
     }
 }
 
+/* Lavori arrivati al CP, per contesto: ogni 30 s, solo se è cambiato qualcosa. Disegni e calcoli sono contati e basta. */
+static void p_contesti(HmlAmd *s)
+{
+    g_autoptr(GString) g = g_string_new(NULL);
+    uint64_t somma = 0;
+    for (int i = 0; i < 16; i++) {
+        if (s->vm_ib[i] || s->vm_disegni[i] || s->vm_calcoli[i]) {
+            g_string_append_printf(g, " [%d: IB %" PRIu64 ", disegni %" PRIu64 ", calcoli %" PRIu64 "]", i, s->vm_ib[i],
+                                   s->vm_disegni[i], s->vm_calcoli[i]);
+        }
+        somma += s->vm_ib[i] + s->vm_disegni[i] + s->vm_calcoli[i];
+    }
+    if (somma != s->vm_somma) {
+        s->vm_somma = somma;
+        SAY("motore CP, per contesto:%s; copie del CP %" PRIu64 ", copie SDMA %" PRIu64 ", riempimenti SDMA %" PRIu64 " [%.0f s]",
+            g->str, s->cp_op[0x50], s->sdma_op[1], s->sdma_op[11], qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+    }
+}
+
 static void p_motori_riepilogo(HmlAmd *s)
 {
     g_autoptr(GString) g = g_string_new(NULL);
@@ -2253,6 +2279,7 @@ static void tick(void *opaque)
     }
     if (s->polaris) {
         p_schermo(s);
+        p_contesti(s);
     }
     if (memcmp(s->total, s->total_prev, sizeof(s->total))) {
         char when[32];
