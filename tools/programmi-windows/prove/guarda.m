@@ -1,0 +1,35 @@
+// Guarda da fuori, per le prove. Le fotografie servono solo a contare i colori e si cancellano subito.
+//   guarda colore RRGGBB          parte (da 0 a 100) della finestra che ha più di quel colore
+//   guarda finestre PROGRAMMA     quante finestre ha sullo schermo chi si chiama così
+//   guarda icona FILE.icns        colore al centro, RRGGBB
+//   guarda predefinita EST        l'app che apre di norma quel tipo di file
+//   guarda apri-con EST           tutte le app che lo possono aprire
+#import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+static double quanto(CGWindowID n, int R, int G, int B) {
+    NSString *png = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"guarda-%d.png", getpid()]]; double q = 0;
+    NSTask *p = [NSTask new]; p.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"]; p.arguments = @[@"-x", @"-o", [NSString stringWithFormat:@"-l%u", n], png]; [p launchAndReturnError:NULL]; [p waitUntilExit];
+    NSBitmapImageRep *b = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:png] ?: NSData.data]; [NSFileManager.defaultManager removeItemAtPath:png error:NULL];
+    if (!b) return 0;
+    long k = 0, t = 0;
+    for (NSInteger y = 3; y < b.pixelsHigh; y += 7) for (NSInteger x = 3; x < b.pixelsWide; x += 7) {
+        NSColor *c = [[b colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace]; t++;
+        if (fabs(c.redComponent * 255 - R) < 60 && fabs(c.greenComponent * 255 - G) < 60 && fabs(c.blueComponent * 255 - B) < 60) k++; }
+    q = t ? 100.0 * k / t : 0; return q;
+}
+int main(int n, char **v) { @autoreleasepool {
+    if (n < 3) return 2;
+    NSString *c = @(v[1]), *a = @(v[2]);
+    NSArray *l = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    if ([c isEqual:@"colore"]) {
+        unsigned x = (unsigned)strtoul(v[2], NULL, 16); double m = 0;
+        for (NSDictionary *w in l) { CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r); if (r.size.width < 300 || r.size.height < 200) continue; m = fmax(m, quanto([w[(id)kCGWindowNumber] unsignedIntValue], x >> 16, x >> 8 & 255, x & 255)); }
+        printf("%.0f\n", m);
+    } else if ([c isEqual:@"finestre"]) { int k = 0; for (NSDictionary *w in l) if ([w[(id)kCGWindowOwnerName] isEqual:a] && [w[(id)kCGWindowLayer] intValue] < 25) k++; printf("%d\n", k); }
+    else if ([c isEqual:@"icona"]) {
+        CGImageSourceRef s = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:a], NULL); CGImageRef i = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL; if (!i) { puts("niente"); return 1; }
+        NSColor *q = [[[[NSBitmapImageRep alloc] initWithCGImage:i] colorAtX:CGImageGetWidth(i) / 2 y:CGImageGetHeight(i) / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        printf("%02x%02x%02x %zu\n", (int)(q.redComponent * 255 + .5), (int)(q.greenComponent * 255 + .5), (int)(q.blueComponent * 255 + .5), CGImageGetWidth(i));
+    } else { UTType *t = [UTType typeWithFilenameExtension:a]; NSWorkspace *w = NSWorkspace.sharedWorkspace;
+        if ([c isEqual:@"predefinita"]) printf("%s\n", [w URLForApplicationToOpenContentType:t].lastPathComponent.UTF8String ?: "nessuna"); else for (NSURL *u in [w URLsForApplicationsToOpenContentType:t]) printf("%s\n", u.lastPathComponent.UTF8String); }
+} return 0; }

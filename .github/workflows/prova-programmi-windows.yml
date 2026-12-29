@@ -1,0 +1,48 @@
+name: prova-programmi-windows
+
+# L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
+# Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
+# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «prove con APP» usa l'app del giro APP_DA.
+on:
+  push:
+    branches: [prova/programmi-windows]
+    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-programmi-windows
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "1.0"
+  UNITO_DA: "52528201098"         # wine-unito, commit da6154b
+  UNITO_SHA: "c0cf6fcf32907112f69b0f9ba5963cc5d721b4650ef8b9513907b8ab8ac67483"
+
+jobs:
+  controlli:        # tutto quello che si può controllare senza un Mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script
+        run: shellcheck -S warning tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; for f in tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; do bash -n "$f"; done
+      - name: Regole e lettura degli elenchi
+        run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
+      - name: Programmi e installatori di prova
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl > /dev/null
+          bash tools/programmi-windows/prove/compila.sh nostri
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-nostri, path: nostri, retention-days: 7 }
+      - name: Sonda
+        if: contains(github.event.head_commit.message, 'sonda')
+        run: |
+          W=https://dl.winehq.org/wine
+          for u in $W/wine-mono/11.3.0/wine-mono-11.3.0-x86.tar.xz $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.tar.xz $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.tar.xz https://www.mozilla.org/media/MPL/2.0/index.txt https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/COPYING; do curl -fsSL -o "x-${u##*/}" "$u" && { sha256sum "x-${u##*/}"; stat -c %s "x-${u##*/}"; } || echo "no $u"; done
+          curl -s https://api.github.com/repos/wine-mono/wine-mono/releases/tags/wine-mono-11.3.0 | grep -E '"name"|"digest"' || true
+          tar tf x-wine-mono-11.3.0-x86.tar.xz | cut -d/ -f1-2 | sort -u | head -20; tar tf x-wine-gecko-2.47.4-x86_64.tar.xz | head -5; tar tf x-wine-mono-11.3.0-x86.tar.xz | grep -iE 'copying|license' | head -20
+          curl -fsSL -o w.tar.xz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz; sha256sum w.tar.xz; mkdir w; tar xf w.tar.xz -C w; cd "w/Wine Devel.app/Contents/Resources/wine"; ls . share/wine share/wine/mono share/wine/gecko 2>&1; ls -la bin; du -sh bin lib share include 2>/dev/null; du -ch $(find . -name '*.a') | tail -1; ls -la lib | head -60; file bin/wine; grep -c . share/wine/wine.inf

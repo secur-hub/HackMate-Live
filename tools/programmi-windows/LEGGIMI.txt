@@ -1,0 +1,39 @@
+PROGRAMMI WINDOWS (HackMate-Live)
+
+Apre i programmi di Windows sul Mac, senza Windows. Serve un Mac Intel (anche un PC con HackMate) e macOS 15 o successivo.
+
+Come si installa
+  1. Trascina «Programmi Windows» nella cartella Applicazioni e aprila da lì.
+  2. Se macOS dice che non può controllarla: Impostazioni di Sistema › Privacy e sicurezza › «Apri comunque».
+
+Come si usa
+  - Fai doppio clic su un file .exe o .msi, oppure premi «Installa un programma…» e sceglilo.
+  - La prima volta ti chiede dove metterlo: «Programmi» (Office e programmi classici) o «Giochi».
+    L'ambiente si prepara da solo: la prima volta ci vogliono uno o due minuti.
+  - Finita l'installazione, l'icona del programma compare nella finestra e fra le Applicazioni, nella cartella
+    «Programmi Windows» della tua cartella Inizio. Si apre con un clic e si può mettere nel Dock.
+  - Per aprire un documento: clic destro › Apri con › il programma.
+
+I comandi di ogni ambiente
+  Apri la cartella   i file dell'ambiente (è il disco C: di Windows)
+  Chiudi tutto       chiude i programmi aperti; chiede prima di salvare
+  Ripara             rimette a posto i file di Windows e le icone. Non cancella programmi né documenti
+
+Dove stanno le cose
+  I documenti stanno nelle cartelle del Mac: Documenti, Scrivania e Download sono le stesse.
+  Gli ambienti sono in  Libreria/Application Support/Programmi Windows  della tua cartella Inizio.
+
+Aggiornare e togliere
+  Per aggiornare: chiudi i programmi Windows e copia la nuova app sopra la vecchia. Programmi e icone restano.
+  Per togliere tutto: butta nel Cestino l'app, la cartella delle icone e la cartella degli ambienti scritta qui sopra.
+
+Limiti
+  Non tutti i programmi di Windows funzionano. Quelli che vogliono un driver di Windows, gli antivirus e i giochi con
+  anticheat nel sistema non partono. I giochi con DirectX 11 vogliono una scheda grafica con Metal.
+  Office è di Microsoft e vuole il tuo account o la tua chiave: qui non c'è niente per farne a meno.
+
+Che cosa c'è dentro e licenze
+  L'app è software libero, GPL-3.0: https://github.com/secur-hub/HackMate-Live, tools/programmi-windows.
+  Dentro ci sono Wine 11.23 (LGPL-2.1), DXMT (LGPL-2.1), pezzi di Arrack (GPL-3.0), Wine Mono, Wine Gecko e caratteri liberi.
+  I testi delle licenze e dove trovare i sorgenti sono nel menu Programmi Windows › Licenze.
+  Non è un prodotto di Microsoft, di Apple o del progetto Wine. Windows e Office sono marchi di Microsoft.

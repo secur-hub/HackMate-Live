@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>org.hackmate.programmi-windows</string>
+	<key>CFBundleName</key><string>Programmi Windows</string>
+	<key>CFBundleDisplayName</key><string>Programmi Windows</string>
+	<key>CFBundleExecutable</key><string>Programmi Windows</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleShortVersionString</key><string>@VERSIONE@</string>
+	<key>CFBundleVersion</key><string>@VERSIONE@</string>
+	<key>CFBundleIconFile</key><string>icona</string>
+	<key>CFBundleDevelopmentRegion</key><string>it</string>
+	<key>CFBundleLocalizations</key><array><string>it</string></array>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>HackMate-Live. Software libero, licenza GPL-3.0.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Per aprire i programmi che hai sulla Scrivania e i tuoi documenti.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>I programmi Windows aprono e salvano qui i tuoi documenti.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Per aprire i programmi che hai scaricato.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Per aprire i programmi che stanno su chiavette e dischi.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Per aprire i programmi che stanno sui dischi di rete.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Un programma Windows vuole usare il microfono.</string>
+	<key>NSCameraUsageDescription</key><string>Un programma Windows vuole usare la fotocamera.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict><key>CFBundleTypeName</key><string>Programma Windows</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>CFBundleTypeExtensions</key><array><string>exe</string></array></dict>
+		<dict><key>CFBundleTypeName</key><string>Pacchetto di installazione Windows</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>CFBundleTypeExtensions</key><array><string>msi</string></array></dict>
+	</array>
+</dict>
+</plist>

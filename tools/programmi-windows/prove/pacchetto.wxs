@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="7B0C9C2E-4B7C-4B3E-9A52-0B7B7C6E11A1" Name="Prova Pacchetto" Language="1040" Version="1.0.0" Manufacturer="HackMate-Live" UpgradeCode="7B0C9C2E-4B7C-4B3E-9A52-0B7B7C6E11A2">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine" />
+    <Media Id="1" Cabinet="prova.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLDIR" Name="Prova Pacchetto">
+          <Component Id="Programma" Guid="7B0C9C2E-4B7C-4B3E-9A52-0B7B7C6E11A3">
+            <File Id="prova.exe" Name="programma.exe" Source="pacchetto.exe" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Icona" Guid="7B0C9C2E-4B7C-4B3E-9A52-0B7B7C6E11A4">
+          <Shortcut Id="Collegamento" Name="Prova Pacchetto" Target="[INSTALLDIR]programma.exe" WorkingDirectory="INSTALLDIR" />
+          <RegistryValue Root="HKCU" Key="Software\HackMate-Live\Prova" Name="installato" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Tutto" Level="1"><ComponentRef Id="Programma" /><ComponentRef Id="Icona" /></Feature>
+  </Product>
+</Wix>

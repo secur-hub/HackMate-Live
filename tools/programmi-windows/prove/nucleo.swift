@@ -1,0 +1,35 @@
+// Prove della parte che non dipende dal Mac: si compila insieme ad app/Nucleo.swift.
+import Foundation
+var male = 0
+func ok(_ n: String, _ b: Bool, _ d: Any = "") { print(b ? "ok   \(n)" : "NO   \(n) \(d)"); if !b { male += 1 } }
+@main struct Prove { static func main() throws {
+    let p = "/Users/io/Library/Application Support/Programmi Windows/Programmi/dosdevices/c:/"
+    func c(_ lnk: String, _ n: String, _ exe: String, _ arg: String = "", _ prod: String = "", _ dove: String = "menu") -> String { ["C", lnk, n, "C:\\" + exe, p + exe.replacingOccurrences(of: "\\", with: "/"), arg, "", "", "0", prod, "", dove].joined(separator: "\t") }
+    let t = [c("C:\\a\\Word.lnk", "Word", "Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE"), c("C:\\a\\Excel.lnk", "Excel", "Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE"),
+        c("C:\\a\\Prova.lnk", "Prova è bella", "Program Files\\Prova\\p.exe", "/x \"a b\""), c("C:\\u\\Desktop\\Prova.lnk", "Prova è bella", "Program Files\\Prova\\p.exe", "/x \"a b\"", "", "scrivania"),
+        c("C:\\a\\Disinstalla.lnk", "Disinstalla Prova", "Program Files\\Prova\\x.exe"), c("C:\\a\\U.lnk", "Prova via", "Program Files\\Prova\\unins000.exe"), c("C:\\a\\L.lnk", "Leggimi", "Program Files\\Prova\\leggimi.txt"),
+        c("C:\\a\\M.lnk", "Pacco", "Program Files (x86)\\Pacco\\m.exe", "", "{AAAA-1}"), c("C:\\a\\R.lnk", "Regedit", "windows\\regedit.exe"), c("C:\\a\\Z.lnk", "Solo", "Giochi\\solo.exe"),
+        "U\tHKLM64\\O365\tMicrosoft 365\t\"C:\\Program Files\\Common Files\\ClickToRun.exe\" scenario=uninstall\tC:\\Program Files\\Microsoft Office\t\t0\t", "U\tHKLM64\\Prova\tProva\t\"C:\\Program Files\\Prova\\unins000.exe\"\tC:\\Program Files\\Prova\\\t\t\t",
+        "U\tHKLM32\\{AAAA-1}\tPacco\tMsiExec.exe /I{AAAA-1}\t\t\t1\t", "U\tHKCU\\Nuovo\tNuovo\tc:\\via.exe\t\t\t\t", "T\t.docx\tC:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE\tWord.Document.12", "T\t.exe\tC:\\Program Files\\Prova\\p.exe\texefile",
+        "P\tC:\\Program Files\\Microsoft Office\\root\\Office16\\POWERPNT.EXE\t" + p + "Program Files/Microsoft Office/root/Office16/POWERPNT.EXE", "FINE"].joined(separator: "\n") + "\n"
+    let e = leggiElenco(t), q = programmi(da: e, ambiente: .programmi, prima: ["HKLM64\\O365", "HKLM64\\Prova", "HKLM32\\{AAAA-1}"])
+    func x(_ n: String) -> Programma? { q.first { $0.nome == n } }
+    ok("elenco intero", e.intero && e.collegamenti.count == 10 && e.voci.count == 4); ok("programmi giusti", q.map(\.nome) == ["Word", "Excel", "Prova è bella", "Pacco", "Solo", "PowerPoint"], q.map(\.nome))
+    ok("elenco interrotto riconosciuto", !leggiElenco("C\tx\n").intero); ok("file nell'ambiente", x("Word")?.file == "drive_c/Program Files/Microsoft Office/root/Office16/WINWORD.EXE", x("Word")?.file ?? "")
+    ok("tipi di file", x("Word")?.tipi == ["docx"] && x("Prova è bella")?.tipi == []); ok("disinstallatore di Office", x("Excel")?.chiave == "HKLM64\\O365"); ok("disinstallatore dalla cartella", x("Prova è bella")?.disinstalla == "\"C:\\Program Files\\Prova\\unins000.exe\"")
+    ok("msi: /I diventa /x", x("Pacco")?.disinstalla == "msiexec.exe /x {AAAA-1}", x("Pacco")?.disinstalla ?? ""); ok("voce nuova della stessa installazione", x("Solo")?.chiave == "HKCU\\Nuovo")
+    ok("una cartella comune non basta", voce(per: Collegamento(lnk: "", nome: "Altro", programma: "C:\\Program Files\\Altro\\a.exe", nelMac: "", argomenti: "", cartella: "", icona: "", numero: 0, prodotto: "", lnkNelMac: "", dove: "menu"), fra: [Voce(chiave: "k", nome: "Tutto", comando: "x", cartella: "C:\\Program Files", icona: "", msi: false, nascosta: false)], nuove: []) == nil)
+    ok("ambienti diversi, nomi diversi", programmi(da: e, ambiente: .giochi).first?.id != q.first?.id)
+    ok("argomenti", argomenti("/x \"a b\" c\\d \"e\\\\\" \"\" f\\\"g") == ["/x", "a b", "c\\d", "e\\", "", "f\"g"], argomenti("/x \"a b\" c\\d \"e\\\\\" \"\" f\\\"g"))
+    ok("percorso con accenti", percorsoWindows("/Users/io/Perche\u{300} no d'e\u{300}/a b.exe") == "Z:\\Users\\io\\Perch\u{e8} no d'\u{e8}\\a b.exe"); ok("percorsi impossibili", percorsoWindows("/a:b.exe") == nil && percorsoWindows("/a./b.exe") == nil && percorsoWindows("/a?.exe") == nil)
+    ok("nome di file", nomeDiFile("..A/B: c") == "A-B- c" && nomeDiFile("") == "Programma")
+    var pe = Data(count: 256); pe[0] = 0x4d; pe[1] = 0x5a; pe[60] = 128; pe[128] = 0x50; pe[129] = 0x45; pe[132] = 0x64; pe[133] = 0x86
+    ok("programma buono", formato(pe) == .buono); pe[133] = 0xaa; ok("programma ARM", formato(pe) == .arm); pe[128] = 0x4e; ok("programma a 16 bit", formato(pe) == .sedici); ok("non è un programma", formato(Data("<html>".utf8)) == .rotto)
+    let d = fm.temporaryDirectory.appendingPathComponent("nucleo-\(UUID().uuidString)"); try fm.createDirectory(at: d, withIntermediateDirectories: true); let f = d.appendingPathComponent("a.reg")
+    ok("registro mancante", !registroSano(f)); try Data().write(to: f); ok("registro vuoto", !registroSano(f)); try Data(count: 5000).write(to: f); ok("registro di zeri", !registroSano(f)); try Data(("WINE REGISTRY Version 2\n" + String(repeating: "x", count: 300)).utf8).write(to: f); ok("registro buono", registroSano(f))
+    let a = Archivio<[String: Ambiente]>(file: d.appendingPathComponent("s.json"), vuoto: [:]); try a.scrivi(["k": .giochi]); ok("scelte ricordate", a.leggi() == ["k": .giochi]); try Data("{rott".utf8).write(to: a.file); ok("scelte rovinate: si riparte e si tiene la copia", a.leggi().isEmpty && (try fm.contentsOfDirectory(atPath: d.path)).contains { $0.contains("rovinato") })
+    let g = d.appendingPathComponent("uno.exe"), h = d.appendingPathComponent("altro nome.exe"); try Data(repeating: 7, count: 900_000).write(to: g); try fm.copyItem(at: g, to: h); ok("stesso file, altro nome", improntaDiFile(g) == improntaDiFile(h)); var k = Data(repeating: 7, count: 900_000); k[899_999] = 1; try k.write(to: h); ok("file diverso", improntaDiFile(g) != improntaDiFile(h))
+    ok("annullata", spiegaUscita(66, msi: true).annullata && spiegaUscita(194, msi: true).riavvio && !spiegaUscita(3, msi: false).testo.isEmpty)
+    print(male == 0 ? "NUCLEO: tutte riuscite" : "NUCLEO: \(male) non riuscite"); exit(male == 0 ? 0 : 1)
+} }
+let fm = FileManager.default

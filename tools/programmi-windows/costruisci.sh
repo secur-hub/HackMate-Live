@@ -1,0 +1,48 @@
+#!/bin/bash
+# Su un Mac: monta il motore e costruisce «Programmi Windows.app» e la sua immagine .dmg.
+#   costruisci.sh UNITO STRUMENTO.exe VERSIONE USCITA      (UNITO: l'artifact wine-unito; STRUMENTO: fatto da prove/compila.sh)
+# Si scaricano solo pezzi liberi con l'impronta scritta qui: Wine per Mac di Gcenx, Arrack, Wine Mono e Wine Gecko.
+set -euo pipefail
+Q=$(cd "$(dirname "$0")" && pwd); N=$(cd "$1" && pwd); S=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); V=$3; mkdir -p "$4"; U=$(cd "$4" && pwd); L=$(mktemp -d); cd "$L"
+prendi() { curl -fsSL --retry 4 -o "$3" "$2"; echo "$1  $3" | shasum -a 256 -c -; }
+prendi 65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40 https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz wine.tar.xz & a=$!
+W=https://dl.winehq.org/wine
+prendi @MONO@ $W/wine-mono/11.3.0/wine-mono-11.3.0-x86.tar.xz mono.tar.xz & b=$!
+prendi @GECKO64@ $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.tar.xz gecko64.tar.xz & c=$!
+prendi @GECKO32@ $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.tar.xz gecko32.tar.xz & d=$!
+for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1391cc8dca514ab351e070598ca645680a
+wait $a; wait $b; wait $c; wait $d
+
+echo "== motore"; mkdir w; tar xf wine.tar.xz -C w
+A="$L/Programmi Windows.app/Contents"; M="$A/Resources/motore"; mkdir -p "$A/"{MacOS,Frameworks,Resources/Licenze}; mv "w/Wine Devel.app/Contents/Resources/wine" "$M"
+bash "$N/monta.sh" "$M"; (cd "$N" && shasum -a 256 -c SHA256.txt > /dev/null)
+while read -r x f; do echo "$x  $M/${f#motore/}"; done < "$N/SHA256.txt" | shasum -a 256 -c - > /dev/null; echo "i pezzi del motore unito sono al loro posto"
+# quello che serve solo a compilare
+rm -rf "$M/include" "$M/share/man"; find "$M/lib" -name '*.a' -delete
+mkdir -p "$M/share/wine/mono" "$M/share/wine/gecko"; tar xf mono.tar.xz -C "$M/share/wine/mono"; tar xf gecko64.tar.xz -C "$M/share/wine/gecko"; tar xf gecko32.tar.xz -C "$M/share/wine/gecko"; ls "$M/share/wine/mono" "$M/share/wine/gecko"
+[ -d "$M/share/wine/mono/wine-mono-11.3.0" ] && [ -d "$M/share/wine/gecko/wine-gecko-2.47.4-x86_64" ] && [ -d "$M/share/wine/gecko/wine-gecko-2.47.4-x86" ]
+C="clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -Wall"; R=arrack/src
+$C -dynamiclib -framework Cocoa -framework Metal -framework QuartzCore -framework CoreAudio -framework AudioToolbox -install_name @rpath/winbridge.dylib -o "$M/lib/winbridge.dylib" $R/winbridge.m $R/fps.m $R/keys.m $R/cpus.c $R/audio.c
+codesign -s - -f "$M/lib/winbridge.dylib"
+# la versione cambia solo se cambia qualcosa che gli ambienti devono sapere
+echo "wine-11.23 unito-$(cat "$N/SHA256.txt" "$N/office.reg" "$R"/*.m "$R"/*.c | shasum -a 256 | cut -c1-10) mono-11.3.0 gecko-2.47.4" | tee "$M/versione.txt"
+
+echo "== app"; P="$Q/app"
+swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Motore,Avviatori,Attivita,Avviatore,Finestra}.swift
+$C -o "$A/MacOS/Programmi Windows" "$P/main.c" -L"$A/Frameworks" -lProgrammi -Wl,-rpath,@executable_path/../Frameworks
+$C -fobjc-arc -framework AppKit -o "$A/Resources/avvia" "$P/avvia.m"
+swiftc -o disegna "$P/icona.swift"; ./disegna "$A/Resources/icona.icns"; ./disegna --generica "$A/Resources/generica.icns"
+sed "s/@VERSIONE@/$V/" "$P/Info.plist" > "$A/Info.plist"; plutil -lint "$A/Info.plist"; cp "$S" "$A/Resources/strumento.exe"; cp "$N/office.reg" "$Q/LEGGIMI.txt" "$A/Resources/"
+Z="$A/Resources/Licenze"; cp "$N"/licenze/* "$N/CARATTERI.txt" "$Z/"; cp "$N/PATCH.txt" "$Z/correzioni-di-Wine.txt"; mkdir "$Z/correzioni"; cp "$N"/patches/* "$Z/correzioni/"
+cp arrack/LICENSE "$Z/GPL-3.0.txt"; cp "$Q/LICENZE.txt" "$Z/00-LEGGIMI.txt"
+curl -fsSL --retry 4 -o "$Z/MPL-2.0-gecko.txt" https://www.mozilla.org/media/MPL/2.0/index.txt; echo "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  $Z/MPL-2.0-gecko.txt" | shasum -a 256 -c -
+find "$M/share/wine/mono" -maxdepth 3 -iname 'COPYING*' -o -maxdepth 3 -iname 'LICENSE*' | head; echo "librerie portate dal Wine di Gcenx:"; (cd "$M/lib" && ls *.dylib | tr '\n' ' '); echo
+
+echo "== controlli"
+if find "$L/Programmi Windows.app" -iname '*lsteamclient*' | grep .; then echo "::error::c'è il ponte con Steam"; exit 1; fi
+if find "$L/Programmi Windows.app" -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'segoe*' -o -iname 'consola*' -o -iname 'winword*' -o -iname 'riched20.dll.ms' \) | grep .; then echo "::error::file di Microsoft"; exit 1; fi
+for f in "$A/MacOS/Programmi Windows" "$A/Frameworks/libProgrammi.dylib" "$A/Resources/avvia" "$M/bin/wine" "$M/bin/wineserver" "$M/lib/winbridge.dylib"; do echo "$(basename "$f"): $(lipo -archs "$f"), da macOS $(otool -l "$f" | awk '/minos|LC_VERSION_MIN/{print $2; exit} /version /{print $2; exit}')"; done
+xattr -cr "$L/Programmi Windows.app"; codesign -s - -f "$A/Frameworks/libProgrammi.dylib"; codesign -s - -f "$A/Resources/avvia"; codesign -s - -f "$L/Programmi Windows.app"; codesign --verify --strict "$L/Programmi Windows.app"; echo "firma buona"
+du -sh "$L/Programmi Windows.app" "$M" "$M"/{bin,lib,share} "$M/share/wine/"{mono,gecko}
+mkdir immagine; mv "$L/Programmi Windows.app" immagine/; ln -s /Applications immagine/Applicazioni; cp "$Q/LEGGIMI.txt" immagine/
+hdiutil create -quiet -volname "Programmi Windows" -srcfolder immagine -fs HFS+ -format ULMO "$U/Programmi-Windows-$V.dmg"; ls -l "$U"; shasum -a 256 "$U"/*.dmg | tee "$U/SHA256.txt"
