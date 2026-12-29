@@ -39,6 +39,6 @@ jobs:
           subprocess.run(["qemu-io", "--image-opts", "driver=blklogwrites,file.driver=file,file.filename=copia.raw,log.driver=file,log.filename=w.log", *comandi], check=True, stdout=subprocess.DEVNULL)
           P
           printf '00:02.0 1b36:000d 1af4:1100 26 3,4\n' > s; cp t/base.raw buona.raw; mcopy -i buona.raw s ::/anathema/usbseen.txt; python3 fai.py buona.raw
-          sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" | tee p1 || true; grep -q 'gli altri file della EFI non cambiano SI' p1; grep -q 'porta sbagliata SI' p1
+          sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" | tee p1; ! grep '^ESITO.*NO$' p1 || exit 1; [ "$(grep -c '^ESITO.*SI$' p1)" = 3 ]; ls t/stati
           echo x > x; cp t/base.raw cattiva.raw; mcopy -i cattiva.raw s ::/anathema/usbseen.txt; mcopy -o -i cattiva.raw x ::/anathema/xargs.txt; python3 fai.py cattiva.raw
-          if sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" > p2; then cat p2; echo "::error::un altro file cambiato non si vede"; exit 1; fi; tail -6 p2; grep -q 'gli altri file della EFI non cambiano NO' p2
+          if sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" > p2; then cat p2; echo "::error::un altro file cambiato non si vede"; exit 1; fi; cat p2; grep -q 'pezzi in comune NO' p2
