@@ -1084,6 +1084,31 @@ class IntelScript(unittest.TestCase):
         self.assertIn("skl CD re ioaudiohda", done)
         self.assertEqual(done.count("skl CD 0 "), 1, "a loader already there is not redone")
 
+    def test_a_loader_that_fails_does_not_hide_the_others(self):
+        """52465445570 stopped at the 29th loader without a reason: now the rest is made, and the list says what is missing."""
+        body = ('[ "$HML_RETE" != anawifi ] || { seq 1 90; echo "FileNotFoundError: firmware.json"; exit 1; }\n'
+                'cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n')
+        (self.tmp / "hml/attesa_grafica.py").write_text("print('corretta')\n")
+        stand_in = self.tmp / "bin/mcopy"
+        stand_in.parent.mkdir()
+        stand_in.write_bytes(b"#!/bin/sh\necho caricatore\n")
+        stand_in.chmod(0o755)
+        (self.tmp / "bin/sleep").write_bytes(b"#!/bin/sh\n")
+        (self.tmp / "bin/sleep").chmod(0o755)
+        out = self.run_phase(body, phase="corredo", metal="exit 1\n", PATH=str(stand_in.parent) + os.pathsep + os.environ["PATH"],
+                             HML_CORREDO_PIU="cfl||no||anawifi|ioaudiohda skl|59120000|CD||re|")
+        self.assertEqual(out.returncode, 5, out.stdout + out.stderr)
+        kit = self.tmp / "w/m27/corredo"
+        self.assertEqual((kit / "mancanti").read_text().splitlines(),
+                         ["corredo-cfl_base_no_intera_reteanawifi_audio-ioaudiohda.img.zst cfl||no||anawifi|ioaudiohda", "metal-pezzi -"])
+        names = sorted(p.name for p in kit.glob("*.zst"))
+        self.assertEqual(len(names), 25, names)
+        self.assertIn("skl_59120000_CD_intera_retere.img.zst", names, "the one after the failed one")
+        self.assertIn("corredo-mancante: metal-pezzi -", out.stdout)
+        self.assertIn("\n12\n", out.stdout, "80 lines of the log, not 15")
+        self.assertIn("FileNotFoundError", out.stdout)
+        self.assertNotIn("fatto: corredo", out.stdout)
+
     def test_a_fix_of_the_loader_reaches_every_loader(self):
         """With a patch to anathema-xboot the loader is built once, then copied; without one the copy's is used."""
         patches = self.tmp / "hml/patches" / hana.ANATHEMA_REV[:7]
@@ -1127,8 +1152,8 @@ class IntelScript(unittest.TestCase):
         (patches / "07-x.patch").write_text("+++ b/crates/anathema-xboot/src/usbmap.rs\n")
         self.assertEqual(fai("caricatore_stato"), (0, "copia\n"), "another fix: to be built again")
         phase = text[text.index('if [ "$FASE" = corredo ]'):text.index('if [ "$FASE" = intel ]')]
-        self.assertLess(phase.index("caricatore_aggiorna || exit 9"), phase.index('bash "$INTEL/chiavetta-intel.sh"'))
-        self.assertLess(phase.index('mv -f "$M/stick/stick.img.originale"'), phase.index("caricatori_uguali || exit 9"))
+        self.assertLess(phase.index("caricatore_aggiorna || exit 9"), phase.index("corredo_fai"))
+        self.assertLess(phase.index('mv -f "$M/stick/stick.img.originale"'), phase.index("caricatori_uguali || manca"))
 
     def test_the_tools_are_there_before_the_loader_is_touched(self):
         """52450831860: in a clean Alpine mtools came only with chiavetta-intel.sh, after the first use of mcopy."""

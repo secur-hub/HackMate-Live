@@ -74,7 +74,7 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 	local t0=$SECONDS rc=0
 	log "$nome"
 	"$@" >"$LOGS/$nome.log" 2>&1 || rc=$?
-	tail -n 15 "$LOGS/$nome.log"
+	tail -n $([ $rc = 0 ] && echo 15 || echo 80) "$LOGS/$nome.log"
 	printf '%-28s %s  %4d min\n' "$nome" "$([ $rc = 0 ] && echo OK || echo "ERRORE $rc")" $(((SECONDS - t0) / 60)) \
 		| tee -a "$LOGS/riepilogo.txt"
 	return $rc
@@ -391,6 +391,16 @@ caricatori_uguali() {  # la copia e ogni caricatore pronto hanno lo stesso BOOTX
 	done
 	rm -f "$W/uguali.tmp"; echo "stesso caricatore nella copia e in tutti quelli pronti: $vuole"
 }
+corredo_voce() { printf '%s' "$HML_MODELLO|$HML_IGPU|$HML_HDMI|$HML_MEMORIA|$HML_RETE|${HML_AUDIO:-}"; }
+corredo_fai() {  # un caricatore del corredo; se non riesce lo si segna in «mancanti» (nome e voce) e si va avanti con gli altri
+	# dopo due non riusciti niente più attese: la rete non c'entra, e una costruzione sola deve mostrare tutti i problemi
+	local prova=tenta n ko; n=$(corredo_nome); ko=$(grep -c . "$D/mancanti" 2>/dev/null) || ko=0
+	[ "$ko" -lt 2 ] || prova=env
+	if passo "corredo-$n" "$prova" env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" &&
+		zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$n"; then return 0; fi
+	rm -f "${D:?}/$n"; manca "corredo-$n" "$(corredo_voce)"
+}
+manca() { printf '%s %s\n' "$1" "${2:--}" >>"$D/mancanti"; log "NON RIUSCITO: $1 (si va avanti con il resto, ma il corredo è incompleto)"; }
 corredo_segno() { printf '%s' "$ANATHEMA_REV correzioni=$(patch_impronta)"; }
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
 	local d=$W/m27/corredo
@@ -739,10 +749,9 @@ if [ "$FASE" = corredo ]; then
 		for HML_RETE in $reti; do
 			for HML_AUDIO in "" ${AUDIO_CORREDO}; do                     # senza audio sempre; con, se chiesto
 				export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
-				passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
-				zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
+				corredo_fai
 				# IOAudioHDA si compila al primo giro; dopo si riusa (chiavetta-intel.sh lo lascia in /work/terzi)
-				[ "$HML_AUDIO" != ioaudiohda ] || export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
+				[ "$HML_AUDIO" != ioaudiohda ] || [ ! -f /work/terzi/IOAudioHDA.kext/Contents/MacOS/IOAudioHDA ] || export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
 			done
 		done
 	done
@@ -756,15 +765,17 @@ if [ "$FASE" = corredo ]; then
 		[ -f "$D/$(corredo_nome)" ] && continue
 		[ "$(audio_nome)" != ioaudiohda ] || [ ! -f /work/terzi/IOAudioHDA.kext/Contents/MacOS/IOAudioHDA ] \
 			|| export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
-		passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
-		zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
+		corredo_fai
 	done
-	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
-	passo corredo-attesa attesa_base || exit 9      # la copia serve com'è a chi non ha la grafica Intel
-	passo corredo-uguali caricatori_uguali || exit 9
-	passo metal-pezzi con_metal || exit 6
+	[ ! -f "$M/stick/stick.img.originale" ] || mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
+	passo corredo-attesa attesa_base || manca corredo-attesa      # la copia serve com'è a chi non ha la grafica Intel
+	passo corredo-uguali caricatori_uguali || manca corredo-uguali
+	passo metal-pezzi con_metal || manca metal-pezzi
 	cp "$M/target_uuid" "$D/target_uuid"; corredo_segno >"$D/anathema"   # per ultimi: senza, il corredo non vale
 	du -sh "$D"
+	if [ -s "$D/mancanti" ]; then      # la chiavetta completa si ferma prima di fare l'immagine (chiavetta-completa.yml)
+		log "corredo INCOMPLETO: $(ls "$D" | grep -c zst) caricatori, non riusciti:"; sed 's/^/corredo-mancante: /' "$D/mancanti"; exit 5
+	fi
 	log "fatto: corredo con $(ls "$D" | grep -c zst) caricatori e i pezzi Metal"
 	exit 0
 fi

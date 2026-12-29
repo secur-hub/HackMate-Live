@@ -121,7 +121,7 @@ class Attesa(unittest.TestCase):
                 self.assertEqual((r.returncode, img.read_text().strip()), (uscita, dopo), (prima, spenta, r.stderr))
                 self.assertEqual([p.name for p in img.parent.iterdir()], ["stick.img"])
         corredo = testo[testo.index('if [ "$FASE" = corredo ]'):testo.index('if [ "$FASE" = intel ]')]
-        self.assertLess(corredo.index('mv -f "$M/stick/stick.img.originale"'), corredo.index("attesa_base || exit 9"))
+        self.assertLess(corredo.index('mv -f "$M/stick/stick.img.originale"'), corredo.index("attesa_base || manca"))
         scrivi = testo[testo.index('if [ "$FASE" = scrivi ]'):testo.index('if [ "$FASE" = corredo ]')]
         self.assertLess(scrivi.index("passo usb-attesa attesa_base"), scrivi.index("passo usb-caricatore"))
 
