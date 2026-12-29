@@ -68,15 +68,30 @@ if(n==5){var b=new Uint8Array(4);g.readPixels(9,9,1,1,g.RGBA,g.UNSIGNED_BYTE,b);
 if(performance.now()-t0<20000)requestAnimationFrame(f);else fetch('/esito?webgl='+ok+'&fotogrammi='+n+'&scheda='+encodeURIComponent(s))}
 f()</script>
 PAGINA
-  { printf 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$(wc -c <$f/pagina | tr -d ' ')"; cat $f/pagina; } >$f/risposta
-  ( while [ ! -e $f/basta ]; do /usr/bin/nc -w 5 -l 127.0.0.1 8099 <$f/risposta | head -1 >>$f/richieste || sleep 1; done ) 2>/dev/null & s=$!
-  /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari http://127.0.0.1:8099/ 2>&1 | p WebKit
-  i=0; while [ $i -lt 120 ] && ! grep -q 'GET /esito' $f/richieste; do sleep 5; i=$((i + 5)); done
-  grep -q 'GET / ' $f/richieste && echo "HMLBN ESITO WebKit pagina SI" || echo "HMLBN ESITO WebKit pagina NO"
+  # un processo per connessione: Safari ne apre anche di vuote, in anticipo, e con «nc», una alla volta, la pagina poteva perdersi
+  cat >$f/server.pl <<'SERVER'
+use IO::Socket::INET; $SIG{CHLD} = 'IGNORE'; my $f = shift; $| = 1;
+open(P, '<', "$f/pagina"); my $p = join('', <P>); close P;
+my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 8099, Listen => 20, ReuseAddr => 1) or die "porta occupata: $!";
+while (1) { my $c = $s->accept or next; if (fork) { close $c; next }
+  my $r = eval { local $SIG{ALRM} = sub { die }; alarm 30; my $l = <$c>; while (defined(my $x = <$c>)) { last if $x =~ /^\r?\n$/ } $l };
+  $r = "connessione vuota\n" unless defined $r; open(L, '>>', "$f/richieste"); syswrite L, $r; close L;
+  print $c "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " . length($p) . "\r\nConnection: close\r\n\r\n$p" if $r =~ /^GET/; close $c; exit }
+SERVER
+  /usr/bin/perl $f/server.pl $f 2>&1 | p server & sleep 2
+  /usr/bin/curl -s -m 10 -o /dev/null http://127.0.0.1:8099/controllo && echo "HMLBN il server della pagina risponde" || echo "HMLBN il server della pagina NON risponde"
+  k=0; while [ $k -lt 3 ] && ! grep -q 'GET / ' $f/richieste; do k=$((k + 1))
+    /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari http://127.0.0.1:8099/ 2>&1 | p WebKit
+    i=0; while [ $i -lt 90 ] && ! grep -q 'GET / ' $f/richieste; do sleep 5; i=$((i + 5)); done; done
+  i=0; while [ $i -lt 120 ] && grep -q 'GET / ' $f/richieste && ! grep -q 'GET /esito' $f/richieste; do sleep 5; i=$((i + 5)); done
+  sort $f/richieste | tr -d '\r' | cut -c1-60 | uniq -c | p richieste
+  grep -q 'GET / ' $f/richieste && echo "HMLBN ESITO WebKit pagina SI (apertura $k)" || { echo "HMLBN ESITO WebKit pagina NO"
+    fermo 120 /usr/bin/log show --last 6m --style compact --predicate '(process == "Safari" OR process BEGINSWITH "com.apple.WebKit") AND (messageType == error OR messageType == fault)' 2>/dev/null \
+      | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -20 | p WebKit; }
   grep -m1 'GET /esito' $f/richieste | tr -d '\r' | p WebKit
   grep -q 'webgl=si' $f/richieste && echo "HMLBN ESITO WebKit WebGL SI" || echo "HMLBN ESITO WebKit WebGL NO"
   for x in WebContent GPU Networking; do a=$(quanti "com.apple.WebKit.$x"); [ "$a" -gt 0 ] && echo "HMLBN ESITO WebKit $x SI ($a)" || echo "HMLBN ESITO WebKit $x NO"; done
-  touch $f/basta; kill $s 2>/dev/null; }
+  /usr/bin/pkill -f $f/server.pl; }
 
 quale() { /usr/sbin/ioreg -w0 -r -c IOUSBHostDevice -d 1 2>/dev/null | grep -- '+-o' | sed 's/.*+-o //; s/  <.*//'; }
 blocchi() { # blocchi NOME DA_QUANDO...: le volte che WindowServer dice di essere rimasto fermo da un secondo in su
@@ -146,10 +161,7 @@ attesa)
   da=$(/bin/date '+%Y-%m-%d %H:%M:%S'); carico
   [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer dopo il carico SI" || echo "HMLBN ESITO WindowServer dopo il carico NO"
   blocchi 'blocchi sotto carico' --start "$da"
-  for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
-  # chi è stato chiuso per la memoria, e perché
-  for x in /Library/Logs/DiagnosticReports/JetsamEvent*.ips; do [ -f "$x" ] || continue
-    { grep -oE -m1 '"timestamp" ?: ?"[0-9: .-]*' "$x"; grep -m1 -o '"largestProcess" *: *"[^"]*"' "$x"; tr -d '\n' <"$x" | awk 'BEGIN {RS = "}"} /"reason"/ {print}' | grep -oE '"(name|reason|rpages|lifetimeMax)" *: *("[^"]*"|[0-9]+)' | head -40; } | tr '\n' ' ' | cut -c1-1500 | fold -w 210 | p memoria-finita; done ;;
+  for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze ;;
 usb)
   for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done
   # NTFS: macOS può non aprirla o aprirla in sola lettura; conta che il resto continui a rispondere
@@ -165,6 +177,9 @@ metal)
 esac
 riapri
 /bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -E '\.(ips|panic)$' | sed -E 's/-[0-9]{4}.*//' | sort | uniq -c | p arresti
+# chi è stato chiuso per la memoria, e perché
+for x in /Library/Logs/DiagnosticReports/JetsamEvent*.ips; do [ -f "$x" ] || continue
+  { grep -oE -m1 '"timestamp" ?: ?"[0-9: .-]*' "$x"; grep -m1 -o '"largestProcess" *: *"[^"]*"' "$x"; tr -d '\n' <"$x" | awk 'BEGIN {RS = "}"} /"reason"/ {print}' | grep -oE '"(name|reason|rpages|lifetimeMax)" *: *("[^"]*"|[0-9]+)' | head -40; } | tr '\n' ' ' | cut -c1-1500 | fold -w 210 | p memoria-finita; done
 # il servizio che allarga macOS a tutto il disco: finché non dice com'è finita non si spegne
 D=/Library/Logs/HackMate/allarga-disco.log; i=0
 while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
