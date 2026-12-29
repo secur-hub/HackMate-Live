@@ -48,7 +48,7 @@ sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
 echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; df -h . | tail -1
 # Le cartelle personali di Windows dell'utente: ci sono, e dove portano? Mai il nome dell'utente
 cartelle() { local io=$(id -un) d k; echo "== cartelle dell'utente"; echo "utenti nel modello: $(ls "$W/run/template/drive_c/users" | sed "s/^$io\$/lo stesso di adesso/" | tr '\n' ' ')"
-  for d in Desktop Documents Downloads Music Pictures Videos Favorites AppData/Roaming AppData/Local Temp; do k="$C/users/$io/$d"
+  for d in Desktop Documents Downloads Music Pictures Videos Favorites AppData/Roaming AppData/Local AppData/Local/Temp; do k="$C/users/$io/$d"
     echo "  $d: $([ -L "$k" ] && echo 'collegamento, '; [ -d "$k" ] && echo "c'è" || echo manca); nel Mac: $([ -d "$HOME/$d" ] && echo "c'è" || echo manca)" | tr -s '\n' ' '; echo; done; }
 cp -cR "$W/run/template" "$WINEPREFIX"
 # Il modello ha solo le cartelle dell'utente che l'ha fatto: a un altro le deve creare il motore al primo avvio, da solo
