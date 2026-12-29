@@ -620,9 +620,9 @@ if [ "$FASE" = scrivi ]; then
 		echo "$DEV non è più il disco scelto: atteso «${HML_DISCO_MODELLO:-}» da $HML_DISCO_MISURA byte, trovato «$m» da $s."
 		echo "Non è stato scritto niente: torna alla guida e scegli di nuovo il disco."; return 1
 	}
+	passo usb-attesa attesa_base || log "ATTENZIONE: attesa della grafica NON corretta: aprendo un programma lo schermo può fermarsi 10 secondi"
 	if [ -n "${HML_DISCO_MISURA:-}" ]; then passo usb-controllo disco_giusto || exit 2; fi   # subito prima di scrivere
 	gl_scritto=0; rm -f "$M/scritto.txt" "$M/nel-volume.txt"
-	passo usb-attesa attesa_base || log "ATTENZIONE: attesa della grafica NON corretta: aprendo un programma lo schermo può fermarsi 10 secondi"
 	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
 	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
