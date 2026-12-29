@@ -26,7 +26,7 @@ sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si
   : > "$C/pile-fine.txt"; i=0; while kill -0 $pp 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done; kill $pg $pc 2>/dev/null; kill -9 $pp 2>/dev/null
   echo "-- blocchi di $n"; tr -d '\r' < "$R/$n-pile.txt" | grep -E '^(FILO|BLOCCHI)'; riassunto giri "$R/$n-pile.txt" "$R/tempi.txt"
   riassunto pile "$R/$n-pile.txt"; for i in 1 2 3 4; do [ -s "$R/$n-c$i.log" ] && riassunto indirizzi "$R/$n-c$i.log" "$R/$n-pile.txt"; done
-  echo "-- forme di $n"; cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null; riassunto forme "$R/$n-forme.txt"
+  [ -n "${FINALE:-}" ] || { echo "-- forme di $n"; }; cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null; [ -n "${FINALE:-}" ] || riassunto forme "$R/$n-forme.txt"
   pkill -9 -f 'uso[.]exe excel'; chiudi_office; kill -9 $pw 2>/dev/null; wait $pw $pc $pp $pg 2>/dev/null
   if [ -n "$conta" ]; then spegni; sleep 5; for i in server chiamate; do echo "-- $i: $(wc -l < "$R/$n-$i.txt" | tr -d ' ') righe"; riassunto conta "$R/$n-$i.txt" "$R/$n-pile.txt" "$R/giri-$n-finestre.txt" "$R/giri-$n-menu.txt" "$R/giri-$n-finestre2.txt"; done; wait $ps 2>/dev/null; fi; }
 # Le forme di curve.cpp con la d2d1 corretta e, nella prova senza Office, anche con quella del motore: tempo e superficie, a 64 e 32 bit
@@ -39,7 +39,7 @@ if [ -d "$W/pezzi/d2d1" ]; then
     kill -0 $p7 2>/dev/null && { echo "volta $i, dopo 20 s ancora in corso, processore usato: $(ps -axo time=,command= | grep 'curve32[.]exe' | awk '{print $1}' | tr '\n' ' ')"; }
     wait $p7 2>/dev/null; echo "volta $i: $(tr -d '\r' < "$R/curva7.txt" | tail -1)"; pkill -9 -f 'curve32[.]exe'; done
   [ -z "${HMLFINTO:-}" ] || { echo "== forme con la d2d1 del motore"; metti_d2d1 d2d1-prima; curve; }
-  metti_d2d1 d2d1-misura; rm -f "$C/forme.txt"; [ -z "${HMLFINTO:-}" ] || { echo "== forme con la d2d1 di misura"; curve; sleep 25; riassunto forme "$C/forme.txt"; rm -f "$C/forme.txt"; }
+  [ ! -d "$W/pezzi/d2d1-misura" ] || metti_d2d1 d2d1-misura; [ -z "${FINALE:-}" ] || metti_d2d1 d2d1; rm -f "$C/forme.txt"; [ -z "${HMLFINTO:-}" ] || [ -n "${FINALE:-}" ] || { echo "== forme con la d2d1 di misura"; curve; sleep 25; riassunto forme "$C/forme.txt"; rm -f "$C/forme.txt"; }
 fi
 primo=si; [ -z "${HMLFINTO:-}" ] || { primo=no; SESSIONI="mano conta"; MINUTI=0; }
 for x in ${SESSIONI:-mano automazione conta senza3d mano2}; do case $x in

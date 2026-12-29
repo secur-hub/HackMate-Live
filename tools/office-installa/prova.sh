@@ -179,7 +179,7 @@ consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | a
 # Word chiuso di forza lascia il segno «modello in uso» (~$Normal.dotm) e all'avvio dopo fa una domanda: si toglie
 chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; find "$C/users" -name '~$*.dotm' -type f -print -delete 2>/dev/null | sed 's/.*/segno di modello in uso tolto/'; }
 printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
-if [ "${PROVE%-finto}" = blocco ]; then . "$Q/blocco.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
+if [ "${PROVE%-finto}" = blocco ]; then . "$Q/blocco.sh"; [ -z "${FINALE:-}" ] || . "$Q/finale.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
 if [ "${PROVE%-finto}" = dubbi ]; then . "$Q/dubbi.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
 if [ "$PROVE" = stabile ]; then
   for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"

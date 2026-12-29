@@ -312,7 +312,7 @@ struct Finta : IDispatch
 };
 static IDispatch *finta(const WCHAR *prog)
 {
-    bool x = !wcscmp(prog, L"Excel.Application"); std::wstring r = std::wstring(L"\"C:\\Program Files\\Microsoft Office\\root\\Office16\\") + (x ? L"EXCEL.EXE\" finestra-finta XLMAIN" : L"POWERPNT.EXE\" finestra-finta PPTFrameClass");
+    bool x = !wcscmp(prog, L"Excel.Application"), w = !wcscmp(prog, L"Word.Application"); std::wstring r = std::wstring(L"\"C:\\Program Files\\Microsoft Office\\root\\Office16\\") + (x ? L"EXCEL.EXE\" finestra-finta XLMAIN" : w ? L"WINWORD.EXE\" finestra-finta OpusApp" : L"POWERPNT.EXE\" finestra-finta PPTFrameClass");
     STARTUPINFOW s = {}; s.cb = sizeof(s); PROCESS_INFORMATION q; bool ok = CreateProcessW(NULL, &r[0], NULL, NULL, FALSE, 0, NULL, NULL, &s, &q); Sleep(4000); dice("avvio finto", ok); return new Finta;
 }
 static LRESULT CALLBACK finestra_finta(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -388,6 +388,12 @@ int main()
     if (a == L"quante" && c > 2) { int n; cerca(v[2], &n); printf("finestre %s: %d\n", utf(v[2]).c_str(), n); return 0; }
     if (a == L"viva" && c > 2) { HWND h = cerca(v[2]); printf("finestra %s, risponde %s\n", h ? "presente" : "assente", h && viva(h) ? "si" : "no"); return 0; }
     if (a == L"attiva" && c > 2) { HWND h = cerca(v[2]); if (h) { SetForegroundWindow(h); Sleep(800); } printf("finestra %s, davanti %s\n", !h ? "assente" : IsWindowEnabled(h) ? "libera" : "bloccata", h && GetForegroundWindow() == h ? "si" : "no"); return 0; }
+    if (a == L"metti" && c > 6)     // sempre nello stesso punto e grande uguale, con il puntatore lontano: per confrontare due disegni
+    {
+        HWND h = cerca(v[2]); int x = _wtoi(v[3]), y = _wtoi(v[4]), w = _wtoi(v[5]), t = _wtoi(v[6]); if (!h) { puts("finestra assente"); return 0; }
+        ShowWindowAsync(h, SW_RESTORE); aspetta(h, 3, 0, 0, 0, 0); SetWindowPos(h, 0, x, y, w, t, SWP_NOZORDER | SWP_ASYNCWINDOWPOS); bool r = aspetta(h, 0, x, y, w, t); SetForegroundWindow(h); SetCursorPos(x + w / 2, y + t + 25); RECT q; GetWindowRect(h, &q);
+        printf("finestra messa a posto: %s, %ldx%ld @%ld,%ld\n", r ? "si" : "no", q.right - q.left, q.bottom - q.top, q.left, q.top); return 0;
+    }
     if (a == L"menu" && c > 3) return menu(_wtoi(v[2]), _wtoi(v[3]));
     if (a == L"menutempi" && c > 4) return menu_tempi(_wtoi(v[2]), _wtoi(v[3]), v[4]);
     if (a == L"finestra-finta" && c > 2) return apri_finta(v[2]);
