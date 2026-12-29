@@ -23,6 +23,8 @@ import portalino_finto  # noqa: E402
 seriale, qmp, cert, risponde = sys.argv[1:]
 os.environ["SSL_CERT_FILE"] = cert + "/ca.pem"
 from console_finta import Console  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bottoni import pulsante  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("risponde", risponde)
 R = importlib.util.module_from_spec(spec)
@@ -187,28 +189,6 @@ def grigio():
         Path(FOTO).unlink(missing_ok=True)
 
 
-def pulsante(che: str, p) -> tuple:
-    """(x, y, parola) del pulsante, o niente. «Accetta» è anche nel testo della domanda: quello vero è sulla riga di «Rifiuta», e se
-    lì non si legge sta 108 punti prima (le misure sono quelle viste con l'accessibilità sui Mac). Anche «Fai entrare» è lì accanto:
-    una volta è stato letto «Lit them in» (run 52535739743). Se il clic ha preso lo dice la console, non la parola letta."""
-    buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
-    no = sorted((y, x) for t, _r, x, y in p if re.fullmatch("Refuse|Rifiuta", t))
-    if "Let" in che:                                        # in italiano «entrare» è anche nel titolo, «Qualcuno chiede di entrare» (52566877379)
-        titolo = {r for t, r, _x, _y in p if re.fullmatch("(?i)chiede|asks", t)}
-        buone = sorted((y, x, t) for t, r, x, y in p if re.fullmatch(che, t) and r not in titolo)
-    if "Let" in che and not buone and no:
-        buone = sorted((y, x, t) for t, _r, x, y in p if abs(y - no[-1][0]) < 12 and no[-1][1] - 180 < x < no[-1][1] - 40)
-    if "Accept" in che:
-        parola = sorted((y, x) for t, _r, x, y in p if re.fullmatch("(ACCEPT|ACCETTO)\\W*", t))
-        if not no and parola:                               # sotto quella riga: 8 di spazio, il campo da 24, altri 8 e il pulsante da 32
-            return 345, parola[-1][0] + 64, "sotto la parola da scrivere"
-        if not no:
-            return ()
-        y, x = no[-1]
-        buone = [b for b in buone if abs(b[0] - y) < 12 and b[1] < x] or [(y, x - 108, "accanto a Rifiuta")]
-    return (buone[-1][1], buone[-1][0], buone[-1][2]) if buone else ()
-
-
 def davanti() -> str:
     """L'ultimo programma attivo detto da prova.sh, che guarda ogni 3 secondi e scrive solo i cambi."""
     return (re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe()) or ["?"])[-1]
@@ -233,18 +213,18 @@ def finestra_e(che: str, secondi: float) -> bool:
     return False
 
 
-def premi(che: str, fatto, nome: str, noto: tuple, secondi: float = 40) -> bool:
+def premi(nome: str, fatto, noto: tuple, secondi: float = 40) -> bool:
     """Il pulsante premuto col mouse, una volta sola; se non succede niente, prima un clic sulla barra del titolo e poi il pulsante.
     «fatto» dice se ha preso: lo stato vero, non la lettura. «noto» è dove il pulsante è stato in tutte le run (1280x800): serve solo
     se la parola non si legge. Il puntatore si cerca nell'immagine dello schermo: quello che cambia dove lo si porta."""
     scade = time.time() + secondi
     while True:
         w, h, p = schermo()
-        buono = pulsante(che, p)
+        buono = pulsante(nome, p, w)
         if buono:
             break
         if time.time() > scade:
-            d(f"NON LEGGO {che}, premo dove sta di solito; letto:\n" + parole(p)[:1500])
+            d(f"NON LEGGO {nome}, premo dove sta di solito; letto:\n" + parole(p)[:1500])
             if (w, h) != (1280, 800):
                 return False
             buono = (*noto, "non letto")
@@ -278,16 +258,16 @@ def tasti(*nomi) -> None:
 BARRA = 52                                                  # la barra del titolo della finestra al centro di 1280x800; si rilegge sotto
 
 
-def di_lato(che: str, nome: str, preso) -> None:
+def di_lato(bottone: str, nome: str, preso) -> None:
     """Un clic su «sì» mentre è attivo un altro programma non deve valere. Due clic sulla scrivania: il primo sposta le finestre,
     il secondo le rimette, e davanti resta il Finder. Senza la prova che era davanti lui, l'esito è NO."""
     w, h, _p = schermo()
     R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 4))
-    if not pulsante(che, schermo()[2]):
+    if not pulsante(bottone, schermo()[2], w):
         R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 4))
     finder = aspetta_davanti("^Finder$")
     w, h, p = schermo()
-    buono = pulsante(che, p)
+    buono = pulsante(bottone, p, w)
     d(f"prima del clic da finestra non attiva: davanti {davanti()}, pulsante {buono or 'NON VISTO'}")
     if not buono:
         d("sullo schermo:\n" + parole(p)[:1500])
@@ -300,7 +280,56 @@ def di_lato(che: str, nome: str, preso) -> None:
     esito(nome, not preso() and nostra)
 
 
+def codice():
+    m = re.findall(r"CODICE-B ([2-9A-Z-]{19})", righe())
+    return m[-1] if m else ""
+
+
+def arrivato(c, cosa):
+    def guarda():
+        c.leggi()
+        return any(cosa(m) for m in c.visti)
+    return guarda
+
+
 def finestra() -> None:
+    """Le due metà una dopo l'altra, oppure quella che dice la macchina: ognuna ha il suo disco."""
+    parte = seriale_dice(r"HMLASSIST parte (\w+)", 7200).group(1)
+    c = caduta_ingresso() if parte == "caduta" else ingresso()
+    if parte != "ingresso":
+        caduta(c)
+
+
+def caduta_ingresso():
+    """La strada più corta fino al controllo completo: i rifiuti, la password pubblica e la finestra coperta li prova l'altra metà."""
+    seriale_dice("FINESTRA pronta", 2400)
+    esito("finestra-letta", visto("spenta", 120))
+    fino = time.time() + 120
+    while not codice() and time.time() < fino:
+        tasti("tab", "spc")
+        time.sleep(20)
+    if not codice() and not premi("Collega", codice, (344, 679)):
+        raise SystemExit("nessun codice, né con la tastiera né col mouse")
+    c = Console(URL, codice())
+    c.entra("Prova C")
+    dentro = arrivato(c, lambda m: m.get("stato") == "collegato")
+    visto("chiede di entrare", 60)
+    premi("Fai entrare", dentro, (334, 225))
+    c.aspetta(lambda m: m["t"] == "file", 400)
+    c.manda(t="esegui", id="cc", passo="comandi")
+    visto("chiede il controllo", 60)
+    time.sleep(3)
+    acceso = arrivato(c, lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
+    R.fai(qmp, *R.scrivi("accetto")[:-2])                   # macOS è in italiano (scritto.txt)
+    tasti("tab", "tab", "spc")                              # Rifiuta, Accetta, e lo si preme
+    time.sleep(10)
+    if not acceso():
+        premi("Accetta", acceso, (345, 246))
+    esito("controllo-completo-dopo-il-cambio", acceso())
+    return c
+
+
+def ingresso():
     global BARRA
     if seriale_dice("HMLASSIST (ATTACCA|RIMETTI)", 7200).group(1) == "RIMETTI":      # quella già inserita all'accensione non si è aperta
         R.fai(qmp, ("device_del", {"id": "s1"}), ("aspetta", 10),
@@ -343,10 +372,7 @@ def finestra() -> None:
     esito("chiusa-e-riaperta-dopo-la-scrivania", chiusa and finestra_e("aperta", 1) and visto("spenta", 60))
     time.sleep(3)
 
-    def codice():
-        m = re.findall(r"CODICE-B ([2-9A-Z-]{19})", righe())
-        return m[-1] if m else ""
-    preso = premi("Connect|Collega", codice, "Collega", (344, 679))
+    preso = premi("Collega", codice, (344, 679))
     esito("collega-col-mouse", preso)
     if not preso:
         d("seconda strada: la tastiera")
@@ -367,15 +393,10 @@ def finestra() -> None:
     c = Console(URL, codice())
     c.entra("Prova B")
 
-    def arrivato(cosa):
-        def guarda():
-            c.leggi()
-            return any(cosa(m) for m in c.visti)
-        return guarda
-    dentro = arrivato(lambda m: m.get("stato") == "collegato")
+    dentro = arrivato(c, lambda m: m.get("stato") == "collegato")
     visto("chiede di entrare", 60)
-    di_lato("Let|entrare", "fai-entrare-da-finestra-non-attiva-non-vale", dentro)
-    esito("fatto-entrare-col-mouse", premi("Let|entrare", dentro, "Fai entrare", (334, 225)))
+    di_lato("Fai entrare", "fai-entrare-da-finestra-non-attiva-non-vale", dentro)
+    esito("fatto-entrare-col-mouse", premi("Fai entrare", dentro, (334, 225)))
     c.aspetta(lambda m: m.get("stato") == "collegato", 5)
     c.manda(t="comando", id="prima", testo="id")
     esito("finestra-comando-prima-rifiutato", c.esito("prima")["livello"] == "errore")
@@ -390,18 +411,18 @@ def finestra() -> None:
     inglese = "public" in m["testo"]                        # la lingua la dice il motore, non la lettura
     visto("chiede il controllo", 60)
     time.sleep(3)
-    acceso = arrivato(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
+    acceso = arrivato(c, lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
     R.fai(qmp, *R.scrivi("accept" if inglese else "accetto")[:-2])
     tasti("ret")
     time.sleep(6)
     esito("invio-non-accetta", not acceso())
-    di_lato("Accept|Accetta", "accetta-da-finestra-non-attiva-non-vale", acceso)
+    di_lato("Accetta", "accetta-da-finestra-non-attiva-non-vale", acceso)
     if not acceso():
         tasti("tab", "tab", "spc")                          # Rifiuta, Accetta, e lo si preme
         time.sleep(10)
     esito("accettato-con-la-parola-e-la-tastiera", acceso())
     if not acceso():
-        premi("Accept|Accetta", acceso, "Accetta", (345, 246))
+        premi("Accetta", acceso, (345, 246))
     c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True, 30)
     esito("controllo-completo-dopo-il-cambio", True)
     time.sleep(25)
@@ -411,20 +432,24 @@ def finestra() -> None:
     esito("comando-sullo-schermo", visto("comando eseguito", 60))
     c.manda(t="comando", id="si", testo="touch /Users/Shared/hml-accettato")
     esito("comando-da-approvare-sullo-schermo", visto("comando da approvare", 60))
-    finito = arrivato(lambda m: m["t"] == "esito" and m["id"] == "si" and m["livello"] in ("ok", "errore"))
-    esito("comando-approvato-col-mouse", premi("Accept|Accetta", finito, "Accetta il comando", (345, 313)) and c.esito("si")["livello"] == "ok")
+    finito = arrivato(c, lambda m: m["t"] == "esito" and m["id"] == "si" and m["livello"] in ("ok", "errore"))
+    esito("comando-approvato-col-mouse", premi("Accetta", finito, (345, 313)) and c.esito("si")["livello"] == "ok")
     c.manda(t="comando", id="su", testo="sudo id")
     time.sleep(12)
-    esito("password-chiesta-da-macOS", visto(r"(?i)password", 60))
+    esito("password-chiesta-da-macOS", "finestra-password VISTA" in righe())      # la parola «password» è sempre nella nostra spiegazione
     c.manda(t="ferma-comando")
     d(breve(c.esito("su")))
     time.sleep(5)
     c.manda(t="comando", id="ferma", testo="sleep 444")
     visto("ferma", 40)
-    fermo = arrivato(lambda m: m["t"] == "esito" and m["id"] == "ferma" and m["livello"] in ("ok", "errore"))
-    preso = premi("command|comando", fermo, "Ferma il comando", (380, 643))      # l'ultima in basso: il pulsante, non il testo sopra
+    fermo = arrivato(c, lambda m: m["t"] == "esito" and m["id"] == "ferma" and m["livello"] in ("ok", "errore"))
+    preso = premi("Ferma il comando", fermo, (380, 643))
     d(breve(c.esito("ferma", 10)))
     esito("comando-fermato-col-pulsante", preso and re.search("Stopped|Fermato", c.esito("ferma")["testo"]))
+    return c
+
+
+def caduta(c) -> None:
     c.manda(t="comando", id="cade", testo="sleep 555")
     m = c.aspetta(lambda m: m.get("stato") == "fine", 120)
     esito("console-avvisata-della-caduta", m)

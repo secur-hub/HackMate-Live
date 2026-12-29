@@ -46,6 +46,9 @@ i=0; while kill -0 $q 2>/dev/null && [ $i -lt 1800 ]; do sleep 1; i=$((i + 1)); 
 
 else d "solo la finestra: il resto è nella run 52377085773"; fi
 
+# in due macchine insieme: «ingresso» finisce prima della caduta, «caduta» entra con la tastiera e arriva subito lì
+parte=$(cat $T/parti); d "parte $parte"
+if [ "$parte" != caduta ]; then
 d "passo chiavette e copia in Applicazioni"
 # uno sfondo tutto uguale: sulla fotografia i nomi delle icone non si leggono (run 52554812438)
 echo iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAOklEQVR42u3PMQ0AAAwDoPpXWDnVsHMJOCB9LgICAgICAgICAgICAgICAgICAgICAgICAgICAgICFwO8aFF41UJbNgAAAABJRU5ErkJggg== | /usr/bin/base64 -D >/Users/Shared/hml-sfondo.png; chmod 644 /Users/Shared/hml-sfondo.png
@@ -84,6 +87,7 @@ d "passo chiavetta a caldo"
 d ATTACCA; sleep 75
 /sbin/mount | grep -q /Volumes/CALDA && d "ESITO a-caldo-montata-da-sola SI" || d "ESITO a-caldo-montata-da-sola NO"
 ls /dev/disk* | tr '\n' ' ' | p dev; /usr/sbin/diskutil list external | p dischi; usb 8
+fi
 
 # la password pubblica: il programma la prova con dscl da utente normale. opendirectoryd con Anathema risponde come su un Mac?
 pubblica() { utente /usr/bin/perl -e 'require shift; print password_pubblica()' "$R/motore.pl"; }
@@ -93,21 +97,24 @@ provo() { utente /usr/bin/dscl . -authonly "$u" "$1" | sed "s/$u/[utente]/g" | p
 base=$(sed -n "s/^my \$PUBBLICA = '\([^']*\)'.*/\1/p" "$R/motore.pl"); p accesso < /usr/local/hackmate/accesso.conf
 /usr/bin/dscl . -read /Groups/admin GroupMembership | sed "s/$u/[utente]/g" | p amministratori
 vecchia=$(/usr/bin/perl -e 'my @k = (0x7d, 0x89, 0x52, 0x23, 0xd2, 0xbc, 0xdd, 0xea, 0xa3, 0xb9, 0x1f); my $i = 0; local $/; for (unpack "C*", <STDIN>) { my $c = $_ ^ $k[$i++ % 11]; last unless $c; print chr $c }' < /etc/kcpassword)
-if [ "$vecchia" != "$base" ]; then      # la copia ha la sua: sbagliata per il programma; poi ci si mette quella pubblica
+if [ "$parte" = caduta ]; then           # con la password della copia, che non è pubblica, il controllo completo si accende subito
+  nuova=$vecchia; [ "$vecchia" = "$base" ] && { nuova="prova-$(/usr/bin/uuidgen)"; cambia "$vecchia" "$nuova"; sleep 3; }
+elif [ "$vecchia" != "$base" ]; then      # la copia ha la sua: sbagliata per il programma; poi ci si mette quella pubblica
   provo "$vecchia" vera; provo "$base" sbagliata; [ "$(pubblica)" = 0 ] && d "ESITO password-della-copia-non-e-pubblica SI" || d "ESITO password-della-copia-non-e-pubblica NO"
   cambia "$vecchia" "$base"; vecchia=$base; sleep 3
 fi
-provo "$base" pubblica; [ "$(pubblica)" = 1 ] && d "ESITO password-pubblica-riconosciuta SI" || d "ESITO password-pubblica-riconosciuta NO"
+[ "$parte" = caduta ] || { provo "$base" pubblica; [ "$(pubblica)" = 1 ] && d "ESITO password-pubblica-riconosciuta SI" || d "ESITO password-pubblica-riconosciuta NO"; }
 
 d "passo finestra"
 # il codice serve esatto alla console finta: un modulo della prova, caricato dal perl della finestra, lo scrive in un file
-mkdir -p /usr/local/hackmate; cp "/Applications/HackMate Assistenza.app/Contents/Resources/assistenza.conf" /usr/local/hackmate/
+mkdir -p /usr/local/hackmate; [ "$parte" = caduta ] || cp "/Applications/HackMate Assistenza.app/Contents/Resources/assistenza.conf" /usr/local/hackmate/
 printf '%s\n' 'package HmlProva; INIT { no warnings; my $v = \&main::nuovo_codice; *main::nuovo_codice = sub { my $c = $v->(); open my $f, ">", "/private/tmp/hml-codice"; print $f $c; close $f; $c } } 1;' > $T/HmlProva.pm; chmod 644 $T/HmlProva.pm
 /bin/launchctl asuser "$n" /bin/launchctl setenv PERL5OPT "-I$T -MHmlProva"
 /usr/sbin/ioreg -n Root -d 1 | grep IOConsoleLocked | p schermo; /usr/sbin/ioreg -r -d 1 -w0 -c IOHIDSystem | grep -o '"HIDIdleTime" = [0-9]*' | p mouse
 /bin/launchctl asuser "$n" /bin/launchctl setenv CURL_CA_BUNDLE $T/ca.pem
 # nella finestra di Applicazioni i nomi non si leggono (run 52396080747): un collegamento sulla Scrivania, dove si leggono
 utente /bin/sh -c 'ln -s "/Applications/HackMate Assistenza.app" "$HOME/Desktop/HackMate Assistenza"' | p scrivania; sleep 15; d FINDER
+[ "$parte" != caduta ] || { utente /usr/bin/open -a "HackMate Assistenza" | p open; }
 i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 420 ]; do sleep 1; i=$((i + 1)); done
 if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
@@ -133,8 +140,10 @@ cod=; i=0; while [ $i -lt 2400 ]; do
   fi
   [ "$(conta '[s]leep 555')" != 0 ] && { sleep 8; break; }
   sleep 1; i=$((i + 1)); done
-[ "$(conta '[s]leep 555')" != 0 ] && { cade=1; d "ESITO comando-in-corso-alla-caduta SI"; } || d "ESITO comando-in-corso-alla-caduta NO"
+[ "$parte" = ingresso ] || { [ "$(conta '[s]leep 555')" != 0 ] && { cade=1; d "ESITO comando-in-corso-alla-caduta SI"; } || d "ESITO comando-in-corso-alla-caduta NO"; }
 /bin/ps -axo rss=,args= | grep '[f]inestra.js' | p memoria
+chiuso() { while IFS= read -r l; do printf '\n%s\n' "$l"; done </var/tmp/hml-esiti; sleep 1; d CHIUSO; sync; sleep 10; /sbin/shutdown -h now; exit; }
+[ "$parte" != ingresso ] || { touch $T/fine-finestra; chiuso; }
 touch $T/fine-finestra; d "ora cade WindowServer, processi: motore $(conta '[m]otore.pl'), comando $(conta '[s]leep 555')"
 kill -SEGV $(/usr/bin/pgrep -x WindowServer); sleep 25; exec >/dev/console 2>&1
 [ -n "$cade" ] && [ "$(conta '[m]otore.pl')" = 0 ] && [ "$(conta '[s]leep 555')" = 0 ] && d "ESITO caduta-ferma-tutto SI" || { d "ESITO caduta-ferma-tutto NO"; /bin/ps -axo pid,ppid,args | grep -E '[m]otore.pl|[s]leep 555' | p rimasto; }
@@ -148,4 +157,4 @@ for t in 1 2 3 4; do
   d "ACCEDI $t"; i=0; while [ $i -lt 24 ] && ! vivo Finder; do sleep 5; i=$((i + 1)); done; done
 exec >/dev/console 2>&1; vivo Finder && d "ESITO entrato-dalla-tastiera SI" || d "ESITO entrato-dalla-tastiera NO"; sleep 20
 vivo Finder && [ "$(pubblica)" = 1 ] && d "ESITO dopo-l-accesso-ancora-pubblica SI" || d "ESITO dopo-l-accesso-ancora-pubblica NO"
-while IFS= read -r l; do printf '\n%s\n' "$l"; done </var/tmp/hml-esiti; sleep 1; d CHIUSO; sync; sleep 10; /sbin/shutdown -h now
+chiuso

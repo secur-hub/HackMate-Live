@@ -1,4 +1,5 @@
-"""Gli ESITO della prova della finestra in macOS 27: senza un SI per ognuno di questi la prova è fallita.   python3 esiti.py FILE..."""
+"""Gli ESITO della prova della finestra in macOS 27: senza un SI per ognuno di questi la prova è fallita.
+La prova può girare in due metà insieme, ognuna col suo disco: «ingresso» e «caduta».   python3 esiti.py finestra|ingresso|caduta FILE..."""
 import re
 import sys
 from pathlib import Path
@@ -12,19 +13,28 @@ invio-non-accetta accettato-con-la-parola-e-la-tastiera controllo-completo-dopo-
 comando-da-approvare-sullo-schermo comando-approvato-col-mouse comando-fermato-col-pulsante
 comando-in-corso-alla-caduta caduta-ferma-tutto console-avvisata-della-caduta rapporto-resta
 entrato-dalla-tastiera dopo-l-accesso-ancora-pubblica finestra-fino-in-fondo""".split()
+SOLO_CADUTA = """comando-in-corso-alla-caduta caduta-ferma-tutto console-avvisata-della-caduta rapporto-resta
+entrato-dalla-tastiera dopo-l-accesso-ancora-pubblica""".split()
 
 
-def mancanti(testo: str) -> list:
+def obbligatori(parte: str) -> list:
+    if parte == "caduta":
+        return ["scrivania", "controllo-completo-dopo-il-cambio", *SOLO_CADUTA, "finestra-fino-in-fondo"]
+    return [n for n in OBBLIGATORI if parte != "ingresso" or n not in SOLO_CADUTA]
+
+
+def mancanti(testo: str, parte: str = "finestra") -> list:
     """[(nome, "NO" oppure "mai provato")]: basta un NO, anche se altrove c'è un SI."""
     visti = {}
     for nome, come in re.findall(r"ESITO (\S+) (SI|NO)\b", testo):
         visti.setdefault(nome, set()).add(come)
-    return [(n, "NO" if n in visti else "mai provato") for n in OBBLIGATORI if visti.get(n) != {"SI"}]
+    return [(n, "NO" if n in visti else "mai provato") for n in obbligatori(parte) if visti.get(n) != {"SI"}]
 
 
 if __name__ == "__main__":
-    male = mancanti("\n".join(Path(f).read_text(encoding="utf-8", errors="replace") for f in sys.argv[1:] if Path(f).exists()))
+    male = mancanti("\n".join(Path(f).read_text(encoding="utf-8", errors="replace") for f in sys.argv[2:] if Path(f).exists()), sys.argv[1])
     for nome, come in male:
         print(f"::error::{nome}: {come}")
-    print(f"obbligatori riusciti: {len(OBBLIGATORI) - len(male)} su {len(OBBLIGATORI)}")
+    tutti = len(obbligatori(sys.argv[1]))
+    print(f"obbligatori riusciti: {tutti - len(male)} su {tutti}")
     sys.exit(bool(male))

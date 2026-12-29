@@ -151,6 +151,92 @@ class EsitiObbligatori(unittest.TestCase):
         self.assertEqual(esiti.mancanti(tutti + "ESITO collega-col-mouse NO\n"), [("collega-col-mouse", "NO")])
         self.assertEqual(esiti.mancanti(tutti.replace("ESITO caduta-ferma-tutto SI", "")), [("caduta-ferma-tutto", "mai provato")])
         self.assertEqual(len(esiti.mancanti("")), len(esiti.OBBLIGATORI))
+        # divisa in due macchine non si perde nessun controllo, e a una metà non si chiede quello dell'altra
+        self.assertEqual(set(esiti.obbligatori("ingresso")) | set(esiti.obbligatori("caduta")), set(esiti.OBBLIGATORI))
+        self.assertNotIn("caduta-ferma-tutto", esiti.obbligatori("ingresso"))
+        self.assertNotIn("collega-col-mouse", esiti.obbligatori("caduta"))
+
+
+def schermata(*righe) -> list:
+    """Quello che dà la lettura dello schermo: (parola, riga, x, y). Una riga è (x di sinistra, y, testo); 7 punti a lettera."""
+    fuori = []
+    for n, (x, y, testo) in enumerate(righe):
+        for t in testo.split():
+            fuori.append((t, (n, 1, 1), x + len(t) * 3.5, y + len(t) % 3 - 1))
+            x += len(t) * 7 + 7
+    return fuori
+
+
+class Pulsanti(unittest.TestCase):
+    """La prova preme il pulsante e non la stessa parola in un titolo o in una domanda (run 52566877379: «entrare» del titolo)."""
+
+    SOTTO = {"it": (300, 680, "Interrompi tutto Salva un rapporto"), "en": (300, 680, "Stop everything Save a report")}
+    CHIEDE = {
+        "it": [(570, 52, "HackMate Assistenza"), (300, 100, "Qualcuno chiede di entrare"), (300, 128, "Di' questo codice alla persona che ti aiuta"),
+               (300, 195, "«Prova B» vuole collegarsi a questo Mac. Lo conosci e lo aspettavi?"), (316, 225, "Fai entrare"), (430, 225, "Rifiuta"),
+               (300, 262, "Che cosa succede"), (300, 285, "18:26:39 Collegamento acceso: aspetto chi ti aiuta"), (300, 301, "18:27:11 Chiede di entrare: Prova B"),
+               (1170, 225, "HackMate Assistenza"), SOTTO["it"]],
+        "en": [(570, 52, "HackMate Assistenza"), (300, 100, "Someone asks to enter"), (300, 195, '"Prova B" wants to connect to this Mac. Do you know them'),
+               (316, 225, "Let them in"), (430, 225, "Refuse"), (300, 285, "18:26:39 Connection on: waiting for your helper"), SOTTO["en"]]}
+    COMPLETO = {
+        "it": [(300, 100, "Collegato: Prova B"), (300, 128, "Può fare i controlli dell'elenco, che leggono e basta."),
+               (300, 170, "fermare chi vuole fare danni. Accetta solo se ti fidi davvero. Per"), (300, 186, "accettare scrivi ACCETTO:"), (300, 210, "ACCETTO"),
+               (316, 246, "Accetta"), (424, 246, "Rifiuta"), (300, 300, "18:30:11 Rifiutato: esegui un comando"), SOTTO["it"]],
+        "en": [(300, 100, "Connected: Prova B"), (300, 154, "Accept only if you really trust them. To accept, type"), (300, 170, "ACCEPT:"), (300, 210, "accept"),
+               (316, 246, "Accept"), (424, 246, "Refuse"), (300, 300, "18:30:11 Refused: run a command"), SOTTO["en"]]}
+    FERMA = {
+        "it": [(300, 100, "Collegato: Prova B"), (300, 128, "CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se"), (300, 144, "copri il comando"),
+               (300, 260, "18:33:01 $ sleep 444"), (300, 276, "18:33:01 Un altro comando è ancora in corso"), (300, 292, "Fermato da chi assiste"),
+               (308, 643, "Ferma il comando"), (450, 643, "Togli il controllo"), SOTTO["it"]],
+        "en": [(300, 128, "FULL CONTROL IS ON: they can run commands as you."), (300, 276, "18:33:01 Another command is still running"),
+               (308, 643, "Stop the command"), (450, 643, "Withdraw control"), SOTTO["en"]]}
+    SPENTA = {
+        "it": [(300, 100, "Assistenza spenta"), (300, 128, "Nessuno può vedere questo Mac. «Collega» dà un codice"), (300, 144, "Collega"),
+               (300, 300, "18:26:43 Collegamento chiuso"), (316, 680, "Collega"), (420, 680, "Salva un rapporto")],
+        "en": [(300, 128, 'Nobody can see this Mac. "Connect" gives a code'), (316, 680, "Connect"), (420, 680, "Save a report")]}
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "tools/ricerca-desktop/assistenza"))
+        self.addCleanup(sys.path.pop, 0)
+        import bottoni
+        self.b = bottoni
+
+    def dove(self, nome, p, x, y):
+        trovato = self.b.pulsante(nome, p)
+        self.assertTrue(trovato, nome)
+        self.assertLess(abs(trovato[0] - x), 40, (nome, trovato))
+        self.assertLess(abs(trovato[1] - y), 5, (nome, trovato))
+
+    def test_the_button_and_not_the_same_word_elsewhere(self):
+        for lingua in ("it", "en"):
+            with self.subTest(lingua=lingua):
+                self.dove("Fai entrare", schermata(*self.CHIEDE[lingua]), 354, 225)
+                self.dove("Accetta", schermata(*self.COMPLETO[lingua]), 340, 246)
+                self.dove("Ferma il comando", schermata(*self.FERMA[lingua]), 364, 643)
+                self.dove("Collega", schermata(*self.SPENTA[lingua]), 340, 680)
+
+    def test_no_button_no_click(self):
+        """Il pulsante non c'è o non si legge: niente, oppure il posto giusto calcolato, mai la parola nel testo."""
+        def senza(s, *vie):
+            return schermata(*[r for r in s if r[2] not in vie])
+        for lingua, si, no, acc in (("it", "Fai entrare", "Rifiuta", "Accetta"), ("en", "Let them in", "Refuse", "Accept")):
+            with self.subTest(lingua=lingua):
+                self.assertEqual(self.b.pulsante("Fai entrare", senza(self.CHIEDE[lingua], si, no)), ())
+                self.dove("Fai entrare", senza(self.CHIEDE[lingua], si), 350, 225)
+                self.dove("Fai entrare", schermata(*[(x, y, "Lit thom in" if t == si else t) for x, y, t in self.CHIEDE[lingua]]), 354, 225)
+                self.dove("Accetta", senza(self.COMPLETO[lingua], acc), 340, 246)
+                self.assertEqual(self.b.pulsante("Accetta", schermata(*self.CHIEDE[lingua])), ())      # la domanda di prima
+                self.assertEqual(self.b.pulsante("Fai entrare", schermata(*self.COMPLETO[lingua])), ())
+                self.assertEqual(self.b.pulsante("Collega", schermata(*self.CHIEDE[lingua])), ())
+                self.assertEqual(self.b.pulsante("Ferma il comando", senza(self.FERMA[lingua][:2] + self.FERMA[lingua][3:], "Ferma il comando", "Stop the command")), ())
+        # una parola persa: «Ferma» non letta, e il bordo del pulsante preso per una parentesi
+        self.dove("Ferma il comando", senza(self.FERMA["it"], "Ferma il comando") + schermata((350, 643, "il comando)")), 400, 643)
+
+    def test_names_are_those_of_the_window(self):
+        codice = (APP / "Resources/finestra.js").read_text(encoding="utf-8")
+        veri = {n for riga in re.findall(r"^    nome\((?:si|no|principale|ferma|togli|rapporto|mostra), (.*)\);", codice, re.M)
+                for coppia in re.findall(r"L\('([^']+)', '([^']+)'\)", riga) for n in coppia}
+        self.assertEqual(veri, set(self.b.PULSANTI))
 
 
 @unittest.skipUnless(PERL, "perl non installato")

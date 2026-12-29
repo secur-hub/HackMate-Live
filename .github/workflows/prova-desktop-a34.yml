@@ -49,9 +49,9 @@ on:
         type: string
         default: "finestra"
       quali:
-        description: "Con assistenza: [\"finestra\"], oppure [\"durata\",\"guasti\"] (chiavette a caldo per ore e dopo i guasti, una macchina per una)"
+        description: "Con assistenza: [\"ingresso\",\"caduta\"] (le due metà della finestra, una macchina per una), [\"finestra\"] (tutta di fila), oppure [\"durata\",\"guasti\"] (chiavette a caldo per ore e dopo i guasti, una macchina per una)"
         type: string
-        default: '["finestra"]'
+        default: '["ingresso","caduta"]'
       tentativo:
         description: "Lo usa la prova da sola quando la macchina non è Intel"
         type: string
@@ -393,7 +393,7 @@ jobs:
       ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # vuole una chiavetta completa fatta con questa versione (chiavetta_da)
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
       QUALE: ${{ matrix.quale }}
-      MINUTI: ${{ matrix.quale == 'finestra' && '110' || matrix.quale == 'durata' && '225' || '120' }}
+      MINUTI: ${{ contains('finestra ingresso caduta', matrix.quale) && '110' || matrix.quale == 'durata' && '225' || '120' }}
       PARTI: ${{ inputs.parti }}
       ARRACK: origin/prova/arrack      # risponde.py: preme mouse e tastiera dal monitor di QEMU
       SMP: ${{ inputs.smp }}
@@ -504,7 +504,7 @@ jobs:
         run: |
           H=$A/work/hmlprova; P=tools/ricerca-desktop/assistenza; sudo mkdir -p "$H"
           sudo cp $P/prova.sh $P/persona.pl $P/org.hackmate.prova-assistenza.plist tools/ricerca-desktop/b85/accesso.py /work/cert/ca.pem "$H/"; echo "$PARTI" | sudo tee "$H/parti"
-          [ "$QUALE" = finestra ] || { sudo cp $P/durata.sh "$H/prova.sh"; echo "$QUALE" | sudo tee "$H/parti"; }
+          case $QUALE in finestra) ;; ingresso|caduta) echo "$QUALE" | sudo tee "$H/parti" ;; *) sudo cp $P/durata.sh "$H/prova.sh"; echo "$QUALE" | sudo tee "$H/parti" ;; esac
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -528,7 +528,7 @@ jobs:
         run: |
           cd /work; sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd; touch serial.log schermo.log ospite.log
           CHIAVETTE=(-drive file=fat.raw,format=raw,if=none,id=u1 -device usb-storage,bus=xhci.0,port=1,drive=u1,id=s1,removable=on -drive file=iso.raw,format=raw,if=none,id=u2,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u2,removable=on)
-          if [ "$QUALE" = finestra ]; then
+          if [[ " finestra ingresso caduta " = *" $QUALE "* ]]; then
             sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/ospite.py" /work/serial.log /work/qmp.sock /work/cert /work/risponde/risponde.py > ospite.log 2>&1 &
           else CHIAVETTE=(); sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/chiavette.py" /work/serial.log /work/qmp.sock /work > ospite.log 2>&1 & fi
           (cd /work/srv && exec python3 -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1) &
@@ -580,7 +580,7 @@ jobs:
           echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' serial.log | awk '!v[$0]++' | cut -c1-200 | head -20; grep -a -m1 -A25 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log schermo.log ospite.log spento.log rapporto/ 2>/dev/null || true
           { echo '```'; grep -ahoE 'ESITO .*' serial.log ospite.log spento.log | tr -d '\r'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$QUALE" != finestra ] || python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/esiti.py" serial.log ospite.log | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+          [[ " finestra ingresso caduta " != *" $QUALE "* ]] || python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/esiti.py" "$QUALE" serial.log ospite.log | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-assistenza-${{ matrix.quale }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
