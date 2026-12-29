@@ -146,6 +146,7 @@ porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l
     else echo "HMLBN ESITO presa vista NO ($come)"; quale | p collegati; fi
   fi ;;
 calda|calda-sveglia|accesa|dmg) . $Q/dischi.sh ;;
+cestino) . $Q/cestino.sh ;;
 accesso) dopo_accesso ;;
 breve) finestre; webkit ;;
 attesa)

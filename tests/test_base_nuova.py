@@ -108,6 +108,31 @@ class Workflow(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/prova-base-nuova.yml", caller)
 
 
+class Cestino(unittest.TestCase):
+    """The Trash trial: macOS writes orders on the serial console, the host obeys each one once."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("cestino", QUI / "cestino.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+
+    def test_each_order_once_even_with_a_spoiled_line(self):
+        text = ("HMLBN TASTI 1 meta_l-backspace .\r\nHMLBN TASTI 1 meta_l-backspace .\nHMLBN PREMI 3 Empty|Svuota .\n"
+                "HMLBN LEGGI 2 avvkernel: noise\nHMLBN LEGGI 2 avviso .\nHMLBN TASTI 4 ctrl-f3 t r a s r")
+        self.assertEqual(self.mod.ordini(text), [("TASTI", 1, "meta_l-backspace"), ("LEGGI", 2, "avviso"), ("PREMI", 3, "Empty|Svuota")])
+
+    def test_every_order_of_the_trial_is_understood(self):
+        guest = (QUI / "cestino.sh").read_text(encoding="utf-8")
+        orders = re.findall(r"host (TASTI|PREMI|LEGGI) ('[^']+'|[\w-]+)", guest)
+        self.assertGreater(len(orders), 8)
+        for che, cosa in orders:
+            self.assertEqual(self.mod.ordini(f"HMLBN {che} 1 {cosa.strip(chr(39))} .\n"), [(che, 1, cosa.strip("'"))])
+
+    def test_only_lines_about_the_trash_are_written(self):
+        p = [("Ada", (1, 1, 1), 0, 0), ("Empty", (1, 1, 2), 0, 0), ("Trash", (1, 1, 2), 0, 0)]
+        self.assertEqual(self.mod.righe(p), ["Empty Trash"])
+
+
 class Dmg(unittest.TestCase):
     def test_the_image_comes_back(self):
         spec = importlib.util.spec_from_file_location("fai_dmg", QUI / "fai-dmg.py")

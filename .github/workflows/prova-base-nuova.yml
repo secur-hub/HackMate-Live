@@ -70,7 +70,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-vecchio", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -344,6 +344,7 @@ jobs:
           sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full exfatprogs hfsprogs ntfs-3g >/dev/null
           case $PARTE in usb|calda*|accesa*|dmg*) false ;; esac || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
           git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
+          case $PARTE in cestino*) sudo apt-get install -y -qq tesseract-ocr python3-pil >/dev/null ;; esac
           case $PARTE in attesa-lunga*|metal*) python3 -I $B/conta-interruzioni.py /work/sim/tools/simulatore-igpu/hml-igd.c ;; esac
           sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools > /work/docker.txt 2>&1 & qemu=$!
           prendi() { # prendi RUN NOME CARTELLA: fino a tre volte, la connessione a volte cade
@@ -432,12 +433,12 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
           : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
-          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"
+          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -449,7 +450,7 @@ jobs:
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
-              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/parola --from $H/parola --mode 600 --owner 0:0 put /usr/local/hml-b85/utente --from $H/utente --mode 600 --owner 0:0 \
               put /usr/local/hml-b85/attese --from $H/attese --mode 644 --owner 0:0 \
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
@@ -487,6 +488,7 @@ jobs:
             local flash=on fermo=-no-reboot; case $PARTE in porte-corrente*) flash=off fermo= ;; esac
             local xhci=qemu-xhci,id=xhci,p2=6,p3=6 presa=1
             case $PARTE in porte*) xhci=qemu-xhci,id=xhci,p2=15,p3=11,usb2-first=on presa=12 ;; esac
+            local qmp=() punta=usb-mouse; case $PARTE in cestino*) qmp=(-qmp unix:/work/qmp.sock,server,nowait) punta=usb-tablet ;; esac
             [ "$n" != piena ] || dischi+=(-drive file=usb/HMLFAT.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=12,drive=u0,id=s0,removable=on)
             for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
             ( if [ -n "${TAGLIO:-}" ]; then      # la corrente se ne va TAGLIO secondi dopo che il caricatore ha guardato le porte
@@ -506,9 +508,9 @@ jobs:
               -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp $smp -m 8G -display none -vga none $fermo \
               -global driver=cfi.pflash01,property=secure,value=$flash -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log "${igd[@]}" \
+              -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log "${qmp[@]}" "${igd[@]}" \
               -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
-              -device "$xhci" -device usb-kbd,bus=xhci.0,port="${TASTIERA:-3}" -device usb-mouse,bus=xhci.0,port=4 "${dischi[@]}" \
+              -device "$xhci" -device usb-kbd,bus=xhci.0,port="${TASTIERA:-3}" -device $punta,bus=xhci.0,port=4 "${dischi[@]}" \
               "${disco[@]}" -device ide-hd,drive=d2,bus=ide.2,bootindex=0 2> "qemu-$n.log" || true
             kill $g 2>/dev/null || true; echo "acceso $(( $(date +%s) - t0 )) secondi"; sudo chmod a+r ./*.log; head -5 "qemu-$n.log"
             sudo mcopy -n -i mac.raw@@20480 ::/anathema/boot.log "boot-$n.txt" 2>/dev/null || true
@@ -582,6 +584,10 @@ jobs:
             avvia accesso 45 4
             for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
               'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
+          cestino*)
+            sudo python3 -I "$G/$B/cestino.py" /work/serial-cestino.log /work/qmp.sock > ospite.txt 2>&1 & o=$!
+            avvia cestino 90 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== tasti, pulsanti e parole sullo schermo"; cut -c1-700 ospite.txt
+            [ "$(grep -ac 'HMLBN ESITO [a-z]*: svuotato' serial-cestino.log)" -ge 4 ] || { echo "::error::non tutti i giri sono finiti"; male=1; }; [ -z "${male:-}" ] ;;
           riserva*) avvia "$PARTE" 45 4; echo "ESITO macOS parte con 1 MB per l'elenco dei driver SI" | tee -a prova.txt ;;
           f9) scheda tutti; hana uno; scheda 1; avvia uno 40 1; hana tutti; scheda tutti; avvia tutti 40 4 ;;
           vecchio)
@@ -641,7 +647,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r ./*.log 2>/dev/null || true; mkdir -p rapporto
           for s in serial-*.log; do [ -f "$s" ] || continue; echo; echo "################ $s ################"
-            grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -200
+            grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -320
             echo "== USB e volumi"; grep -aiE 'usb map|IOUSBMassStorage|msdos|exfat|hfs|ntfs|unreadable' "$s" | grep -av HMLBN | awk '!v[$0]++' | cut -c1-200 | head -30
             # inizio, lettura e scrittura ultime, ultima espulsione (StS ...:1B): i comandi alla chiavetta visti dal kernel, in ms
             echo "== comandi alle chiavette"; grep -aoE 'Sta:[0-9]+[^ ]*StS:[^ ]{0,60}[^ ]*LWr[^ ]{0,20}|Sta:[0-9]+[^ ]*StS:[^ ]{0,160}' "$s" | head -12
