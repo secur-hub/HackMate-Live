@@ -206,6 +206,12 @@ def finestra() -> None:
     esito("password-chiesta-da-macOS", visto(r"(?i)password", 60))
     c.manda(t="ferma-comando")
     d(breve(c.esito("su")))
+    c.manda(t="comando", id="ferma", testo="sleep 444")
+    visto("(?i)stop the command|ferma il comando", 40)
+    clicca("command|comando")                               # l'ultima in basso: il pulsante «Stop the command», non «Stop everything»
+    m = c.aspetta(lambda m: m["t"] == "esito" and m["id"] == "ferma" and m["livello"] in ("ok", "errore"), 90)
+    d(breve(m))
+    esito("comando-fermato-col-pulsante", re.search("Stopped|Fermato", m["testo"]))
     c.manda(t="comando", id="cade", testo="sleep 555")
     m = c.aspetta(lambda m: m.get("stato") == "fine", 90)
     esito("console-avvisata-della-caduta", m)
