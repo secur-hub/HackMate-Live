@@ -20,7 +20,7 @@
 #   attesa-vecchio, attesa-senza-vecchio   grafica Intel finta con un disco d7a1104 e Metal: cinque programmi, con la
 #                         correzione dell'attesa e con i byte di Apple, contando i blocchi dello schermo
 #   attesa-lunga, attesa-lunga-senza   chiavetta completa NUOVA (chiavetta_da): lo stesso carico per un'ora, un processore, con la correzione e con i
-#                         byte di Apple; attesa-lunga-4 e attesa-lunga-4-senza con quattro processori, come un PC vero; anche con -vecchio in fondo
+#                         byte di Apple; attesa-lunga-2 e -4 (e -2-senza, -4-senza) con due e quattro processori; anche con -vecchio in fondo
 #   porte    controller con 26 porte: una chiavetta in una presa che macOS non crea (12), poi accesa con lei, poi di nuovo a caldo; tastiera spostata
 #   porte-mappa   la stessa macchina con una mappa scritta sbagliata: tastiera e mouse con il caricatore della copia e con quello corretto
 #   porte-corrente   solo il caricatore (va bene anche una macchina AMD): la corrente tolta a ogni scrittura sulla partizione EFI
@@ -70,7 +70,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-4") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -403,7 +403,7 @@ jobs:
           CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
           case $PARTE in accesso-base*) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; esac
           case $PARTE in
-          metal|attesa-*) [[ $PARTE = attesa-lunga-4* ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
+          metal|attesa-*) [[ $PARTE = attesa-lunga-[24]* ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
             # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
             case $PARTE in attesa-*) c=correggi; [[ $PARTE != *senza* ]] || c=togli
               sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$A/work/m27/stick/stick.img" ;; esac ;;
@@ -477,7 +477,7 @@ jobs:
             python3 -I "$G/$B/tasti.py" < parola 2>/dev/null | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
-            if [[ $PARTE = metal || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* ]] || smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
+            if [[ $PARTE = metal || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* ]] || smp=1; [[ $PARTE != attesa-lunga-2* ]] || smp=2; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
             local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
             local disco=(-drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap)
             [ -z "${REGISTRA:-}" ] || disco=(-blockdev driver=file,node-name=dati,filename=mac.raw -blockdev "driver=file,node-name=reg,filename=$REGISTRA" -blockdev driver=blklogwrites,node-name=d2,file=dati,log=reg)
@@ -602,7 +602,7 @@ jobs:
               cp "$G/$B/carico.html" carico/index.html; python3 -m http.server 8099 -d carico >/dev/null 2>carico.log & web=$!
               nuove() { grep -a 'gt lavori schermo' qemu-attesa.log | sed -nE 's/.*schermo ([0-9]+)s.*indirizzo nuovo=([0-9]+).*/\1 \2/p'; }      # secondi e immagini nuove arrivate allo schermo finto
               ( while sleep 10; do nuove 2>/dev/null | tail -1 | cut -d' ' -f2 > schermo.tmp; mv schermo.tmp carico/schermo; done ) & conta=$!
-              p=1; [[ $PARTE != attesa-lunga-4* ]] || p=4; m=100; [[ $PARTE != attesa-lunga* ]] || m=125; avvia attesa $m $p || male=1; kill $web $conta; echo "la pagina del carico:"; grep -o 'GET /esito[^ ]*' carico.log | tail -4; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; echo "ESITO panic SI" | tee -a prova.txt; male=1; fi
+              p=1; [[ $PARTE != attesa-lunga-[24]* ]] || { p=${PARTE#attesa-lunga-}; p=${p%%-*}; }; m=100; [[ $PARTE != attesa-lunga* ]] || m=125; avvia attesa $m $p || male=1; kill $web $conta; echo "la pagina del carico:"; grep -o 'GET /esito[^ ]*' carico.log | tail -4; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; echo "ESITO panic SI" | tee -a prova.txt; male=1; fi
               grep -aq 'HMLBN CHIUSO' serial-attesa.log && echo "ESITO acceso fino in fondo, nessun riavvio SI" | tee -a prova.txt || { echo "ESITO acceso fino in fondo, nessun riavvio NO" | tee -a prova.txt; tail -60 serial-attesa.log | cut -c1-300; }
               grep -aqE 'righe di WindowServer nel registro [1-9][0-9]+' serial-attesa.log || { echo "::error::registro di WindowServer vuoto: i blocchi non si contano"; male=1; }
               for c in TextEdit Calculator Safari 'System Information' Terminal; do grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
@@ -612,12 +612,13 @@ jobs:
               grep -a 'HMLBN \(memoria\|schermo fermo\|campione\)' serial-attesa.log | cut -c1-330 || true
               # gli esiti sono scritti due volte: si guarda l'ultima. Solo le attese da 10 secondi dicono qualcosa della correzione
               for c in 'blocchi dello schermo' 'blocchi sotto carico'; do
-                b=$(grep -ao "HMLBN ESITO $c, attese da 10 secondi [0-9]*" serial-attesa.log | grep -o '[0-9]*$' | tail -1); r=$(grep -ao "HMLBN ESITO $c, ritardi più brevi [0-9]*" serial-attesa.log | grep -o '[0-9]*$' | tail -1)
-                echo "ESITO $c: attese da 10 secondi ${b:-?}, ritardi più brevi ${r:-?}" | tee -a prova.txt; [ "${r:-0}" = 0 ] || echo "::warning::$c: $r ritardi più brevi di 9 secondi, che non sono l'attesa"
+                b=$(grep -ao "HMLBN ESITO $c, attese da 10 secondi [0-9]*" serial-attesa.log | grep -o '[0-9]*$' | tail -1); r=$(grep -ao "HMLBN ESITO $c, altri ritardi [0-9]*" serial-attesa.log | grep -o '[0-9]*$' | tail -1)
+                echo "ESITO $c: attese da 10 secondi ${b:-?}, altri ritardi ${r:-?}" | tee -a prova.txt; [ "${r:-0}" = 0 ] || echo "::warning::$c: $r altri ritardi sotto i 9 secondi, che non sono l'attesa"
                 [[ $PARTE = *senza* ]] || [ "${b:-9}" = 0 ] || { echo "::error::$c: ancora $b attese da 10 secondi"; male=1; }; done
               # lo schermo deve cambiare fino in fondo: la pagina conta i suoi fotogrammi anche se allo schermo non arriva più niente
-              u=$(nuove | awk '$2 != p {t = $1} {p = $2} END {print t + 0}'); f=$(grep -ao 'HMLBN CHIUSO a [0-9]*' serial-attesa.log | grep -o '[0-9]*$' | tail -1)
-              echo "ESITO schermo: ultima immagine nuova a $u s su ${f:-?} $([ $((${f:-99999} - u)) -lt 600 ] && echo SI || echo NO)" | tee -a prova.txt; grep -q '^ESITO schermo:.* SI$' prova.txt || { echo "::error::lo schermo ha smesso di cambiare: i conti sotto carico non valgono"; male=1; }
+              u=$(grep -ao 'HMLBN memoria [0-9]*' serial-attesa.log | head -1 | grep -o '[0-9]*$'); f=$(grep -ao 'HMLBN CHIUSO a [0-9]*' serial-attesa.log | grep -o '[0-9]*$' | tail -1)
+              u=$(nuove | awk -v da="${u:-0}" -v fine="${f:-99999}" 'BEGIN {t = da} $1 >= da && $2 != p {if ($1 - t > m) {m = $1 - t; q = t} t = $1} {p = $2} END {if (fine - t > m) {m = fine - t; q = t} print m, q}')
+              echo "ESITO schermo: sotto carico la pausa più lunga senza immagini nuove è di ${u% *} s, da ${u#* } s $([ "${u% *}" -lt 180 ] && echo SI || echo NO)" | tee -a prova.txt; grep -q '^ESITO schermo:.* SI$' prova.txt || { echo "::error::lo schermo ha smesso di cambiare: i conti sotto carico non valgono"; male=1; }
               u=$(grep -o 'GET /esito?secondi=[0-9]*' carico.log | tail -1 | grep -o '[0-9]*$'); [[ $PARTE != attesa-lunga* ]] || [ "${u:-0}" -ge 3400 ] || { echo "::error::la pagina del carico si è fermata a ${u:-0} s"; male=1; }
               [ -z "${male:-}" ]; exit
             fi

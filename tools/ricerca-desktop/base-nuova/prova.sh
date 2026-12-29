@@ -105,7 +105,7 @@ blocchi() { # blocchi NOME DA_QUANDO...: le volte che WindowServer dice di esser
     if (!n || t - u > 1 || t < u) {if (n) print m, q, n; m = 0; n = 0; q = substr($2, 1, 8)} n++; u = t; if (d > m) m = d} END {if (n) print m, q, n}' /tmp/hml-ws >/tmp/hml-g
   sort -rn /tmp/hml-g | head -12 | awk '{print "fermo " $1 " s, finito alle " $2 ", righe " $3}' | p "$c"
   echo "HMLBN ESITO $c, attese da 10 secondi $(awk '$1 >= 9' /tmp/hml-g | wc -l | tr -d ' ')"
-  echo "HMLBN ESITO $c, ritardi più brevi $(awk '$1 < 9' /tmp/hml-g | wc -l | tr -d ' ')"; }
+  echo "HMLBN ESITO $c, altri ritardi $(awk '$1 < 9' /tmp/hml-g | wc -l | tr -d ' ')"; }
 memoria() { # una riga: MB del sistema, della grafica e del programma più grosso, e le immagini nuove arrivate allo schermo finto (le conta l'host)
   v=$(/usr/bin/vm_stat | awk '/page size of/ {k = $8 / 1048576} /^Pages free/ {l = $3} /^Pages speculative/ {l += $3} /^Pages wired/ {w = $4} /occupied by compressor/ {c = $5} /^Anonymous pages/ {a = $3} END {printf "libera %d fissa %d programmi %d compressa %d", l * k, w * k, a * k, c * k}')
   g=$(/usr/sbin/ioreg -w0 -r -c IOAccelerator -d 1 2>/dev/null | grep -o '"[A-Za-z ]*system memory[A-Za-z ()]*"=[0-9]*' | awk -F= '{gsub(/"/, "", $1); printf " %s %d", $1, $2 / 1048576}')
