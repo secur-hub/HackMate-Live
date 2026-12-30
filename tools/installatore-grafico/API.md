@@ -571,7 +571,7 @@ concede: la pagina dice di usare la guida testuale, e se la persona risponde lo 
 
 (F36a scrive qui le chiamate che le servono; F36b le aggiunge.)
 
-Stato al contratto di `prova/f36b` `b67bde6`. La pagina (`web/app.js`, ramo `prova/f36a`) usa le chiamate di sopra con
+Stato al contratto di `prova/f36b` `c53ad3f`. La pagina (`web/app.js`, ramo `prova/f36a`) usa le chiamate di sopra con
 queste forme, con il token di `<meta name="hml-token">` in `X-HML-Token` su ogni richiesta e la lingua di
 `<meta name="hml-lang">`. I dati finti (`web/finto.js`, `?finto=1&profilo=…`) rispondono così, comprese le richieste che
 seguono. Se una chiamata manca, la pagina non si rompe: la cosa non si vede o si apre la guida testuale (`POST /api/esci`).

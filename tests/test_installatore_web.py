@@ -80,7 +80,7 @@ class FakeHana:
     def live_version(self):
         return "prova"
 
-    def requirements(self):
+    def requirements(self, online=None):
         return [{"id": "ram", "ok": True, "text": "Memoria: 16 GB"}]
 
     def cpu_advice(self):

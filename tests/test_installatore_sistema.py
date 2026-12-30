@@ -69,6 +69,10 @@ class FakeHana2(FakeHana):
     def intel_ready(self, *_a, **_k):
         return self.ready
 
+    def start_intel(self, *a, **k):
+        self.on = {"metal": "1" if k.get("metal") else "0"}     # come il caricatore rifatto dalla fase «intel»
+        return super().start_intel(*a, **k)
+
     def opengl_space(self, *_a, **_k):
         return ""
 
@@ -289,7 +293,8 @@ class Sistema(base.Server):
         self.sys = FakeSys()
         self.assist = FakeAssist()
         self.exited = threading.Event()
-        service = iw.Service(self.hana, hardware=lambda: {"summary": []}, sysmod=self.sys, assist=self.assist,
+        hw = {"summary": [["Processore", "Intel Core i5-8259U"], ["Rete cablata", "Intel I219-V"]]}
+        service = iw.Service(self.hana, hardware=lambda: hw, sysmod=self.sys, assist=self.assist,
                              soloefi=FakeSoloEfi())
         self.srv = iw.make_server(0, self.web, service, token=TOKEN, on_exit=self.exited.set)
         self.port = self.srv.server_address[1]
@@ -360,7 +365,8 @@ class Piano(Sistema):
         self.assertEqual(p["strada"], "anathema")
         self.assertIn("licenze", p["chiedi"])          # i driver non sono pronti sulla chiavetta finta
         self.assertFalse(p["disco"]["deciso"])          # tre dischi adatti
-        self.assertEqual(p["installa"]["driver"], {"intel": True, "metal": False, "opengl": False})
+        self.assertEqual(p["installa"]["driver"], {"intel": True, "metal": True, "opengl": True})
+        self.assertEqual(p["sistema"], "macOS 27 Golden Gate (Anatema)")
         p = self.get("/api/piano?lingua=en")
         self.assertIn("suitable disks", p["disco"]["perche"])
 
@@ -376,6 +382,70 @@ class Piano(Sistema):
         by = {s["id"]: s for s in d["strade"]}
         self.assertEqual(by["stambha"]["esito"], "non_adatta")
         self.assertEqual(by["hackmate"]["esito"], "possibile")
+        self.assertEqual((by["hackmate"]["titolo"], by["anathema"]["titolo"], by["stambha"]["titolo"]),
+                         ("macOS Tahoe 26", "macOS 27 Golden Gate (Anatema)", "macOS 27"))
+        for item in d["strade"]:
+            shown = item["titolo"] + item["sottotitolo"] + item["perche"]
+            for word in ("perimental", "prova", "ricerca"):
+                self.assertNotIn(word, shown)
+            for word in ("Anathema", "Anatema"):
+                self.assertNotIn(word, shown.replace("macOS 27 Golden Gate (Anatema)", ""))
+            self.assertTrue(item["info"])
+
+    def test_impostazioni(self):
+        self.hana.plan = dict(PLAN)
+        d = self.get("/api/impostazioni")
+        by = {x["id"]: x for x in d["impostazioni"]}
+        self.assertTrue(by["metal"]["acceso"] and by["attesa"]["acceso"] and by["processori"]["acceso"])
+        self.assertTrue(by["metal"]["info"])
+        r = self.post("/api/impostazioni", {"valori": {"metal": False, "attesa": False}})
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["installa"]["driver"]["metal"], False)
+        self.assertFalse({x["id"]: x for x in self.get("/api/impostazioni")["impostazioni"]}["metal"]["acceso"])
+        self.assertFalse(self.get("/api/piano")["installa"]["driver"]["metal"])
+        self.assertEqual(self.post("/api/impostazioni", {"valori": {"boh": True}})["codice"], "interruttore")
+        self.assertEqual(self.post("/api/impostazioni", {"valori": {"metal": "si"}})["codice"], "interruttore")
+
+    def test_non_modificabile(self):
+        self.hana.plan = dict(PLAN, metal="no")
+        r = self.post("/api/impostazioni", {"valori": {"metal": True}})
+        self.assertEqual(r["codice"], "non_modificabile")
+
+    def test_pezzi(self):
+        self.hana.plan = dict(PLAN)
+        by = {x["tipo"]: x for x in self.get("/api/pezzi") if x["tipo"] != "disco"}
+        self.assertEqual(by["grafica"]["cosa"], "driver grafici con Metal")
+        self.assertEqual(by["wifi"]["interruttore"], "rete")
+        self.assertEqual(by["rete"]["nome"], "Intel I219-V")          # dal riepilogo di hwprobe
+        disks = [x for x in self.get("/api/pezzi") if x["tipo"] == "disco"]
+        self.assertEqual([x["stato"] for x in disks], ["da_scegliere"] * 3 + ["no"])
+
+    def test_installa_con_gli_interruttori(self):
+        self.hana.plan = dict(PLAN)
+        self.hana.ready = True
+        self.hana.on = {}
+        self.post("/api/impostazioni", {"valori": {"metal": False, "audio": False, "attesa": False, "opengl": False}})
+        d = self.hana.disks[0]
+        r = self.post("/api/installa", {"disco": d["dev"], "nome": d["name"], "modo": "intero", "usa_impostazioni": True})
+        self.assertTrue(r["ok"], r)
+        call = [c for c in self.hana.calls if c[0] == "start_intel"]
+        self.assertTrue(call, (r, self.hana.calls))
+        call = call[0]
+        self.assertEqual(call[1][1], "anawifi")
+        self.assertEqual((call[2]["metal"], call[2]["audio"]), (False, ""))
+        for _ in range(100):
+            if self.starts():
+                break
+            threading.Event().wait(0.02)
+        self.assertEqual(self.starts()[0][3]["extra"]["HML_ATTESA_GRAFICA"], "0")
+
+    def test_driver_dagli_interruttori(self):
+        self.hana.plan = dict(PLAN)
+        r = self.post("/api/driver/prepara", {"usa_impostazioni": True})
+        self.assertEqual(r["codice"], "licenze")                  # le licenze le accetta la persona, con un clic
+        self.assertTrue(self.post("/api/driver/prepara", {"usa_impostazioni": True, "licenze": "AGREE"})["ok"])
+        call = [c for c in self.hana.calls if c[0] == "start_intel"][0]
+        self.assertEqual((call[2]["metal"], call[2]["opengl"], call[2]["licenses"]), (True, True, True))
 
 
 class Rete(Sistema):
