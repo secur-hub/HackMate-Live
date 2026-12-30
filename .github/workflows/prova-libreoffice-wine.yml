@@ -23,7 +23,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Attrezzi
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 flex bison clang lld llvm >/dev/null
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 flex bison clang lld llvm xvfb xauth \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxi-dev libxcursor-dev libxcomposite-dev libxfixes-dev \
+            libfreetype-dev libfontconfig-dev fonts-dejavu-core >/dev/null
       - name: Pezzi degli altri rami e sorgente di Wine 11.23
         run: |
           mkdir altri && bash tools/wine-unito/prendi.sh altri
@@ -33,18 +35,18 @@ jobs:
           cat ../altri/office-patch/patches/*.patch ../altri/office-minori/patches/*.patch | sha256sum | cut -c1-16 > ../chiave.txt
           find . -path ./.git -prune -o -exec touch -h -d '2001-01-01' {} +     # così la compilazione salvata resta buona
       - uses: actions/cache/restore@v4
-        with: { path: wb, key: "wine-11.23-linux-${{ hashFiles('chiave.txt') }}-1" }
+        with: { path: wb, key: "wine-11.23-linux-${{ hashFiles('chiave.txt') }}-2" }
       - name: Compila Wine (prima)
         run: |
           mkdir -p wb; cd wb
-          [ -f Makefile ] || ../wine-src/configure --enable-win64 --without-x --without-freetype --without-gstreamer --without-gnutls --without-sdl \
+          [ -f Makefile ] || ../wine-src/configure --enable-win64 --without-gstreamer --without-gnutls --without-sdl \
             --without-krb5 --without-pulse --without-alsa --without-cups --without-dbus --without-v4l2 --without-wayland --without-vulkan \
             --without-opengl --without-usb --without-pcap --without-netapi --without-capi --without-unwind --disable-tests > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
           make -j"$(nproc)" > make.log 2>&1 || { grep -E 'error' make.log | head -40; exit 1; }
       - uses: actions/cache/save@v4
         if: always()
         continue-on-error: true
-        with: { path: wb, key: "wine-11.23-linux-${{ hashFiles('chiave.txt') }}-1" }
+        with: { path: wb, key: "wine-11.23-linux-${{ hashFiles('chiave.txt') }}-2" }
       - name: Programma di prova e LibreOffice
         run: |
           bash tools/wine-unito/libreoffice/eccezioni.sh $PWD/eccezioni.exe

@@ -4,6 +4,8 @@
 set -uo pipefail
 n=$1; export WINEPREFIX=$PWD/pref-$n WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" HOME=$PWD
 W="$PWD/wb/wine"; esito=0
+# Uno schermo finto: senza driver grafico soffice esce subito, anche con --headless.
+if [ -z "${DISPLAY:-}" ]; then Xvfb :7 -screen 0 1280x800x24 >/dev/null 2>&1 & export DISPLAY=:7; sleep 2; fi
 rm -rf "$WINEPREFIX"; timeout 300 "$W" wineboot -i >/dev/null 2>&1; "$PWD/wb/server/wineserver" -w
 echo "== $n: programma di prova"
 timeout 120 "$W" "$PWD/eccezioni.exe" 2>&1 | tail -30 || esito=1
@@ -14,13 +16,13 @@ S="$WINEPREFIX/drive_c/Program Files/LibreOffice/program/soffice.exe"; [ -f "$S"
 echo "== $n: conversione in PDF senza traccia"
 rm -rf out-$n; mkdir out-$n
 WINEDEBUG=err+all timeout 300 "$W" "$S" --headless --norestore --convert-to pdf --outdir "Z:$PWD/out-$n" "Z:$PWD/prova.html" > lo-$n.txt 2>&1; echo "uscita $?"
-sort lo-$n.txt | uniq -c | sort -rn | head -20
+sort lo-$n.txt | uniq -c | sort -rn | head -25 | cut -c1-250
 "$PWD/wb/server/wineserver" -k; sleep 2
 if [ -s out-$n/prova.pdf ]; then echo "ok   PDF fatto ($(stat -c %s out-$n/prova.pdf) byte)"; else echo "NO   PDF non fatto"; esito=1; fi
 echo "== $n: avvio con traccia $2"
 WINEDEBUG="$2" timeout 300 "$W" "$S" --headless --norestore --convert-to pdf --outdir "Z:$PWD/out-$n" "Z:$PWD/prova.html" > traccia-$n.txt 2>&1
 "$PWD/wb/server/wineserver" -k; sleep 2
-echo "righe $(wc -l < traccia-$n.txt)"; grep -c 'already unregistered' traccia-$n.txt
+echo "righe $(wc -l < traccia-$n.txt)"; [ "$(wc -l < traccia-$n.txt)" -lt 300 ] && cut -c1-250 traccia-$n.txt; grep -c 'already unregistered' traccia-$n.txt
 f=$(grep -m1 'already unregistered' traccia-$n.txt | sed -n 's/.*frame \([0-9A-Fa-f]*\) already.*/\1/p' | tr A-F a-f)
 if [ -n "$f" ]; then
     l=$(grep -n -m1 'already unregistered' traccia-$n.txt | cut -d: -f1)
