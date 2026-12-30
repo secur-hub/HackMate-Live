@@ -497,7 +497,9 @@ concede: la pagina dice di usare la guida testuale, e se la persona risponde lo 
 
 (F36a scrive qui le chiamate che le servono; F36b le aggiunge.)
 
-La pagina (`web/app.js`, ramo `prova/f36a`) usa già tutte le chiamate di sopra con queste forme. I dati finti
+La pagina (`web/app.js`, ramo `prova/f36a`) usa già tutte le chiamate di sopra con queste forme (letto il contratto di
+`prova/f36b` `92a5483`), con il token di `<meta name="hml-token">` in `X-HML-Token` su ogni richiesta e la lingua di
+`<meta name="hml-lang">`. I dati finti
 (`web/finto.js`, `?finto=1&profilo=…`) le rispondono così come sono scritte qui, comprese le richieste che seguono. Se una
 chiamata manca nel servizio, la pagina non si rompe: il campo resta vuoto e la cosa non si vede (o si apre la guida
 testuale con `POST /api/esci`).
@@ -514,11 +516,12 @@ testuale con `POST /api/esci`).
 4. **`GET /api/piano`: `licenze_voci`** (facoltativo): `[{"nome": "Kit di sviluppo del kernel di macOS 26 e 27",
    "dimensione": 1100000000}, …]`, i file gratuiti che si scaricano da Apple, per l'elenco della pagina «Licenze». Il testo
    resta `driver.licenze_testo`.
-5. **Licenze e driver dentro `POST /api/installa`.** La pagina chiede AGREE nella pagina «Licenze» e poi manda tutto
-   insieme: `"licenze": "AGREE"` (o `null`), `"licenze_servono": true|false` (solo informativo). Se i driver della scelta
-   non sono sulla chiavetta, il servizio li prepara come primi passi dello stesso lavoro (nei `previsti` un passo
-   `intel-scarica`, la pagina ha già il nome), invece di una `POST /api/driver/prepara` separata. Se F36b preferisce la
-   chiamata separata, la pagina può farla prima di `installa` e aspettare la fase «intel»: basta dirlo qui.
+5. **Licenze e driver** (allineato al contratto: `driver.pronti`). Se servono le licenze la pagina, dopo AGREE nella pagina
+   «Licenze» e il nome del disco nel riepilogo, manda prima `POST /api/driver/prepara {"scelta": "metal"|"schermo",
+   "opengl": …, "licenze": "AGREE"}`, segue `GET /api/avanzamento` nella pagina «Installazione» e, quando la preparazione
+   è finita senza errori, manda da sola `POST /api/installa` con le stesse scelte. Il testo è `driver.licenze_testo` (o
+   `licenze_testo_opengl` se l'OpenGL è acceso). Richiesta: nei `previsti` della preparazione il passo `intel-scarica`
+   per il download (la pagina ha già il nome «File gratuiti di Apple per i driver»).
 6. **Gli altri campi di `POST /api/installa`** che la pagina manda già: `"password"` (in chiaro, come chiede il corpo di
    `piano.installa`), `"accesso": {"utente", "password"}`, `"assistenza": true|false`, `"identita"` (il campo `identita`
    del disco in `GET /api/dischi`, se il servizio lo mette), `"percorso"`: `"auto"` o `"esperti"`. Nel modo automatico la
@@ -532,8 +535,8 @@ testuale con `POST /api/esci`).
 9. **`POST /api/assistenza/copia` `{"part": "/dev/sdc1"}`** → `{"ok": true, "messaggio": "…"}`: la voce del menu F9
    «Assistenza per un macOS 27 già installato: copiala su una chiavetta» (`assist_mac`). La pagina sceglie la chiavetta
    dall'elenco di `rapporto/destinazioni` (mai quella della live).
-10. **Dischi con macOS 27** (`GET /api/processori/dischi`, `GET /api/pause/dischi`): la pagina legge una lista
-    `[{"dev", "model", "size", "cpus", "attesa"}]` (accetta anche `{"dischi": [...]}`). Per «torna a un processore» manda
+10. **Dischi con macOS 27** (`GET /api/processori/dischi`, `GET /api/pause/dischi`): la pagina legge `{"dischi": [...]}`
+    (accetta anche la lista sola) con `dev`, `model`, `size`, `cpus`, `attesa`. Per «torna a un processore» manda
     `POST /api/processori {"azione": "indietro", "dev": …, "valore": "1"}`; per le pause
     `POST /api/pause {"dev", "vuoi", "conferma": true}` dopo la propria domanda.
 11. **`dopo_strumento`**: quando la pagina si riapre dopo HackMate o Stambha va al passo «Dopo» del percorso in
@@ -550,7 +553,7 @@ fra automatica ed esperti, `GET /api/strade` e `POST /api/strada` (con la domand
 rapporto (con le righe di `GET /api/hardware`), `GET /api/chiavette?strada=…` e `POST /api/chiavetta`, `POST /api/esci`
 con `verso` (`guida`, `hackmate`, `stambha`, `soloefi`, `anathema`, `riavvia`, `spegni`), `GET /api/soloefi?tipo=controlla`
 e `POST /api/soloefi/controlla`. Non le usa (restano nella guida testuale, che la pagina apre con `POST /api/esci`):
-`/api/anathema/*` (area di lavoro, costruzione, copia), `/api/driver/prepara` e `/api/driver/togli`, il controllo
+`/api/anathema/*` (area di lavoro, costruzione, copia), `/api/driver/togli`, il controllo
 completo dell'assistenza.
 
 

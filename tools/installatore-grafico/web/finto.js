@@ -262,7 +262,7 @@ const FINTO = (() => {
         adatto: true, esito: P.checks.some((c) => c[0] === "warn") ? "avvisi" : "ok", strada: "anathema",
         strada_perche: L(lingua, `macOS 27 è già pronto su questa chiavetta e la grafica ${d.name} ha i suoi driver.`,
                          `macOS 27 is already ready on this stick and the ${d.name} graphics has its drivers.`),
-        driver: { intel: true, metal, opengl: false, scelta: metal ? "metal" : "schermo",
+        driver: { intel: true, metal, opengl: false, scelta: metal ? "metal" : "schermo", pronti: !!P.pronti,
                   perche: metal ? L(lingua, "Metal è stato provato fino alla scrivania su un PC vero con questa grafica.", "Metal was tested up to the desktop on a real PC with this graphics.")
                     : L(lingua, "Metal è stato provato solo nel simulatore su questa grafica: si aggiunge solo nel modo per esperti.", "Metal was tested only in the simulator on this graphics: it is added only in the expert mode.") },
         rete: { tipo: d.network, wifi: !!d.wifi, wifi_driver: d.wifi_driver, wifi_live: viaWifi || "",
@@ -282,7 +282,8 @@ const FINTO = (() => {
       return { adatto: true, esito: "ok", strada: "hackmate",
                strada_perche: L(lingua, `Per macOS 27 non c'è un driver per la ${P.grafica}; con ${P.macos.recommended} e OpenCore funziona da sola.`,
                                 `There is no macOS 27 driver for the ${P.grafica}; with ${P.macos.recommended} and OpenCore it works by itself.`),
-               driver: {}, rete: {}, audio: {}, processori: {}, disco: null, assistenza: false, chiedi: ["chiavetta"], avvisi: [], esperti: [], installa: null };
+               driver: {}, rete: {}, audio: {}, processori: {}, disco: null, assistenza: false, chiedi: ["chiavetta"], avvisi: [], esperti: [], installa: null,
+               macos_tahoe: P.macos.recommended };
     }
     return { adatto: false, esito: "non_adatto", strada: "",
              strada_perche: L(lingua, "Su questo computer né macOS 27 né le versioni fino a Tahoe 26 possono partire così com'è.",
@@ -445,9 +446,12 @@ const FINTO = (() => {
         const a = (inst && inst.scelta) || {};
         return { utente: (a.accesso && a.accesso.utente) || "anathema", password: a.password || "Hackmate2026!", quale: a.password && a.password !== "Hackmate2026!" ? "scelta" : "base" };
       }
+      case "/api/driver/prepara":
+        if (c.licenze !== "AGREE") return { ok: false, codice: "licenze", errore: L(lingua, "Servono le licenze.", "The licenses are needed."), domanda: "" };
+        inst = { inizio: Date.now(), passi: [["intel-scarica", 4], ["intel-driver", 2]], scelta: { driver: {} } };
+        return { ok: true };
       case "/api/installa":
         if (!c.disco) return no(lingua, "Disco mancante.", "Disk missing.");
-        if (c.licenze_servono && c.licenze !== "AGREE") return { ...no(lingua, "Servono le licenze.", "The licenses are needed.", "licenze") };
         inst = { inizio: Date.now(), passi: previsti(c), scelta: c };
         return { ok: true };
       case "/api/avanzamento": return avanzamento();
@@ -493,7 +497,7 @@ const FINTO = (() => {
         if (["hackmate", "stambha"].includes(c.verso)) strumento = { inizio: Date.now(), nome: c.verso };
         return { ok: true };
       case "/api/dopo": return dopo();
-      case "/api/processori/dischi": return dischiMacos27(lingua, false);
+      case "/api/processori/dischi": return { dischi: dischiMacos27(lingua, false), danneggiati: [] };
       case "/api/pause/dischi": return dischiMacos27(lingua, true);
       case "/api/processori":
         return { ok: true, messaggio: L(lingua, "Fatto: alla prossima accensione macOS 27 parte con un processore. Ora riavvia e togli la chiavetta.", "Done: at the next start macOS 27 boots with one processor. Now restart and unplug the stick.") };
@@ -501,8 +505,10 @@ const FINTO = (() => {
         if (!c.conferma) return { ok: false, codice: "conferma", errore: "", domanda: "" };
         return { ok: true, messaggio: L(lingua, "Fatto. Ora riavvia e togli la chiavetta.", "Done. Now restart and unplug the stick.") };
       case "/api/soloefi":
-        return [{ part: "/dev/nvme0n1p1", usb: false, esp: true, fstype: "vfat", size: 104_857_600, model: "Samsung SSD 970 EVO Plus 500GB", label: "EFI" },
-                { part: "/dev/sdc1", usb: true, esp: false, fstype: "vfat", size: 31_004_295_168, model: "Kingston DataTraveler 32GB", label: "KINGSTON" }];
+        return [{ part: "/dev/nvme0n1p1", usb: false, esp: true, fstype: "vfat", size: 104_857_600, label: "EFI",
+                  descrizione: L(lingua, "Disco interno Samsung SSD 970 EVO Plus 500GB, partizione EFI", "Internal disk Samsung SSD 970 EVO Plus 500GB, EFI partition") },
+                { part: "/dev/sdc1", usb: true, esp: false, fstype: "vfat", size: 31_004_295_168, label: "KINGSTON",
+                  descrizione: L(lingua, "Chiavetta Kingston DataTraveler 32GB", "Kingston DataTraveler 32GB stick") }];
       case "/api/soloefi/controlla":
         return { ok: true, error: "", part: c.part, efi: "/EFI/OC", opencore: true, kexts: ["Lilu.kext", "WhateverGreen.kext", "AppleALC.kext", "VirtualSMC.kext", "IntelMausi.kext"],
                  kext_check: {}, doctor: { problemi: [L(lingua, "SecureBootModel è «Default»: con una scheda Wi-Fi non Apple meglio «Disabled».", "SecureBootModel is «Default»: with a non-Apple Wi-Fi card «Disabled» is better.")] },

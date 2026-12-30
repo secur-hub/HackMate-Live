@@ -20,9 +20,11 @@
   };
   const SERVIZI = [["rete", "wifi"], ["rapporto", "rapporto"], ["assistenza", "assistenza"], ["strumenti", "strumenti"]];
   const BASE_PW = "Hackmate2026!";
+  const meta = (n) => (document.querySelector(`meta[name="${n}"]`) || {}).content || "";
+  const TOKEN = meta("hml-token");       // il servizio lo mette nella pagina a ogni avvio (API.md)
 
   const S = {
-    lingua: qs.get("lingua") || localStorage.getItem("hml-lingua") || (navigator.language || "it").slice(0, 2),
+    lingua: qs.get("lingua") || meta("hml-lang") || localStorage.getItem("hml-lingua") || (navigator.language || "it").slice(0, 2),
     tema: qs.get("tema") || localStorage.getItem("hml-tema") ||
           (matchMedia("(prefers-color-scheme: dark)").matches ? "scuro" : "chiaro"),
     pagina: qs.has("lingua") || localStorage.getItem("hml-lingua") ? "home" : "lingua",
@@ -60,8 +62,9 @@
   async function api(percorso, corpo) {
     const via = percorso + (percorso.includes("?") ? "&" : "?") + "lingua=" + S.lingua;
     if (FINTA) return FINTO.api(via, corpo);
-    const r = await fetch(via, corpo === undefined ? { cache: "no-store" } :
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+    const tok = TOKEN ? { "X-HML-Token": TOKEN } : {};
+    const r = await fetch(via, corpo === undefined ? { cache: "no-store", headers: tok } :
+      { method: "POST", headers: { "Content-Type": "application/json", ...tok }, body: JSON.stringify(corpo) });
     if (!r.ok) throw new Error(`${percorso}: HTTP ${r.status}`);
     return r.json();
   }
@@ -96,10 +99,11 @@
         audio: (r.audio || {}).driver ? { nome: d.audio_codec || "HDA", perche: r.audio.perche } : null, portatile: !!d.laptop,
         processori: (r.processori || {}).valore === "tutti" || !(r.processori || {}).valore ? "tutti" : "1",
         processori_perche: (r.processori || {}).perche || "", processori_n: (d.cpu || {}).threads,
-        licenze: { servono: (r.chiedi || []).includes("licenze"), voci: r.licenze_voci || [], testo: d.licenze_testo || "" },
+        licenze: { servono: (r.chiedi || []).includes("licenze") || (r.driver || {}).pronti === false, voci: r.licenze_voci || [],
+                   testo: (S.opzioni.opengl && d.licenze_testo_opengl) || d.licenze_testo || "" },
         assistenza_mac: r.assistenza !== false, disco: r.disco || null, installa: r.installa || null,
         utente: ac.utente || "anathema", password_base: ac.password_proposta || BASE_PW, utente_modificabile: !!ac.utente_modificabile,
-        tahoe: { versione: (m.recommended || {}).name || "macOS", riga: m.position || 1, chiavetta_min: 4e9 },
+        tahoe: { versione: r.macos_tahoe || (m.recommended || {}).name || "macOS", riga: m.position || 1, chiavetta_min: 4e9 },
         ostacoli: (ctl.controlli || []).filter((c) => c.level === "block").map((c) => ({ titolo: c.title, testo: c.detail, fare: c.fix })),
       };
     }
@@ -861,7 +865,7 @@
         <div class="dischi" role="radiogroup">${dest.map((x) => {
           const sel = e.dove === x.part;
           return `<button class="disco ${sel ? "scelto" : ""}" role="radio" aria-checked="${sel}" data-efi-dove="${h(x.part)}" tabindex="${sel ? 0 : -1}">
-            <span class="disco-icona">${ic(x.usb ? "usb" : "cartella")}</span><span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(x.model || x.part)}</span>
+            <span class="disco-icona">${ic(x.usb ? "usb" : "cartella")}</span><span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(x.descrizione || x.model || x.part)}</span>
             ${x.esp ? `<span class="etichetta e-verde">${h(t("e_ha_efi"))}</span>` : ""}${x.label ? `<span class="etichetta e-vuoto">${h(x.label)}</span>` : ""}</span>
             <span class="disco-meta"><span class="mono">${h(x.part)}</span><span class="punto">·</span>${h(x.fstype === "vfat" ? "FAT32" : x.fstype || "")} ${h(misura(x.size))}</span></span>
             <span class="radio"></span></button>`;
@@ -1294,7 +1298,7 @@
     if (D.assist !== null) setTimeout(assistenzaSempre, FINTA ? 1500 : 3000);
   }
   async function rispondiAssistenza(dm, si) {
-    if (si === undefined) si = await dialogo({ titolo: t("as_domanda", { chi: (D.assist || {}).chi || "" }), testo: dm.testo, si: t("as_si"), no: t("as_no") });
+    if (si === undefined) si = await dialogo({ titolo: t("as_domanda", { chi: dm.chi || (D.assist || {}).chi || "" }), testo: dm.testo, si: t("as_si"), no: t("as_no") });
     S.domandaVista = dm.rid;
     const r = await api("/api/assistenza/rispondi", { rid: dm.rid, si: !!si }).catch(() => ({}));
     await serve("assist", VIE.assist, true);
@@ -1430,7 +1434,14 @@
     S.occupato = true;
     disegna();
     let risposta;
-    try { risposta = await api("/api/installa", corpo); } catch (e) { risposta = { ok: false, errore: String(e.message || e) }; }
+    if (corpo.licenze === "AGREE") {
+      // i driver non sono sulla chiavetta: si preparano prima, con le licenze accettate (API.md, driver.pronti)
+      const prep = { scelta: corpo.driver.metal ? "metal" : "schermo", opengl: corpo.driver.opengl, licenze: "AGREE" };
+      try { risposta = await api("/api/driver/prepara", prep); } catch (e) { risposta = { ok: false, errore: String(e.message || e) }; }
+      if (risposta.ok) S.dopoDriver = { ...corpo, licenze: null };
+    } else {
+      try { risposta = await api("/api/installa", corpo); } catch (e) { risposta = { ok: false, errore: String(e.message || e) }; }
+    }
     S.occupato = false;
     if (!risposta.ok) {
       await dialogo({ titolo: t("i_errore"), testo: errore(risposta), si: t("chiudi") });
@@ -1447,6 +1458,16 @@
     try { S.prog = await api("/api/avanzamento"); } catch (e) { console.warn(e); }
     if (S.pagina !== "installazione") return;
     if (!S.servizio) disegna({ senzaFuoco: true });
+    if (S.prog && S.prog.finished && !S.prog.failed && S.dopoDriver) {
+      // finita la preparazione dei driver: parte la scrittura del disco con le stesse scelte
+      const corpo = S.dopoDriver;
+      S.dopoDriver = null;
+      const r = await api("/api/installa", corpo).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+      if (!r.ok) { await dialogo({ titolo: t("i_errore"), testo: errore(r), si: t("chiudi") }); S.pagina = "riepilogo"; S.prog = null; return disegna(); }
+      S.prog = { previsti: [], done: [], running: true };
+      S.timer = setTimeout(segui, 600);
+      return;
+    }
     if (S.prog && S.prog.finished && !S.prog.failed) {
       S.timer = setTimeout(() => { if (S.pagina === "installazione" && !S.servizio) avanti(); else segui(); }, 1200);
       return;
