@@ -31,7 +31,11 @@ int wmain(int n, WCHAR **v) {
     if (n == 3 && !wcscmp(v[1], L"scrivi")) { static WCHAR w[4096]; MultiByteToWideChar(CP_UTF8, 0, b, -1, w, 4096); for (WCHAR *p = w; *p && *p != '\r' && *p != '\n'; p++) { batti(0, *p, FALSE); batti(0, *p, TRUE); } puts("scritto"); return 0; }
     if (n == 3 && !wcscmp(v[1], L"tasto")) {
         WORD t = !wcscmp(v[2], L"invio") ? VK_RETURN : !wcscmp(v[2], L"tab") ? VK_TAB : !wcscmp(v[2], L"f9") ? VK_F9 : !wcscmp(v[2], L"esc") ? VK_ESCAPE : !wcscmp(v[2], L"alt+s") ? 'S' : 0; if (!t) return 2;
-        if (t == 'S') batti(VK_MENU, 0, FALSE); batti(t, 0, FALSE); batti(t, 0, TRUE); if (t == 'S') batti(VK_MENU, 0, TRUE); return 0;
+        BOOL alt = t == 'S';
+        if (alt) batti(VK_MENU, 0, FALSE);
+        batti(t, 0, FALSE); batti(t, 0, TRUE);
+        if (alt) batti(VK_MENU, 0, TRUE);
+        return 0;
     }
     if (n == 2 && !wcscmp(v[1], L"figli")) { HWND h = GetForegroundWindow(); if (!h) { puts("nessuna finestra davanti"); return 0; } pezzo(h, 0); EnumChildWindows(h, pezzo, 0); return 0; }
     return 2;
