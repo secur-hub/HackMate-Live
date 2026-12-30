@@ -73,3 +73,32 @@ static f41c_ul f41c_fili(id self, SEL cmd)
 	}
 	return f41c_fili_valore;
 }
+
+/* -[MTLIGAccelDevice minimumLinearTextureAlignmentForPixelFormat:]: in macOS 27 la risposta viene da _MTLDevice (tabelle
+   di Metal), mentre il driver di Tahoe controlla le texture lineari con il suo minLinearTextureAlignmentForPixelFormat:.
+   Se Metal dichiara un allineamento più piccolo, i programmi creano texture da buffer che il driver poi rifiuta (Meteo:
+   abort in validateTextureDescriptor). Qui: il più grande dei due, e una riga per ogni formato in cui differiscono. */
+static f41c_ul f41c_allineamento(id self, SEL cmd, f41c_ul formato)
+{
+	static IMP madre;
+	static SEL vecchio;
+	static unsigned righe;
+	f41c_conta(cmd);
+	if (!madre) {
+		Class c = objc_getClass("MTLIGAccelDevice");
+		void *m = c ? class_getInstanceMethod(class_getSuperclass(c), cmd) : 0;
+		madre = m ? method_getImplementation(m) : 0;
+		vecchio = F41C_S("minLinearTextureAlignmentForPixelFormat:");
+	}
+	f41c_ul a = madre ? ((f41c_ul (*)(id, SEL, f41c_ul))madre)(self, cmd, formato) : 0;
+	f41c_ul b = class_getInstanceMethod(object_getClass(self), vecchio) ?
+	            F41C_MSG(f41c_ul (*)(id, SEL, f41c_ul), self, vecchio, formato) : 0;
+	if (a != b && righe < 24) {
+		char b1[12], b2[12], b3[12];
+		righe++;
+		scrivi("F41c: allineamento lineare, formato ", numero((int)formato, b1), "");
+		scrivi("F41c:   macOS 27 ", numero((int)a, b2), "");
+		scrivi("F41c:   driver ", numero((int)b, b3), "");
+	}
+	return a > b ? a : b;
+}

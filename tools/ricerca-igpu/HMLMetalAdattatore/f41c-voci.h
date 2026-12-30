@@ -5,6 +5,8 @@
  * CoreDisplay, SkyLight, CoreImage o Metal usano davvero; in testa quelli di QuartzCore.
  */
 static const struct f41c_voce F41C_VOCI[] = {
+	/* texture lineari: il più grande fra l'allineamento di Metal 27 e quello del driver (vedi f41c-propri.c) */
+	{"MTLIGAccelDevice", "minimumLinearTextureAlignmentForPixelFormat:", "Q24@0:8Q16", F41C_PROPRIO, 0, 1, (IMP)f41c_allineamento, 1},
 	/* QuartzCore (1 uso ciascuno) */
 	{"MTLIGAccelDevice", "newTextureWithBytesNoCopy:length:descriptor:deallocator:", "@48@0:8^v16Q24@32@?40", F41C_PROPRIO, 0, 4,
 	 (IMP)f41c_texture_da_byte, 0},
