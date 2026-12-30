@@ -1,0 +1,79 @@
+# Fase 1 della prova GTX 1660: la collezione dei driver di macOS 27 con NVClean 39f8921 (build e8c5e9b21160, SENZA firmware
+# NVIDIA) e AnathemaMetalNub, per la copia personale fatta con Anathema 0.1.5. Nessun avvio.
+#
+# DA APPLE scarica: il KDK di macOS 27.3 (26C60) e le intestazioni del kernel dell'SDK. Non si può evitare con la copia cifrata:
+# dentro ci sono i driver già collegati, non i pezzi separati con cui rifare il collegamento (quelli di
+# /Library/Anathema/Drivers/parts li mette solo l'installatore di Anathema, e la nostra copia non passa da lì).
+# Quello che NON scarica: il KDK di Tahoe, l'installatore di macOS, qualunque file di NVIDIA.
+#
+# Esce un archivio 7z cifrato con CHIAVE_PERSONALE, 14 giorni: contiene driver di Apple. Solo uso personale.
+# Il push serve solo a far conoscere il workflow a GitHub: il lavoro parte soltanto a mano e con AGREE.
+name: gtx1660-collezione
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se il proprietario accetta, PER QUESTA COSTRUZIONE, le licenze Apple del KDK di macOS 27.3 e dell'SDK"
+        type: string
+        default: ""
+      copia_da:
+        description: "Prova anathema-prova con la copia personale fatta con Anathema 070cf06"
+        type: string
+        default: "52402174656"
+  push:
+    branches: [prova/gtx1660]
+    paths: [.github/workflows/gtx1660-collezione.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  collezione:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+    steps:
+      - name: Licenza Apple e password
+        env:
+          LICENZE: ${{ inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza licenze_apple=AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+      - uses: actions/checkout@v4
+      - name: Spazio di lavoro
+        run: |
+          bash tools/ricerca-nvidia/pc-1660/spazio.sh clang-18 llvm-18 lld-18 libclang-rt-18-dev zstd
+          echo /usr/lib/llvm-18/bin >>"$GITHUB_PATH"
+      - name: NVClean senza firmware (prima di scaricare il resto)
+        run: bash tools/ricerca-nvidia/pc-1660/nvclean.sh /work/nv && rm -rf /work/nv/nvw /work/nv/ana
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA_DA: ${{ inputs.copia_da }}
+        run: bash tools/ricerca-nvidia/pc-1660/copia.sh "$COPIA_DA"
+      - name: Collezione di prova
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV -e LICENZE_APPLE=AGREE -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
+            -v "$PWD/tools/ricerca-nvidia/pc-1660:/pc-1660:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /pc-1660/collezione-nvidia.sh' | tail -60
+          { echo '```'; grep -E '^net\.summyt' /work/mappa-nvidia.txt; sudo grep -E '"(byte|sha256|build)"' /work/nvidia/collezione.json; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Archivio cifrato
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna; sudo chown -R "$(id -u)" /work/nvidia; cd /work/nvidia; ls -l
+          LC_ALL=C.UTF-8 7z a -t7z -mx=3 -mhe=on -p"$CHIAVE" /work/consegna/collezione-nvclean.7z xkc-nvclean.bin collezione.json >/dev/null
+          LC_ALL=C.UTF-8 7z t -p"$CHIAVE" /work/consegna/collezione-nvclean.7z | tail -2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-collezione-nvclean
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 14

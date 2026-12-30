@@ -44,6 +44,23 @@ jobs:
           python3 tests/test_hmlnvidia.py
           python3 -m unittest discover -s tests -p 'test_guide.py'
 
+  # quello che della collezione si può provare senza Apple: NVClean 39f8921 si costruisce senza firmware ed è la build giusta, e le
+  # nostre modifiche al passo 70 valgono per i sorgenti di Anathema 0.1.5. I .kext non escono dal runner
+  driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 llvm-18 lld-18 libclang-rt-18-dev zstd >/dev/null
+          echo /usr/lib/llvm-18/bin >>"$GITHUB_PATH"; sudo mkdir -p /work && sudo chmod 777 /work
+      - run: bash tools/ricerca-nvidia/pc-1660/nvclean.sh /work/nv
+      - run: |
+          git init -q /work/src; cd /work/src; git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV"; git checkout -q FETCH_HEAD
+          for pt in "$GITHUB_WORKSPACE"/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/070cf06/*.patch; do git apply "$pt" || echo "(patch del sottomodulo: $(basename "$pt"))"; done
+          bash "$GITHUB_WORKSPACE/tools/ricerca-nvidia/pc-1660/passo70-nvidia.sh" /work/src; git diff --stat
+          if bash "$GITHUB_WORKSPACE/tools/ricerca-nvidia/pc-1660/passo70-nvidia.sh" /work/src; then echo "::error::due volte non si deve"; exit 1; fi
+
   banco:
     runs-on: ubuntu-24.04
     timeout-minutes: 120

@@ -1,0 +1,85 @@
+# Fase 2 della prova GTX 1660: la collezione con NVClean parte nel simulatore, SENZA una scheda NVIDIA? Tre partenze dello
+# stesso disco: quella normale, una di prova con «nvc=0», una di prova senza (il driver c'è, la scheda no: deve restare fermo).
+# Dopo ogni prova una partenza normale: xkc.bin e xargs.txt non devono cambiare. Che la scheda vera funzioni non si vede da qui.
+#
+# DA APPLE non scarica niente: macOS viene dalla copia personale cifrata e la collezione da gtx1660-collezione. Si ferma lo stesso
+# senza licenze_apple=AGREE, perché fa girare software Apple. Le schermate escono solo cifrate, i registri pubblici sono nomi e numeri.
+name: gtx1660-simulatore
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se il proprietario è d'accordo a far girare la sua copia di macOS 27 nel simulatore (non scarica niente da Apple)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Prova anathema-prova con la copia personale (la stessa usata per la collezione)"
+        type: string
+        default: "52402174656"
+      collezione_da:
+        description: "Prova gtx1660-collezione riuscita"
+        type: string
+        default: ""
+  push:
+    branches: [prova/gtx1660]
+    paths: [.github/workflows/gtx1660-simulatore.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  simulatore:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+    steps:
+      - name: Consenso, password e collezione
+        env:
+          LICENZE: ${{ inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COLLEZIONE: ${{ inputs.collezione_da }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Serve licenze_apple=AGREE."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          [ -n "$COLLEZIONE" ] || { echo "::error::Serve collezione_da."; exit 1; }
+      - uses: actions/checkout@v4
+      - name: Spazio di lavoro
+        run: bash tools/ricerca-nvidia/pc-1660/spazio.sh qemu-system-x86 ovmf
+      - name: Copia e collezione
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA_DA: ${{ inputs.copia_da }}
+          COLLEZIONE: ${{ inputs.collezione_da }}
+        run: |
+          bash tools/ricerca-nvidia/pc-1660/copia.sh "$COPIA_DA"
+          gh run download "$COLLEZIONE" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-collezione-nvclean -D /work/coll
+          7z x -y -p"$HML_CHIAVE" -o/work/nvidia /work/coll/collezione-nvclean.7z >/dev/null; rm -rf /work/coll
+      - name: Disco
+        run: |
+          sudo env ANATHEMA_REV="$ANATHEMA_REV" bash tools/ricerca-nvidia/pc-1660/disco.sh /work/mac.img
+          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/nvidia/collezione.json /work/stabile.bin >/work/nvidia/manifesto.json
+      - name: Partenze
+        run: |
+          rc=0; sudo python3 -I tools/ricerca-nvidia/pc-1660/simulatore.py /work/mac.img /work/nvidia /work/sim | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?
+          sudo chown -R "$(id -u)" /work/sim; exit $rc
+        shell: bash -eo pipefail {0}
+      - name: Schermate e seriali (solo cifrati)
+        if: always()
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna; [ -d /work/sim ] || exit 0; cd /work/sim; rm -f ./*.fd
+          LC_ALL=C.UTF-8 7z a -t7z -mx=3 -mhe=on -p"$CHIAVE" /work/consegna/simulatore-nvclean.7z . >/dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PERSONALE-cifrato-simulatore-nvclean
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: ignore
