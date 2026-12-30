@@ -1,0 +1,31 @@
+# Le chiavette di «Salva rapporto» e del passo «Chiavetta» su dispositivi veri: FAT32 sul disco intero, exFAT, NTFS,
+# vuota, ext4, tre partizioni e la chiavetta della live scritta con Rufus. Il kernel del runner le presenta come USB
+# (dummy_hcd + g_mass_storage); si salva davvero su ognuna e si rilegge. Nei risultati solo testo.
+name: prova-chiavette
+
+on:
+  workflow_dispatch:
+  # il file non è sul ramo principale: da lì non si può avviare a mano, quindi parte anche a ogni push sul ramo
+  push:
+    branches: [prova/f34]
+    paths:
+      - tools/prova-chiavette/**
+      - .github/workflows/prova-chiavette.yml
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strumenti e moduli del kernel
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dosfstools exfatprogs ntfs-3g parted >/dev/null
+          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "moduli extra non disponibili"
+          uname -r
+      - name: Prova
+        run: bash tools/prova-chiavette/prova.sh

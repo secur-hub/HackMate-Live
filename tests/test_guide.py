@@ -179,6 +179,79 @@ class GuideFlow(unittest.TestCase):
                 self.assertFalse(app.screen._usable(small)[0])
         self._run(go())
 
+    def test_every_stick_is_listed_with_the_reason(self):
+        """Passo «Chiavetta»: una scheda SD nel lettore interno, un FAT32 sul disco intero, un'altra copia della live."""
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "mode").write_text("media")
+        whole = {"name": "sdd", "dev": "/dev/sdd", "size": 32 * 10**9, "model": "Superfloppy", "boot": False,
+                 "mounted": False, "parts": [], "fstype": "vfat", "label": "TUTTO", "usb": True, "kind": "usb"}
+        sd = {"name": "mmcblk0", "dev": "/dev/mmcblk0", "size": 64 * 10**9, "model": "Scheda SD", "boot": False,
+              "mounted": False, "parts": [{"name": "mmcblk0p1", "label": "", "fstype": "exfat", "size": 64 * 10**9}],
+              "usb": False, "kind": "sd"}
+        copy = {"name": "sde", "dev": "/dev/sde", "size": 16 * 10**9, "model": "Vecchia live", "boot": False,
+                "mounted": False, "live": True, "usb": True, "kind": "usb",
+                "parts": [{"name": "sde1", "label": "HACKMATE_LIVE", "fstype": "iso9660", "size": 4 * 10**8}]}
+        hs.usb_disks = lambda: DISKS + [whole, sd, copy]
+        boot = {"name": "sda"}
+        hs.boot_disk = lambda: boot["name"]
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                app.goto(3)
+                await pilot.pause(1.0)
+                screen = app.screen
+                usable = {d["name"]: screen._usable(d) for d in screen._disks}
+                seen["usable"] = usable
+                lst = screen.query_one("#usb-list")
+                seen["rows"] = " ".join(str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count))
+                i = next(i for i, d in enumerate(screen._disks) if d["name"] == "sdd")
+                screen._detail(i)
+                seen["whole"] = self._texts(screen)
+                boot["name"] = ""            # la live non si ritrova più per nome: la copia potrebbe essere lei
+                seen["lost"] = screen._usable(copy)
+        self._run(go())
+        u = seen["usable"]
+        self.assertEqual(u["sdd"], (True, ""))
+        self.assertFalse(u["mmcblk0"][0])
+        self.assertIn("solo con dispositivi USB", u["mmcblk0"][1])
+        self.assertTrue(u["sde"][0])                                  # un'altra copia: si può, con l'avviso
+        self.assertIn("scheda SD, non USB", seen["rows"])
+        self.assertIn("contiene HackMate-Live", seen["rows"])
+        self.assertIn("su tutto il disco (senza partizioni)", seen["whole"])
+        self.assertFalse(seen["lost"][0])
+        self.assertIn("potrebbe essere la chiavetta da cui sta funzionando", seen["lost"][1])
+
+    def test_report_without_a_prepared_stick_goes_to_any_stick(self):
+        """«Salva rapporto» quando HackMate non ha preparato la chiavetta: si sceglie una chiavetta qualsiasi."""
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.verify_stick = lambda: {"found": False, "part": "", "opencore": False, "config": False, "recovery": False}
+        hs.save_candidates = lambda: [
+            {"part": "/dev/sdc1", "disk": "sdc", "label": "", "fstype": "ntfs", "model": "Toshiba", "size": 32 * 10**9,
+             "ok": True},
+            {"part": "", "disk": "sdd", "label": "", "fstype": "", "model": "Nuova", "size": 8 * 10**9, "ok": False,
+             "why": "è vuota", "todo": ""}]
+        saved = []
+        hs.copy_report_to_stick = lambda report_dir, part="", fstype="vfat": (saved.append((part, fstype)), (True, "ok"))[1]
+        hs.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertIn("Non trovo una chiavetta preparata da HackMate", self._texts(app.screen))
+                report = app.screen.query_one("#report")
+                self.assertFalse(report.disabled)
+                report.press()
+                await pilot.pause(0.6)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+        self._run(go())
+        self.assertEqual(saved, [("/dev/sdc1", "ntfs")])
+
     def test_post_stage_and_poweroff(self):
         guide = self.guide
         (self.run_dir / "guide-stage").write_text("post")
@@ -1127,7 +1200,7 @@ class GuideFlow(unittest.TestCase):
         hs.verify_stambha_stick = lambda preferred="": (asked.append(preferred), {
             "found": True, "part": "/dev/sdb1", "boot": True, "config": True})[1]
         saved = []
-        hs.copy_report_to_stick = lambda report_dir, part="": (saved.append(part), (True, "ok"))[1]
+        hs.copy_report_to_stick = lambda report_dir, part="", fstype="vfat": (saved.append(part), (True, "ok"))[1]
         hs.REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
         async def go():
@@ -1288,7 +1361,7 @@ class GuideFlow(unittest.TestCase):
         hs.anathema_report = lambda online=True: dict(self.ANATHEMA_DOC)
         saved = []
         targets = []
-        hs.save_targets = lambda: list(targets)
+        hs.save_candidates = lambda: list(targets)
         hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (
             saved.append((part, files, folder, fstype)), (True, "Salvato sulla chiavetta"))[1]
         seen = {}
@@ -1304,11 +1377,23 @@ class GuideFlow(unittest.TestCase):
                 self.assertFalse(save.disabled)
                 save.press()
                 await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)     # nessuna chiavetta: la finestra aspetta
                 seen["none"] = self._texts(app.screen)
-                targets.append({"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "SanDisk",
-                                "size": 64 * 10**9})
-                save.press()
+                # la chiavetta inserita dopo, prima una vuota: compare da sola, con il motivo
+                targets.append({"part": "", "disk": "sdc", "model": "Nuova", "size": 16 * 10**9, "ok": False,
+                                "why": "è vuota: non ha partizioni né un file system", "todo": "Formattala altrove."})
+                await pilot.pause(1.8)
+                seen["empty"] = self._texts(app.screen)
+                await pilot.press("enter")                                   # non si può usare: resta qui
+                await pilot.pause(0.3)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                targets.insert(0, {"part": "/dev/sdb1", "disk": "sdb", "label": "DATI", "fstype": "exfat",
+                                   "model": "SanDisk", "size": 64 * 10**9, "ok": True})
+                await pilot.pause(1.8)
+                seen["two"] = self._texts(app.screen)
+                await pilot.press("enter")
                 await pilot.pause(0.8)
+                self.assertIsInstance(app.screen, guide.AnathemaModal)
                 seen["saved"] = self._texts(app.screen)
                 await pilot.press("escape")
                 await pilot.pause(0.3)
@@ -1318,15 +1403,41 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("RAPPORTO HARDWARE PER ANATHEMA [x]", seen["text"])          # testo, non markup
         self.assertIn("niente numeri di serie", seen["text"])
         self.assertIn("Come inviarlo", seen["text"])
-        self.assertIn("FAT32 o exFAT", seen["none"])
+        self.assertIn("Nessuna chiavetta collegata", seen["none"])
+        self.assertIn("FAT32, exFAT o NTFS", seen["none"])
+        self.assertIn("compare qui da sola", seen["none"])
+        self.assertIn("/dev/sdc", seen["empty"])
+        self.assertIn("non si può usare", seen["empty"])
+        self.assertIn("è vuota", seen["empty"])
+        self.assertIn("/dev/sdb1", seen["two"])
         self.assertEqual(saved, [("/dev/sdb1", self.ANATHEMA_DOC["files"], "Anathema-Rapporto", "exfat")])
         self.assertIn("Salvato sulla chiavetta", seen["saved"])
+
+    def test_anathema_report_one_stick_saves_at_once(self):
+        guide, hs = self.guide, self.hs
+        hs.anathema_report = lambda online=True: dict(self.ANATHEMA_DOC)
+        saved = []
+        hs.save_candidates = lambda: [{"part": "/dev/sdb", "disk": "sdb", "label": "", "fstype": "ntfs",
+                                       "model": "Toshiba", "size": 32 * 10**9, "ok": True}]
+        hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (saved.append((part, fstype)),
+                                                                                (True, "ok"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_anathema(pilot)
+                app.screen.query_one("#save").press()
+                await pilot.pause(0.8)
+                self.assertIsInstance(app.screen, guide.AnathemaModal)
+        self._run(go())
+        self.assertEqual(saved, [("/dev/sdb", "ntfs")])      # NTFS sul disco intero
 
     def test_anathema_report_with_two_sticks_asks_which(self):
         guide, hs = self.guide, self.hs
         hs.anathema_report = lambda online=True: dict(self.ANATHEMA_DOC)
         saved = []
-        hs.save_targets = lambda: [
+        hs.save_candidates = lambda: [
             {"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "SanDisk", "size": 64 * 10**9},
             {"part": "/dev/sdc1", "label": "", "fstype": "vfat", "model": "Kingston", "size": 16 * 10**9}]
         hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (saved.append((part, fstype)),
@@ -1339,7 +1450,8 @@ class GuideFlow(unittest.TestCase):
                 await self._open_anathema(pilot)
                 app.screen.query_one("#save").press()
                 await pilot.pause(0.5)
-                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                await pilot.pause(0.3)
                 await pilot.press("down")
                 await pilot.press("enter")
                 await pilot.pause(0.8)
@@ -2196,7 +2308,7 @@ class GuideFlow(unittest.TestCase):
 
     def test_assistance_for_an_installed_macos_goes_to_a_stick(self):
         guide, hs, seen, copied, targets = self.guide, self.hs, [], [], []
-        hs.save_targets = lambda: list(targets)
+        hs.save_candidates = lambda: list(targets)
         guide.hana.copy_assist = lambda part, fstype: (copied.append((part, fstype)), (True, "Salvato"))[1]
 
         async def go():
@@ -2206,18 +2318,28 @@ class GuideFlow(unittest.TestCase):
                 if isinstance(app.screen, guide.LanguageScreen):
                     await pilot.press("enter")
                     await pilot.pause(0.3)
-                for keys in (["enter"], ["enter"], ["escape"]):
-                    await pilot.press("f9")
-                    await pilot.pause(0.3)
-                    await pilot.press("end", "enter")
-                    await pilot.pause(0.6)
-                    seen.append(" ".join(self._texts(app.screen).split()))
-                    await pilot.press(*keys)
-                    await pilot.pause(0.6)
-                    targets[:] = [{"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "Kingston", "size": 32 * 10**9}]
+                await pilot.press("f9")
+                await pilot.pause(0.3)
+                await pilot.press("end", "enter")
+                await pilot.pause(0.6)
+                seen.append(" ".join(self._texts(app.screen).split()))        # nessuna chiavetta: aspetta
+                targets[:] = [{"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "Kingston",
+                               "size": 32 * 10**9}]
+                await pilot.pause(1.8)                                       # compare da sola
+                seen.append(" ".join(self._texts(app.screen).split()))
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+                await pilot.press("f9")                                      # anche con una sola chiavetta chiede
+                await pilot.pause(0.3)
+                await pilot.press("end", "enter")
+                await pilot.pause(0.6)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                await pilot.press("escape")
+                await pilot.pause(0.6)
         self._run(go())
-        self.assertIn("Inserisci una chiavetta USB formattata FAT32 o exFAT", seen[0])
-        self.assertIn("trascinala in Applicazioni", seen[1])
+        self.assertIn("Nessuna chiavetta collegata", seen[0])
+        self.assertIn("trascinala in Applicazioni", seen[0])
+        self.assertIn("/dev/sdb1", seen[1])
         self.assertIn("non viene cancellato nulla", seen[1])
         self.assertEqual(copied, [("/dev/sdb1", "exfat")], "only after choosing the stick")
 
@@ -3050,6 +3172,9 @@ class GuideFlow(unittest.TestCase):
         from textual.widgets import Button, Static
         out = [str(w.render()) for w in screen.query(Static)]
         out += [str(b.label) for b in screen.query(Button)]
+        if isinstance(screen, self.guide.SaveTargetModal):      # le righe dell'elenco delle chiavette
+            lst = screen.query_one("#save-list")
+            out += [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
         return "\n".join(out)
 
     def test_language_is_the_very_first_screen(self):

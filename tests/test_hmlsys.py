@@ -370,7 +370,8 @@ class AnathemaHelpers(unittest.TestCase):
                 {"name": "sdc2", "label": "", "fstype": "vfat", "size": 512}]},
         ]
         parts = [t["part"] for t in hs.save_targets()]
-        self.assertEqual(parts, ["/dev/sdb1", "/dev/sdc1"])       # never the live stick, never NTFS
+        # mai la piccola parte di avvio della chiavetta della live; NTFS sì (ntfs3)
+        self.assertEqual(parts, ["/dev/sdb1", "/dev/sdb2", "/dev/sdc1"])
 
     def test_copy_files(self):
         src = self.tmp / "a.txt"
@@ -397,7 +398,7 @@ class AnathemaHelpers(unittest.TestCase):
         self.assertTrue(hs.copy_files_to_partition("/dev/sdb1", [str(src)], "Anathema-Rapporto", "exfat")[0])
         self.assertEqual(self.calls[0][:3], ["mount", "-t", "exfat"])
         for part, folder, kind in (("sdb1", "x", "vfat"), ("/dev/sdb1", "../x", "vfat"), ("/dev/sdb1", "", "vfat"),
-                                   ("/dev/sdb1", "x", "ntfs")):
+                                   ("/dev/sdb1", "x", "ext4")):
             self.assertFalse(hs.copy_files_to_partition(part, [str(src)], folder, kind)[0])
 
     def test_copy_reports_a_mount_failure(self):
