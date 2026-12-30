@@ -769,10 +769,10 @@ if [ "$FASE" = scrivi ]; then
 		fi
 		{ echo "dove=$DOVE"; echo "tabella=$TABELLA"; echo "apfs=$ACC_APFS_N"; echo "esp=$ACC_ESP_N"; echo "esp_nuova=$ACC_ESP_NUOVA"
 			echo "cancellata=$ACC_CANCELLA"; echo "caricatore=$CARICATORE"; } >"$M/accanto.txt"
-		passo usb-disco accanto_copia "$DEV" "$DISK" || exit 2
-		passo usb-caricatore accanto_esp "$DEV" "$W/esp" || exit 2
-		cp -f "$TABELLA" "$W/esp-tabella.gpt" 2>/dev/null && MTOOLS_SKIP_CHECK=1 mcopy -o -i "$DEV@@$ESP_OFF" "$W/esp-tabella.gpt" \
-			::/anathema/tabella-prima.gpt 2>/dev/null; rm -f "$W/esp-tabella.gpt"
+		rimetti="Le altre partizioni non sono state toccate. Per togliere quelle nuove e rimettere la tabella di prima: sgdisk --load-backup=$TABELLA $DEV"
+		passo usb-disco accanto_copia "$DEV" "$DISK" || { echo "$rimetti"; exit 2; }
+		passo usb-caricatore accanto_esp "$DEV" "$W/esp" || { echo "$rimetti"; exit 2; }
+		MTOOLS_SKIP_CHECK=1 mcopy -o -i "$DEV@@$ESP_OFF" "$TABELLA" ::/anathema/tabella-prima.gpt 2>/dev/null || true
 	fi
 	# processori (HML_CPUS, sperimentale): solo sul disco appena scritto, la copia resta com'è
 	if [ -n "${HML_CPUS:-}" ]; then

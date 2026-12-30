@@ -2106,7 +2106,8 @@ class AnathemaScreen(StepScreen):
 
     def _ask_disk(self, extra: dict | None = None) -> None:
         disks = hana.install_targets()
-        usable = [d for d in disks if d["ok"]]
+        # anche i dischi che non si possono cancellare ma dove macOS 27 può andare accanto (area di lavoro, partizione aperta)
+        usable = [d for d in disks if d["ok"] or d.get("side_only")]
         if not usable:
             others = "; ".join(f"{d['dev']}: {d['why']}" for d in disks)
             self._say("warn", L(f"Nessun disco adatto: serve un SSD, un disco interno o una chiavetta da almeno "
@@ -2121,6 +2122,9 @@ class AnathemaScreen(StepScreen):
 
         def label(d: dict) -> str:
             text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds[d['kind']]})"
+            if d.get("side_only"):
+                return text + L(f"  —  solo accanto agli altri sistemi: {d['why']}",
+                                f"  —  only next to the other systems: {d['why']}")
             if d.get("boots"):
                 names = ", ".join(d["boots"])
                 text += L(f"  —  ATTENZIONE: da qui si avvia {names}", f"  —  WARNING: {names} starts from here")
@@ -2147,7 +2151,7 @@ class AnathemaScreen(StepScreen):
             return ""
         choices = [(d["dev"], label(d)) for d in usable]
         # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
-        excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
+        excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"] and not d.get("side_only"))
         note = L("Si può scegliere anche un disco pieno o con Windows: su un disco GPT macOS 27 può andare nello spazio "
                  "libero o in una partizione, lasciando le altre come sono; altrimenti il disco viene cancellato dopo una "
                  "conferma.",
@@ -2173,11 +2177,17 @@ class AnathemaScreen(StepScreen):
             places = hana.install_places(d)
             free = [f for f in places["free"] if f["ok"]]
             parts = [p for p in places["parts"] if p["ok"]]
+            if d.get("side_only") and not free and not parts:
+                self._say("warn", L(f"Su {d['dev']} non si può: {d['why']}; e non c'è spazio libero né una partizione "
+                                    f"adatta per metterci macOS 27 accanto. {places.get('why') or ''}",
+                                    f"Not possible on {d['dev']}: {d['why']}; and there is no free space or suitable "
+                                    f"partition for macOS 27 next to the others. {places.get('why') or ''}"))
+                return
             if not free and not parts:
                 whole(d, places)
                 return
-            options = [("intero", L("Tutto il disco (si cancella tutto quello che c'è)",
-                                    "The whole disk (everything on it is erased)"))]
+            options = [] if d.get("side_only") else [("intero", L("Tutto il disco (si cancella tutto quello che c'è)",
+                                                                  "The whole disk (everything on it is erased)"))]
             options += [(f"libero:{i}", L(f"Spazio libero di {hs.human_size(f['size'])} (non si cancella niente)",
                                           f"Free space of {hs.human_size(f['size'])} (nothing is erased)"))
                         for i, f in enumerate(free)]

@@ -902,7 +902,9 @@ def opencore_disks() -> list[str]:
 def install_targets() -> list[dict]:
     """Dischi su cui installare macOS 27 (il disco costruito più il caricatore di Anathema): chiavette e dischi USB,
     ma anche SSD e dischi interni, vuoti o con partizioni (si cancellano). Mai quello da cui gira la live né quello
-    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'boots', 'unknown', 'ok', 'why'}]
+    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'boots', 'unknown', 'ok', 'why',
+    'side_only'}]
+    'side_only': non si può cancellare (area di lavoro o partizione aperta), ma macOS 27 può andare accanto (install_places).
     'boots': che cosa si avvia da quel disco (esp_boots: OpenCore, Windows... e macOS se c'è un volume APFS o HFS+);
     'unknown': c'è una partizione EFI che non si è riusciti a guardare. Non si scrive niente."""
     release_copy()
@@ -946,10 +948,14 @@ def install_targets() -> list[dict]:
         elif mounted:
             why = L(f"ha una partizione aperta ({mounted}): chiudila e riprova",
                     f"a partition is open ({mounted}): close it and try again")
+        # con l'area di lavoro o una partizione aperta il disco non si cancella, ma macOS 27 può andare accanto, nello
+        # spazio libero o in un'altra partizione (install_places non offre mai quella dell'area né quelle aperte)
+        has_area = bool(area_dev) and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in parts)
+        side_only = bool(why) and size >= TARGET_BYTES and (has_area or bool(mounted))
         out.append({"dev": d.get("path") or f"/dev/{name}", "name": name,
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
                     "kind": kind, "contents": items, "windows": windows or "Windows" in boots, "boots": boots,
-                    "unknown": unknown, "ok": not why, "why": why})
+                    "unknown": unknown, "ok": not why, "why": why, "side_only": side_only})
     return out
 
 
