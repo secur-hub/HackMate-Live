@@ -42,7 +42,7 @@
 #            ALC233 e codec HDMI, IOAudioHDA, Metal, attesa corretta, 4 processori): si aprono Monitor, Sfondo, Salvaschermo e Suono e si
 #            conta se WindowServer cade; in più, nell'ordine: -nometal, -senzaattesa, -iahdaoff (IOAudioHDA spento) o -noaudio
 #            (caricatore senza audio e senza Wi-Fi), -dp (monitor DisplayPort sull'uscita C), -1600 (monitor
-#            finto a 1600x900, come quello del NUC vero), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
+#            finto a 1600x900, come quello del NUC vero), -30bit (EDID con 10 bit per colore e Deep Color HDMI), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
 #            dopo suono (HD 530 come il PC fisso con la 1.12, al posto del NUC8). Rapporti d'arresto solo in testo
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
@@ -82,8 +82,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-vecchio]
-          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-vecchio]
+          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -521,7 +521,7 @@ jobs:
                 -audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-a170,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0
                 -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892)
             elif [[ $PARTE = suono* ]]; then      # F41: UHD 620 3EA9 con la VBT del NUC8, HDMI via LSPCON (uscita B) o DisplayPort (C); HDA del NUC8 con ALC233 e codec HDMI
-              local mo=B r=; [[ $PARTE != *-dp* ]] || mo=C; [[ $PARTE != *-1600 ]] || r=,xres=1600,yres=900      # -1600: monitor finto 1600x900 come il 20M35 del NUC vero
+              local mo=B r=; [[ $PARTE != *-dp* ]] || mo=C; [[ $PARTE != *-1600* ]] || r=,xres=1600,yres=900; [[ $PARTE != *-30bit* ]] || r=$r,edid-bpc=10      # -1600: monitor finto 1600x900 come il 20M35 del NUC vero
               igd=(-device "hml-igd,id=igd,addr=02.0,modello=cfl-gt2,vbt=/work/vbt/vbt-nuc8.bin,lspcon=ls,monitor=$mo$r,audio=on,romfile=/work/hml-gop.rom"
                 -audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-9dc8-nuc8,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0
                 -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc233,muto-coef10=on)
@@ -670,6 +670,7 @@ jobs:
             avvia suono 90 4 || male=1
             echo "== il simulatore: schermo e audio"; grep -aE 'pronta|IMMAGINE|NESSUN SEGNALE|LSPCON|hml-igd: audio|hml-hda' qemu-suono.log | awk '!s[$0]++' | cut -c1-260 | head -80 || true
             ls -l hdmi.wav realtek.wav 2>/dev/null || true
+            echo "== formati dello schermo scelti dal driver (PLANE_CTL, 2 = XRGB 2101010, 4 = XRGB 8888)"; grep -ao 'EDID: [^(]*\|formato [0-9]*' qemu-suono.log | sort | uniq -c | head || true
             am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null 2>&1 || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
