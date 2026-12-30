@@ -54,6 +54,10 @@ Motore unito ricompilato con `finally-una-volta.patch` (81 correzioni): rispetto
 - Motore di prima (52658185481): `eccezioni.exe` 3 errori (prove 6, 7 e 10: `__finally` due volte); PDF non fatto (fermato a 400 s,
   due volte); 21 righe «already unregistered» e `Unhandled exception` con winedbg.
 
+- Stesso giro, prove del motore («solo blocchi e testo»): costruisci, office (caratteri, serie Office, difetti minori, prova
+  ripetuta, cartelle del prefisso copiato, servizio con finestra, attività), nome e misure (2 Mac) tutti verdi. Non girati in questo
+  giro: giochi, linux, finestre, disegno, d2d1 (non toccano i file cambiati in modo diverso da ntdll; da rifare all'unione).
+
 ## Strumenti su questo ramo
 - `eccezioni.cpp`, `eccezioni.sh`: programma nostro (clang, bersaglio MSVC, solo librerie di Wine) con gli schemi
   del bridge UNO di LibreOffice: catch annidati, rilancio, `__try/__except` che prende un'eccezione C++ dentro un
