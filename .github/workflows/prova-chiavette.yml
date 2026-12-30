@@ -5,6 +5,12 @@ name: prova-chiavette
 
 on:
   workflow_dispatch:
+  # il file non è sul ramo principale: da lì non si può avviare a mano, quindi parte anche a ogni push sul ramo
+  push:
+    branches: [prova/f34]
+    paths:
+      - tools/prova-chiavette/**
+      - .github/workflows/prova-chiavette.yml
 
 permissions:
   contents: read
