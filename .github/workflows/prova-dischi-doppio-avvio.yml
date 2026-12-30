@@ -109,7 +109,7 @@ jobs:
       - name: Attrezzi e QEMU (lo stesso della prova del PC B85)
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk ntfs-3g p7zip-full exfatprogs hfsprogs efi-shell-x64 >/dev/null
-          pip install -q virt-firmware >/dev/null 2>&1 || echo "::warning::virt-firmware non installato: la NVRAM si legge solo con efibootmgr"
+          pip install -q virt-firmware >/dev/null 2>&1; virt-fw-vars --help >/dev/null
           git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
           sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools
           sudo docker image prune -f >/dev/null; df -h / /work | cat
@@ -153,9 +153,11 @@ jobs:
           cp -R rootfs-overlay/usr/local/lib/hackmate-live/. $Q/lib/; git log -1 --format='%h %s' > $Q/lib/.ramo
           cp $F/pilota.py $F/pilota_f33b.py $F/via.sh $Q/
           case $DISCO$MODO in [CDEF]*|[AB]intero) b=$DISCO ;; *) b= ;; esac
-          printf '{"bersaglio": "%s", "modo": "%s", "finestre": true}\n' "$b" "$MODO" > $Q/compito.json; cat $Q/compito.json
+          # su D la voce di macOS 27 va al primo posto (scelta «macOS 27» della guida); su C ed E l'ordine resta com'era
+          p=false; [ "$DISCO" != D ] || p=true
+          printf '{"bersaglio": "%s", "modo": "%s", "primo": %s, "finestre": true}\n' "$b" "$MODO" "$p" > $Q/compito.json; cat $Q/compito.json
           truncate -s 256M /work/pilota.raw; mkfs.vfat -n PILOTA /work/pilota.raw >/dev/null
-          MTOOLS_SKIP_CHECK=1 mcopy -s -i /work/pilota.raw $Q/* $Q/lib ::/
+          MTOOLS_SKIP_CHECK=1 mcopy -s -o -i /work/pilota.raw $Q/* ::/
           MTOOLS_SKIP_CHECK=1 mcopy -o -i /work/pilota.raw $Q/lib/.ramo ::/lib/.ramo
       - name: La live in QEMU con tutti i dischi, guidata da pilota.py
         run: |
@@ -188,7 +190,10 @@ jobs:
       - name: L'elenco dei dischi, l'installazione e la NVRAM
         run: |
           cd /work; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/esito.py" esito.json "$DISCO" "$MODO" | tee esito.txt
-          if python3 -c 'import virt.firmware' 2>/dev/null; then echo "== NVRAM di OVMF dopo la live"; virt-fw-vars -i vars.fd --print --verbose 2>/dev/null | grep -iE 'boot[0-9a-f]{4}|bootorder|bootnext|title|devpath|filepath' | cut -c1-200 | head -60; fi
+          echo "== NVRAM di OVMF dopo la live (letta dal file delle variabili)"
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd | tee nvram-dopo.txt
+          voce() { grep -m1 " $1" nvram-dopo.txt | cut -c5-8; }
+          { echo "MAC=$(voce 'macOS 27 (Anathema)')"; echo "WIN=$(voce 'Windows Boot Manager')"; echo "PRIMO=$(sed -n 's/^BootOrder: \([0-9A-F]*\).*/\1/p' nvram-dopo.txt)"; } | tee -a "$GITHUB_ENV"
       - name: Impronte di dopo (devono essere identiche)
         run: |
           cd /work; sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi A B C D E F > impronte-dopo.txt
@@ -219,13 +224,16 @@ jobs:
           # quello che il servizio ha cambiato nel volume di macOS non conta: le impronte di riferimento per gli avvii sono queste
           sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo /work/dischi A B C D E F > /work/impronte-servizio.txt
           rm -rf /work/chiavetta; df -h /work | tail -1
-      - name: Il «Windows» finto parte ancora dalla sua voce (BootNext messo dal pilota)
+      - name: Il «Windows» finto parte ancora dalla sua voce
         if: contains('CDE', matrix.disco) || inputs.modo == 'intero'
         run: |
-          cd /work; disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1 -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
+          cd /work; [ -n "$WIN" ] || { echo "::error::la voce di Windows non c'è più"; exit 1; }
+          if [ "$PRIMO" = "$WIN" ]; then echo "Windows è ancora il primo nell'ordine di avvio: parte da solo"; cp vars.fd vars-win.fd
+          else echo "Windows non è più il primo ($PRIMO): lo si sceglie dal menu (BootNext)"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" prossimo vars.fd vars-win.fd "$WIN"; fi
+          disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1 -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 240 qemu-system-x86_64 \
             -machine q35,accel=kvm,smm=on -cpu host -m 2G -display none -no-reboot -nic none -global driver=cfi.pflash01,property=secure,value=on \
-            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars-win.fd \
             -serial file:/work/serial-windows.log $(disco A 0) $(disco B 1) $(disco C 2) $(disco D 3) $(disco E 4) $(disco F 5) || true
           sudo chmod a+r serial-windows.log; tr -d '\r' < serial-windows.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -aE 'BdsDxe|HMLDOPPIO|Shell|startup' | cut -c1-200 | head -20
           if grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log; then echo "WINDOWS FINTO: parte dalla sua voce"; else echo "::error::il Windows finto non è partito"; fi
@@ -233,6 +241,9 @@ jobs:
         if: contains('CDE', matrix.disco) || inputs.modo == 'intero'
         run: |
           cd /work; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; t0=$(date +%s)
+          [ -n "$MAC" ] || { echo "::error::la voce «macOS 27 (Anathema)» non c'è"; exit 1; }
+          if [ "$PRIMO" = "$MAC" ]; then echo "macOS 27 è il primo nell'ordine di avvio: parte da solo"; cp vars.fd vars-mac.fd
+          else echo "macOS 27 non è il primo ($PRIMO): lo si sceglie dal menu di avvio (BootNext = $MAC)"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" prossimo vars.fd vars-mac.fd "$MAC"; fi
           disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1,discard=unmap -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
           # il disco di macOS e quello di «Windows»: senza ordine di avvio di QEMU, decide la NVRAM (BootOrder)
           # sulle stesse porte SATA della live: le voci di avvio hanno il percorso completo del disco
@@ -242,7 +253,7 @@ jobs:
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout "$((MINUTI * 60))" qemu-system-x86_64 \
             -machine q35,accel=kvm,smm=on -cpu "$CPU" -smp "$SMP" -m 8G -display none -no-reboot \
             -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
-            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars-mac.fd \
             -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-mac.log -vga none \
             -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
             -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
@@ -264,10 +275,12 @@ jobs:
         if: always()
         run: |
           cd /work 2>/dev/null || exit 0; mkdir -p rapporto
-          for f in serial-live.log serial-windows.log serial-mac.log qemu-mac.log esito.json esito.txt confronto-live.txt confronto-fine.txt impronte-dopo.txt dischi/impronte-prima.txt; do
+          for f in serial-live.log serial-windows.log serial-mac.log qemu-mac.log esito.json esito.txt nvram-dopo.txt confronto-live.txt confronto-fine.txt impronte-dopo.txt dischi/impronte-prima.txt; do
             [ -f "$f" ] && sudo cp "$f" rapporto/ || true; done
-          sudo chmod -R a+r rapporto; { echo "### disco $DISCO ($MODO)"; echo '```'; cat esito.txt 2>/dev/null | grep -E '^(ESITO|ERR)' ; tail -1 confronto-live.txt 2>/dev/null
-            grep -ah 'HMLDOPPIO ESITO' serial-mac.log 2>/dev/null | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/'; grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log 2>/dev/null && echo "Windows finto: parte"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          sudo chmod -R a+r rapporto
+          { echo "### disco $DISCO ($MODO)"; echo '```'; grep -E '^(ESITO|ERR)' esito.txt 2>/dev/null || true; tail -1 confronto-live.txt 2>/dev/null || true
+            grep -ah 'HMLDOPPIO ESITO' serial-mac.log 2>/dev/null | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' || true
+            if grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log 2>/dev/null; then echo "Windows finto: parte"; fi; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-doppio-avvio-${{ matrix.disco }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
