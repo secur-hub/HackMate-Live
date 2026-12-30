@@ -170,7 +170,7 @@ class Disco:
         for part in parti:
             nome = Path(part["dev"]).name
             indici = range(MAX_VOLUMI) if part["fs"] == "apfs" else range(1)
-            visti = 0
+            visti = letti = 0
             for i in indici:
                 ok, out = self._monta_uno(part, i, prova)
                 if not ok:
@@ -182,6 +182,7 @@ class Disco:
                     elif i == 0:
                         problemi.append(f"{part['dev']}: {(out.strip().splitlines() or ['?'])[-1][:200]}")
                     continue
+                letti += 1
                 tipo, versione = self.classifica(prova)
                 self._smonta(prova)
                 if not tipo:
@@ -197,13 +198,19 @@ class Disco:
                     continue
                 volumi.append({"dev": part["dev"], "fs": part["fs"], "indice": i, "tipo": tipo, "versione": versione,
                                "dove": str(dove), "utenti": _utenti(dove, tipo), "nome_volume": "", "scrivibile": False})
-            if not visti and part["fs"] == "apfs" and not any(part["dev"] in p for p in problemi):
+            if not visti and letti:
+                problemi.append(L(f"{part['dev']}: {letti} volumi letti, nessuno con un macOS (mancano System e Users)",
+                                  f"{part['dev']}: {letti} volumes read, none with a macOS (no System or Users)"))
+            elif not visti and not any(part["dev"] in p for p in problemi):
                 problemi.append(L(f"{part['dev']}: nessun volume di macOS leggibile", f"{part['dev']}: no readable macOS volume"))
         self._salva({"volumi": volumi, "scrittura": False})
         if not volumi:
-            return {"ok": False, "trovato": True, "volumi": [], "cartella": "", "problemi": problemi,
-                    "messaggio": L("Ho trovato partizioni di macOS, ma nessun volume si apre.",
-                                   "macOS partitions were found, but no volume opens.")}
+            aperte = any("System e Users" in p or "System or Users" in p for p in problemi)
+            return {"ok": False, "trovato": not aperte, "volumi": [], "cartella": "", "problemi": problemi,
+                    "messaggio": L("Nessun macOS trovato: le partizioni APFS si aprono, ma non contengono un sistema macOS.",
+                                   "No macOS found: the APFS partitions open, but they do not contain a macOS system.")
+                    if aperte else L("Ho trovato partizioni di macOS, ma nessun volume si apre.",
+                                     "macOS partitions were found, but no volume opens.")}
         cartella = str(Path(volumi[0]["dove"]).parent)
         return {"ok": True, "trovato": True, "volumi": volumi, "cartella": cartella, "problemi": problemi,
                 "messaggio": L(f"Disco di macOS aperto in sola lettura in {cartella}.",

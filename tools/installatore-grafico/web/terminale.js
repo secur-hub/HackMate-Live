@@ -72,11 +72,12 @@
     // ---------------------------------------------------------------- misure
     adatta() {
       const r = this.prova.getBoundingClientRect();
-      const lw = r.width / 10 || 8, lh = r.height || 17;
+      // la sonda è alta come una riga (1.25em, come .term-riga): con l'altezza del solo carattere le righe sarebbero troppe
+      const lw = r.width / 10 || 8, lh = Math.max(r.height, 1) || 17;
       this.cw = lw; this.ch = lh;
       const box = this.el.getBoundingClientRect();
       const colonne = Math.max(20, Math.floor((box.width - 16) / lw));
-      const righe = Math.max(5, Math.floor((box.height - 12) / lh));
+      const righe = Math.max(5, Math.floor((box.height - 14) / lh));
       if (colonne !== this.colonne || righe !== this.righe) this.ridimensiona(colonne, righe);
     }
     ridimensiona(colonne, righe) {
@@ -461,7 +462,10 @@
     _tasto(ev) {
       ev.stopPropagation();
       if (ev.isComposing || ev.key === "Dead" || ev.key === "Process") return;
-      const k = ev.key, ctrl = ev.ctrlKey, alt = ev.altKey, shift = ev.shiftKey;
+      const k = ev.key, shift = ev.shiftKey;
+      // AltGr (la @, la # e le parentesi quadre sulla tastiera italiana) non è Ctrl+Alt: il carattere passa così com'è
+      const altGr = ev.getModifierState && ev.getModifierState("AltGraph");
+      const ctrl = ev.ctrlKey && !altGr, alt = ev.altKey && !altGr;
       if (ctrl && shift && (k === "C" || k === "c")) { ev.preventDefault(); this.copia(); return; }
       if (ctrl && shift && (k === "V" || k === "v")) { ev.preventDefault(); this.incollaAppunti(); return; }
       if (shift && k === "Insert") { ev.preventDefault(); this.incollaAppunti(); return; }

@@ -303,6 +303,12 @@ class Disco(unittest.TestCase):
         r = FintoMac(volumi={0: "sistema-dati"}).disco().apri()
         self.assertEqual([(v["tipo"], Path(v["dove"]).name) for v in r["volumi"]], [("sistema-dati", "Sistema")])
 
+    def test_apfs_senza_macos(self):
+        r = FintoMac(volumi={0: "vuoto"}).disco().apri()
+        self.assertFalse(r["ok"])
+        self.assertIn("Nessun macOS trovato", r["messaggio"])
+        self.assertTrue(any("1 volumi letti" in p for p in r["problemi"]))
+
     def test_cifrato_spiegato(self):
         r = FintoMac(volumi={0: "sistema"}, cifrato={1}).disco().apri()
         self.assertTrue(r["ok"])

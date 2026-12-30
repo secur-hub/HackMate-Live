@@ -702,7 +702,7 @@ button:disabled { cursor: default; }
 .term.alternativo .term-sopra { display: none; }
 .term-riga { height: 1.25em; overflow: hidden; }
 .term-tastiera { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; resize: none; }
-.term-prova { position: absolute; visibility: hidden; left: 0; top: 0; white-space: pre; }
+.term-prova { position: absolute; visibility: hidden; left: 0; top: 0; white-space: pre; display: inline-block; line-height: 1.25; height: 1.25em; }
 .term-cursore { outline: 1px solid var(--term-cursore); outline-offset: -1px; }
 .term.attivo .term-cursore { background: var(--term-cursore); color: var(--term-bg); outline: 0; }
 .term ::selection { background: var(--term-sel); }
