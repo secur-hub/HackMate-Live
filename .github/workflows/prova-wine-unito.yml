@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
-  # Con «solo d2d1» si fa solo il lavoro d2d1.
+  # Con «solo d2d1» si fa solo il lavoro d2d1. Con «senza disegno» si saltano disegno, d2d1 e nome (per una correzione che non li tocca).
   # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome (e solo nome, se c'è anche «solo nome»).
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
@@ -265,7 +265,7 @@ jobs:
 
   nome:     # un Mac tutto suo: con il DNS muto GitHub può perdere il computer, e con lui i registri di tutto il lavoro
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'senza disegno')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -372,7 +372,7 @@ jobs:
 
   disegno:     # le tre patch per il disegno perso (riaggancio-win32u, riaggancio-winemac, wined3d-misura-prima-della-copia) in macOS 15
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo nome') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo nome') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'senza disegno')"
     runs-on: macos-15-intel
     timeout-minutes: 150
     strategy:
@@ -459,7 +459,7 @@ jobs:
 
   d2d1:     # la 58, la 59 e la 60: gli stessi disegni prima e dopo, forme con curve uguali, disegnatori creati e buttati, lavoro del compilatore OpenGL
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'senza disegno')"
     name: "d2d1 (${{ matrix.nome }})"
     runs-on: macos-15-intel
     timeout-minutes: 120
