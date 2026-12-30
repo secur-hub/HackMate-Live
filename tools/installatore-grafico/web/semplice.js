@@ -325,7 +325,7 @@
     let doveTesto, resta = [], via = [];
     if (dove.modo === "intero") {
       doveTesto = `${t("d_intero")} · ${misura(d.size)}`;
-      via = d.empty ? [] : (d.contents || []);
+      via = d.empty ? [] : (d.contents || []).length ? d.contents : [t("im_tutto_disco")];
     } else if (dove.modo === "libero") {
       doveTesto = t("d_spazio_n", { gb: misura(dove.spazio.size) });
       resta = p.keep || [];
@@ -351,7 +351,7 @@
       <dl class="riepilogo">
         ${riga("disco", t("r_disco"), `<strong>${h(r.d.model)}</strong> <span class="tenue">${h(misura(r.d.size))} · <span class="mono">${h(r.d.dev)}</span></span>`)}
         ${riga("installa", t("r_dove"), h(r.doveTesto))}
-        ${riga("cestino", t("r_cancella"), elenco(r.via, t("r_niente")), r.via.length ? "rossa" : "")}
+        ${riga("cestino", t("r_cancella"), elenco(r.via, t(r.dove.modo === "intero" ? "r_niente_vuoto" : "r_niente")), r.via.length ? "rossa" : "")}
         ${r.dove.modo !== "intero" ? riga("scudo", t("r_resta"), elenco(r.resta, t("r_niente")), "verde") : ""}
         ${riga("grafica", t("r_driver"), h(r.graf))}
         ${riga("wifi", t("r_wifi"), h(r.wifi))}

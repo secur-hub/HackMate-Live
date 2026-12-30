@@ -108,20 +108,7 @@
         ostacoli: (ctl.controlli || []).filter((c) => c.level === "block").map((c) => ({ titolo: c.title, testo: c.detail, fare: c.fix })),
       };
     }
-    // senza /api/piano (servizio di F35b): le stesse regole, decise qui da driver e stato
-    const d = D.driver || {}, st = D.stato || {};
-    if (d.name && st.pronto) {
-      return { strada: "anathema", adatto: true, perche: [], driver: { intel: true, metal: false, opengl: false },
-               metal: d.metal, metal_sicuro: false, rete: d.network_id ? { tipo: "cavo", nome: d.network_name || d.network_id }
-                 : d.wifi ? { tipo: "wifi", nome: d.wifi_name || d.wifi } : { tipo: "usb", nome: "" },
-               audio: d.audio ? { nome: d.audio_codec || "HDA" } : null, portatile: !!d.laptop,
-               processori: ((d.cpu || {}).default || "tutti") === "tutti" ? "tutti" : "1", processori_n: (d.cpu || {}).threads,
-               licenze: { servono: false, voci: [] }, assistenza_mac: true, utente: "anathema", password_base: BASE_PW };
-    }
-    const m = (D.controlli || {}).macos || {};
-    if (["ok", "compromise"].includes(m.status)) {
-      return { strada: "tahoe", adatto: true, perche: [], tahoe: { versione: (m.recommended || {}).name || "macOS", riga: m.position || 1, chiavetta_min: 4e9 } };
-    }
+    // /api/piano non ha risposto (o sta arrivando): nessuna proposta, la persona sceglie da sé
     return { strada: "nessuna", adatto: false, perche: [], ostacoli: [] };
   }
   const strada = () => S.strada || (piano().strada === "nessuna" ? "anathema" : piano().strada);
@@ -291,7 +278,8 @@
         ${carta("auto", "bacchetta", t("h_auto"), [t("h_auto_1"), t("h_auto_2"), t("h_auto_3")], t("o_consigliato"))}
         ${carta("esperti", "esperti", t("h_esperti"), [t("h_esperti_1"), t("h_esperti_2"), t("h_esperti_3")])}
       </div>
-      <p class="nota-legale">${h(t("h_servizi"))}</p></div>`;
+      <p class="nota-legale">${h(t("h_servizi"))}</p>
+      <p class="nota-legale"><button class="collegamento in-linea" data-azione="semplice">${ic("installa")}${h(t("h_semplice"))}</button></p></div>`;
   }
 
   // ------------------------------------------------------------------ automatica: il piano
@@ -340,7 +328,7 @@
       if (d.laptop) out.push({ icona: "batteria", titolo: t("pz_portatile"), nome: t("pz_portatile_nome"), ok: o.laptop && o.intel, azione: o.laptop && o.intel ? t("pz_portatile_driver") : "", perche: t("pz_spento") });
     } else {
       // Tahoe con OpenCore: quello che la chiavetta prepara da sola
-      out.push({ icona: "processore", titolo: t("pz_processore"), nome: hw.processore || "", ok: true, azione: t("pz_tahoe_ok") });
+      out.push({ icona: "processore", titolo: t("pz_processore"), nome: hw.processore || "", ok: true, azione: t("pz_tahoe_ok", { nome: (pi.tahoe || {}).versione || "macOS Tahoe 26" }) });
       out.push({ icona: "grafica", titolo: t("pz_grafica"), nome: hw.grafica || "", ok: true, azione: t("pz_tahoe_grafica") });
       const cavo = rigaHw(/rete cablata|wired/i);
       if (cavo) out.push({ icona: "rete", titolo: t("pz_rete"), nome: cavo, ok: true, azione: t("pz_rete_driver") });
@@ -404,9 +392,16 @@
         <button class="strada ${S.strada === k ? "scelta" : ""}" role="radio" aria-checked="${S.strada === k}" data-strada="${k}" tabindex="${S.strada === k ? 0 : -1}">
           <span class="disco-icona">${ic(icona)}</span><span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(titolo)}</span></span>
           <span class="disco-meta">${h(testo)}</span></span><span class="radio" aria-hidden="true"></span></button>`).join("")}</div>` : "";
+    // nell'automatica macOS 27 si sceglie solo se si può installare davvero (copia pronta e grafica Intel con i driver);
+    // con la ISO semplice al suo posto c'è solo il collegamento alla guida testuale, dove si costruisce o si importa
+    const auto27no = S.percorso === "auto" && !!nonQui.anathema;
+    if (auto27no && S.strada === "anathema") S.strada = consigliata === "tahoe" ? "tahoe" : "";
+    const nome26 = (sv.tahoe || {}).titolo || (pi.tahoe || {}).versione || "macOS Tahoe 26";
     return `<div class="percorsi sistemi" role="radiogroup" aria-label="${h(t("p_sistema"))}">
-        ${carta("anathema", NOME_27, t("s_27_testo"))}${carta("tahoe", "macOS Tahoe 26", t("s_26_testo"))}</div>
-      ${S.strada === "anathema" && !st.pronto ? `<div class="avvisi"><div class="avviso">${ic("attenzione")}<div>${h(t("s_anathema_prepara"))}
+        ${auto27no ? "" : carta("anathema", NOME_27, t("s_27_testo"))}${carta("tahoe", nome26, t("s_26_testo"))}</div>
+      ${auto27no ? `<div class="avvisi"><div class="avviso tenue">${ic("attenzione")}<div>${h(nonQui.anathema)}
+        ${!st.pronto ? `<button class="collegamento in-linea" data-esci="anathema">${h(t("s_prepara_27"))}</button>` : ""}</div></div></div>` : ""}
+      ${!auto27no && S.strada === "anathema" && !st.pronto ? `<div class="avvisi"><div class="avviso">${ic("attenzione")}<div>${h(t("s_anathema_prepara"))}
         <button class="collegamento in-linea" data-esci="anathema">${h(t("s_apri_guida"))}</button></div></div></div>` : ""}
       ${altre}`;
   }
@@ -585,7 +580,7 @@
   }
 
   function campiWifi() {
-    const re = rete() || {}, o = S.opzioni, pi = piano(), live = (pi.rete || {}).wifi_live || (re.via === "wifi" ? re.ssid : "");
+    const o = S.opzioni, pi = piano(), live = (pi.rete || {}).wifi_live || "";
     const corta = o.wifiPass && o.wifiPass.length < 8;
     const stessa = live ? `<div class="riga-opz pad0"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("w_stessa", { rete: live }))}</div>
         <p>${h(t("w_stessa_testo"))}</p></div>${interruttore("wifiStessa", o.wifiStessa)}</div>` : "";
@@ -646,7 +641,7 @@
         <p class="gruppo-nota">${h(o.proc === "tutti" ? t("o_proc_spiega_tutti") : t("o_proc_spiega_uno"))} ${h(t("u_proc_salva"))}</p></div></section>` : "";
     const wifiAuto = S.percorso === "auto" && (pi.rete || {}).tipo === "wifi" && d.wifi ? `
       <section class="gruppo"><h2>${ic("wifi")}${h(t("rm_wifi"))}</h2><div class="lista-inset pad">
-        <p class="gruppo-nota">${h(t("u_wifi_auto"))}</p>${campiWifi()}</div></section>` : "";
+        <p class="gruppo-nota">${h(t(d.network_id ? "u_wifi_auto_cavo" : "u_wifi_auto"))}</p>${campiWifi()}</div></section>` : "";
     const assistE = S.percorso === "esperti" ? `<section class="gruppo spazio-su"><h2>${ic("opzioni")}${h(t("u_altre"))}</h2><div class="lista-inset">
       ${interruttori().filter((x) => ["attesa", "italiano", "assistMac"].includes(x.id)).map((x) => `<div class="riga-opz ${x.disattivo ? "spenta" : ""}"><div class="riga-opz-testo">
         <div class="riga-opz-titolo">${h(x.titolo)}</div><p>${h(x.testo)}</p>${piuInfo(x.id, x.info)}</div>${interruttore(x.id, x.on && !x.disattivo, x.disattivo)}</div>`).join("")}</div></section>` : "";
@@ -679,7 +674,7 @@
     if (Array.isArray(dalServizio) && dalServizio.length) {
       // GET /api/impostazioni di F36b: lo stato degli interruttori resta nel servizio
       const icone = { driver_intel: "grafica", metal: "grafica", opengl: "grafica", rete: "rete", audio: "audio", processori: "processore",
-                      attesa: "tempo", assistenza: "assistenza", disco_intero: "disco" };
+                      attesa: "tempo", assistenza: "assistenza", disco_intero: "disco", portatile: "batteria", lingua_mac: "lingua" };
       return dalServizio.map((x) => ({ id: x.id, servizio: true, icona: icone[x.id] || "opzioni", titolo: x.titolo, testo: t("in_" + x.id) === "in_" + x.id ? "" : t("in_" + x.id),
                                        info: x.info || "", on: !!x.acceso, disattivo: !x.modificabile || (x.id !== "driver_intel" && ["metal", "opengl"].includes(x.id) && !valoreImp("driver_intel")) }));
     }
@@ -708,7 +703,7 @@
     if (!servonoLicenze()) return "";
     const lic = piano().licenze || {};
     const voci = (lic.voci || []).map((v) => `${v.nome}${v.dimensione ? ` (${misura(v.dimensione)})` : ""}`);
-    if (S.opzioni.opengl) voci.push(`${t("l_tahoe")} (1,7 GB)`);
+    if (S.opzioni.opengl && !(lic.voci || []).some((v) => /OpenGL/.test(v.nome))) voci.push(`${t("l_tahoe")} (1,7 GB)`);
     return `<section class="gruppo"><h2>${ic("licenza")}${h(t("l_titolo"))}</h2><div class="lista-inset">
       <div class="riga-opz"><button class="spunta ${S.licenzeOk ? "on" : ""}" role="checkbox" aria-checked="${S.licenzeOk}" data-azione="licenze-ok">${S.licenzeOk ? ICONE.ok : ""}</button>
         <div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("l_clic"))}</div><p>${h(t("l_clic_testo"))}</p>
@@ -727,12 +722,12 @@
                      : interruttore(x.id, x.on && !x.disattivo, x.disattivo)}</div>`).join("");
     const d = D.driver || {};
     const serveWifi = !d.network_id || (D.imp && (D.imp.chiedi || []).includes("wifi")) || !!(piano().rete || {}).wifi_live;
-    const wifi = d.wifi && serveWifi && S.opzioni.reteAudio && S.opzioni.intel ? `<div class="riga-opz-sotto"><p class="gruppo-nota">${h(t("u_wifi_auto"))}</p>${campiWifi()}</div>` : "";
+    const wifi = d.wifi && serveWifi && S.opzioni.reteAudio && S.opzioni.intel ? `<div class="riga-opz-sotto"><p class="gruppo-nota">${h(t(d.network_id ? "u_wifi_auto_cavo" : "u_wifi_auto"))}</p>${campiWifi()}</div>` : "";
     return `
       <section class="gruppo"><div class="gruppo-testa"><h2>${ic("disco")}${h(t("im_dove"))}</h2></div><div class="lista-inset">
         <div class="riga-opz"><span class="comp-icona piccola">${ic("disco")}</span><div class="riga-opz-testo">
           <div class="riga-opz-titolo">${h(r.d.model)} <span class="tenue">&nbsp;· ${h(r.doveTesto)}</span></div>
-          <p class="${r.via.length ? "rosso-t" : ""}">${h(r.via.length ? t("im_cancella", { cosa: r.via.join(", ") }) : t("im_niente_via"))}</p></div>
+          <p class="${r.via.length ? "rosso-t" : ""}">${h(r.via.length ? t("im_cancella", { cosa: r.via.join(", ") }) : t(r.dove.modo === "intero" ? "im_vuoto" : "im_niente_via"))}</p></div>
           <button class="collegamento" data-vai="disco">${h(t("im_cambia"))}</button></div>
         <div class="riga-opz"><span class="comp-icona piccola">${ic("utente")}</span><div class="riga-opz-testo">
           <div class="riga-opz-titolo"><span class="mono">${h(a.utente)}</span> <span class="tenue">&nbsp;· ${h(a.password === (piano().password_base || BASE_PW) ? t("r_pw_base") : t("r_pw_tua"))}</span></div></div>
@@ -756,7 +751,8 @@
     let doveTesto, resta = [], via = [];
     if (dove.modo === "intero") {
       doveTesto = `${t("d_intero")} · ${misura(d.size)}`;
-      via = d.empty ? [] : (d.contents || []);
+      // tutto il disco: si cancella quello che c'è; se l'elenco manca, lo si dice lo stesso (mai «niente» su un disco usato)
+      via = d.empty && !(d.open || []).length ? [] : (d.contents || []).length ? d.contents : [t("im_tutto_disco")];
     } else if (dove.modo === "libero") {
       doveTesto = t("d_spazio_n", { gb: misura(dove.spazio.size) });
       resta = p.keep || [];
@@ -783,7 +779,7 @@
       <dl class="riepilogo">
         ${riga("disco", t("r_disco"), `<strong>${h(r.d.model)}</strong> <span class="tenue">${h(misura(r.d.size))} · <span class="mono">${h(r.d.dev)}</span></span>`)}
         ${riga("installa", t("r_dove"), h(r.doveTesto))}
-        ${riga("cestino", t("r_cancella"), elenco(r.via, t("r_niente")), r.via.length ? "rossa" : "")}
+        ${riga("cestino", t("r_cancella"), elenco(r.via, t(r.dove.modo === "intero" ? "r_niente_vuoto" : "r_niente")), r.via.length ? "rossa" : "")}
         ${r.dove.modo !== "intero" ? riga("scudo", t("r_resta"), elenco(r.resta, t("r_niente")), "verde") : ""}
         ${riga("grafica", t("r_driver"), h(r.graf))}
         ${riga("wifi", t("r_wifi"), h(r.wifi))}
@@ -1109,6 +1105,7 @@
       ["processori", "processore", t("st_processori"), t("st_processori_testo")],
       ["pause", "tempo", t("st_pause"), t("st_pause_testo")],
       ["assistenza-mac", "assistenza", t("st_assist_mac"), t("st_assist_mac_testo")],
+      ["semplice", "installa", t("st_semplice"), t("st_semplice_testo")],
       ["ricomincia", "aggiorna", t("st_ricomincia"), t("st_ricomincia_testo")],
       ["guida", "terminale", t("st_guida"), t("st_guida_testo")],
       ["riavvia", "riavvia", t("st_riavvia"), ""],
@@ -1457,6 +1454,8 @@
     if ("processori" in v) o.proc = v.processori ? "tutti" : "1";
     if ("attesa" in v) o.attesa = v.attesa;
     if ("assistenza" in v) o.assistMac = v.assistenza;
+    if ("portatile" in v) o.laptop = v.portatile;
+    if ("lingua_mac" in v) o.italiano = v.lingua_mac;
     if ("disco_intero" in v && disco()) impostaModo(v.disco_intero ? "intero" : "libero");
   }
   async function cambiaImpostazione(id, on) {
@@ -1662,6 +1661,7 @@
       return vai("home");
     }
     if (k === "guida") return esci("guida");
+    if (k === "semplice") return apriSemplice();
     if (k === "riavvia" || k === "spegni") return energia(k);
     if (k === "assistenza-mac") {
       const dest = await serve("dest", VIE.dest, true) || {};
@@ -1689,6 +1689,13 @@
       .catch((e) => ({ ok: false, errore: String(e.message || e) }));
     S.avviso = { livello: r.ok ? "verde" : "rosso", testo: errore(r) };
     disegna();
+  }
+  // l'installatore semplice di F35a (solo macOS 27, poche pagine): stessa finestra, stesso servizio
+  function apriSemplice() {
+    if (S.prog && S.prog.running) return ok(t("st_semplice"), t("st_occupato"));
+    const q = new URLSearchParams(location.search);
+    q.set("lingua", S.lingua);
+    location.href = "semplice.html?" + q.toString();
   }
   async function energia(k) {
     if (S.prog && S.prog.running) return ok(t("st_" + k), t("st_occupato"));
@@ -1775,6 +1782,7 @@
       case "cerca": D.dischi = undefined; disegna(); return entra();
       case "cerca-reti": D.wifi = undefined; disegna(); await serve("wifi", viaWifi(), true); return disegna();
       case "cerca-chiavette": await serve("dest", VIE.dest, true); return disegna();
+      case "semplice": return apriSemplice();
       case "ricontrolla": await serve("reteRaw", VIE.rete, true); return disegna();
       case "salta":
         if (await dialogo({ titolo: t("n_salta_t"), testo: t("n_salta_testo", { nome: nomeStrumento() }), si: t("n_salta_si"), no: t("n_resta") })) {

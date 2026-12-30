@@ -33,12 +33,15 @@ function servi() {
 // ------------------------------------------------------------------ i giri: [azione, argomenti…]
 //   ["vista", id]  aspetta la pagina   ["foto", nome]  immagine   ["tasto", k]   ["clic", sel]   ["scrivi", sel, testo]
 //   ["js", codice]   ["attesa", ms]   ["indietro-fino", id]  Esc finché si arriva a quella pagina
+//   ["c'è", sel] / ["manca", sel] / ["testo", frase]  controlli: se non tornano, è un errore del giro
 const GIRI = {
   automatica: { profilo: "nuc8", passi: [
     ["vista", "lingua"], ["clic", '[data-lingua-pag="__LINGUA__"]'], ["foto", "01-lingua"], ["tasto", "Enter"],
-    ["vista", "home"], ["foto", "02-home-scelta"], ["tasto", "Enter"],
+    ["vista", "home"], ["c'è", '[data-azione="semplice"]'], ["foto", "02-home-scelta"], ["tasto", "Enter"],
     ["vista", "analisi"], ["attesa", 300], ["foto", "03-auto-computer"], ["tasto", "Enter"],
-    ["vista", "sistema"], ["attesa", 200], ["foto", "04-auto-sistema"], ["tasto", "Enter"],
+    // chiavetta completa, grafica Intel con driver: macOS 27 per primo (già scelto), HackMate come alternativa
+    ["vista", "sistema"], ["attesa", 200], ["c'è", '[data-strada="anathema"][aria-checked="true"]'], ["c'è", '[data-strada="tahoe"]'],
+    ["foto", "04-auto-sistema"], ["tasto", "Enter"],
     ["vista", "disco"], ["attesa", 200], ["foto", "05-auto-disco"], ["tasto", "Enter"],
     ["vista", "accesso"], ["foto", "06-auto-utente-password"], ["tasto", "Enter"],
     ["vista", "impostazioni"], ["attesa", 300], ["foto", "07-auto-impostazioni"],
@@ -95,6 +98,17 @@ const GIRI = {
     ["clic", '[data-strumento="processori"]'], ["attesa", 300], ["foto", "42-strumenti-processori"], ["tasto", "Escape"],
     ["tasto", "Escape"], ["vista", "analisi"], ["indietro-fino", "home"],
   ] },
+  // ISO semplice (macOS 27 non è sulla chiavetta): nell'automatica macOS 27 non si sceglie, c'è solo «Prepara» nella guida
+  isosemplice: { profilo: "nuc8", query: "&iso=semplice", passi: [
+    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["tasto", "Enter"],
+    ["vista", "sistema"], ["attesa", 200], ["manca", '[data-strada="anathema"]'], ["c'è", '[data-strada="tahoe"][aria-checked="true"]'],
+    ["c'è", '[data-esci="anathema"]'], ["testo", "macOS Tahoe 26"], ["foto", "47-iso-semplice-sistema"], ["indietro-fino", "home"],
+  ] },
+  // un fisso di 6ª generazione: HackMate installa Ventura, e la scelta lo dice (non «Tahoe 26»)
+  ventura: { profilo: "fisso530", passi: [
+    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["tasto", "Enter"],
+    ["vista", "sistema"], ["attesa", 200], ["testo", "macOS Ventura 13"], ["foto", "48-sistema-ventura"], ["indietro-fino", "home"],
+  ] },
   efi: { profilo: "fisso530", passi: [
     ["vista", "home"], ["clic", '[data-percorso="esperti"]'], ["tasto", "Enter"], ["vista", "sistema"], ["clic", '[data-strada="soloefi"]'], ["tasto", "Enter"],
     ["vista", "computer"], ["tasto", "Enter"], ["vista", "efi"], ["clic", '[data-efi-dove="/dev/nvme0n1p1"]'], ["foto", "43-efi-controlla"], ["tasto", "Enter"],
@@ -143,6 +157,9 @@ async function giro(browser, base, nome, { tema, lingua, larghezza, altezza, sca
       else if (azione === "scrivi") await page.fill(a, b);
       else if (azione === "js") await page.evaluate(a);
       else if (azione === "attesa") await page.waitForTimeout(a);
+      else if (azione === "c'è" && !(await page.$(a))) errori.push(`in «${await vista()}» manca ${a}`);
+      else if (azione === "manca" && (await page.$(a))) errori.push(`in «${await vista()}» c'è ${a}, che non dovrebbe esserci`);
+      else if (azione === "testo" && !(await page.textContent(".vista")).includes(a)) errori.push(`in «${await vista()}» manca il testo «${a}»`);
       else if (azione === "indietro-fino") {
         for (let i = 0; i < 15 && (await vista()) !== a; i++) { await page.keyboard.press("Escape"); await page.waitForTimeout(220); }
         if ((await vista()) !== a) errori.push(`tornando indietro non si arriva a «${a}» (resta «${await vista()}»)`);
