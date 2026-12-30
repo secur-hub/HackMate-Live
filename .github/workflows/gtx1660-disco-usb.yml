@@ -1,5 +1,6 @@
 # Fase 3 della prova GTX 1660: le due immagini per il PC vero, da scrivere con balenaEtcher.
-#   macos27-gtx1660.img     il disco USB: macOS 27 della copia personale, con la sua collezione stabile. Niente NVIDIA
+#   macos27-gtx1660.img     il disco (USB, o un SSD da mettere dentro il PC): macOS 27 della copia personale, con la sua collezione
+#                           stabile e le correzioni della 1.13. Niente NVIDIA
 #   chiavetta-gtx1660.img   la live di questo ramo, gli attrezzi, la collezione con NVClean, e la parte HML-PROVA (FAT32) dove il
 #                           proprietario copia da Windows il pacchetto ufficiale di NVIDIA, che qui NON c'è e non passa mai
 #
@@ -89,7 +90,10 @@ jobs:
           H=$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
           cp "$GITHUB_WORKSPACE/tools/ricerca-nvidia/pc-1660/PER-CHI-STA-AL-PC.md" PER-CHI-STA-AL-PC.txt
           { echo "Prova della GTX 1660 con macOS 27 (progetto di ricerca). Uso personale, da non condividere."; echo
-            echo "1. Con balenaEtcher scrivi macos27-gtx1660.img su un disco USB vuoto da 64 GB o più, meglio un SSD: viene cancellato."
+            echo "1. Con balenaEtcher scrivi macos27-gtx1660.img su un disco vuoto da 64 GB o più, meglio un SSD: viene cancellato."
+            echo "   Se l'SSD deve andare dentro il PC della prova, scrivilo PRIMA, da fuori, con un adattatore USB-SATA. Mai scegliere in"
+            echo "   Etcher un disco interno. La chiavetta riconosce solo un disco scritto con questa immagine: un macOS 27 installato"
+            echo "   in un altro modo non lo tocca."
             echo "2. Con balenaEtcher scrivi chiavetta-gtx1660.img su una chiavetta da 8 GB o più: viene cancellata."
             echo "3. Togli e rimetti la chiavetta: Windows mostra la parte HML-PROVA. Copia nella sua cartella NVIDIA il file"
             echo "   NVIDIA-Linux-x86_64-620.70.06.run scaricato da nvidia.com, e aspetta che finisca. Se Windows chiede di formattare"

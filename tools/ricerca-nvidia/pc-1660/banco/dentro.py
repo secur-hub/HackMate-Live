@@ -31,6 +31,9 @@ nv.FIRMWARE = {k: tuple(v) for k, v in FINTI["firmware"].items()}
 PC = Path("/run/pc")
 nv.RADICE = PC
 GTX, RX = 0xC0000000, 0xE0000000
+# il disco da cui gira il banco stesso (virtio, montato) nella live vera non c'è: lì il sistema sta in memoria
+tutti_i_dischi = nv.hana._lsblk
+nv.hana._lsblk = lambda: [d for d in tutti_i_dischi() if not str(d.get("name")).startswith("vd")]
 INTERNO = ""                    # il nome del disco interno della prova: si scrive dopo ogni scelta che non sia «controlla»
 hs.RUN.mkdir(parents=True, exist_ok=True)
 
