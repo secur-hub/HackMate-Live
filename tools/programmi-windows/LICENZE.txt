@@ -23,5 +23,13 @@ dentro ci sono pezzi di Arrack, anche loro GPL-3.0. Ogni altro pezzo tiene la su
       https://dl.winehq.org/wine/wine-gecko/2.47.4
   Caratteri: Carlito, Caladea, Inconsolata, Selawik     OFL-1.1;  Open Sans: Apache-2.0 (CARATTERI.txt)
 
+  Componenti (componenti/: catalogo.json e script)       GPL-3.0; le ricette vengono dalle informazioni di winetricks
+      (LGPL-2.1, https://github.com/Winetricks/winetricks): il codice non è copiato
+
+I componenti di Microsoft (Visual C++, .NET, DirectX, MSXML, Visual Basic 6, caratteri core) NON sono inclusi: nell'app ci
+sono solo i loro indirizzi e le impronte sha256. Si scaricano dai server di Microsoft sul computer dell'utente, solo con
+il suo consenso, e sono soggetti alle licenze di Microsoft (il link di ognuna è in componenti/catalogo.json e l'app lo
+mostra prima di scaricare).
+
 Dentro non c'è nessun programma o carattere chiuso di Microsoft, nessuna chiave, nessun attivatore e nessun pezzo di Steam.
 Windows e Office sono marchi di Microsoft; macOS è un marchio di Apple. L'app non è un loro prodotto.

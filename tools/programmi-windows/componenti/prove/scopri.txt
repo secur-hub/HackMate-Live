@@ -1,0 +1,6 @@
+https://aka.ms/vs/17/release/vc_redist.x86.exe
+https://aka.ms/vs/17/release/vc_redist.x64.exe
+https://aka.ms/vc14/vc_redist.x86.exe
+https://aka.ms/vc14/vc_redist.x64.exe
+https://download.microsoft.com/download/E/6/7/E675FFFC-2A6D-4AB0-B3EB-27C9F8C8F696/PowerPointViewer.exe
+https://download.microsoft.com/download/A/2/D/A2D8587D-0027-4217-9DAD-38AFDB0A177E/msxml.msi
