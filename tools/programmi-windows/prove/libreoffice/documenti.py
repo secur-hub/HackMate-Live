@@ -27,4 +27,6 @@ with zipfile.ZipFile(os.path.join(d, "prova.docx"), "w", zipfile.ZIP_DEFLATED) a
         '<w:p><w:r><w:t>Prova DOCX</w:t></w:r></w:p><w:p><w:r><w:t>' + testo + '</w:t></w:r></w:p></w:body></w:document>')
 with open(os.path.join(d, "prova.html"), "w", encoding="utf-8") as f:
     f.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Prova</title></head><body><h1>Prova HTML</h1><p>' + testo + '</p></body></html>')
+with open(os.path.join(d, "prova.csv"), "w", encoding="utf-8") as f:
+    f.write("nome,numero\nuno,1\ndue,2\ntre,3\n")
 print("documenti in", d)

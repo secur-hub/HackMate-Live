@@ -80,19 +80,32 @@ for v in "${VAR[@]}"; do
     docx)        DOC=prova.docx prova docx ;;
     html)        DOC=prova.html prova html ;;
     nativo-docx) DOC=prova.docx OV=$(ov n,b) prova nativo-docx ;;
-    traccia)     TEMPO=300 prova traccia WINEDEBUG=+seh,+loaddll,fixme-all
-                 l=$R/traccia.txt
-                 echo "  librerie di runtime caricate:"; grep -E 'Loaded .*(vcruntime|msvcp|ucrtbase|concrt|msvcrt)' "$l" | sed -E 's/^[0-9a-f]+:trace:loaddll://' | sort | uniq -c | head -30 | sed 's/^/    /'
-                 echo "  eccezioni (codici):"; grep -oE 'code=[0-9a-f]+' "$l" | sort | uniq -c | sort -rn | head -10 | sed 's/^/    /'
-                 n1=$(grep -n -m1 -E 'already unregistered|Unhandled|page fault' "$l" | cut -d: -f1)
-                 if [ -n "$n1" ]; then echo "  le 120 righe prima della prima caduta (riga $n1):"; sed -n "$((n1 > 120 ? n1 - 120 : 1)),$((n1 + 25))p" "$l" | cut -c1-260 | sed 's/^/    /'; fi
-                 echo "  ultime 60 righe:"; tail -60 "$l" | cut -c1-260 | sed 's/^/    /' ;;
-    finestra)    echo "  apro Writer con il documento, aspetto 120 s"
-                 WINEDLLOVERRIDES="winemenubuilder.exe=d" "$WINE" "C:\\Program Files\\LibreOffice\\program\\soffice.exe" "-env:UserInstallation=file:///C:/profili/finestra" \
-                   --norestore --nologo "$(win "$T/doc/prova.odt")" > "$R/finestra.txt" 2>&1 &
+    traccia|traccia-nativo)
+                 if [ $v = traccia ]; then TEMPO=300 prova $v WINEDEBUG=+seh,+loaddll,fixme-all; else OV=$(ov n,b) TEMPO=300 prova $v WINEDEBUG=+seh,+loaddll,fixme-all; fi
+                 l=$R/$v.txt
+                 echo "  moduli e indirizzi:"; grep -E 'Loaded .*(vcruntime|msvcp|ucrtbase|concrt|soffice|sal3|cppu|mergedlo)' "$l" | sed -E 's/^[0-9a-f]+:trace:loaddll:[a-z_]+ //' | sort -u | head -30 | sed 's/^/    /'
+                 c1=$(grep -n -m1 -E 'code=c0000005|already unregistered|Unhandled' "$l" | cut -d: -f1)
+                 if [ -n "$c1" ]; then fi1=$(sed -n "${c1}p" "$l" | cut -d: -f1)
+                   echo "  storia delle eccezioni C++ del filo $fi1 fino alla prima caduta (riga $c1):"
+                   head -n "$((c1 + 3))" "$l" | grep "^$fi1:" | grep -E 'Register|Unregister|FindAndUnlink|CreateFrameInfo|call_catch|find_catch_block|RtlUnwindEx code|RtlUnwindEx calling|dispatch_exception code|detect rethrow|handler returned|matched type|name=' | tail -90 | cut -c1-230 | sed 's/^/    /'; fi
+                 ;;
+    solo-vcrt)   OV="vcruntime140=n,b" prova solo-vcrt ;;
+    solo-concrt) OV="concrt140=n,b" prova solo-concrt ;;
+    solo-msvcp)  OV="msvcp140_1,msvcp140_atomic_wait,msvcp140_codecvt_ids=n,b" prova solo-msvcp ;;
+    nativo-html) DOC=prova.html OV=$(ov n,b) prova nativo-html ;;
+    nativo-csv)  DOC=prova.csv OV=$(ov n,b) prova nativo-csv ;;
+    nativo-2)    PROF=nativo OV=$(ov n,b) prova nativo-2 ;;
+    regola)      # la regola nel registro dell'ambiente, solo per soffice.bin: niente variabili, come farebbe l'app
+                 for p in soffice.bin soffice.exe; do for d in $RT; do "$WINE" reg add "HKCU\\Software\\Wine\\AppDefaults\\$p\\DllOverrides" /v $d /t REG_SZ /d native,builtin /f > /dev/null 2>&1; done; done; spegni
+                 prova regola; DOC=prova.docx prova regola-docx ;;
+    finestra|finestra-nativo)
+                 x=""; [ $v = finestra ] || x=$(ov n,b)
+                 echo "  apro Writer con il documento, aspetto 120 s"
+                 WINEDLLOVERRIDES="winemenubuilder.exe=d${x:+;$x}" "$WINE" "C:\\Program Files\\LibreOffice\\program\\soffice.exe" "-env:UserInstallation=file:///C:/profili/$v" \
+                   --norestore --nologo "$(win "$T/doc/prova.odt")" > "$R/$v.txt" 2>&1 &
                  sleep 120; entro 60 env WINEDEBUG=-all "$WINE" "$N/finestre.exe" 2>/dev/null | tr -d '\r' | grep -v '|finestre.exe|' | cut -c1-300 | sed 's/^/    aperta: /'
                  entro 60 env WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' | grep -iE 'soffice|winedbg' | sed 's/^/    processo: /'
-                 grep -E 'Unhandled|page fault|already unregistered' "$R/finestra.txt" | sort | uniq -c | head | sed 's/^/    /'; spegni; kill %1 2>/dev/null ;;
+                 grep -E 'Unhandled|page fault|already unregistered' "$R/$v.txt" | sort | uniq -c | head | sed 's/^/    /'; spegni; kill %1 2>/dev/null ;;
     *) echo "variante sconosciuta $v" ;;
   esac
 done
