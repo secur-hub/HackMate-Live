@@ -62,6 +62,23 @@ def start_service() -> tuple[subprocess.Popen, str] | None:
     return None
 
 
+PAGES = ("semplice.html",)       # oltre alla pagina completa (index.html): l'installatore semplice di F35a
+
+
+def first_page(cmdline: str | None = None) -> str:
+    """La pagina da aprire: quella completa, oppure l'installatore semplice se lo chiede la guida (F9,
+    HML_INSTALLATORE_PAGINA=semplice.html) o la riga di avvio (hml.installatore=semplice)."""
+    page = os.environ.get("HML_INSTALLATORE_PAGINA", "")
+    if page in PAGES:
+        return page
+    if cmdline is None:
+        try:
+            cmdline = Path("/proc/cmdline").read_text(encoding="utf-8")
+        except OSError:
+            cmdline = ""
+    return "semplice.html" if "hml.installatore=semplice" in cmdline.split() else ""
+
+
 def zoom_for(height: int, scale: int) -> float:
     """Pagina pensata per 768-900 righe: sugli schermi alti si ingrandisce (oltre il fattore intero di GTK)."""
     logical = height / max(scale, 1)
@@ -87,7 +104,7 @@ def main() -> int:
     prefix = url.rstrip("/")
     shown = {"ok": False}
 
-    win = Gtk.Window(title="Installa macOS 27")
+    win = Gtk.Window(title="HackMate-Live")
     win.set_decorated(False)
     ctx = WebKit2.WebContext.get_default()
     ctx.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
@@ -148,7 +165,10 @@ def main() -> int:
     win.add(view)
     win.fullscreen()
     win.show_all()
-    view.load_uri(url)
+    page = first_page()
+    if page:
+        log(f"apro {page}")
+    view.load_uri(url.rstrip("/") + "/" + page if page else url)
     signal.signal(signal.SIGTERM, lambda *_a: GLib.idle_add(Gtk.main_quit))
     try:
         Gtk.main()

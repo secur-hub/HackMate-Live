@@ -43,7 +43,7 @@ def from_iso(iso: str, work: Path) -> tuple[Path, Path, str]:
         cfg = (mnt / "boot/grub/grub.cfg").read_text(errors="replace")
         label = re.search(r"--label\s+(\S+)", cfg).group(1)
         kbd = (re.search(r"hml\.kbd=(\S+)", cfg) or [None, "it"])[1]
-        entry = re.search(r'menuentry "Installa macOS 27 \(grafico\)[^{]*\{\s*linux\s+\S+\s+([^\n]*)', cfg)
+        entry = re.search(r'menuentry "Installazione grafica[^{]*\{\s*linux\s+\S+\s+([^\n]*)', cfg)
         print("voce del menu:", entry.group(0).splitlines()[0] if entry else "NON TROVATA")
     finally:
         subprocess.run(["sudo", "umount", str(mnt)], check=False)
@@ -100,7 +100,9 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="hml-qemu-"))
     kernel, initrd, base = from_iso(iso, work)
     qmp_path = str(work / "qmp.sock")
-    append = f"{base} log_buf_len=4M quiet loglevel=3 nomodeset hml.installatore=auto hml.lang=it"
+    # hml.prova_pc=nuc8: la macchina virtuale non ha una grafica Intel; la modalità di prova fa finta di quella di un NUC8
+    # (installatore_prova.PROVA_PC) perché il percorso automatico arrivi fino a «Impostazioni installazione»
+    append = f"{base} log_buf_len=4M quiet loglevel=3 nomodeset hml.installatore=auto hml.prova_pc=nuc8 hml.lang=it"
     cmd = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "6144", "-smp", "4",
            "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf()}",
            "-vga", "none", "-device", f"bochs-display,xres={w},yres={h}",

@@ -18,12 +18,24 @@ import hmlsys as hs
 
 SECONDS_PER_MINUTE = 3       # un «minuto» dei passi previsti dura 3 secondi
 
+# Solo per le prove in macchina virtuale, che non ha una grafica Intel: con hml.prova_pc=nuc8 (HML_INSTALLATORE_PROVA_PC)
+# la modalità di prova fa finta che la grafica, la rete, il Wi-Fi e l'audio siano quelli di un NUC8 (lo stesso intel_plan()
+# che la guida darebbe lì), così il percorso automatico arriva fino a «Impostazioni installazione». La pagina lo dice
+# (/api/stato «prova»); dischi, rete vera della live e rapporto restano quelli della macchina virtuale.
+PROVA_PC = {
+    "nuc8": {"model": "cfl", "platform": "", "hdmi": "no", "name": "Iris Plus 655", "laptop": False, "simulated": True,
+             "metal": "desktop", "memory": "", "needs_mb": 0, "stolen_mb": 64, "network": "anawifi",
+             "network_id": "8086:15be", "wifi": "9df0", "wifi_driver": "anathema", "audio": "ioaudiohda",
+             "audio_codec": "Realtek ALC233", "opengl": True},
+}
+
 
 class ProvaHana:
     """hana con macOS «pronto» e scritture finte. Tutto il resto passa a hmlanathema."""
 
-    def __init__(self, real=hana, speed: float = 1.0):
+    def __init__(self, real=hana, speed: float = 1.0, pc: str = ""):
         self._real = real
+        self._pc = dict(PROVA_PC.get(pc) or {})
         self._speed = speed
         self._lock = threading.Lock()
         self._started = 0.0
@@ -63,6 +75,12 @@ class ProvaHana:
         if self._phase == "intel" and self._finished():
             return dict(self._on)
         return dict(self._on) if self._phase == "scrivi" else {}
+
+    def intel_plan(self) -> dict:
+        return dict(self._pc) if self._pc else self._real.intel_plan()
+
+    def opengl_space(self, *_a, **_k) -> str:
+        return "" if self._pc else self._real.opengl_space(*_a, **_k)
 
     def intel_ready(self, *_a, **_k) -> bool:
         return True      # come sulla chiavetta completa: i driver di questa scheda sono pronti
@@ -132,8 +150,12 @@ class ProvaHana:
             if self.running():
                 return False, "Una costruzione è già in corso."
             self._on = {"modello": plan.get("model", ""), "piattaforma": plan.get("platform", ""),
-                        "rete": str(network), "audio": audio, "metal": "1" if metal else "0"}
-            steps = [("intel-driver", 2 * SECONDS_PER_MINUTE)] + ([("metal-pezzi", 2 * SECONDS_PER_MINUTE)] if metal else [])
+                        "rete": str(network), "audio": audio, "metal": "1" if metal else "0",
+                        "opengl": "1" if opengl else "0", "portatile": "0" if laptop == "0" else ""}
+            steps = [("intel-driver", (5 if licenses else 2) * SECONDS_PER_MINUTE)] \
+                + ([("metal-pezzi", 2 * SECONDS_PER_MINUTE)] if metal else []) \
+                + ([("intel-opengl", 3 * SECONDS_PER_MINUTE)] if opengl else [])
+            self._licenses = licenses
             self._begin("intel", steps)
             hs.log("installatore prova: driver FINTI (prova)")
             return True, ""
@@ -180,6 +202,9 @@ class ProvaHana:
     def cpu_back(self, dev: str) -> tuple[bool, str]:
         return self._finto(f"processori su {dev}")
 
+    def copy_assist(self, part: str, fstype: str = "vfat") -> tuple[bool, str]:
+        return self._finto(f"HackMate Assistenza su {part}")
+
     def wait_set(self, dev: str, want: str) -> tuple[bool, str]:
         return self._finto(f"pause dello schermo su {dev}")
 
@@ -203,8 +228,15 @@ class ProvaHana:
                                                             for n, r, m in self._history + done))
         done = self._history + done
         tail = [f"=== [prova] {n}" for n, _r, _m in done] + ([f"=== [prova] {current}"] if current else [])
-        finished = self._finished() and self._phase == "scrivi"
-        if finished:
+        if current == "intel-driver" and getattr(self, "_licenses", False):
+            # come chiavetta-intel.sh: i titoli rientrati, prima gli scaricamenti da Apple (finti), poi il resto
+            tail += ["  intestazioni del kernel (SDK di Apple) (prova: niente scaricato)", "  KDK di macOS 27.3 (prova)"]
+            if t > self._steps[0][1] / 2:
+                tail.append("  HMLGraficaIntel (prova)")
+        finished = self._finished()
+        if finished and self._phase == "scrivi":
             tail.append("=== [prova] fatto: disco scritto (FINTO, modalità di prova)")
+        elif finished:
+            tail.append("=== [prova] fatto: driver Intel (FINTI, modalità di prova)")
         return {"done": done, "current": current, "failed": failed, "tail": tail[-12:], "finished": finished,
                 "running": self.running()}
