@@ -151,7 +151,7 @@ componenti() {   # solo con il catalogo finto (prove/componenti-finti): niente d
   togli_finta() { rm -f "$B/Programmi/drive_c/windows/system32/hmlfinta.dll" "$B/Programmi/componenti-finti/finto-vc"; : > "$C/chiamate.txt"; }
   sessione "creazione: la casella dei componenti essenziali c'è ed è spenta di base"
   prova "Programmi creato e programma installato" installa "Installa Prova Manca.exe" Programmi "Prova Manca"
-  prova "la domanda aveva la casella" grep -q 'domanda ambiente.*casella: Prepara anche i componenti essenziali di Windows' "$D"
+  prova "la domanda aveva la casella" grep -q 'casella: Prepara anche i componenti essenziali di Windows (scaricati da Microsoft)' "$D"
   prova "spenta: non si scarica niente" niente
 
   sessione "riconoscimento: senza «Accetto» non si scarica niente"
@@ -190,8 +190,9 @@ componenti() {   # solo con il catalogo finto (prove/componenti-finti): niente d
   prova "solo quello che mancava" test "$(awk '{print $2, $3}' "$C/chiamate.txt" | tr '\n' ' ')" = "finto-vc --accetto-licenza "
 
   sessione "creazione con la casella accesa"
-  : > "$C/chiamate.txt"; rispondi "ambiente=Giochi" "ambiente.casella=1" "licenza=Accetto"
-  prova "Giochi creato e programma installato" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "con i componenti essenziali" grep -q 'essenziali in Giochi: 2 di 2' "$D"
+  : > "$C/chiamate.txt"; rispondi "ambiente=Giochi" "ambiente.casella=1" "licenza=Accetto"; segna; open "$HOME/Downloads/Installa Prova Gioco.exe"   # non con installa(): riscrive le risposte
+  prova "Giochi creato e programma installato" eval 'aspetta 420 dopo "finito Installa Prova Gioco.exe" && [ -d "$AV/Prova Gioco.app" ]'; prova "con i componenti essenziali" dopo 'essenziali in Giochi: 2 di 2'
+  prova "la casella accesa e la licenza chiesta" eval 'dopo "risposta ambiente: Giochi con la casella" && dopo "risposta licenza: Accetto"' 
   prova "dopo la licenza accettata" test "$(awk '{print $2, $3}' "$C/chiamate.txt" | tr '\n' ' ')" = "finto-base --accetto-licenza finto-vc --accetto-licenza "
   echo "-- chiamate agli script finti"; cat "$C/chiamate.txt"; cp "$C/chiamate.txt" "$R/"; cp -R "$B/Programmi/hackmate-componenti" "$R/componenti-Programmi" 2>/dev/null
 }

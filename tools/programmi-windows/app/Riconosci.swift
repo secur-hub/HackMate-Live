@@ -52,7 +52,7 @@ func leggiCatalogo(_ dati: Data) -> [Componente]? {
         switch d["licenza"] ?? d["license"] {
         case let s as String: if s.hasPrefix("http") { c.link = s } else { c.licenza = s }
         case let l as [String: Any]:
-            c.licenza = testoItaliano(l["nome"] ?? l["name"] ?? l["titolo"]); c.link = (l["url"] as? String) ?? (l["link"] as? String) ?? testoItaliano(l["url"] ?? l["link"])
+            c.licenza = testoItaliano(l["nome"] ?? l["name"] ?? l["titolo"] ?? l["nota"]); c.link = (l["url"] as? String) ?? (l["link"] as? String) ?? testoItaliano(l["url"] ?? l["link"])
         default: break
         }
         if c.link.isEmpty { c.link = (d["licenza_url"] as? String) ?? (d["link_licenza"] as? String) ?? "" }
@@ -110,11 +110,11 @@ let dllComponenti: [(dll: [String], id: [String], nome: String)] = [
     (["mscoree", "mscorwks", "mscorlib", "clr.dll"], ["dotnet48", "netfx48", "dotnet-framework-48", "dotnetfx48", "dotnet"], ".NET Framework 4.8"),
     (["hostfxr", "hostpolicy", "coreclr"], ["dotnetdesktop8", "dotnet-desktop-8", "windowsdesktop8", "dotnet8", "dotnetdesktop6", "dotnet-desktop-6", "windowsdesktop6", "dotnet6"], ".NET Desktop Runtime"),
     (["d3dx9_", "d3dx10", "d3dx11", "d3dxof"], ["d3dx9", "directx-d3dx9", "directx9", "directx"], "DirectX (d3dx9)"),
-    (["d3dcompiler_"], ["d3dcompiler", "d3dcompiler_47", "directx-d3dcompiler", "d3dx9", "directx"], "DirectX (d3dcompiler)"),
-    (["xaudio2_", "x3daudio1_", "xactengine", "xapofx"], ["xaudio", "xaudio2", "xaudio2_7", "directx-xaudio", "directx"], "DirectX (XAudio)"),
+    (["d3dcompiler_"], ["d3dcompiler_47", "d3dcompiler", "d3dcompiler_43", "directx-d3dcompiler", "d3dx9", "directx"], "DirectX (d3dcompiler)"),
+    (["xaudio2_", "x3daudio1_", "xactengine", "xapofx"], ["xact", "xaudio", "xaudio2", "xaudio2_7", "directx-xaudio", "directx"], "DirectX (XAudio)"),
     (["msxml4"], ["msxml4", "msxml"], "MSXML 4"),
     (["msxml6", "msxml3"], ["msxml6", "msxml"], "MSXML 6"),
-    (["msvbvm60", "msvbvm50", "mscomctl.ocx", "mscomct2.ocx", "comdlg32.ocx", "richtx32.ocx", "msflxgrd.ocx", "tabctl32.ocx", "comct332.ocx", "msstdfmt"], ["vb6", "vbrun6", "vb6run", "vbrun60", "vbrun"], "Visual Basic 6"),
+    (["msvbvm60", "msvbvm50", "mscomctl.ocx", "mscomct2.ocx", "comdlg32.ocx", "richtx32.ocx", "msflxgrd.ocx", "tabctl32.ocx", "comct332.ocx", "msstdfmt"], ["vb6run", "vb6", "vbrun6", "vbrun60", "vbrun"], "Visual Basic 6"),
 ]
 
 /// Quale componente porta ciascuna DLL mancante. Le DLL che nessun componente porta restano fuori (le dice il registro).
@@ -154,11 +154,25 @@ func domandaComponenti(programma: String, _ c: [Componente]) -> String {
 func spiegaComponente(_ codice: Int32, _ nome: String) -> String {
     switch codice {
     case 0: return ""
+    case 1: return "Non posso installare \(nome) adesso: l'ambiente non c'è o è occupato da un'altra installazione. Riprova fra poco."
     case 2: return "La licenza di \(nome) non è stata accettata: non ho scaricato niente."
     case 3: return "Non riesco a scaricare \(nome) da Microsoft. Controlla la connessione a internet e riprova."
     case 4: return "Il file di \(nome) scaricato da Microsoft non è quello atteso, quindi non l'ho installato. Riprova più tardi."
     case 5: return "L'installazione di \(nome) non è riuscita. Guarda il registro e riprova; se succede ancora usa «Ripara»."
     default: return "L'installazione di \(nome) non è riuscita (codice \(codice)). Riprova."
+    }
+}
+/// Una riga di installa-componente.sh («SCARICO id nome byte», «INSTALLO id verbo n/tot»…) detta in italiano; nil se non dice niente all'utente.
+func rigaAvanzamento(_ r: String) -> String? {
+    let p = r.split(separator: " ").map(String.init); guard let primo = p.first else { return nil }
+    switch primo {
+    case "SCARICO": return "scarico da Microsoft\(p.count > 3 ? " " + p[2] : "")\(p.count > 3 ? " (" + dimensioneLeggibile(Int64(p[3]) ?? 0) + ")" : "")"
+    case "CACHE": return "già scaricato"
+    case "INSTALLO": return "installo" + (p.count > 3 ? " (passo \(p[3].replacingOccurrences(of: "/", with: " di ")))" : "")
+    case "COMPONENTE", "PIANO", "LICENZA", "REGISTRO", "GIA": return nil
+    case "FATTO": return "fatto"
+    case "ERRORE": return p.count > 3 ? p[3...].joined(separator: " ") : "errore"
+    default: return r.count < 140 ? r : nil
     }
 }
 func dimensioneLeggibile(_ b: Int64) -> String {

@@ -69,7 +69,7 @@ extension Motore {
     var scelteComponenti: Archivio<SceltaComponenti> { Archivio(file: cartellaComponenti.appendingPathComponent("scelte.json"), vuoto: SceltaComponenti()) }
 
     private func variabiliComponenti(_ segno: String) -> [String: String] {
-        var v = variabili(segno); v["WINE"] = Self.wine.path; v["WINESERVER"] = Self.wineserver.path
+        var v = variabili(segno); v["WINE"] = Self.wine.path; v["WINESERVER"] = Self.wineserver.path; v["PW_WINE"] = Self.wine.path; v["PW_AMBIENTE"] = ambiente.rawValue
         v["PATH"] = Self.cartella.appendingPathComponent("bin").path + ":" + (v["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"); return v
     }
     /// Gli id dei componenti già installati in questo ambiente, chiesti a elenco-componenti.sh.
@@ -102,7 +102,7 @@ extension Motore {
                 throw Guaio(titolo: fermati() ? "Installazione di \(c.nome) interrotta" : "\(c.nome) ci mette troppo", consiglio: "Puoi riprovare quando vuoi da «Componenti di Windows…».", registro: r)
             }
             // l'ultima riga del registro dice a che punto è
-            if let t = try? String(contentsOf: r, encoding: .utf8), let u = t.split(whereSeparator: \.isNewline).last.map(String.init), u != ultima, u.count < 140 { ultima = u; avanzamento("\(c.nome): \(u)") }
+            if let t = try? String(contentsOf: r, encoding: .utf8), let u = t.split(whereSeparator: \.isNewline).last.map(String.init), u != ultima { ultima = u; if let x = rigaAvanzamento(u) { avanzamento("\(c.nome): \(x)") } }
             usleep(300_000)
         }
         let codice = p.terminationStatus; diario("componente \(c.id) in \(ambiente.rawValue): codice \(codice)")

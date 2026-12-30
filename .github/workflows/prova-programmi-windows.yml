@@ -42,7 +42,8 @@ jobs:
           set +e; bash $F/installa-componente.sh "$A" finto-vc; c=$?; set -e; rm -f $F/chiamate.txt
           [ $c = 2 ] && [ ! -e "$A/componenti-finti" ] && [ "$(bash $F/elenco-componenti.sh "$A")" = "[]" ] || { echo "::error::lo script finto ha fatto qualcosa senza licenza"; exit 1; }
           echo "senza --accetto-licenza: codice 2, niente scaricato"
-          if [ -f tools/programmi-windows/componenti/catalogo.json ]; then python3 -c 'import json,sys; json.load(open(sys.argv[1]))' tools/programmi-windows/componenti/catalogo.json; echo "catalogo vero leggibile"; fi
+          # il catalogo vero di componenti/ letto come lo legge l'app: le DLL portano ai componenti giusti
+          swiftc -o catalogo-vero tools/programmi-windows/app/Riconosci.swift tools/programmi-windows/prove/componenti/catalogo-vero.swift && ./catalogo-vero tools/programmi-windows/componenti/catalogo.json
       - name: Programmi e installatori di prova
         if: always()
         run: |

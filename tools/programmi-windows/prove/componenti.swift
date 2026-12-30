@@ -56,5 +56,6 @@ func ok(_ n: String, _ b: Bool, _ d: Any = "") { print(b ? "ok   \(n)" : "NO   \
     ok("la domanda", domandaComponenti(programma: "Prova", [vc]) == "A «Prova» serve Visual C++ 2015-2022 di Microsoft. Vuoi scaricarlo da Microsoft?", domandaComponenti(programma: "Prova", [vc]))
     ok("la domanda con due", domandaComponenti(programma: "P", [catalogo[3], catalogo[4]]).contains("servono DirectX 9 (d3dx9) e DirectX (XAudio) di Microsoft"))
     ok("errori chiari", spiegaComponente(2, "X").contains("non ho scaricato niente") && spiegaComponente(3, "X").contains("connessione") && spiegaComponente(4, "X").contains("non l'ho installato") && spiegaComponente(5, "X").contains("registro"))
+    ok("avanzamento in italiano", rigaAvanzamento("SCARICO vcrun2022 vc_redist.x64.exe 25635768") == "scarico da Microsoft vc_redist.x64.exe (24 MB)" && rigaAvanzamento("INSTALLO vcrun2022 esegui 2/3") == "installo (passo 2 di 3)" && rigaAvanzamento("PIANO a b") == nil && rigaAvanzamento("ERRORE 3 x non raggiungibile") == "non raggiungibile", rigaAvanzamento("SCARICO vcrun2022 vc_redist.x64.exe 25635768") ?? "")
     print(male == 0 ? "COMPONENTI: tutte riuscite" : "COMPONENTI: \(male) non riuscite"); exit(male == 0 ? 0 : 1)
 } }
