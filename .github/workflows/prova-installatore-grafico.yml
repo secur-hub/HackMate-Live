@@ -3,6 +3,10 @@
 # NOSTRA interfaccia: niente di Apple, nessun dato personale. Vanno negli artifact.
 name: prova-installatore-grafico
 on:
+  # dal ramo: si avvia cambiando tools/installatore-grafico/prova-qemu/avvia.txt (il file del workflow non è su main)
+  push:
+    branches: [prova/f35b]
+    paths: ["tools/installatore-grafico/prova-qemu/avvia.txt"]
   workflow_dispatch:
     inputs:
       risoluzione:
@@ -40,9 +44,10 @@ jobs:
         run: |
           sudo chmod 666 /dev/kvm
           iso=$(ls iso/*.iso | head -1)
-          python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito "${{ inputs.risoluzione }}"
-          if [ -n "${{ inputs.ingrandimento }}" ]; then
-            python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito-alta "${{ inputs.ingrandimento }}" --breve
+          python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito "${{ inputs.risoluzione || '1280x800' }}"
+          alta="${{ github.event_name == 'push' && '1920x1080' || inputs.ingrandimento }}"
+          if [ -n "$alta" ]; then
+            python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito-alta "$alta" --breve
           fi
       - name: Misura della ISO
         if: always()
