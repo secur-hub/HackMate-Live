@@ -260,6 +260,7 @@ struct HmlIgd {
     uint32_t gt_resets;
     /* audio dello schermo (audio=on): il buffer ELD di ogni transcoder e la sua posizione, chi ascolta i cambi */
     bool audio;
+    uint32_t edid_bpc;         /* F41, edid-bpc=10: il monitor dichiara 10 bit per colore (EDID 1.4 byte 20 e Deep Color HDMI); 0 = come prima */
     uint32_t eld[3][HML_ELD_BYTES / 4];
     int eld_addr[3];
     uint32_t audio_writes;     /* scritture nei registri audio già scritte nel registro */
@@ -2695,6 +2696,13 @@ static void build_edid(HmlIgd *s)
         return;
     }
     qemu_edid_generate(s->edid, 128, &info);
+    if (s->edid_bpc) {                                   /* F41: byte 20 di EDID 1.4: digitale, profondità, interfaccia */
+        unsigned d = s->edid_bpc <= 6 ? 1 : s->edid_bpc <= 8 ? 2 : s->edid_bpc <= 10 ? 3 : 4;
+        unsigned porta = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : PORT_B;
+        bool hdmi = !s->kbl && (porta == PORT_B || s->skl);      /* NUC8: HDMI (LSPCON) sulla B, DisplayPort sulla C */
+        s->edid[20] = 0x80 | (d << 4) | (hdmi ? 0x2 : 0x5);
+        SAY("EDID: %u bit per colore, interfaccia %s (byte 20 = %#x)", s->edid_bpc, hdmi ? "HDMI-a" : "DisplayPort", s->edid[20]);
+    }
     /* un'estensione CEA-861 con il blocco HDMI: senza, il monitor sarebbe DVI */
     uint8_t *c = s->edid + 128;
     memset(c, 0, 128);
@@ -2711,6 +2719,9 @@ static void build_edid(HmlIgd *s)
         c[2] += sizeof(adb);
     }
     memcpy(c + at, vsdb, sizeof(vsdb));
+    if (s->edid_bpc >= 10) {
+        c[at + 6] |= 0x18;                               /* F41: HDMI Deep Color 30 bit e YCbCr 4:4:4 */
+    }
     uint8_t sum = 0;
     for (int i = 0; i < 127; i++) {
         sum += c[i];
@@ -2881,6 +2892,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
+    DEFINE_PROP_UINT32("edid-bpc", HmlIgd, edid_bpc, 0),              /* F41: 6, 8, 10, 12 bit per colore nell'EDID; 0 = quella di QEMU */
     DEFINE_PROP_BOOL("audio", HmlIgd, audio, false),                   /* registri audio e codec HDMI (hml-hda.c) */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
