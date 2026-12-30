@@ -34,7 +34,8 @@ echo "firmati da Microsoft ma liberi, come li pubblica il progetto Wine: $(print
 printf '%s\n' "$liberi" | grep . | sed "s#^$A/##" | sed 's/^/   /' || true
 if find "$A" -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'segoe*' -o -iname 'consola*' -o -iname 'aptos*' -o -iname 'arial*.ttf' -o -iname 'times.ttf' \
     -o -iname 'verdana*.ttf' -o -iname 'winword*' -o -iname 'excel.exe' -o -iname 'powerpnt*' -o -iname 'outlook.exe' \
-    -o -iname '*.msi' -o -iname '*.cab' -o -iname '*.msu' -o -iname '*steamclient*' \) | grep .; then sbaglio "file con nomi di Microsoft o di Steam"; fi
+    -o -iname '*.msi' -o -iname '*.cab' -o -iname '*.msu' -o -iname '*steamclient*' \) ! -path "$M/share/wine/mono/*/support/winemono-support.*" | grep .; then sbaglio "file con nomi di Microsoft o di Steam"; fi
+# winemono-support.msi/.cab: il pacchetto di supporto di Wine Mono, fatto e pubblicato dal progetto Wine Mono
 
 echo "== programmi del Mac"
 n=0
@@ -43,7 +44,15 @@ while IFS= read -r -d '' f; do
     if codesign -dvv "$f" 2>&1 | grep -qE 'Authority=(Software Signing$|Apple Mac OS Application Signing)'; then sbaglio "firmato da Apple: ${f#"$A"/}"; fi
 done < <(find "$A" -type f -print0)
 echo "$n file del Mac, nessuno firmato da Apple"
-if find "$A" \( -name '*.framework' -o -name '*.kext' -o -name '*.bundle' \) | grep .; then sbaglio "framework, kext o bundle dentro l'app: da guardare"; fi
+if find "$A" \( -name '*.framework' -o -name '*.kext' -o -name '*.bundle' \) ! -path "$M/lib/GStreamer.framework" ! -path "$M/lib/GStreamer.framework/*" | grep .; then sbaglio "framework, kext o bundle dentro l'app: da guardare"; fi
+# GStreamer.framework viene con il Wine per Mac di Gcenx (LGPL; i plugin hanno ognuno la sua licenza): che cosa c'è
+G="$M/lib/GStreamer.framework"
+if [ -d "$G" ]; then
+    echo "GStreamer.framework: $(du -sh "$G" | cut -f1), versione $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$G/Versions/Current/Resources/Info.plist" 2>/dev/null || ls "$G/Versions" | tr '\n' ' ')"
+    echo "plugin: $(find "$G" -path '*gstreamer-1.0/*' -name 'libgst*.dylib' -o -path '*gstreamer-1.0/*' -name 'libgst*.so' | sed 's#.*/libgst##; s#\.[a-z]*$##' | sort | tr '\n' ' ')"
+    echo "librerie con licenza GPL o con brevetti, da guardare: $(find "$G" \( -iname '*x264*' -o -iname '*x265*' -o -iname '*faac*' -o -iname '*lame*' -o -iname '*mpeg2*' -o -iname '*a52*' -o -iname '*dvdread*' -o -iname '*fdk*' \) | sed 's#.*/##' | sort | tr '\n' ' ')"
+    find "$G" -iname 'COPYING*' -o -iname 'LICENSE*' | head -5
+fi
 codesign --verify --strict "$A" && echo "firma ad hoc dell'app intera: buona"
 
 echo "== misure (al massimo 2 GB per file nella release)"
