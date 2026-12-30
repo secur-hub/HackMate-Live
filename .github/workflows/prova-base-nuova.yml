@@ -508,8 +508,8 @@ jobs:
               [ "$(grep -c '^FATTO' /work/kit.txt)" = 3 ] && echo "ESITO kit di Meteo: applica, ripristina, applica SI" | tee -a /work/prova.txt || { echo "::error::kit di Meteo"; exit 1; }
             fi
             if [[ $PARTE = *-predefinito* ]]; then      # come nel ramo per la chiavetta: le regole accese di base, nessun file
-              m="nessun file, di base validazione,memoria,compressione,uso"; rm "$X/metal-texture"
-              sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "validazione,memoria,compressione,uso"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
+              m="nessun file, di base validazione,formato,memoria,compressione,uso"; rm "$X/metal-texture"
+              sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "validazione,formato,memoria,compressione,uso"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
               grep -q '^#define TX_PREDEFINITO "validazione' tools/ricerca-igpu/HMLMetalAdattatore/texture.c; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
             fi
             sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '

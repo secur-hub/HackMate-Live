@@ -1,5 +1,5 @@
 #!/bin/sh
-# HackMate: correzione di Meteo per la grafica Intel con Metal (HMLMetalAdattatore con il ripiego «validazione»).
+# HackMate: correzione di Meteo per la grafica Intel con Metal (HMLMetalAdattatore con i ripieghi «validazione» e «formato»).
 # Da lanciare come root nella shell della live (F9), dalla cartella del kit sulla chiavetta:
 #     sh hml-meteo.sh applica      salva l'adattatore di adesso nel kit e mette quello nuovo nel disco di macOS
 #     sh hml-meteo.sh ripristina   rimette l'adattatore salvato

@@ -2,7 +2,8 @@ Kit di Meteo per HackMate (grafica Intel con Metal, macOS 27 già installato)
 
 Che cosa fa: Meteo si chiudeva da solo (MTLReportFailure nella validazione delle texture del driver Intel). Il kit
 cambia solo l'adattatore Metal nel disco di macOS (/usr/lib/HMLMetalAdattatore.dylib, un file di HackMate) con uno
-che non fa più validare i descrittori al driver Intel, come in macOS 26. Metal resta acceso. Niente reinstallazione.
+che cambia i formati a 10 bit «XR» (che la grafica Intel non ha) in quelli equivalenti che ha, e che non fa più
+validare i descrittori al driver Intel, come in macOS 26. Metal resta acceso. Niente reinstallazione.
 
 1. Spegni macOS (Spegni, non Sospendi).
 2. Copia la cartella kit-meteo sulla chiavetta (nella parte che si vede da Windows o da macOS).

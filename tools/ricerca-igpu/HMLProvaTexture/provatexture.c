@@ -162,10 +162,10 @@ static const struct caso CASI[] = {
 	BASE("R16Float", 25, 5, PRIV),
 	BASE("A8Unorm lettura", 1, 1, PRIV),
 	BASE("R32Uint atomico", 53, 0x23, PRIV),
-	BASE("BGR10_XR", 554, 5, PRIV),
-	BASE("BGR10_XR_sRGB", 555, 5, PRIV),
-	BASE("BGRA10_XR", 552, 5, PRIV),
-	BASE("BGRA10_XR_sRGB", 553, 5, PRIV),
+	{"BGR10_XR", 554, 5, PRIV, T2D, 64, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 1, 0},
+	{"BGR10_XR_sRGB", 555, 5, PRIV, T2D, 64, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 1, 0},
+	{"BGRA10_XR", 552, 5, PRIV, T2D, 64, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 1, 0},
+	{"BGRA10_XR_sRGB", 553, 5, PRIV, T2D, 64, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 1, 0},
 	BASE("B5G6R5Unorm lettura", 40, 1, PRIV),
 	BASE("A1BGR5Unorm lettura", 41, 1, PRIV),
 	BASE("ABGR4Unorm lettura", 42, 1, PRIV),
@@ -343,7 +343,7 @@ static int un_caso(int n)
 		cl = object_getClassName ? object_getClassName(v) : "?";
 	}
 	if (c->riempi) riempi(dev, t);
-	p("%d %s: SI (%s)", n, c->nome, cl);
+	p("%d %s: SI (%s, formato %lu)", n, c->nome, cl, ((unsigned long (*)(id, SEL))msg)(t, S("pixelFormat")));
 	return 0;
 }
 
