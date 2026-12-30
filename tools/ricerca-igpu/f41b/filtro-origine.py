@@ -15,6 +15,7 @@ import bisect
 import collections
 import importlib.util
 import mmap
+import re
 import struct
 import sys
 from pathlib import Path
@@ -75,6 +76,9 @@ class Simboli:
                 a = self.st_off + strx
                 s = bytes(self.info[a:a + 512]).split(b"\0", 1)[0].decode("utf-8", "replace")
                 tab.append((val, s))
+        if not r:
+            tab += inizi_funzioni(self.cache, img, base)
+            tab += tabelle_virtuali(self.cache, img)
         tab.sort()
         self.per_immagine[img.path] = (tab, [t[0] for t in tab])
         return self.per_immagine[img.path]
@@ -100,6 +104,64 @@ class Simboli:
             j += 1
         fine = tab[j][0] if j < len(tab) else ind + 64
         return (tab[i][0], tab[i][1], fine) if i >= 0 else (ind - 256, "?", ind + 64)
+
+
+def uleb(data, at):
+    v = sh = 0
+    while True:
+        b = data[at]
+        at += 1
+        v |= (b & 0x7F) << sh
+        sh += 7
+        if b < 0x80:
+            return v, at
+
+
+def inizi_funzioni(cache, img, base):
+    """Senza il file .symbols: gli inizi delle funzioni da LC_FUNCTION_STARTS, con nome f_OFFSET (offset nell'immagine)."""
+    body = img.command(0x26)
+    if body is None:
+        return []
+    off, size = struct.unpack_from("<II", body, 8)
+    data, at, ind, out = img.linkedit(off, size), 0, base, []
+    while at < len(data):
+        d, at = uleb(data, at)
+        if not d:
+            break
+        ind += d
+        out.append((ind, f"f_{ind - base:x}"))
+    return out
+
+
+NOME_TIPO = re.compile(rb"^(N[0-9A-Za-z_]+E|[0-9]+[A-Za-z_][0-9A-Za-z_]*)$")
+
+
+def tabelle_virtuali(cache, img):
+    """Senza il file .symbols: le tabelle virtuali C++ riconosciute dal typeinfo (offset_to_top, typeinfo, funzioni).
+    Il nome è quello del typeinfo, scritto come simbolo __ZTV così c++filt lo legge."""
+    out = []
+    for seg in img.segments:
+        if seg.name in ("__TEXT", "__LINKEDIT"):
+            continue
+        try:
+            r = cache.rebases(seg.vmaddr, seg.end)
+        except Exception:  # noqa: BLE001
+            continue
+        for a in sorted(r):
+            ti = r[a]
+            if not ti or (a - 8) in r or not cache.mapped(a - 8, 8) or not cache.mapped(ti + 8, 8):
+                continue
+            top = struct.unpack("<q", cache.read(a - 8, 8))[0]
+            if top > 0 or top < -0x10000:
+                continue
+            try:
+                np_ = cache.pointer(ti + 8) & 0x00007FFFFFFFFFFF
+                nome = cache.cstring(np_, 300)
+            except Exception:  # noqa: BLE001
+                continue
+            if NOME_TIPO.match(nome) and (a + 8) in r:
+                out.append((a - 8, "__ZTV" + nome.decode() + (f"_secondaria{top}" if top else "")))
+    return out
 
 
 def sezione_di(img, ind):
@@ -347,11 +409,11 @@ def analizza(cache, sim, md, img, off):
             pn = sim.nome(p) if p else None
             if not p:
                 n_zero += 1
-            if not p or (pn and ("OGL" in pn or "pure_virtual" in pn or "Metal" in pn or "OGL" in nome)):
+            if not p or (pn and ("pure_virtual" in pn or "Metal" in pn)) or "OGL" in nome or "Metal" in nome:
                 righe_vt.append(f"   {nome[:110]}: {hex(p) if p else '0  <== ZERO'} {pn or ''}"[:300])
-        for r in righe_vt[:80]:
+        for r in righe_vt[:120]:
             print(r)
-        print(f"   ({n_tot} tabelle abbastanza lunghe, {n_zero} con 0 in quella casella; mostrate {min(len(righe_vt), 80)})")
+        print(f"   ({n_tot} tabelle abbastanza lunghe, {n_zero} con 0 in quella casella; mostrate {min(len(righe_vt), 120)})")
         # lo stesso con la base +0 (se il registro è già la tabella e non l'oggetto)
 
     # nomi usati nella funzione
