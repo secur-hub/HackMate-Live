@@ -8,7 +8,8 @@ echo "HMLBN texture: in WindowServer «$(cat /usr/local/hackmate/metal-texture 2
 for m in di-base registro registro,validazione registro,ripiego; do riapri
   e=HML_METAL_TEXTURE=$m; [ $m != di-base ] || e=HML_NIENTE=1
   fermo 900 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/env $e HML_METAL_REGISTRO=/dev/stderr DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib \
-    $Q/HMLProvaTexture 2>&1 | grep -v '^$' | p "tex-$m"
+    $Q/HMLProvaTexture 2>&1 | grep -v '^$' | awk '!v[$0]++' \
+    | grep -aE 'HMLTEX|assertion|Validation|invalid|must be|not a supported|unknown bits|does not support|validazione|ripiego [a-z]|trappole' | grep -av 'riempi: stato 4' | p "tex-$m"
   w=$(/usr/bin/pgrep -x WindowServer)
   echo "HMLBN ESITO texture $m: WindowServer $([ -n "$w" ] && echo acceso || echo spento)"
 done
