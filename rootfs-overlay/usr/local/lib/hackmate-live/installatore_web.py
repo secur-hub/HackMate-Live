@@ -49,6 +49,14 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 WRITE_FAILED = ("usb-metal", "usb-wifi", "usb-controllo", "usb-disco")    # come la guida: il disco non è a posto
+EXIT_FILE = "installatore-uscita"           # lo legge la guida (guide.graphic_request) quando la finestra si chiude
+EXIT_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni")
+
+
+def write_exit(sysmod, way: str) -> None:
+    """Dove va la persona chiudendo la pagina: la guida lo legge una volta sola (guide.apply_graphic_request)."""
+    sysmod.write(sysmod.RUN / EXIT_FILE, way + "\n")
+    hs.log(f"installatore: alla chiusura: {way}")
 
 def missing_disk() -> str:
     return L("Manca un disco? Se è dentro il computer e non compare, nel BIOS è probabilmente attivo Intel RST o VMD "
@@ -134,14 +142,32 @@ _SUMMARY_KEYS = {"modello": ("Modello", "Model"), "processore": ("Processore", "
 class Service:
     """Le risposte del contratto (tools/installatore-grafico/API.md). Tutto passa da hana: nei test se ne mette uno finto."""
 
-    def __init__(self, api=None, hardware=None):
+    def __init__(self, api=None, hardware=None, sysmod=None, assist=None, soloefi=None):
         self.hana = api or hana
+        self.hs = sysmod or hs
+        self._assist, self._soloefi = assist, soloefi
         self._probe = hardware or _probe_hardware
+        self._area_msg = ""
+        self.exit_now = False                  # dopo questa risposta la finestra si chiude (POST /api/esci e simili)
         self._lock = threading.Lock()          # una scrittura o un annullamento alla volta
         self._stick_tried = False
         self._hw: dict[str, dict] = {}
         self._job: dict = {}                   # l'installazione chiesta da questa pagina: passi previsti, riepilogo
         self._stopped = False
+
+    @property
+    def assist_mod(self):
+        if self._assist is None:
+            import hmlassist
+            self._assist = hmlassist
+        return self._assist
+
+    @property
+    def soloefi_mod(self):
+        if self._soloefi is None:
+            import hmlsoloefi
+            self._soloefi = hmlsoloefi
+        return self._soloefi
 
     # -- letture --------------------------------------------------------------------------------
     def _open_stick(self) -> None:
@@ -223,6 +249,7 @@ class Service:
         names = {"network_name": self._row("rete"), "wifi_name": self._row("wifi")}
         plan.update({k: v for k, v in names.items() if v})
         plan["cpu"] = h.cpu_advice()
+        plan.update(self._driver_extra(plan))      # le scelte della guida, con licenze e spazio (F36)
         if h.built():
             on = h.intel_state()
             plan["nel_caricatore"] = on
@@ -461,6 +488,568 @@ class Service:
         threading.Timer(1.0, lambda: hs.run(["reboot"], timeout=30)).start()
         return {"ok": True}
 
+    # -- tutto il sistema della chiavetta (F36, API.md «Tutto il sistema della chiavetta») ------------------------------
+    # Ogni chiamata usa le funzioni della guida (self.hs = hmlsys, self.hana = hmlanathema, self.assist = hmlassist,
+    # self.soloefi = hmlsoloefi, hmlpiano). Quelle che scrivono su un disco vogliono la stessa conferma della guida.
+
+    @staticmethod
+    def _need(body: dict, question: str, key: str = "conferma", value=True) -> None:
+        """Senza la conferma esplicita nel corpo non si fa niente: la risposta porta la domanda della guida."""
+        if body.get(key) != value:
+            raise Refused(409, question, "conferma" if key == "conferma" else key)
+
+    def _state(self) -> dict:
+        return self.hs.load_state()
+
+    def _set_state(self, **values) -> dict:
+        st = self.hs.load_state()
+        for k, v in values.items():
+            if v is None:
+                st.pop(k, None)
+            else:
+                st[k] = v
+        self.hs.save_state(st)
+        return st
+
+    def _doc(self) -> dict:
+        """Il rapporto di hwprobe nella lingua della richiesta: quello della guida, o una rilevazione nuova."""
+        return self.hs.cached_hardware() or self.hs.probe_hardware() or {}
+
+    def inizio(self) -> dict:
+        st = self._state()
+        last = self.hs.read(self.hs.RUN / "last-tool").strip() if self.hs.read(self.hs.RUN / "guide-stage") == "post" else ""
+        return {"lingua": get_lang(), "lingue": [list(x) for x in hmli18n.LANGS], "lingua_scelta": hmli18n.lang_chosen(),
+                "tastiera": self.hs.current_keymap(), "tastiere": [list(x) for x in self.hs.KEYMAPS],
+                "modo": st.get("modo_grafico", ""), "strada": st.get("route_grafica") or st.get("route", ""),
+                "prova": bool(getattr(self.hana, "prova", False)), "versione": self.hana.live_version(),
+                "dopo_strumento": last if last in ("hackmate", "stambha") else ""}
+
+    def lingua(self, body: dict) -> dict:
+        code = str(body.get("lingua") or "")
+        if code not in dict(hmli18n.LANGS):
+            raise Refused(400, L("Lingua sconosciuta.", "Unknown language."), "lingua")
+        hmli18n.set_lang(code)
+        self._hw.clear()
+        hs.log(f"installatore: lingua {code}")
+        return {"ok": True, "lingua": code}
+
+    def tastiera(self, body: dict) -> dict:
+        code = str(body.get("codice") or "")
+        if code not in dict(self.hs.KEYMAPS):
+            raise Refused(400, L("Tastiera sconosciuta.", "Unknown keyboard."), "tastiera")
+        self.hs.set_keymap(code)
+        return {"ok": True, "tastiera": code}
+
+    def modo(self, body: dict) -> dict:
+        mode = str(body.get("modo") or "")
+        if mode not in ("automatico", "esperti"):
+            raise Refused(400, L("Modo sconosciuto.", "Unknown mode."), "modo")
+        self._set_state(modo_grafico=mode)
+        return {"ok": True, "modo": mode}
+
+    def piano(self) -> dict:
+        import hmlpiano
+        disks = self.dischi() if self.hana.built() else []
+        data = hmlpiano.raccogli(self.hana, self.hs, disks)
+        if not data["doc"]:
+            data["doc"] = self._doc()
+        return hmlpiano.piano(data)
+
+    # rete e Wi-Fi (NetScreen)
+    def rete(self, query: dict | None = None) -> dict:
+        ifs = self.hs.interfaces()
+        quick = (query or {}).get("veloce") == "1"
+        wifi = next((i["name"] for i in ifs if i.get("wifi")), "")
+        return {"internet": None if quick else self.hs.check_internet(), "schede": ifs, "wifi": wifi,
+                "bloccato": self.hs.rfkill_state()}
+
+    def wifi_reti(self, query: dict | None = None) -> list:
+        iface = str((query or {}).get("scheda") or "")
+        names = [i["name"] for i in self.hs.interfaces() if i.get("wifi")]
+        if iface not in names:
+            if not names:
+                raise Refused(404, L("Nessuna scheda Wi-Fi.", "No Wi-Fi card."), "no_wifi")
+            iface = names[0]
+        if self.hs.rfkill_state().get("soft"):
+            self.hs.rfkill_unblock()
+        self.hs.wifi_start(iface)
+        return [dict(n, tacche=self.hs.signal_bars(int(n.get("signal") or -100))) for n in self.hs.wifi_scan(iface)]
+
+    def wifi_collega(self, body: dict) -> dict:
+        iface, ssid = str(body.get("scheda") or ""), str(body.get("ssid") or "")
+        if iface not in [i["name"] for i in self.hs.interfaces() if i.get("wifi")] or not ssid:
+            raise Refused(400, L("Scegli una rete Wi-Fi.", "Choose a Wi-Fi network."), "wifi")
+        ok, msg = self.hs.wifi_connect(iface, ssid, str(body.get("password") or ""), str(body.get("security") or "psk"))
+        hs.log(f"installatore: Wi-Fi {'collegato' if ok else 'non collegato'}")      # niente nome né password
+        return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "wifi"}
+
+    # il computer (HwScreen) e i rapporti
+    def controlli(self) -> dict:
+        doc = self._doc()
+        return {"errore": doc.get("error", ""), "esito": doc.get("worst_level") or "ok",
+                "controlli": [c for c in doc.get("checks") or [] if isinstance(c, dict)],
+                "macos": doc.get("macos") or {}, "stambha": doc.get("stambha") or {},
+                "correzioni": len(doc.get("corrections") or [])}
+
+    def controlli_rifai(self, body: dict) -> dict:
+        self.hs.HW_CACHE.unlink(missing_ok=True)
+        self._hw.clear()
+        return {"ok": True}
+
+    def rapporto_destinazioni(self) -> dict:
+        return {"chiavette": self.hs.save_targets()}
+
+    def rapporto_salva(self, body: dict) -> dict:
+        what, part = str(body.get("cosa") or "hackmate"), str(body.get("part") or "")
+        target = next((t for t in self.hs.save_targets() if t["part"] == part), None)
+        if not target:
+            raise Refused(409, L("Quella chiavetta non c'è più (o non è FAT32/exFAT): inseriscine una e riprova.",
+                                 "That stick is gone (or is not FAT32/exFAT): plug one in and try again."), "chiavetta")
+        if what == "anathema":
+            doc = self.hs.anathema_report()
+            if doc.get("error"):
+                raise Refused(500, doc["error"], "rapporto")
+            files = [f for f in doc.get("files") or [] if isinstance(f, str)]
+            folder = L("Anathema-Rapporto", "Anathema-Report")
+        elif what == "hackmate":
+            if not self.hs.REPORT_DIR.is_dir():
+                self._doc()
+            files = [str(p) for p in sorted(self.hs.REPORT_DIR.glob("*"))] if self.hs.REPORT_DIR.is_dir() else []
+            folder = L("HackMate-Live-Rapporto", "HackMate-Live-Report")
+        else:
+            raise Refused(400, L("Rapporto sconosciuto.", "Unknown report."), "cosa")
+        if not files:
+            raise Refused(409, L("Il rapporto non è pronto: ripeti la rilevazione.",
+                                 "The report is not ready: run the detection again."), "rapporto")
+        if getattr(self.hana, "prova", False):
+            hs.log(f"installatore prova: rapporto NON salvato su {part} (prova)")
+            return {"ok": True, "messaggio": L("(prova: niente scritto)", "(test: nothing written)")}
+        ok, msg = self.hs.copy_files_to_partition(part, files, folder, target.get("fstype") or "vfat")
+        return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "copia"}
+
+    # le strade (HwScreen._choose_route)
+    def strade(self) -> dict:
+        doc = self._doc()
+        advice = doc.get("macos") or {}
+        best = (advice.get("recommended") or {}).get("name") or ""
+        verdict = (doc.get("stambha") or {}).get("verdict") or "unknown"
+        p = self.piano()
+        route = p.get("strada") or ""
+
+        def esito(rid: str, ok: bool, experimental: bool = False) -> str:
+            return "consigliata" if rid == route else ("sperimentale" if experimental else "possibile") if ok else "non_adatta"
+        tahoe_ok = advice.get("status") in ("ok", "compromise") and bool(best)
+        out = [
+            {"id": "hackmate", "titolo": L("Fino a macOS Tahoe 26 · HackMate e OpenCore",
+                                           "Up to macOS Tahoe 26 · HackMate and OpenCore"),
+             "esito": esito("hackmate", tahoe_ok), "sperimentale": False,
+             "perche": L(f"Per questo computer consiglio {best}.", f"For this computer I recommend {best}.") if tahoe_ok
+             else L("HackMate non propone una versione per questo hardware.", "HackMate offers no version for this hardware.")},
+            {"id": "anathema", "titolo": L("macOS 27 · Anathema", "macOS 27 · Anathema"),
+             "esito": esito("anathema", route == "anathema" or self.hana.built(), True), "sperimentale": True,
+             "perche": p.get("strada_perche", "") if route == "anathema" else L(
+                 "Progetto di ricerca: macOS 27 pronto sulla chiavetta completa, o costruito sul disco (ore).",
+                 "Research project: macOS 27 ready on the complete stick, or built on the disk (hours).")},
+            {"id": "stambha", "titolo": L("macOS 27 · Stambha", "macOS 27 · Stambha"),
+             "esito": "non_adatta" if verdict == "no" else "sperimentale", "sperimentale": True,
+             "perche": {"ok": L("Requisiti soddisfatti.", "Requirements met."),
+                        "experimental": L("Grafica sperimentale per Stambha.", "Experimental graphics for Stambha."),
+                        "no": L("Questo computer non ha i requisiti di Stambha.",
+                                "This computer does not meet Stambha's requirements.")}.get(
+                 verdict, L("Requisiti non verificati.", "Requirements not checked."))},
+            {"id": "soloefi", "titolo": L("Ho già macOS: solo la cartella EFI", "I already have macOS: only the EFI folder"),
+             "esito": "possibile", "sperimentale": False,
+             "perche": L("Prepara o controlla la cartella EFI di OpenCore, senza installare né cancellare niente.",
+                         "Prepares or checks the OpenCore EFI folder, installing and erasing nothing.")}]
+        return {"consigliata": route, "strade": out}
+
+    def strada(self, body: dict) -> dict:
+        route = str(body.get("strada") or "")
+        if route not in ("hackmate", "stambha", "anathema", "soloefi"):
+            raise Refused(400, L("Strada sconosciuta.", "Unknown route."), "strada")
+        if route == "stambha" and (self._doc().get("stambha") or {}).get("verdict") == "no":
+            self._need(body, L("Stambha qui non si avvierebbe. La sua chiavetta però non è legata a questo computer: ha senso "
+                               "prepararla solo se la userai su un altro PC che ha i requisiti.",
+                               "Stambha would not boot here. Its stick, however, is not tied to this computer: preparing it "
+                               "makes sense only if you will use it on another PC that qualifies."),
+                       key="anche_se_non_adatta")
+        st = self._state()
+        values = {"route_grafica": route}
+        if route in hs.ROUTES:
+            if st.get("route", "hackmate") != route:
+                values["target"] = None           # la chiavetta adatta non è la stessa (HwScreen._set_route)
+            values["route"] = route
+        self._set_state(**values)
+        hs.log(f"installatore: strada scelta {route}")
+        return {"ok": True}
+
+    # la chiavetta di HackMate o Stambha (UsbScreen)
+    def _stick_usable(self, d: dict, route: str) -> tuple[bool, str]:
+        if d["boot"] and self.hs.live_mode() != "ram":
+            return False, L("è la chiavetta da cui sta funzionando HackMate-Live: non si può cancellare",
+                            "it is the stick HackMate-Live is running from: it cannot be erased")
+        if d["size"] < self.hs.min_usb_bytes(route):
+            gb = 8 if route == "stambha" else 4
+            return False, L(f"è troppo piccola: servono almeno {gb} GB", f"it is too small: at least {gb} GB are needed")
+        return True, ""
+
+    def chiavette(self, query: dict | None = None) -> dict:
+        route = str((query or {}).get("strada") or self._state().get("route") or "hackmate")
+        route = route if route in hs.ROUTES else "hackmate"
+        ram = self.hs.live_mode() == "ram"
+        out = []
+        for d in self.hs.usb_disks():
+            ok, why = self._stick_usable(d, route)
+            item = {"name": d["name"], "dev": d["dev"], "model": d["model"], "size": d["size"], "boot": d["boot"],
+                    "contenuto": self.hs.describe_contents(d), "ok": ok, "why": why, "avviso": ""}
+            if ok and d["boot"]:
+                item["avviso"] = L("Se la scegli, HackMate-Live verrà cancellato dalla chiavetta. Continuerà a funzionare "
+                                   "fino allo spegnimento, perché è in memoria.",
+                                   "If you choose it, HackMate-Live will be erased from the stick. It keeps working until "
+                                   "you power off, because it is in memory.")
+            out.append(item)
+        out.sort(key=lambda d: (not d["ok"], d["boot"], d["name"]))
+        return {"live": "ram" if ram else "chiavetta", "strada": route, "chiavette": out,
+                "scelta": (self._state().get("target") or {}).get("dev", ""),
+                "spiegazione": L("HackMate-Live sta funzionando dalla memoria: la chiavetta da cui hai avviato è libera.",
+                                 "HackMate-Live is running from memory: the stick you booted from is free.") if ram else
+                L("HackMate-Live sta funzionando dalla chiavetta di avvio: non toglierla, serve una seconda chiavetta.",
+                  "HackMate-Live is running from the boot stick: do not unplug it, a second stick is needed.")}
+
+    def chiavetta(self, body: dict) -> dict:
+        st = self._state()
+        route = st.get("route") if st.get("route") in hs.ROUTES else "hackmate"
+        disks = self.hs.usb_disks()
+        d = next((x for x in disks if x["dev"] == str(body.get("dev") or "")), None)
+        if not d:
+            raise Refused(404, L("Quella chiavetta non c'è più.", "That stick is gone."), "chiavetta_sparita")
+        ok, why = self._stick_usable(d, route)
+        if not ok:
+            raise Refused(409, why, "chiavetta_non_adatta")
+        tool = "Stambha" if route == "stambha" else "HackMate"
+        others = [o["dev"] for o in disks if o["name"] != d["name"] and not o["boot"]]
+        self._need(body, L(f"Tutto quello che c'è su {d['dev']} ({d['model']}) verrà cancellato quando, in {tool}, darai la "
+                           "conferma finale.",
+                           f"Everything on {d['dev']} ({d['model']}) will be erased when you give the final confirmation in "
+                           f"{tool}."))
+        target = f"/dev/{d['parts'][0]['name']}" if d["parts"] and route != "stambha" else d["dev"]
+        detached = False
+        boot = self.hs.boot_disk()
+        if self.hs.live_mode() == "ram" and not d["boot"] and any(o["boot"] for o in disks) \
+                and not getattr(self.hana, "prova", False):
+            detached = self.hs.detach_disk(boot)
+        self._set_state(target={"name": d["name"], "dev": d["dev"], "model": d["model"],
+                                "size": self.hs.human_size(d["size"]), "bytes": d["size"], "listed": target,
+                                "boot": d["boot"]}, boot_detached=detached, step=4)
+        hs.log(f"installatore: chiavetta per {tool}: {d['dev']}")
+        return {"ok": True, "altri_usb": others}
+
+    # macOS 27 con Anathema: preparazione (AnathemaScreen)
+    def anathema(self, query: dict | None = None) -> dict:
+        h, q = self.hana, query or {}
+        out = {"pronto": bool(h.built()), "chiavetta_completa": bool(h.on_stick()), "area_aperta": h._mounted(h.area_mnt()),
+               "in_corso": bool(h.running()), "messaggio": self._area_msg,
+               "requisiti": h.requirements(None if q.get("internet") == "1" else True)}
+        if q.get("internet") != "1":
+            out["requisiti"] = [r for r in out["requisiti"] if r.get("id") != "rete"]
+        if q.get("tutto") == "1":
+            out["aree"] = h.candidates()
+            out["copie"] = h.personal_copies()
+        return out
+
+    def anathema_area(self, body: dict) -> dict:
+        h = self.hana
+        c = next((x for x in h.candidates() if x["dev"] == str(body.get("dev") or "")), None)
+        if not c or not (c.get("ok") or c.get("has_area")):
+            raise Refused(409, (c or {}).get("why") or L("Questa partizione non si può usare.",
+                                                       "This partition cannot be used."), "area")
+        self._need(body, L(f"Su {c['dev']} creo la cartella {h.AREA_DIR} con un file di lavoro da "
+                           f"{self.hs.human_size(h.AREA_BYTES)} (occupa spazio solo man mano che serve). Non cancello e non "
+                           "sposto nulla di ciò che c'è già.",
+                           f"On {c['dev']} I create the {h.AREA_DIR} folder with a {self.hs.human_size(h.AREA_BYTES)} work "
+                           "file (it takes space only as needed). I delete and move nothing that is already there."))
+
+        def work() -> None:
+            for fn, msg in ((lambda: h.open_area(c["dev"], c["fstype"]), L("Preparo l'area di lavoro…",
+                                                                             "Preparing the work area…")),
+                            (h.bootstrap, L("Scarico i pacchetti di Alpine…", "Downloading Alpine's packages…")),
+                            (h.source, L("Scarico il codice di Anathema…", "Downloading Anathema's source…"))):
+                self._area_msg = msg
+                ok, why = fn()
+                if not ok:
+                    self._area_msg = why
+                    return
+            self._area_msg = ""
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def anathema_costruisci(self, body: dict) -> dict:
+        self._need(body, L("Per avviare scrivi AGREE: vuol dire che accetti le licenze Apple.",
+                           "To start, type AGREE: it means you accept Apple's licenses."), key="licenze", value="AGREE")
+        ok, why = self.hana.start("completa", licenses=True)
+        return {"ok": True} if ok else {"ok": False, "errore": why, "codice": "non_partito"}
+
+    def anathema_importa(self, body: dict) -> dict:
+        h, key = self.hana, str(body.get("chiave") or "")
+        if body.get("url"):
+            url = str(body["url"])
+            kind = str(body.get("tipo") or h.url_kind(url) or "")
+            ok, why = h.start_import_url(url, kind, key)
+        else:
+            copy = next((c for c in h.personal_copies() if c.get("path") == body.get("percorso")
+                         and c.get("dev") == body.get("dev", c.get("dev"))), None)
+            if not copy:
+                raise Refused(404, L("Quella copia non c'è più.", "That copy is gone."), "copia")
+            ok, why = h.start_import(copy, key)
+        hs.log(f"installatore: importazione della copia {'partita' if ok else 'non partita'}")      # mai la chiave
+        return {"ok": True} if ok else {"ok": False, "errore": why, "codice": "non_partito"}
+
+    # driver Intel, Metal, OpenGL e licenze (AnathemaScreen._ask_intel)
+    LICENSES = ("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27, dalle intestazioni dell'SDK e, per Metal, "
+                "da macOS 26: li scarico da Apple.{gl} L'SDK di norma si può usare solo su computer Apple. Se hai letto le "
+                "licenze e le accetti, scrivi AGREE.",
+                "The drivers come from the macOS 26 and 27 Kernel Debug Kits, from the SDK headers and, for Metal, from "
+                "macOS 26: I download them from Apple.{gl} The SDK may normally be used on Apple computers only. If you "
+                "have read the licenses and accept them, type AGREE.")
+    LICENSES_GL = (" Per l'OpenGL accelerato scarico in più, a pezzi, il programma di installazione di macOS 26 (Tahoe "
+                   "26.7.3), con la sua licenza, e ne uso il driver OpenGL Intel.",
+                   " For accelerated OpenGL I also download, in pieces, the macOS 26 installer (Tahoe 26.7.3), under its "
+                   "license, and use its Intel OpenGL driver.")
+
+    def _choices(self, plan: dict) -> dict:
+        """Le scelte della guida (_driver_choices): id -> (rete, metal, audio, portatile)."""
+        net, audio = plan.get("network") or "0", plan.get("audio", "")
+        out = {}
+        if plan.get("metal", "no") != "no":
+            out["metal"] = (net, True, audio, None)
+        out["schermo"] = (net, False, audio, None)
+        if (plan.get("network") or plan.get("audio")) or plan.get("laptop"):
+            out["solo"] = ("0", False, "", "0" if plan.get("laptop") else None)
+        return out
+
+    def _licenses_text(self, opengl: bool) -> str:
+        return L(*self.LICENSES).format(gl=L(*self.LICENSES_GL) if opengl else "")
+
+    def _driver_extra(self, plan: dict) -> dict:
+        h = self.hana
+        if not plan or plan.get("clash") or plan.get("without_intel"):
+            return {}
+        names = {"metal": L("Driver grafici Intel con Metal, la rete e l'audio (prova)",
+                            "Intel graphics drivers with Metal, networking and sound (trial)"),
+                 "schermo": L("Driver grafici Intel, la rete e l'audio, senza Metal",
+                              "Intel graphics drivers, networking and sound, without Metal"),
+                 "solo": L("Solo i driver grafici Intel, senza altro", "Only the Intel graphics drivers, nothing else")}
+        scelte = []
+        for key, (net, metal, audio, laptop) in self._choices(plan).items():
+            ready = bool(h.intel_ready(plan, net, metal, audio, laptop))
+            scelte.append({"id": key, "testo": names[key], "pronta": ready, "licenze": not ready,
+                           "spazio": h.drivers_space(plan, net, metal, audio, laptop, False)})
+        net, audio = plan.get("network") or "0", plan.get("audio", "")
+        gl_room = h.opengl_space(plan, net, plan.get("metal", "no") != "no", audio) if plan.get("opengl") else ""
+        notes = [L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
+                   "On this model they were tested only in a simulator, never on a real computer.") if plan.get("simulated")
+                 else L("ATTENZIONE: su questo modello non sono mai stati provati, nemmeno nel simulatore.",
+                        "WARNING: on this model they were never tested, not even in the simulator.")]
+        if plan.get("needs_mb"):
+            notes.append(h.intel_memory_text(plan))
+        return {"scelte": scelte, "opengl_possibile": bool(plan.get("opengl")) and not gl_room, "opengl_spazio": gl_room,
+                "note": notes, "licenze_testo": self._licenses_text(False),
+                "licenze_testo_opengl": self._licenses_text(True), "hdmi_spente": plan.get("hdmi_native", "")}
+
+    def driver_prepara(self, body: dict) -> dict:
+        h = self.hana
+        with self._lock:
+            if h.running() or self._job.get("waiting"):
+                raise Refused(409, L("Una costruzione è già in corso.", "A build is already running."), "in_corso")
+            plan = dict(h.intel_plan() or {})
+            if plan.get("needs_mb"):
+                raise Refused(409, h.intel_memory_text(plan), "memoria_bios")
+            choice = self._choices(plan).get(str(body.get("scelta") or "")) if plan and not plan.get("clash") else None
+            if not choice:
+                raise Refused(409, L("Questa scelta di driver non c'è per questo computer.",
+                                     "This driver choice does not exist for this computer."), "scelta")
+            net, metal, audio, laptop = choice
+            opengl = bool(body.get("opengl")) and bool(plan.get("opengl")) and not h.opengl_space(plan, net, metal, audio,
+                                                                                                    laptop)
+            ready = not opengl and h.intel_ready(plan, net, metal, audio, laptop)
+            room = h.drivers_space(plan, net, metal, audio, laptop, opengl)
+            licenses = False
+            if not ready and not room:      # senza posto start_intel rifiuta e lo dice: prima delle licenze
+                if body.get("licenze") != "AGREE":
+                    return {"ok": False, "codice": "licenze", "errore": L("Serve AGREE per scaricare i driver da Apple.",
+                                                                          "AGREE is needed to download the drivers from Apple."),
+                            "domanda": self._licenses_text(opengl)}
+                licenses = True
+            ok, why = h.start_intel(plan, net, licenses=licenses, metal=metal, audio=audio, opengl=opengl, laptop=laptop)
+            hs.log(f"installatore: driver Intel {body.get('scelta')} opengl={int(opengl)} licenze={int(licenses)}: "
+                   f"{'partiti' if ok else why}")
+            return {"ok": True} if ok else {"ok": False, "errore": why, "codice": "non_partito"}
+
+    def driver_togli(self, body: dict) -> dict:
+        self._need(body, L("Tolgo i driver Intel dal caricatore: si rimette quello di base.",
+                           "I remove the Intel drivers from the loader: the basic one goes back."))
+        ok, msg = self.hana.remove_intel()
+        return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "togli"}
+
+    # utente e password di macOS 27 (_ask_login)
+    def accesso(self) -> dict:
+        h = self.hana
+        user = h.copy_login()[0] if h.built() else ""
+        return {"utente": user, "password_proposta": h.LOGIN_BASE, "minimo": 8, "massimo": 64,
+                "tastiera_italiana": h.macos_italian().get("HML_MACOS_TASTIERA") == "it",
+                "avviso": L("Quella proposta è scritta in un progetto pubblico: la conoscono tutti. Se nel Mac metterai dati "
+                            "veri cambiala, qui o dopo in Impostazioni di Sistema › Utenti e gruppi.",
+                            "The suggested one is written in a public project: everybody knows it. If the Mac will hold "
+                            "real data change it, here or later in System Settings › Users & Groups.")}
+
+    def accesso_controlla(self, body: dict) -> dict:
+        h = self.hana
+        password = str(body.get("password") or "")
+        wrong = h.login_error(password)
+        italian = h.macos_italian().get("HML_MACOS_TASTIERA") == "it"
+        moving = " ".join(h.login_moving_keys(password, italian).replace(" ", "")) if not wrong else ""
+        warn = ""
+        if moving:
+            warn = L(f"Nella schermata di accesso questi segni possono stare su altri tasti: {moving} . Potresti non "
+                     "riuscire a scriverli.",
+                     f"At the login window these signs may be on other keys: {moving} . You may be unable to type them.")
+        return {"ok": not wrong, "errore": wrong, "tasti_spostati": moving, "avviso": warn}
+
+    # dopo l'installazione (PostScreen, _after_install_lines)
+    def dopo(self) -> dict:
+        st = self._state()
+        route = st.get("route_grafica") or st.get("route") or ""
+        out: dict = {"strada": route}
+        h = self.hana
+        if h._mounted(h.area_mnt()) and h.load_state().get("phase") == "scrivi":
+            out["anathema"] = {"utente": self.utente(), "disco_intero": h.disk_whole(), "accanto": h.side_written(),
+                               "driver": h.written_drivers()}
+        if route == "hackmate":
+            out["chiavetta"] = self.hs.verify_stick()
+        elif route == "stambha":
+            out["chiavetta"] = self.hs.verify_stambha_stick((st.get("target") or {}).get("name", ""))
+        return out
+
+    def processori_dischi(self) -> dict:
+        return {"dischi": self.hana.cpu_disks(), "danneggiati": self.hana.cpu_damaged()}
+
+    def processori(self, body: dict) -> dict:
+        h = self.hana
+        dev = str(body.get("dev") or "")
+        if dev not in [d["dev"] for d in h.cpu_disks()]:
+            raise Refused(404, L("Su quel disco non trovo macOS 27.", "macOS 27 is not on that disk."), "disco")
+        value = str(body.get("valore") or "tutti")
+        if value != "tutti" and not value.isdigit():
+            raise Refused(400, L("Processori: «tutti» oppure un numero.", "Processors: \"tutti\" or a number."), "valore")
+        acts = {"prova": lambda: h.cpu_try(dev, value), "mantieni": lambda: h.cpu_keep(dev, value),
+                "annulla": lambda: h.cpu_cancel(dev), "indietro": lambda: h.cpu_back(dev)}
+        act = acts.get(str(body.get("azione") or ""))
+        if not act:
+            raise Refused(400, L("Azione sconosciuta.", "Unknown action."), "azione")
+        ok, msg = act()
+        hs.log(f"installatore: processori {body.get('azione')} {dev}: {'ok' if ok else msg}")
+        return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "processori"}
+
+    def pause_dischi(self) -> list:
+        return self.hana.wait_disks()
+
+    def pause(self, body: dict) -> dict:
+        h = self.hana
+        dev, want = str(body.get("dev") or ""), str(body.get("vuoi") or "")
+        if want not in ("originale", "corretta"):
+            raise Refused(400, L("Scelta sconosciuta.", "Unknown choice."), "vuoi")
+        if dev not in [d["dev"] for d in h.wait_disks()]:
+            raise Refused(404, L("Su quel disco non trovo macOS 27.", "macOS 27 is not on that disk."), "disco")
+        self._need(body, L(f"Cambio la correzione delle pause dello schermo nel macOS 27 di {dev} ({want}).",
+                           f"I change the screen pause fix in the macOS 27 on {dev} ({want})."))
+        ok, msg = h.wait_set(dev, want)
+        return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "pause"}
+
+    # solo la cartella EFI (SoloEfiScreen): qui solo il controllo in sola lettura
+    def soloefi(self, query: dict | None = None) -> list:
+        se = self.soloefi_mod
+        kind = str((query or {}).get("tipo") or "controlla")
+        parts = se.check_targets() if kind == "controlla" else se.write_targets("efi")
+        return [dict(p, descrizione=se.describe(p)) for p in parts]
+
+    def soloefi_controlla(self, body: dict) -> dict:
+        se = self.soloefi_mod
+        part = str(body.get("part") or "")
+        if part not in [p["part"] for p in se.check_targets()]:
+            raise Refused(404, L("Quella partizione non c'è più.", "That partition is gone."), "part")
+        return se.check_existing(part)
+
+    # assistenza da remoto (AssistScreen, Guide.assist_tick)
+    def assistenza(self) -> dict:
+        a = self.assist_mod
+        st = a.stato()
+        out = {"attiva": bool(st), "fase": st.get("fase", ""), "codice": st.get("codice", ""), "chi": st.get("chi", ""),
+               "errore": st.get("errore", ""), "indirizzo": a.indirizzo(), "messaggi": st.get("messaggi") or [],
+               "fatti": st.get("fatti") or [], "domanda": None,
+               "controllo_completo": bool((st.get("comandi") or {}).get("attivo"))}
+        guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
+        if guest.get("rid"):
+            name = guest.get("nome") or "?"
+            out["domanda"] = {"rid": guest["rid"], "tipo": "accesso", "chi": name, "testo": L(
+                f"Si presenta come «{name}» e conosce il tuo codice. Accetta solo se è la persona con cui stai parlando in "
+                "questo momento.",
+                f'They call themselves "{name}" and know your code. Accept only if it is the person you are talking to '
+                "right now.")}
+        elif req.get("rid"):
+            step = req.get("passo", "")
+            out["domanda"] = {"rid": req["rid"], "tipo": "passo", "passo": step, "testo": dict(a.passi()).get(step, "?"),
+                              "solo_guida": step in ("comandi", "comando")}
+        return out
+
+    def assistenza_azione(self, body: dict) -> dict:
+        a, act = self.assist_mod, str(body.get("azione") or "")
+        if act == "indirizzo":
+            if not a.imposta_indirizzo(str(body.get("indirizzo") or "")):
+                return {"ok": False, "errore": L("L'indirizzo non è valido: serve https://...",
+                                                 "The address is not valid: https://... is needed"), "codice": "indirizzo"}
+            return {"ok": True}
+        if act == "avvia":
+            ok, msg = a.avvia()
+            return {"ok": True} if ok else {"ok": False, "errore": msg, "codice": "avvia"}
+        if act == "ferma":
+            a.ferma()
+            return {"ok": True}
+        raise Refused(400, L("Azione sconosciuta.", "Unknown action."), "azione")
+
+    def assistenza_rispondi(self, body: dict) -> dict:
+        a = self.assist_mod
+        st = a.stato()
+        rid, yes = str(body.get("rid") or ""), body.get("si") is True
+        guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
+        if rid and guest.get("rid") == rid:
+            a.rispondi(tipo="accesso", ok=yes, rid=rid, impronta=a.impronta(rid, guest.get("cid", ""), guest.get("nome", "")))
+            return {"ok": True, "vai": ""}
+        if not rid or req.get("rid") != rid:
+            raise Refused(409, L("La richiesta è scaduta o è stata ritirata.", "The request expired or was withdrawn."),
+                          "scaduta")
+        step = req.get("passo", "")
+        mark = a.impronta(rid, step, req.get("testo", ""))
+        if step in ("comandi", "comando"):          # il controllo completo si concede solo dalla guida testuale
+            a.rispondi(tipo="passo", ok=False, rid=rid, impronta=mark, motivo=L(
+                "Dalla pagina grafica non si concede il controllo completo", "Full control is not granted from the graphical page"))
+            return {"ok": True, "vai": ""}
+        if yes and step == "vai-pronti" and not self._state().get("target"):
+            a.rispondi(tipo="passo", ok=False, rid=rid, impronta=mark,
+                       motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
+            return {"ok": True, "vai": ""}
+        a.rispondi(tipo="passo", ok=yes, rid=rid, impronta=mark)
+        if yes and step in ("hackmate", "stambha", "riavvia"):
+            write_exit(self.hs, step)         # la guida avvia lo strumento (o riavvia) quando la finestra si chiude
+            self.exit_now = True
+        return {"ok": True, "vai": step if yes else ""}
+
+    def esci_verso(self, body: dict) -> str:
+        way = str(body.get("verso") or "guida")
+        if way not in EXIT_WAYS:
+            raise Refused(400, L("Destinazione sconosciuta.", "Unknown destination."), "verso")
+        write_exit(self.hs, way)
+        return way
+
 
 def _probe_hardware() -> dict:
     """Il riepilogo di hwprobe, come la guida: quello già fatto se è nella lingua giusta, altrimenti di nuovo."""
@@ -485,8 +1074,27 @@ def _clean(value):
 
 
 GET_ROUTES = {"/api/stato": "stato", "/api/hardware": "hardware", "/api/dischi": "dischi", "/api/driver": "driver",
-              "/api/utente": "utente", "/api/avanzamento": "avanzamento"}
-POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/riavvia": "riavvia", "/api/esci": None}
+              "/api/utente": "utente", "/api/avanzamento": "avanzamento",
+              # tutto il sistema della chiavetta (F36)
+              "/api/inizio": "inizio", "/api/piano": "piano", "/api/rete": "rete", "/api/wifi/reti": "wifi_reti",
+              "/api/controlli": "controlli", "/api/rapporto/destinazioni": "rapporto_destinazioni",
+              "/api/strade": "strade", "/api/chiavette": "chiavette", "/api/anathema": "anathema",
+              "/api/accesso": "accesso", "/api/dopo": "dopo", "/api/processori/dischi": "processori_dischi",
+              "/api/pause/dischi": "pause_dischi", "/api/soloefi": "soloefi", "/api/assistenza": "assistenza"}
+POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/riavvia": "riavvia", "/api/esci": None,
+               "/api/lingua": "lingua", "/api/tastiera": "tastiera", "/api/modo": "modo",
+               "/api/wifi/collega": "wifi_collega", "/api/controlli/rifai": "controlli_rifai",
+               "/api/rapporto/salva": "rapporto_salva", "/api/strada": "strada", "/api/chiavetta": "chiavetta",
+               "/api/anathema/area": "anathema_area", "/api/anathema/costruisci": "anathema_costruisci",
+               "/api/anathema/importa": "anathema_importa", "/api/driver/prepara": "driver_prepara",
+               "/api/driver/togli": "driver_togli", "/api/accesso/controlla": "accesso_controlla",
+               "/api/processori": "processori", "/api/pause": "pause", "/api/soloefi/controlla": "soloefi_controlla",
+               "/api/assistenza": "assistenza_azione", "/api/assistenza/rispondi": "assistenza_rispondi"}
+QUERY_GETS = {"rete", "wifi_reti", "chiavette", "anathema", "soloefi"}     # leggono anche i parametri dell'indirizzo
+# le letture nuove che montano partizioni in sola lettura, accendono il Wi-Fi, rifanno la rilevazione o mostrano il codice
+# dell'assistenza: anche per loro serve il token (o il biscotto), come per le POST
+TOKEN_GETS = {"/api/" + p for p in ("piano", "rete", "wifi/reti", "controlli", "strade", "chiavette", "anathema", "dopo",
+                                    "processori/dischi", "pause/dischi", "soloefi", "assistenza")}
 API_LOCK = threading.Lock()      # la lingua di ogni richiesta (?lingua=) vale per tutto il processo: una richiesta alla volta
 COOKIE = "hml_token"
 
@@ -524,12 +1132,15 @@ class Handler(BaseHTTPRequestHandler):
             return "origine"
         if (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):
             return "origine"
-        if not (hmac.compare_digest((self.headers.get("X-HML-Token") or "").encode(), self.token.encode())
-                or hmac.compare_digest(self._cookie().encode(), self.token.encode())):
+        if not self._token_ok():
             return "token"
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return "tipo"
         return ""
+
+    def _token_ok(self) -> bool:
+        return (hmac.compare_digest((self.headers.get("X-HML-Token") or "").encode(), self.token.encode())
+                or hmac.compare_digest(self._cookie().encode(), self.token.encode()))
 
     def _cookie(self) -> str:
         for part in (self.headers.get("Cookie") or "").split(";"):
@@ -591,6 +1202,10 @@ class Handler(BaseHTTPRequestHandler):
             self._error(421, "host", "host")
             return
         path = urlsplit(self.path).path
+        if path in TOKEN_GETS and (not self._token_ok()
+                                   or (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none")):
+            self._error(403, L("Richiesta rifiutata.", "Request refused."), "token")
+            return
         if path in GET_ROUTES:
             self._call(GET_ROUTES[path], None, method="GET")
         elif path.startswith("/api/"):
@@ -629,11 +1244,19 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, "JSON", "json")
             return
         if path == "/api/esci":
+            if body:            # con «verso»: dove andare dopo (API.md, POST /api/esci); senza, si torna alla guida
+                self._call("esci_verso", body, method="POST")
+                if not self.service.exit_now:
+                    return
+            self.service.exit_now = False
             self._json(200, {"ok": True})
             if self.on_exit:
                 threading.Thread(target=self.on_exit, daemon=True).start()
             return
         self._call(POST_ROUTES[path], body, method="POST")
+        if self.service.exit_now and self.on_exit:      # per esempio un passo dell'assistenza che apre HackMate
+            self.service.exit_now = False
+            threading.Timer(0.5, self.on_exit).start()
 
     def do_OPTIONS(self) -> None:  # noqa: N802 - nessuna richiesta preliminare CORS: le altre origini restano fuori
         self._error(405, "metodo", "metodo")
@@ -641,7 +1264,8 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS
 
     def _call(self, name: str, body: dict | None, method: str = "GET") -> None:
-        lang = parse_qs(urlsplit(self.path).query).get("lingua", [""])[0]
+        qs = parse_qs(urlsplit(self.path).query)
+        lang = qs.get("lingua", [""])[0]
         try:
             with API_LOCK:
                 saved = hmli18n._current
@@ -649,10 +1273,17 @@ class Handler(BaseHTTPRequestHandler):
                     hmli18n._current = lang      # solo in questo processo: il file della lingua della guida non cambia
                 try:
                     fn = getattr(self.service, name)
-                    data = fn() if body is None else fn(body)
+                    if body is not None:
+                        data = fn(body)
+                    elif name in QUERY_GETS:
+                        data = fn({k: v[0] for k, v in qs.items()})
+                    else:
+                        data = fn()
                 finally:
-                    hmli18n._current = saved
+                    if name != "lingua":         # POST /api/lingua: la lingua nuova resta (set_lang)
+                        hmli18n._current = saved
         except Refused as exc:
+            self.service.exit_now = False
             if method == "POST":
                 # la pagina mostra «errore» delle POST con ok falso (API.md): il motivo arriva sempre alla persona
                 self._json(200, {"ok": False, "errore": exc.message, "codice": exc.code})
@@ -663,6 +1294,9 @@ class Handler(BaseHTTPRequestHandler):
             hs.log(f"installatore: {name}: {type(exc).__name__}: {exc}")
             self._error(500, L("Errore interno: i dettagli sono nel registro della guida.",
                                "Internal error: the details are in the guide's log."), "interno")
+            return
+        if name == "esci_verso":
+            self.service.exit_now = True
             return
         self._json(200, data)
 

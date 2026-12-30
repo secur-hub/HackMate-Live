@@ -148,6 +148,41 @@ class ProvaHana:
     def open_stick_copy(self, part: str = "") -> tuple[bool, str]:
         return True, ""
 
+    # le altre scritture della pagina completa (F36): solo finte
+    def _finto(self, what: str) -> tuple[bool, str]:
+        hs.log(f"installatore prova: {what} NON fatto (prova)")
+        return True, "(prova: niente scritto)"
+
+    def open_area(self, dev: str, fstype: str) -> tuple[bool, str]:
+        return self._finto(f"area di lavoro su {dev}")
+
+    def bootstrap(self) -> tuple[bool, str]:
+        return True, ""
+
+    def source(self) -> tuple[bool, str]:
+        return True, ""
+
+    def start_import(self, copy: dict, password: str) -> tuple[bool, str]:
+        return self._finto("importazione della copia")
+
+    def start_import_url(self, url: str, kind: str, password: str) -> tuple[bool, str]:
+        return self._finto("importazione della copia")
+
+    def cpu_try(self, dev: str, value: str = "tutti") -> tuple[bool, str]:
+        return self._finto(f"processori su {dev}")
+
+    def cpu_keep(self, dev: str, value: str = "tutti") -> tuple[bool, str]:
+        return self._finto(f"processori su {dev}")
+
+    def cpu_cancel(self, dev: str) -> tuple[bool, str]:
+        return self._finto(f"processori su {dev}")
+
+    def cpu_back(self, dev: str) -> tuple[bool, str]:
+        return self._finto(f"processori su {dev}")
+
+    def wait_set(self, dev: str, want: str) -> tuple[bool, str]:
+        return self._finto(f"pause dello schermo su {dev}")
+
     def stop(self) -> None:
         self._stopped = True
 
