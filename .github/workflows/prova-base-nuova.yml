@@ -88,7 +88,7 @@ jobs:
           import json, os
           parti = os.environ["PARTI"].split()
           import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -500,6 +500,13 @@ jobs:
             sudo apt-get install -y -qq clang lld >/dev/null; X=$A/work/f41d; sudo mkdir -p "$X"; sudo chmod 777 "$X"
             sh tools/ricerca-igpu/HMLProvaTexture/build.sh "$X"; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
             m=registro; [[ $PARTE != *-ripiego* ]] || m=registro,ripiego; printf '%s\n' "$m" > "$X/metal-texture"; cp $B/texture.sh "$X/"
+            if [[ $PARTE = *-kit* ]]; then      # il kit di Meteo com'è nel ramo: niente adattatore di ricerca, niente file
+              rm "$X/metal-texture" "$X/HMLMetalAdattatore.dylib"; m="kit di Meteo"
+              unzip -q -o tools/ricerca-igpu/kit-meteo/kit-meteo.zip -d "$X"
+              for c in stato applica stato ripristina applica; do echo "== kit: $c"
+                sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin HML_AM=/work/metal/anathema-media HML_DISCO="$D" sh /work/f41d/kit-meteo/hml-meteo.sh $c 2>&1 | tail -6; done | tee /work/kit.txt
+              [ "$(grep -c '^FATTO' /work/kit.txt)" = 3 ] && echo "ESITO kit di Meteo: applica, ripristina, applica SI" | tee -a /work/prova.txt || { echo "::error::kit di Meteo"; exit 1; }
+            fi
             if [[ $PARTE = *-predefinito* ]]; then      # come nel ramo per la chiavetta: le regole accese di base, nessun file
               m="nessun file, di base validazione,memoria,compressione,uso"; rm "$X/metal-texture"
               sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "validazione,memoria,compressione,uso"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
@@ -512,7 +519,7 @@ jobs:
               $AM "$dove" --volume M27 stat /usr/lib/HMLMetalAdattatore.dylib | head -3
               $AM "$dove" --volume M27 "${ops[@]}" put /usr/local/hml-b85/HMLProvaTexture --from $X/HMLProvaTexture --mode 755 --owner 0:0 \
                 put /usr/local/hml-b85/texture.sh --from $X/texture.sh --mode 644 --owner 0:0 \
-                put /usr/lib/HMLMetalAdattatore.dylib --from $X/HMLMetalAdattatore.dylib --mode 755 --owner 0:0 \
+                $([ -f $X/HMLMetalAdattatore.dylib ] && echo put /usr/lib/HMLMetalAdattatore.dylib --from $X/HMLMetalAdattatore.dylib --mode 755 --owner 0:0) \
                 $([ -f $X/metal-texture ] && echo put /usr/local/hackmate/metal-texture --from $X/metal-texture --mode 644 --owner 0:0) | tail -3
               rm -rf $X' "$D"
             echo "ESITO texture: programma e adattatore nel disco, «$m»" | tee -a /work/prova.txt

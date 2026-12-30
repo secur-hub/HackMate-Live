@@ -15,7 +15,7 @@
  *             ritorno dentro AppleIntelKBLGraphicsMTLDriver): il driver torna a non validare, come in Tahoe
  *             buffer: per le texture fatte da un MTLBuffer la memoria condivisa si fa vedere come gestita solo durante la
  *             validazione, poi si rimette com'era (il buffer resta condiviso)
- *   oppure solo alcune regole: validazione, buffer, memoria (senza memoria -> privata; condivisa -> gestita, solo texture senza IOSurface),
+ *   oppure solo alcune regole: validazione, buffer, memoria (senza memoria -> privata),
  *             uso (toglie i bit d'uso sconosciuti), compressione (con perdita -> senza), formato (formati solo Apple ->
  *             uno con gli stessi byte per punto)
  * Nessun file Apple: solo il runtime Objective-C e i nomi pubblici dei metodi di Metal.
@@ -214,7 +214,7 @@ static id tx_ripara(id d, int su_superficie)
 	unsigned long f = tx_get(d, "pixelFormat", 0);
 	unsigned long nmem = mem, nuso = uso, nco = co, nf = f;
 	if (tx_mem && mem == 3) nmem = 2;
-	if (tx_mem && mem == 0 && !su_superficie) nmem = 1;
+	(void)su_superficie; /* la memoria condivisa il driver Intel la accetta (prova 52815522310): si lascia */
 	/* bit d'uso che Metal dice sconosciuti (0x8, 0x40-0x8000); quelli alti (0x10000, usato da WindowServer) restano */
 	if (tx_uso && (uso & 0xffc8ul)) nuso = uso & ~0xffc8ul;
 	if (tx_compr && co == 1) nco = 0;
