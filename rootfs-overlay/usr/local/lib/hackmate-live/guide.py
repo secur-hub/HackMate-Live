@@ -975,11 +975,11 @@ class AnathemaScreen(StepScreen):
             self._mode = "written"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('ok')} " + L("[b]macOS 27 è sul disco.[/b]", "[b]macOS 27 is on the disk.[/b]"),
-                L("Riavvia e, con Secure Boot disattivato, scegli nel menu di avvio la voce «macOS 27 (Anathema)» "
+                L("Riavvia e, con Secure Boot disattivato, scegli nel menu di avvio la voce «macOS 27 Golden Gate» "
                   "(su un disco interno) o la voce UEFI del disco USB. È una prova di ricerca: annota fin dove "
                   "arriva e se tastiera e mouse rispondono, e manda il rapporto (menu F9 → Rapporto hardware per "
                   "Anathema).",
-                  "Restart and, with Secure Boot off, pick «macOS 27 (Anathema)» in the boot menu (internal disk) "
+                  "Restart and, with Secure Boot off, pick «macOS 27 Golden Gate» in the boot menu (internal disk) "
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
                 *self._written_lines(),
@@ -1235,12 +1235,12 @@ class AnathemaScreen(StepScreen):
             lines = ["", f"{s.badge('ok')} " + L(
                 f"[b]Accanto agli altri sistemi:[/b] macOS 27 è nella partizione {side.get('apfs', '?')} e il caricatore "
                 f"nella partizione EFI {side.get('esp', '?')} ({escape(side.get('caricatore', ''))}); le altre partizioni "
-                "sono rimaste identiche. All'accensione scegli «macOS 27 (Anathema)» dal menu di avvio del PC. La tabella "
+                "sono rimaste identiche. All'accensione scegli «macOS 27 Golden Gate» dal menu di avvio del PC. La tabella "
                 f"delle partizioni di prima è salvata in {escape(table)} (e in \\anathema\\tabella-prima.gpt nella EFI): per "
                 f"rimetterla, dalla live, «sgdisk --load-backup=FILE DISCO».",
                 f"[b]Next to the other systems:[/b] macOS 27 is in partition {side.get('apfs', '?')} and the loader in "
                 f"EFI partition {side.get('esp', '?')} ({escape(side.get('caricatore', ''))}); the other partitions are "
-                "unchanged. At power-on choose «macOS 27 (Anathema)» from the PC's boot menu. The previous partition "
+                "unchanged. At power-on choose «macOS 27 Golden Gate» from the PC's boot menu. The previous partition "
                 f"table is saved in {escape(table)} (and in \\anathema\\tabella-prima.gpt on the EFI): to put it back, "
                 "from the live, «sgdisk --load-backup=FILE DISK».")]
         if whole["state"] == "ok" and side.get("tabella"):
@@ -1341,9 +1341,9 @@ class AnathemaScreen(StepScreen):
             where = escape(", ".join(self._opencore))
             lines += ["", f"{s.badge('warn')} " + L(
                 f"[b]C'è anche un altro caricatore (OpenCore o Clover) su {where}.[/b] Non avvia macOS 27: all'accensione "
-                "scegli «macOS 27 (Anathema)», non quello. Se è su una chiavetta, toglila.",
+                "scegli «macOS 27 Golden Gate», non quello. Se è su una chiavetta, toglila.",
                 f"[b]There is another loader (OpenCore or Clover) on {where}.[/b] It does not start macOS 27: at power-on "
-                "pick «macOS 27 (Anathema)», not that one. If it is on a stick, unplug it.")]
+                "pick «macOS 27 Golden Gate», not that one. If it is on a stick, unplug it.")]
         cpus = hana.written_drivers().get("processori", "")
         if cpus and cpus != "1":
             lines += ["", f"{s.badge('warn')} " + L(
@@ -2526,9 +2526,9 @@ class AnathemaScreen(StepScreen):
                                       ("primo", L("macOS 27 (gli altri si scelgono dal menu di avvio del PC)",
                                                   "macOS 27 (the others are chosen from the PC's boot menu)"))],
                                      L("Nel menu di avvio del PC (di solito F12, F11, F8 o Esc all'accensione) compare "
-                                       "«macOS 27 (Anathema)». L'ordine di avvio si cambia solo se lo scegli qui.",
+                                       "«macOS 27 Golden Gate». L'ordine di avvio si cambia solo se lo scegli qui.",
                                        "The PC's boot menu (usually F12, F11, F8 or Esc at power-on) shows «macOS 27 "
-                                       "(Anathema)». The boot order changes only if you choose so here.")), order)
+                                       "Golden Gate». The boot order changes only if you choose so here.")), order)
                                  if ok else None)
 
         def confirm(d: dict, places: dict, choice: dict, gone: str) -> None:
@@ -2552,11 +2552,11 @@ class AnathemaScreen(StepScreen):
             text = L(f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) è un disco DENTRO il computer.\n"
                      f"Ora contiene: {now}.\n"
                      "Verrà cancellato TUTTO e ci andranno macOS 27 e il caricatore di Anathema; nel menu di avvio "
-                     "comparirà «macOS 27 (Anathema)», al primo posto. Gli altri dischi non vengono toccati.",
+                     "comparirà «macOS 27 Golden Gate», al primo posto. Gli altri dischi non vengono toccati.",
                      f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) is a disk INSIDE the computer.\n"
                      f"It now holds: {now}.\n"
                      "EVERYTHING on it will be erased and macOS 27 with Anathema's loader written to it; the boot "
-                     "menu will show «macOS 27 (Anathema)», in first place. The other disks are not touched.")
+                     "menu will show «macOS 27 Golden Gate», in first place. The other disks are not touched.")
             if lost(d):
                 text += "\n" + lost(d)
             if d.get("macos") and "macOS" not in d.get("boots", []):

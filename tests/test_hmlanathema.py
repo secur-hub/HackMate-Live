@@ -271,8 +271,8 @@ class Build(Base):
         # il KDK si estrae una volta sola: a una ripresa «kdk extract» rifiuterebbe la cartella già piena
         self.assertIn("if fatto kdk; then", text)
         self.assertLess(text.index("segna() {"), text.index("passo kdk"))
-        # installazione su un disco interno: voce «macOS 27 (Anathema)» nel menu di avvio, non per le chiavette USB
-        self.assertIn('efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)"', text)
+        # installazione su un disco interno: voce «macOS 27 Golden Gate» nel menu di avvio, non per le chiavette USB
+        self.assertIn('efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 Golden Gate"', text)
         self.assertLess(text.index('!= usb ]'), text.index('efibootmgr -c -d "$DEV" -p 1'))
         # la prova di avvio in QEMU: l'OVMF di Alpine richiede SMM (senza, schermo nero dall'inizio)
         self.assertIn('M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"', text)

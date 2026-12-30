@@ -147,8 +147,8 @@ if hasattr(hana, "side_written"):
 import re  # noqa: E402
 nv = efi("-v")
 ordine = (re.search(r"^BootOrder: (\S+)", nv, re.M) or re.search("()", "")).group(1).split(",")
-voci = {v: k for k, v in re.findall(r"^Boot([0-9A-Fa-f]{4})\*? (macOS 27 \(Anathema\)|Windows Boot Manager)", nv, re.M)}
-mac, win = voci.get("macOS 27 (Anathema)"), voci.get("Windows Boot Manager")
+voci = {v: k for k, v in re.findall(r"^Boot([0-9A-Fa-f]{4})\*? (macOS 27 Golden Gate|macOS 27 \(Anathema\)|Windows Boot Manager)", nv, re.M)}
+mac, win = voci.get("macOS 27 Golden Gate") or voci.get("macOS 27 (Anathema)"), voci.get("Windows Boot Manager")
 if mac and win:
     esito["avvii"] = ["win", "mac"] if ordine and ordine[0] == mac else ["mac", "win"]
     prossimo = win if esito["avvii"][0] == "win" else mac

@@ -372,7 +372,7 @@ esac
             r = subprocess.run(["bash", "-c", prog], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             righe = reg.read_text().splitlines()
-            self.assertIn("-c -d /dev/finto -p 1 -L macOS 27 (Anathema) -l \\anathema\\BOOTX64.EFI", righe)
+            self.assertIn("-c -d /dev/finto -p 1 -L macOS 27 Golden Gate -l \\anathema\\BOOTX64.EFI", righe)
             self.assertEqual(righe[-1], "-o 0001,0002,0004")
             reg.unlink()
             subprocess.run(["bash", "-c", prog], env=dict(env, HML_AVVIO_PRIMO="1"), capture_output=True, check=True)

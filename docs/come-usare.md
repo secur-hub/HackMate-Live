@@ -569,7 +569,7 @@ Come procede:
    lavoro). Per un disco interno la guida mostra prima cosa contiene e avvisa se
    c'è Windows; poi si riscrive il nome del disco per confermare. La live ci
    scrive macOS 27 già installato e il caricatore di Anathema e, su un disco
-   interno, aggiunge la voce **«macOS 27 (Anathema)»** al menu di avvio del PC.
+   interno, aggiunge la voce **«macOS 27 Golden Gate»** al menu di avvio del PC.
    Riavvia (Secure Boot disattivato) e scegli quella voce, o la voce UEFI del
    disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
    hardware per Anathema»).
@@ -601,7 +601,7 @@ Come procede:
      caricatore di un altro macOS 27, la live ne crea una nuova da 300 MB nello
      spazio scelto;
    - nel menu di avvio del PC (F12, F11, F8 o Esc all'accensione, secondo la
-     marca) compare **«macOS 27 (Anathema)»**. L'ordine di avvio resta com'era:
+     marca) compare **«macOS 27 Golden Gate»**. L'ordine di avvio resta com'era:
      macOS 27 parte per primo solo se lo scegli nella guida.
    Limiti: solo dischi **GPT** (con un disco MBR, avvio «Legacy», si può solo
    cancellare tutto, oppure convertirlo prima da Windows con `mbr2gpt`); con

@@ -56,10 +56,10 @@ if e.get("compito", {}).get("bersaglio"):
         print("== NVRAM dopo (efibootmgr -v)\n" + nv)
         order = re.search(r"^BootOrder: (\S+)", nv, re.M)
         voci = dict(re.findall(r"^Boot([0-9A-F]{4})\*? (.+?)(?:\t|  |$)", nv, re.M | re.I))
-        mac = [k for k, v in voci.items() if v.startswith("macOS 27 (Anathema)")]
+        mac = [k for k, v in voci.items() if v.startswith(("macOS 27 Golden Gate", "macOS 27 (Anathema)"))]      # dalla 1.14 / fino alla 1.13
         win = [k for k, v in voci.items() if v.startswith("Windows Boot Manager")]
         primo = order.group(1).split(",")[0] if order else ""
-        esito(f"voce «macOS 27 (Anathema)»: {'sì' if mac else 'NO'}{', prima in BootOrder' if mac and primo in mac else ''}")
+        esito(f"voce «macOS 27 Golden Gate» (o «macOS 27 (Anathema)»): {'sì' if mac else 'NO'}{', prima in BootOrder' if mac and primo in mac else ''}")
         esito(f"voce «Windows Boot Manager» ancora: {'sì' if win else 'NO'}")
         if not mac:
             err.append("voce di avvio di macOS non aggiunta")

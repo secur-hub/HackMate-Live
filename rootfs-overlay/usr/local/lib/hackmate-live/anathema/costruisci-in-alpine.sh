@@ -374,16 +374,16 @@ accanto_esp() {  # accanto_esp DISCO CARTELLA: il caricatore nella partizione EF
 	mdir -i "$dev@@$ESP_OFF" ::/anathema
 	echo "caricatore in ${CARICATORE} (partizione EFI $ACC_ESP_N)"
 }
-accanto_voce() {  # accanto_voce DISCO: la voce «macOS 27 (Anathema)» nel menu di avvio del PC; l'ordine resta com'era
+accanto_voce() {  # accanto_voce DISCO: la voce «macOS 27 Golden Gate» nel menu di avvio del PC; l'ordine resta com'era
 	local prima out nuova
 	prima=$(efibootmgr 2>/dev/null | sed -n 's/^BootOrder: *//p')
-	out=$(efibootmgr -c -d "$1" -p "$ACC_ESP_N" -L "macOS 27 (Anathema)" -l "$CARICATORE") || return 1
+	out=$(efibootmgr -c -d "$1" -p "$ACC_ESP_N" -L "macOS 27 Golden Gate" -l "$CARICATORE") || return 1
 	nuova=$(printf '%s\n' "$out" | sed -n 's/^BootOrder: *//p' | cut -d, -f1)      # efibootmgr -c la mette per prima
 	if [ "${HML_AVVIO_PRIMO:-0}" != 1 ] && [ -n "$nuova" ]; then
 		efibootmgr -o "${prima:+$prima,}$nuova" >/dev/null || return 1
-		echo "voce Boot$nuova «macOS 27 (Anathema)» aggiunta in fondo: l'ordine di avvio resta $prima"
+		echo "voce Boot$nuova «macOS 27 Golden Gate» aggiunta in fondo: l'ordine di avvio resta $prima"
 	else
-		echo "voce Boot$nuova «macOS 27 (Anathema)» aggiunta, al primo posto"
+		echo "voce Boot$nuova «macOS 27 Golden Gate» aggiunta, al primo posto"
 	fi
 }
 accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCESSO) nel record dell'utente di macOS.
@@ -851,8 +851,8 @@ if [ "$FASE" = scrivi ]; then
 		fi
 		if [ "$DOVE" != intero ]; then
 			passo usb-voce accanto_voce "$DEV" || log "voce di avvio non aggiunta: si sceglie dal menu di avvio del PC (il disco, poi \anathema\BOOTX64.EFI)"
-		elif efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1; then
-			log "voce di avvio «macOS 27 (Anathema)» aggiunta"
+		elif efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 Golden Gate" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1; then
+			log "voce di avvio «macOS 27 Golden Gate» aggiunta"
 		else
 			log "voce di avvio non aggiunta: si sceglie il disco dal menu di avvio del PC"
 		fi

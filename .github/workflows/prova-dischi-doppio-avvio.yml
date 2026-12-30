@@ -7,7 +7,7 @@
 # pilota.py fa quello che fa la guida («Installa su un disco»: elenco dei dischi, poi lo spazio libero del disco scelto)
 # senza persona. Poi: impronte delle partizioni che non andavano toccate (prima e dopo, devono essere identiche), voci
 # di avvio nella NVRAM di OVMF, il «Windows» finto che parte ancora dalla sua voce, e macOS 27 che parte dalla voce
-# «macOS 27 (Anathema)» fino alla scrivania e a Safari (servizio di controllo HMLDOPPIO, solo in quel disco).
+# «macOS 27 Golden Gate» fino alla scrivania e a Safari (servizio di controllo HMLDOPPIO, solo in quel disco).
 # Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 # Si lancia da prova-desktop-a34.yml (input doppio_avvio), perché a mano si lancia solo un workflow che c'è già su main.
 name: prova-dischi-doppio-avvio
@@ -258,7 +258,7 @@ jobs:
             tr -d '\r' < serial-mac.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -a 'BdsDxe' | head -5
             grep -a HMLDOPPIO serial-mac.log | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' | awk '!v[$0]++' | cut -c1-230 | head -150
             echo "== arresti e panic"; grep -a -m1 -A20 'panic(cpu' serial-mac.log | cut -c1-200 || true
-            if grep -aq 'loading Boot[0-9A-F]* "macOS 27 (Anathema)"' serial-mac.log; then echo "AVVIO: dalla voce «macOS 27 (Anathema)»"; else echo "::error::il firmware non è partito dalla voce «macOS 27 (Anathema)»"; rc=1; fi
+            if grep -aqE 'loading Boot[0-9A-F]* "macOS 27 (Golden Gate|\(Anathema\))"' serial-mac.log; then echo "AVVIO: dalla voce «macOS 27 Golden Gate»"; else echo "::error::il firmware non è partito dalla voce «macOS 27 Golden Gate» (o «macOS 27 (Anathema)»)"; rc=1; fi
             grep -aq 'HMLDOPPIO ESITO scrivania SI' serial-mac.log || { echo "::error::macOS 27 non è arrivato alla scrivania"; rc=1; }
             grep -aq 'HMLDOPPIO ESITO Safari aperto' serial-mac.log || echo "::warning::Safari non si è aperto"
           }

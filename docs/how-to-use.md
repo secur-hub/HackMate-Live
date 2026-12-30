@@ -564,7 +564,7 @@ How it goes:
    internal disk the guide first shows what it holds and warns if Windows is
    there; then you retype the disk name to confirm. The live system writes
    macOS 27, already installed, and Anathema's loader to it and, on an internal
-   disk, adds a **"macOS 27 (Anathema)"** entry to the PC's boot menu. Restart
+   disk, adds a **"macOS 27 Golden Gate"** entry to the PC's boot menu. Restart
    (Secure Boot off) and pick that entry, or the USB disk's UEFI entry; note how
    far it gets and send the report (F9 → "Hardware report for Anathema"). For
    now the whole disk is used: installing next to Windows on the same disk will
