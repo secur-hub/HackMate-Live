@@ -24,6 +24,10 @@ finito, in un programma che non ridisegna; OpenGL che dopo il cambio non chiama 
 solo una parte); OpenGL a superficie singola in una finestra coperta o nascosta, come nel Wine originale. I giochi con Direct3D 9 o
 precedenti usano il wined3d originale, senza la parte della correzione che sta lì.
 
+Direct2D (Excel, Word): le forme con curve uguali non lo tengono più occupato per minuti, e i disegnatori usano gli stessi shader, più
+piccoli, invece di rifarli ogni volta. Limiti che restano: un cerchio disegnato due volte nei due versi chiede ancora qualche secondo; il
+guadagno degli shader è misurato su Mac senza scheda grafica, con una scheda vera può essere minore.
+
 Dentro ci sono solo pezzi di Wine e DXMT compilati da noi o presi dalle loro pubblicazioni. Nessun programma o carattere chiuso di
 Microsoft, nessuna chiave, nessun attivatore, niente ponte con Steam (si costruisce sul proprio Mac con gli attrezzi di Arrack).
 
