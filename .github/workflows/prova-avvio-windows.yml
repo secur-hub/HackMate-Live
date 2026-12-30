@@ -1,0 +1,159 @@
+name: prova-avvio-windows
+
+# Banco di prova dell'avvio dei programmi Windows nell'app «Programmi Windows»: quanto ci mette un programma ad aprire
+# la finestra e a disegnarla, al primo avvio, con wineserver acceso, dopo «wineserver -k» e con la cache dei file vuota,
+# e dove va il tempo (prefisso, server, DLL, caratteri, registro, Rosetta). Script e formato dei risultati in tools/avvio-windows/.
+# Gli installatori dei programmi liberi si scaricano dal sito ufficiale solo dentro la prova, con impronta controllata:
+# mai nel repository o negli artifact. Nessun file di Microsoft o di Apple; nei risultati solo testo e numeri.
+#
+# A ogni push sui rami prova/f40*: solo controlli e attrezzi (niente Mac). Le misure partono a mano (workflow_dispatch),
+# oppure con «[misura]» nel messaggio del commit (con i valori di base).
+on:
+  push:
+    branches: ["prova/f40*"]
+    paths: [".github/workflows/prova-avvio-windows.yml", "tools/avvio-windows/**"]
+  workflow_dispatch:
+    inputs:
+      unito_da:
+        description: "run con l'artifact wine-unito (usato solo se app_da è vuoto: l'app si costruisce qui con quel motore)"
+        required: false
+        default: "52749995713"
+      app_da:
+        description: "run con l'artifact programmi-windows da provare (vuoto = si costruisce qui con unito_da)"
+        required: false
+        default: "52757840043"
+      programmi:
+        description: "id di tools/avvio-windows/programmi.tsv separati da spazi (vuoto = tutti)"
+        required: false
+        default: "ciao 7zip notepadpp libreoffice paintnet handbrake"
+      ripetizioni:
+        description: "ripetizioni per ogni misura (almeno 3 per la mediana)"
+        required: false
+        default: "3"
+      mac:
+        description: "intel | apple | entrambi"
+        required: false
+        default: "intel"
+      variabili:
+        description: "variabili in più per Wine da provare, «A=1 B=2» (modo diretto; vedi LEGGIMI.md per il modo app)"
+        required: false
+        default: ""
+      prima:
+        description: "comando bash da eseguire una volta all'inizio, dopo aver messo l'app (dalla cartella del repository)"
+        required: false
+        default: ""
+      preparazione:
+        description: "comando bash da eseguire dopo l'installazione di ogni programma (variabili PFX WINE WS MO APP PROGRAMMA EXE)"
+        required: false
+        default: ""
+      opzioni:
+        description: "altre scelte, separate da spazi: scenari=abcd modi=diretto,app limite=240 dopo=30 analisi=si etichetta=NOME risposte=a=1;b=2"
+        required: false
+        default: ""
+      licenze_microsoft:
+        description: "AGREE = l'app installa i componenti gratuiti di Microsoft che un programma chiede (HandBrake vuole .NET 10)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "1.0"
+  A: tools/avvio-windows
+
+jobs:
+  attrezzi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Controlli
+        run: |
+          shellcheck -S warning -e SC2034 $A/*.sh; bash -n $A/banco.sh; python3 -m py_compile $A/analizza.py
+          awk -F'\t' '!/^#/ && NF { if (NF != 10) { print "::error::" $1 ": " NF " colonne invece di 10"; male = 1 }
+              if ($5 != "-" && $5 != "github" && $5 !~ /^[0-9a-f]{64}$/) { print "::error::" $1 ": sha256 sbagliata"; male = 1 } n++ }
+            END { print n " programmi"; exit male }' $A/programmi.tsv
+          d=$(mktemp -d); printf 'CIAO caricatore=1\n' > $d/c.txt
+          python3 -I $A/analizza.py unisci $d/misure.jsonl '{"esito":"ok","finestra_ms":1000}' programma=ciao scenario=c modo=diretto giro=1 ciao=@$d/c.txt
+          python3 -I $A/analizza.py meta $d/meta.json mac=prova; python3 -I $A/analizza.py riassunto $d; cat $d/riassunto.md
+      - name: Programmi nostri
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 > /dev/null
+          mkdir -p attrezzi
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o attrezzi/ciao.exe $A/ciao.c
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o attrezzi/strumento.exe tools/programmi-windows/windows/strumento.c -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32 -lsetupapi
+          x86_64-w64-mingw32-objdump -p attrezzi/ciao.exe | grep 'DLL Name'; ls -l attrezzi
+      - uses: actions/upload-artifact@v4
+        with: { name: avvio-attrezzi, path: attrezzi, retention-days: 14 }
+
+  app:              # solo se non si prova un'app già fatta: la si costruisce con il motore di unito_da
+    needs: attrezzi
+    if: "github.event_name == 'workflow_dispatch' && inputs.app_da == ''"
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: avvio-attrezzi, path: attrezzi }
+      - name: Il motore unito
+        run: |
+          for i in 1 2 3 4; do gh run download "${{ inputs.unito_da }}" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done; ls unito
+      - name: L'app
+        run: bash tools/programmi-windows/costruisci.sh unito attrezzi/strumento.exe "$VERSIONE" uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-windows, path: uscita, retention-days: 14, compression-level: 0 }
+
+  banco:
+    needs: [attrezzi, app]
+    if: "!cancelled() && needs.attrezzi.result == 'success' && needs.app.result != 'failure' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[misura]'))"
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: ${{ fromJSON((inputs.mac == 'entrambi' && '["intel", "apple"]') || (inputs.mac == 'apple' && '["apple"]') || '["intel"]') }}
+    runs-on: ${{ matrix.mac == 'apple' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: avvio-attrezzi, path: attrezzi }
+      - name: L'app da provare
+        run: |
+          d="${{ inputs.app_da }}"; if [ "${{ github.event_name }}" != workflow_dispatch ]; then d=52757840043; elif [ -z "$d" ]; then d=$GITHUB_RUN_ID; fi
+          for i in 1 2 3 4; do gh run download "$d" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app && break; rm -rf app; sleep $((i * 20)); done
+          ls -l app; echo "APP_DA=$d" >> "$GITHUB_ENV"
+      - name: Rosetta (solo Apple Silicon; l'app e il motore sono per Intel)
+        if: matrix.mac == 'apple'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license; arch -x86_64 /usr/bin/true && echo "Rosetta c'è"
+      - name: Scelte
+        env:
+          OPZIONI: "${{ inputs.opzioni }}"
+        run: |
+          {
+            echo "RIPETIZIONI=${{ inputs.ripetizioni || '3' }}"; echo "UNITO_DA=${{ inputs.unito_da || '52749995713' }}"
+            for o in $OPZIONI; do v=${o#*=}
+              case $o in
+                scenari=*) echo "SCENARI=$(echo "$v" | sed 's/./& /g; s/ $//')" ;;
+                modi=*) echo "MODI=$(echo "$v" | tr , ' ')" ;;
+                limite=*) echo "LIMITE=$v" ;; dopo=*) echo "DOPO=$v" ;; analisi=*) echo "ANALISI=$v" ;;
+                etichetta=*) echo "ETICHETTA=$v" ;; risposte=*) echo "RISPOSTE=$v" ;;
+                *) echo "::warning::opzione sconosciuta: $o" >&2 ;;
+              esac
+            done
+          } | tee -a "$GITHUB_ENV"
+      - name: Misure
+        env:
+          VARIABILI: "${{ inputs.variabili }}"
+          PRIMA: "${{ inputs.prima }}"
+          PREPARAZIONE: "${{ inputs.preparazione }}"
+          HML_LICENZE_MICROSOFT: "${{ inputs.licenze_microsoft }}"
+          PROGRAMMI: "${{ github.event_name == 'workflow_dispatch' && inputs.programmi || 'ciao 7zip notepadpp libreoffice paintnet handbrake' }}"
+        run: |
+          echo "licenze_microsoft=${HML_LICENZE_MICROSOFT:-no}"
+          # shellcheck disable=SC2086
+          bash $A/banco.sh app/*.dmg attrezzi $A/programmi.tsv $PROGRAMMI
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "avvio-${{ matrix.mac }}", path: risultati, retention-days: 30, if-no-files-found: ignore }
