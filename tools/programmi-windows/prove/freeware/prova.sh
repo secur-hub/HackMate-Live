@@ -99,7 +99,7 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
       if [ -z "${pronto:-}" ] && [ -n "$(comm -13 <(echo "$prima") <(ls "$AV" 2>/dev/null))" ] && [ -n "$(trova "$id" "$exe")" ]; then pronto=$(date +%s); fi
       if [ -n "${pronto:-}" ] && [ $(( $(date +%s) - pronto )) -ge 120 ]; then
         entro 60 env WINEPREFIX="$PFX" WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' > "$X/processi-rimasti.txt"
-        r=$(awk 'NR>3 {print $1}' "$X/processi-rimasti.txt" | grep -viE '^(services|winedevice|plugplay|svchost|rpcss|explorer|tasklist|conhost|start)\.exe$' | sort -u | tr '\n' ' ')
+        r=$(awk 'NR>3 {print $1}' "$X/processi-rimasti.txt" | grep -viE '^(services|winedevice|plugplay|svchost|rpcss|explorer|tasklist|conhost|start|lsass)\.exe$' | sort -u | tr '\n' ' ')
         echo "  programma e icone pronti da 2 minuti, l'app aspetta ancora: processi rimasti ${r:-solo quelli di Wine}"; nota+="l'installatore lascia aperti: ${r:-processi di Wine (explorer)}; "; fatto=processi; spegni; aspetta 60 dopo "finito $n in"; break; fi
       # alcuni installatori aprono il programma alla fine: lo si chiude, altrimenti l'installazione non finisce mai
       w=$(finestre | awk -F'|' -v e="$exe" 'tolower($2) == tolower(e) {print $1}' | head -1); [ -z "$w" ] || { echo "  l'installatore ha aperto il programma: lo chiudo"; nota+="aperto dall'installatore; "; vino taskkill /F /PID "$w" > /dev/null 2>&1; }
