@@ -78,7 +78,7 @@ jobs:
         with: { name: strumento-freeware, path: strumento, retention-days: 7 }
 
   trova:            # le ultime versioni e le loro impronte: si scaricano, si misurano e si cancellano subito
-    if: "contains(github.event.head_commit.message, 'trova versioni') || inputs.trova == 'si'"
+    if: "github.event_name == 'push' || inputs.trova == 'si'"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

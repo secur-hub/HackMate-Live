@@ -60,12 +60,12 @@ rm -f "$HOME/Desktop/finestre.exe"
 trova() { local d l=("$PFX/drive_c/Program Files" "$PFX/drive_c/Program Files (x86)" "$PFX/drive_c/users" "$PFX/drive_c" "$HOME/Desktop/portatili/$1"); [ -z "${3:-}" ] || l=("$HOME/Desktop/portatili/$1"); for d in "${l[@]}"; do
     [ -d "$d" ] || continue; find "$d" -type f -iname "$2" 2>/dev/null | grep -viE 'uninst|/windows/|\.tmp/' | awk '{print length, $0}' | sort -n | cut -d' ' -f2- | head -1 | grep . && return 0; done; return 1; }
 winc() { case $1 in "$PFX/drive_c/"*) local r=${1#"$PFX/drive_c/"}; echo "C:\\$(echo "$r" | tr / '\\')" ;; *) win "$1" ;; esac; }
-# aspetta una finestra con il titolo giusto; stampa la riga di finestre.exe
-titolo() { local re=$1 pid pr ti di pa; while IFS='|' read -r pid pr ti di pa; do grep -qiE -- "$re" <<< "$ti" && { echo "$pid|$pr|$ti|$di|$pa"; return 0; }; done; return 1; }
+# aspetta una finestra con il titolo (o il programma) giusto; stampa la riga di finestre.exe
+titolo() { local re=$1 pid pr ti di pa; while IFS='|' read -r pid pr ti di pa; do grep -qiE -- "$re" <<< "$pr|$ti" && { echo "$pid|$pr|$ti|$di|$pa"; return 0; }; done; return 1; }
 finestra() { local re=$1 t=$2 i=0 w; while [ $i -lt "$t" ]; do w=$(finestre | titolo "$re")
     [ -n "$w" ] && { echo "$w"; return 0; }; sleep 5; i=$((i + 5))
     # nel giro «con» l'app può star installando un componente: allora si aspetta di più
-    if [ $i -ge "$t" ] && [ -z "${ESTESO:-}" ] && dopo 'licenza: Accetto|installo|scarico|Componenti di Microsoft'; then ESTESO=1; t=$((t + 1500)); echo "  (componente in installazione: aspetto ancora)" >&2; fi
+    if [ $i -ge "$t" ] && [ -z "${ESTESO:-}" ] && dopo 'componente .* comincio|consenso già dato|risposta licenza: Accetto'; then ESTESO=1; t=$((t + 1500)); echo "  (componente in installazione: aspetto ancora)" >&2; fi
   done; return 1; }
 
 while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azione controllo note; do
@@ -112,14 +112,16 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
     if [ -n "$ic" ]; then echo "  apro l'icona «$ic»"; open "$AV/$ic.app"; else echo "  apro il file"; open "$pe"; fi
     if w=$(finestra "$fin" 180); then ta=$(( $(date +%s) - t )); ap="si"; ok "$id si apre in $ta s: $(echo "$w" | cut -d'|' -f2-4)"; nota+="finestra «$(echo "$w" | cut -d'|' -f3)»; "
       echo "$w" | cut -d'|' -f5 | sed 's/^/  parole: /'
-    else ap=no; ta=$(( $(date +%s) - t )); no "$id non si apre in $ta s"; fi
+    else ap=no; ta=$(( $(date +%s) - t )); no "$id non si apre in $ta s"
+      if entro 60 env WINEPREFIX="$PFX" WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' | grep -i -- "${exe//\*/}" > /dev/null; then ap="solo processo"; nota+="acceso, ma senza finestre visibili; "; fi; fi
     sleep 5; finestre > "$X/finestre.txt"; sed 's/^/  aperta: /' "$X/finestre.txt" | head -8
     screencapture -x "foto/$G-$id.png" 2>/dev/null || true
   fi
 
   # l'azione semplice, con il Wine dell'app nello stesso ambiente
   if [ -n "$pe" ] && [ "$azione" != - ]; then
-    ew=$(winc "$pe"); a=${azione//\{E\}/$ew}; a=${a//\{F\}/$F}; a=${a//\{O\}/$(win "$O")}
+    spegni   # da zero: senza la finestra aperta prima (Notepad++ e LibreOffice passerebbero il lavoro a quella)
+    a=$(E="$(winc "$pe")" FF="$F" OO="$(win "$O")" perl -pe 's/\{E\}/$ENV{E}/g; s/\{F\}/$ENV{FF}/g; s/\{O\}/$ENV{OO}/g' <<< "$azione")
     eval "set -- $a"; echo "  azione: $*" > "$X/azione.txt"
     case $controllo in
       esiste:*) entro 300 env WINEPREFIX="$PFX" WINEMSYNC=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=fixme-all WINEDLLPATH_FIRST="$MO/lib/wine-wined3d" "$WINE" "$@" >> "$X/azione.txt" 2>&1 < /dev/null
@@ -139,8 +141,9 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
     | sed -E 's/^[0-9a-f]{4}:[0-9a-f]{4}://; s/0x[0-9a-f]+/0x…/g' | sort | uniq -c | sort -rn | head -12 > "$X/righe-importanti.txt"
   [ -s "$X/righe-importanti.txt" ] && { echo "  righe di Wine:"; head -6 "$X/righe-importanti.txt" | cut -c1-200 | sed 's/^/    /'; nota+="Wine: $(head -2 "$X/righe-importanti.txt" | sed -E 's/^ *[0-9]+ //' | cut -c1-110 | tr '\n\t|' '   ')"; }
   # che cosa ha riconosciuto, chiesto e installato l'app da sola: solo le righe del diario di questo programma
-  comp=$(tail -n +$((INIZIO + 1)) "$D" | grep -oE 'installato da solo [^ ]+|riconosciuto .* -> [^ ]+|risposta licenza: [A-Za-z ]+' | sort -u | tr '\n' ';')
+  comp=$(tail -n +$((INIZIO + 1)) "$D" | grep -oE 'installato da solo [^ ]+|riconosciuto .* -> [^ ]+|componente [^ ]+ in Programmi: codice [0-9]+|risposta licenza: [A-Za-z]+( [A-Za-z]+)?' | sort -u | tr '\n' ';')
   [ -n "$comp" ] || comp=nessuno
+  ch=$(tail -n +$((INIZIO + 1)) "$D" | grep -oE 'chiuso .* codice -?[0-9]+' | tail -1); [ -z "$ch" ] || nota+="; avviatore: $ch"
   riga
 done 3< "$L"
 

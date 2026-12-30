@@ -17,19 +17,18 @@ gh_rel() {
   jq -r --arg re "$re" '.tag_name as $t | [.assets[] | select(.name|test($re))][0] | select(.) | [$t, .browser_download_url, (.digest // "-" | sub("^sha256:"; ""))] | @tsv' <<< "$j" | grep . && return 0
   echo "  $r $(jq -r .tag_name <<< "$j"): $(jq -r '[.assets[].name] | join(" ")' <<< "$j" | cut -c1-600)" >&2; return 1
 }
-# sf:progetto:cartella:regex -> versione url -
+# sf:progetto:regex -> versione url -   (il file «migliore» per Windows indicato dal progetto su SourceForge)
 sf_rel() {
-  local p=$1 d=$2 re=$3 n l
-  l=$(pagina "https://sourceforge.net/projects/$p/rss?path=$d&limit=200" | grep -oE "https://sourceforge\.net/projects/$p/files/[^<\"]*/download" | grep -E "/$re/download" | sed 's|/download$||' | sort -u)
-  n=$(echo "$l" | sed 's|.*/||' | ultimo); [ -n "$n" ] || return 1
-  l=$(echo "$l" | grep "/$n\$" | head -1)
-  printf '%s\t%s\t-\n' "$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)" "https://downloads.sourceforge.net/project/$p/${l#https://sourceforge.net/projects/$p/files/}"
+  local p=$1 re=$2 n
+  n=$(pagina "https://sourceforge.net/projects/$p/best_release.json" | jq -r '.platform_releases.windows.filename // .release.filename') || return 1
+  grep -qE -- "/$re\$" <<< "$n" || { echo "  $p: il file migliore è $n" >&2; return 1; }
+  printf '%s\t%s\t-\n' "$(basename "$n" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)" "https://downloads.sourceforge.net/project/$p$(echo "$n" | sed 's/ /%20/g')"
 }
 risolvi() { # fonte -> versione<TAB>url<TAB>impronta-pubblicata
   local f=$1 v n s
   case $f in
     gh:*) IFS=: read -r _ r re <<< "$f"; gh_rel "$r" "$re" ;;
-    sf:*) IFS=: read -r _ p d re <<< "$f"; sf_rel "$p" "$d" "$re" ;;
+    sf:*) IFS=: read -r _ p re <<< "$f"; sf_rel "$p" "$re" ;;
     vlc) n=$(pagina https://download.videolan.org/pub/videolan/vlc/last/win64/ | grep -oE 'vlc-[0-9.]+-win64\.exe' | head -1); v=$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+')
          s=$(pagina "https://download.videolan.org/pub/videolan/vlc/$v/win64/$n.sha256" | grep -oE '^[0-9a-f]{64}'); printf '%s\t%s\t%s\n' "$v" "https://download.videolan.org/pub/videolan/vlc/$v/win64/$n" "${s:--}" ;;
     sumatra) n=$(pagina https://www.sumatrapdfreader.org/download-free-pdf-viewer | grep -oE '/dl/rel/[0-9.]+/SumatraPDF-[0-9.]+-64-install\.exe' | head -1)
