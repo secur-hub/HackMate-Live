@@ -47,7 +47,7 @@ on:
         required: false
         default: ""
       opzioni:
-        description: "altre scelte, separate da spazi: scenari=abcd modi=diretto,app limite=240 dopo=30 analisi=si etichetta=NOME risposte=a=1;b=2"
+        description: "altre scelte, separate da spazi: scenari=abcd modi=diretto,app limite=240 dopo=45 analisi=si etichetta=NOME risposte=a=1;b=2"
         required: false
         default: ""
       licenze_microsoft:

@@ -5,7 +5,8 @@
 //
 //   orologio misura PREFISSO LIMITE_S TESTI DOPO_S USCITA -- comando argomenti...
 //       fa partire il comando (con l'uscita in USCITA, o /dev/null se «-») e misura, in millisecondi dalla partenza:
-//         finestra   la prima finestra di un processo del prefisso, sullo schermo, più grande di 40x40 (la regola dell'app)
+//         finestra   la prima finestra di un processo del prefisso, sullo schermo, più grande di 40x40 (la regola dell'app;
+//                    non conta quella di wineboot, che dice che il prefisso si sta preparando)
 //         grande     la prima finestra di almeno 320x200 (di solito la finestra principale, a volte la schermata d'avvio)
 //         disegnata  il primo momento in cui nella finestra più grande si leggono almeno TESTI scritte (0 = non si guarda)
 //         quieta     dopo la finestra, l'inizio del primo secondo in cui tutti i processi del prefisso insieme usano
@@ -139,6 +140,7 @@ static int misura(int argc, char **argv) {
         double area = 0; unsigned grande_n = 0;
         for (NSDictionary *w in schermo()) {
             NSNumber *pid = w[(id)kCGWindowOwnerPID]; if (!pid || !p[pid]) continue;
+            if ([[p[pid] lowercaseString] containsString:@"wineboot"]) continue;   // la finestrella «aggiorno il prefisso» di Wine non è il programma
             CGRect r; if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
             if (r.size.width <= 40 || r.size.height <= 40) continue;
             if (t_finestra < 0) { t_finestra = t; w_w = r.size.width; w_h = r.size.height; w_livello = [w[(id)kCGWindowLayer] intValue]; snprintf(w_chi, sizeof w_chi, "%s", [w[(id)kCGWindowOwnerName] UTF8String] ?: "?"); }

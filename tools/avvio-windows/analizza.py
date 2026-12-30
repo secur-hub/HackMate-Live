@@ -6,6 +6,7 @@
   analizza.py breve                               da una riga di misure.jsonl (sull'entrata) una riga corta da leggere
   analizza.py meta FILE chiave=valore...          scrive meta.json
   analizza.py loaddll REGISTRO                    tempi delle DLL caricate (WINEDEBUG=+timestamp,+loaddll,+process)
+  analizza.py campione FILE                       le funzioni in cima alla pila in un'uscita di sample
   analizza.py riassunto CARTELLA                  da misure.jsonl, scomposizione.jsonl e meta.json: risultati.json e riassunto.md
   analizza.py confronta PRIMA.json DOPO.json      tabella Markdown delle mediane, prima e dopo
 """
@@ -43,6 +44,23 @@ def leggi_ciao(f):
     return d
 
 
+def campione(f, n=15):
+    """Da un'uscita di sample: le funzioni in cima alla pila con più campioni («Sort by top of stack»)."""
+    r, dentro = [], False
+    for x in Path(f).read_text(errors="replace").splitlines():
+        if x.startswith("Sort by top of stack"):
+            dentro = True
+            continue
+        if dentro:
+            m = re.match(r"^\s+(.+?)\s+(\d+)\s*$", x)
+            if not m:
+                if r:
+                    break
+                continue
+            r.append([int(m.group(2)), re.sub(r"\s+", " ", m.group(1))])
+    return r[:n]
+
+
 def unisci(argv):
     f, j = argv[0], argv[1]
     try:
@@ -51,7 +69,12 @@ def unisci(argv):
         d = {"esito": "riga non leggibile", "grezzo": j[:300]}
     for kv in argv[2:]:
         k, _, v = kv.partition("=")
-        d[k] = leggi_ciao(v[1:]) if v.startswith("@") else valore(v)
+        if v.startswith("@@"):
+            d[k] = campione(v[2:]) if Path(v[2:]).exists() else None
+        elif v.startswith("@"):
+            d[k] = leggi_ciao(v[1:])
+        else:
+            d[k] = valore(v)
     with open(f, "a") as o:
         o.write(json.dumps(d, sort_keys=True, ensure_ascii=False) + "\n")
 
@@ -255,6 +278,9 @@ if __name__ == "__main__":
         meta(a)
     elif c == "loaddll":
         print(json.dumps(loaddll(a[0]), sort_keys=True))
+    elif c == "campione":
+        for n, f in campione(a[0], 25):
+            print(f"{n:6} {f}")
     elif c == "riassunto":
         riassunto(a[0])
     elif c == "confronta":

@@ -4,12 +4,13 @@
 #   url        indirizzo fisso, oppure gh:PROPRIETARIO/PROGETTO@ETICHETTA:REGEX (file di un rilascio su GitHub, impronta presa da GitHub)
 #   sha256     impronta, oppure «github» con url gh: (si usa e si stampa l'impronta che GitHub dà per quel file)
 #   exe        il programma da trovare dopo l'installazione;  icona: REGEX del nome dell'icona creata dall'app («-» = si apre il .exe)
-#   testi      quante scritte si devono leggere nella finestra perché sia «disegnata»
+#   testi      quante scritte si devono leggere nella finestra perché sia «disegnata» (0 = non si guarda: Paint.NET disegna
+#              con Direct2D e sui Mac di GitHub, senza scheda grafica, Vision legge una scritta sola)
 #   serve      componente di Microsoft che il programma chiede (si installa solo nel giro con licenze_microsoft=AGREE)
 #id	nome	tipo	url	sha256	argomenti	exe	icona	testi	serve
 ciao	Ciao finestra (nostro)	nostro	-	-	-	ciao.exe	-	5	-
 7zip	7-Zip 26.06	exe	https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe	9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec	/S	7zFM.exe	^7-Zip File Manager$	5	-
 notepadpp	Notepad++ 8.9.9.1	exe	https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe	ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152	/S	notepad++.exe	^Notepad\+\+$	5	-
 libreoffice	LibreOffice 26.8.4	msi	https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi	ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db	/qn	soffice.exe	^LibreOffice$	5	-
-paintnet	Paint.NET 5.2.1 portatile	zip	gh:paintdotnet/release@v5.2.1:(?i)portable.*x64.*\.zip$	github	-	paintdotnet.exe	-	4	-
+paintnet	Paint.NET 5.2.1 portatile	zip	https://github.com/paintdotnet/release/releases/download/v5.2.1/paint.net.5.2.1.portable.x64.zip	1796ca08747513530982f6f6a8bca05327f399268253557604abbe56f80abb40	-	paintdotnet.exe	-	0	-
 handbrake	HandBrake 1.12.0	exe	https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64-Win_GUI.exe	11935f48c0b8414c8ff944e3e24e19783980493522a0853f70e44f2e8bfdca67	/S	HandBrake.exe	^HandBrake$	5	dotnetdesktop10
