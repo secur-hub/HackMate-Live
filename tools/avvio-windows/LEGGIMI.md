@@ -86,6 +86,26 @@ Artifact `avvio-intel` / `avvio-apple`, cartella `risultati/`:
 Confronto fra due run: `python3 tools/avvio-windows/analizza.py confronta prima/risultati.json dopo/risultati.json`.
 Per un confronto giusto: stesso tipo di Mac, stesse ripetizioni, e meglio due run vicine nel tempo (i Mac di GitHub non sono tutti uguali).
 
+## L'orologio in un'altra prova (per esempio quella di Office)
+
+`orologio` si compila con una riga e si usa da solo, senza il resto del banco:
+
+```
+clang -O2 -fobjc-arc -o orologio tools/avvio-windows/orologio.m -framework Foundation -framework CoreGraphics -framework Vision
+./orologio misura "$HOME/Library/Application Support/Programmi Windows/Programmi" 240 8 30 avvio.log -- open "$HOME/Applications/Programmi Windows/Word.app"
+```
+
+Scrive la riga JSON descritta sopra. Con la risposta di prova `debug=+timestamp,+pid,+loaddll,+process,err+all` l'app avvia
+Wine con quel `WINEDEBUG` e l'uscita finisce nel registro dell'app (`Registri/*.log`), che `analizza.py loaddll` sa leggere.
+
+## Cose da sapere sui Mac di GitHub
+
+- Non hanno scheda grafica: quello che disegna con Direct3D/OpenGL (Office, Paint.NET) va nel processore e il disegno pesa più che su un Mac vero.
+- Il disco è lento: lo scenario d (dopo `purge`) pesa molto più che su un Mac con SSD interno.
+- Le macchine non sono tutte uguali: confronta run vicine nel tempo, con le stesse ripetizioni.
+- Nel modo `app`, aprire un `.exe` (ciao, i portatili) passa per «Programmi Windows», che prima fa partire `strumento.exe elenco`
+  per capire se il `.exe` installa qualcosa: è un costo vero di quel percorso, che le icone (avviatori) non hanno.
+
 ## File
 
 - `banco.sh`: tutto il giro su un Mac; `orologio.m`: l'orologio (compilato nella run); `ciao.c`: il programma di riferimento
