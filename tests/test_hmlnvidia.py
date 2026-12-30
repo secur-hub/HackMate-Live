@@ -1,0 +1,542 @@
+"""Prova NVIDIA (hmlnvidia.py, prova_nvidia.py): dischi, montaggi e anathema-media sono finti, il pacchetto è inventato.
+
+Con anathema-media, dischi USB e caricatore veri la stessa strada la fa tools/ricerca-nvidia/pc-1660/banco (GitHub Linux).
+"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+LIB = Path(__file__).resolve().parents[1] / "rootfs-overlay/usr/local/lib/hackmate-live"
+sys.path.insert(0, str(LIB))
+import hmlanathema as hana  # noqa: E402
+import hmlnvidia as nv  # noqa: E402
+import hmlsys as hs  # noqa: E402
+import prova_nvidia as ui  # noqa: E402
+
+UUID = "11111111-2222-4333-8444-555555555555"
+ARGS = f"-v keepsyms=1 cpus=1 rd=uuid boot-uuid={UUID} serial=3 anxlog=1"
+STABILE, NVCLEAN_KC = b"stabile" * 5000, b"collezione con nvclean" * 4000
+sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+FW = {"gsp_tu10x.bin": b"finto gsp" * 999, "ucodes_tu10x.bin": b"finti ucode" * 777}
+LICENZA = b"NVIDIA licence, invented for the test\n" + b"\n".join(b"line %d" % i for i in range(200)) + b"\nthe end\n"
+MAN = {"formato": 1, "anathema": hana.ANATHEMA_REV, "uuid": UUID, "stabili": [sha(STABILE)],
+       "collezione": {"file": "xkc-nvclean.bin", "byte": len(NVCLEAN_KC), "sha256": sha(NVCLEAN_KC)}}
+PRESA = ("TEST BOOT: \\anathema\\xkc-try.bin (88000 bytes) used once, now \\anathema\\xkc-tried.bin; the next boot is back\n"
+         "TEST BOOT: \\anathema\\xargs-try.txt (99 bytes) used once, now \\anathema\\xargs-tried.txt; the next boot\n")
+STATO_OK = """nvclean 2
+build e8c5e9b21160
+result {}
+attempts 0
+stage display up
+boot_ms 9000
+pinned:
+ BAR1 test: {}: 0 of 4 words wrong, at CPU 0xe0123456 (BAR1+0x1000), video memory 0x2000
+ display: lit 1920x1080 on head 0, DP-1
+errors:
+ gpu 0x7fffdeadbeef serial 1234567890123
+trace:
+ x
+"""
+
+
+def pacchetto(file=None, licenza=LICENZA, cima="./") -> bytes:
+    """Come quello di NVIDIA: uno script, «skip=», poi il tar. Al posto di zstd, il suo numero magico e il tar com'è."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for n, b in {"firmware/altro.bin": b"no", **{f"firmware/{k}": v for k, v in (FW if file is None else file).items()},
+                     **({"LICENSE": licenza} if licenza else {}), "supported-gpus/LICENSE": b"NVIDIA altra licenza"}.items():
+            i = tarfile.TarInfo(cima + n)
+            i.size = len(b)
+            t.addfile(i, io.BytesIO(b))
+    return b"#!/bin/sh\nskip=5\necho non eseguirmi\nexit 1\n" + b"\x28\xb5\x2f\xfd" + buf.getvalue()
+
+
+SENZA_MAGICO = [sys.executable, "-c", "import sys, shutil; sys.stdin.buffer.read(4); shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)"]
+
+
+class Mondo(unittest.TestCase):
+    """Un PC finto: la chiavetta della live, il disco USB della prova, un disco interno con Windows."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.efi, self.prova, self.pezzi = self.dir / "efi", self.dir / "prova", self.dir / "pezzi"
+        a = self.efi / "anathema"
+        for d in (a, self.efi / "EFI/BOOT", self.prova / "NVIDIA", self.pezzi, self.dir / "pci/scheda"):
+            d.mkdir(parents=True)
+        self.a = a
+        (a / "xkc.bin").write_bytes(STABILE)
+        (a / "xargs.txt").write_text(ARGS)
+        (a / "xkernel").write_bytes(b"k")
+        (a / hana.INSTALLED).write_text(json.dumps({"anathema": {"commit": hana.ANATHEMA_REV}}))
+        (self.pezzi / "xkc-nvclean.bin").write_bytes(NVCLEAN_KC)
+        (self.pezzi / "manifesto.json").write_text(json.dumps(MAN))
+        for n, v in (("vendor", "0x10de"), ("device", "0x2184"), ("class", "0x030000")):
+            (self.dir / "pci/scheda" / n).write_text(v + "\n")
+        self.run = self.prova / "NVIDIA" / nv.PACCHETTO[0]
+        self.volume, self.modi, self.pulito, self.libero = {}, {}, True, 10**9
+        self.montaggi, self.edit_rotto, self.stacca = [], False, None
+        self.uuid, self.parti_in_piu, self.altri = UUID, [], []
+        self.metti(pacchetto())
+        for ogg, nome, val in ((nv, "montata", self._montata), (nv, "am", self._am), (nv, "in_memoria", self._in_memoria),
+                               (nv, "SYS_PCI", self.dir / "pci"), (nv, "FIRMWARE", {k: (len(v), sha(v)) for k, v in FW.items()}),
+                               (nv, "decompressore", lambda: SENZA_MAGICO), (nv, "MARGINE_EFI", 1000),
+                               (hana, "_lsblk", self._lsblk), (hs, "boot_disk", lambda: "sda"), (hs, "log", lambda m: None),
+                               (hs, "run", lambda *k, **kw: (0, "")), (hana, "running", lambda: False)):
+            p = mock.patch.object(ogg, nome, val)
+            p.start()
+            self.addCleanup(p.stop)
+        self.spazio = 10**9
+        for nome, val in (("statvfs", lambda p: types.SimpleNamespace(f_bavail=self.spazio, f_frsize=1)), ("sync", lambda: None)):
+            p = mock.patch.object(os, nome, val, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(sys.modules, {"compression": None})         # anche con Python 3.14: il finto zstd è un programma
+        p.start()
+        self.addCleanup(p.stop)
+
+    def metti(self, b: bytes, impronta: str = "") -> None:
+        self.run.write_bytes(b)
+        p = mock.patch.object(nv, "PACCHETTO", (nv.PACCHETTO[0], len(b), impronta or sha(b)))
+        p.start()
+        self.addCleanup(p.stop)
+
+    # -- il PC finto
+    def _lsblk(self):
+        def disco(nome, tran, parti, modello="Finto"):
+            d = {"name": nome, "path": f"/dev/{nome}", "type": "disk", "tran": tran, "size": 64 * 10**9, "model": modello}
+            return [d, *[{"name": f"{nome}{i}", "path": f"/dev/{nome}{i}", "type": "part", "size": 10**8, "_disk": d, **p}
+                         for i, p in enumerate(parti, 1)]]
+        mac = [{"parttype": hana.GPT_EFI, "fstype": "vfat"}, {"parttype": hana.GPT_APFS.upper(), "fstype": "apfs"}]
+        self.mac = mac
+        out = disco("sda", "usb", [{"label": "HML-PROVA", "fstype": "vfat"}, {"label": "HML-NVIDIA", "fstype": "ext4"}])
+        out += disco("nvme0n1", "nvme", [mac[0], {"fstype": "ntfs"}]) + disco("sdb", "sata", mac)      # Windows e l'altro macOS
+        out += disco("sdc", "usb", mac + self.parti_in_piu, "Disco prova")
+        for n in self.altri:
+            out += disco(n, "usb", mac)
+        return out
+
+    @contextlib.contextmanager
+    def _montata(self, dev, tipo, scrivi=False):
+        self.montaggi.append((dev, scrivi))
+        nome = Path(dev).name
+        self.assertIn(nome, ("sda1", "sdc1", *[f"{n}1" for n in self.altri]), "questo disco non si deve aprire mai")
+        yield self.prova if nome == "sda1" else self.efi
+
+    @contextlib.contextmanager
+    def _in_memoria(self):
+        d = self.dir / "mem"
+        d.mkdir(exist_ok=True)
+        try:
+            yield d, "/mem"
+        finally:
+            shutil.rmtree(d)                    # quella vera è un tmpfs: smontata, sparisce
+
+    def _am(self, cosa, dev, *r, timeout=0):
+        self.assertEqual(dev, "/dev/sdc2", "si tocca solo il volume del disco della prova")
+        r = list(r)
+        if cosa == "extract":
+            if r[0] not in self.volume:
+                return 1, "not found"
+            (self.dir / "mem" / Path(r[2]).name).write_bytes(self.volume[r[0]])
+            return 0, ""
+        if not r:
+            stato = "  cleanly unmounted" if self.pulito else "  not editable: the container was not cleanly unmounted (block 0)"
+            return 0, f'container: transaction 9, 100 blocks of 1 bytes, {self.libero} free\n{stato}\n  volume "Preboot" role preboot editable\n' \
+                      '  volume "M27" role system editable'
+        self.assertEqual(r[:2], ["--volume", "M27"])
+        r, nuovo = r[2:], dict(self.volume)
+        while r:
+            op, p = r.pop(0), r.pop(0)
+            if op == "stat":
+                return (0, f"{p}: inode 1 parent 2 private 1 mode {self.modi.get(p, '100644')} uid 0 gid 0 nlink 1") if p in self.volume else (1, "")
+            if op == "rm":
+                del nuovo[p]
+                continue
+            if op == "put":
+                self.assertEqual(r.pop(0), "--from")
+                nuovo[p] = (self.dir / "mem" / Path(r.pop(0)).name).read_bytes()
+            else:
+                self.assertEqual(op, "mkdir")
+                nuovo[p] = b""
+            self.assertEqual(r[:4], ["--mode", "755" if op == "mkdir" else "644", "--owner", "0:0"])
+            r = r[4:]
+        if self.edit_rotto:
+            return 1, "error: write"
+        self.volume = nuovo
+        return 0, "written"
+
+    # -- comodità
+    def disco(self):
+        return nv.disco_della_prova(MAN)
+
+    def firmware(self):
+        with nv.pacchetto() as f:
+            nv.controlla(f)
+            nv.metti_firmware(self.disco(), nv.licenza(f), nv.firmware(f))
+
+    def prepara(self, fase=1):
+        return nv.prepara(self.disco(), fase, self.pezzi, MAN, nv.impronte_registri(self.disco()))
+
+    def caricatore(self, log=PRESA, state=b""):
+        """Quello che fa take_try, poi una partenza del macOS normale."""
+        for a, b in ((nv.TRY, nv.TRIED), (nv.ARGS_TRY, nv.ARGS_TRIED)):
+            (self.a / b).write_bytes((self.a / a).read_bytes())
+            (self.a / a).unlink()
+        (self.a / "boot-try.log").write_text(log)
+        (self.a / "boot.log").write_text("stabile")
+        if state:
+            self.volume["/private/var/db/nvclean.state"] = state
+
+    def passate(self, *fasi):
+        (self.a / nv.STATO).write_text(json.dumps({"prova": len(fasi), "stato": "letta", "esiti": {str(f): nv.RIUSCITA for f in fasi}}))
+
+    def rifiuta(self, pezzo, f, *k):
+        with self.assertRaises(nv.Errore) as c:
+            f(*k)
+        self.assertIn(pezzo, str(c.exception))
+        return str(c.exception)
+
+    def parla(self, *risposte):
+        """prova_nvidia.main con queste risposte da tastiera; il testo sullo schermo."""
+        r, out = iter(risposte), io.StringIO()
+
+        def leggi(domanda=""):
+            print(domanda)
+            try:
+                return next(r)
+            except StopIteration:
+                raise EOFError from None
+        with mock.patch.object(nv, "pezzi", lambda: (self.pezzi, nv.manifesto(self.pezzi))), mock.patch("builtins.input", leggi), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(ui.main(), 0)
+        return out.getvalue()
+
+
+class Licenza(Mondo):
+    def test_accepted_only_by_the_whole_word(self):
+        self.assertTrue(nv.accettata(" accetto "))
+        for r in ("", "s", "si", "ok", "y", "ACCETTO TUTTO", "non accetto"):
+            self.assertFalse(nv.accettata(r), r)
+
+    def test_whole_licence_then_two_files_and_licence(self):
+        out = self.parla("2", *[""] * 20)               # tutte le pagine, poi Invio da solo: rifiutata
+        self.assertIn("non accettata", out)
+        self.assertIn("the end", out)
+        self.assertEqual(self.volume, {})
+        pagine = out.count("righe di")
+        self.assertGreater(pagine, 3)
+        out = self.parla("2", *[""] * pagine, "ACCETTO", "0")
+        self.assertIn("Fatto", out)
+        self.assertEqual({k.rsplit("/", 1)[1]: v for k, v in self.volume.items() if v},
+                         {**FW, "NVIDIA-Driver-License.txt": LICENZA})
+        for r in LICENZA.decode().splitlines():
+            self.assertIn(r, out)
+
+    def test_leaving_the_licence_before_the_end_is_a_no(self):
+        self.assertIn("non accettata", self.parla("2", "q", "ACCETTO", "0"))
+        self.assertEqual(self.volume, {})
+
+    def test_no_licence_in_the_package(self):
+        self.metti(pacchetto(licenza=b""))
+        self.assertIn("macOS resta com'era", self.parla("2", "0"))
+        self.assertEqual(self.volume, {})
+
+    def test_package_missing_truncated_or_changed(self):
+        self.run.unlink()
+        self.rifiuta("Manca il pacchetto", self.firmware)
+        b = pacchetto()
+        self.run.write_bytes(b[:-100])
+        self.rifiuta("copiato a metà", self.firmware)
+        self.run.write_bytes(b[:-1] + b"x")
+        self.rifiuta("impronta del pacchetto è sbagliata", self.firmware)
+        self.assertEqual(self.volume, {})
+
+    def test_wrong_firmware_in_a_package_that_looks_right(self):
+        for f, testo in (({**FW, "gsp_tu10x.bin": b"finto GSP" * 999}, "impronta sbagliata"), ({**FW, "gsp_tu10x.bin": b"corto"}, "impronta sbagliata"),
+                         ({**FW, "gsp_tu10x.bin": b"x" * 10**6}, "non è come mi aspetto"), ({"gsp_tu10x.bin": FW["gsp_tu10x.bin"]}, "manca")):
+            self.metti(pacchetto(f))
+            self.rifiuta(testo, self.firmware)
+            self.assertEqual(self.volume, {})
+
+    def test_not_the_package_we_know(self):
+        for b in (b"#!/bin/sh\nciao\n" * 50, b"skip=9999\n", b"skip=2\n\nniente zstd"):
+            self.metti(b)
+            self.rifiuta("come mi aspetto", self.firmware)
+
+    def test_links_and_folder_names_in_the_package(self):
+        self.metti(pacchetto(cima="NVIDIA-Linux-x86_64-620.70.06/"))
+        self.firmware()
+        self.assertTrue(nv.firmware_pronto(self.disco()))
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            i = tarfile.TarInfo("LICENSE")
+            i.type, i.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            t.addfile(i)
+        self.metti(b"skip=2\n\x28\xb5\x2f\xfd" + buf.getvalue())
+        self.rifiuta("manca LICENSE", self.firmware)
+
+    def test_no_space_or_macos_not_shut_down(self):
+        self.libero = 1000
+        self.rifiuta("non c'è posto", self.firmware)
+        self.libero, self.pulito = 10**9, False
+        self.rifiuta("non è stato spento bene", self.firmware)
+        self.assertEqual(self.volume, {})
+
+    def test_write_that_fails_or_reads_back_wrong(self):
+        self.edit_rotto = True
+        self.rifiuta("macOS resta com'era", self.firmware)
+        self.assertFalse(nv.firmware_pronto(self.disco()))
+        self.edit_rotto, self.modi = False, {f"{nv.NVCLEAN}/gsp_tu10x.bin": "100600"}
+        self.rifiuta("riletto non è uguale", self.firmware)
+
+    def test_twice_and_removed(self):
+        self.firmware()
+        self.firmware()
+        self.assertTrue(nv.firmware_pronto(self.disco()))
+        self.assertTrue(nv.togli_firmware(self.disco()))
+        self.assertFalse(nv.firmware_pronto(self.disco()))
+        self.assertFalse(nv.togli_firmware(self.disco()))
+
+
+class Dischi(Mondo):
+    def test_only_the_usb_disk_of_the_test(self):
+        self.assertEqual(self.disco()["efi"], "/dev/sdc1")
+        self.assertEqual({d for d, _ in self.montaggi}, {"/dev/sdc1"})      # Windows, l'altro macOS e la live: mai aperti
+        self.assertFalse(any(w for _, w in self.montaggi))
+
+    def test_refused_disks(self):
+        self.altri = ["sdd"]
+        self.rifiuta("due dischi", self.disco)
+        self.altri, self.parti_in_piu = [], [{"fstype": "ntfs", "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"}]
+        self.montaggi.clear()
+        self.rifiuta("può avere dati di altri", self.disco)
+        self.assertEqual(self.montaggi, [])
+        self.parti_in_piu = []
+        for altro in ("EFI/Microsoft", "EFI/OC"):
+            (self.efi / altro).mkdir()
+            self.rifiuta("altro sistema", self.disco)
+            (self.efi / altro).rmdir()
+
+    def test_another_macos_27(self):
+        (self.a / "xargs.txt").write_text(ARGS.replace("1111", "9999"))
+        self.rifiuta("un'altra copia", self.disco)
+        (self.a / "xargs.txt").write_text(ARGS)
+        (self.a / "xkc.bin").write_bytes(b"altra")
+        self.rifiuta("collezione stabile non è quella", self.disco)
+        (self.a / "xkc.bin").write_bytes(STABILE)
+        (self.a / hana.INSTALLED).write_text("{}")
+        self.rifiuta("non è di Anathema", self.disco)
+        (self.a / "xkernel").unlink()
+        self.rifiuta("non ha il caricatore", self.disco)
+
+    def test_menu_entry_only_on_the_test_stick(self):
+        self.assertTrue(nv.disponibile())
+        with mock.patch.object(hana, "_lsblk", lambda: []):
+            self.assertFalse(nv.disponibile())
+
+    def test_manifest(self):
+        for c in ({"formato": 2}, {"uuid": "x"}, {"stabili": []}, {"stabili": [MAN["collezione"]["sha256"]]}, {"collezione": None},
+                  {"collezione": {**MAN["collezione"], "file": "../xkc.bin"}}):
+            (self.pezzi / "manifesto.json").write_text(json.dumps({**MAN, **c}))
+            self.rifiuta("va rifatta", nv.manifesto, self.pezzi)
+
+
+class UnaSolaPartenza(Mondo):
+    def setUp(self):
+        super().setUp()
+        self.prima = {n: (self.a / n).read_bytes() for n in nv.STABILI}
+
+    def tearDown(self):
+        self.assertEqual({n: (self.a / n).read_bytes() for n in nv.STABILI}, self.prima, "xkc.bin e xargs.txt non cambiano mai")
+
+    def file(self):
+        return {f.name for f in self.a.iterdir()} - {*nv.STABILI, "xkernel", hana.INSTALLED}
+
+    def test_what_is_on_the_disk(self):
+        self.prepara()
+        self.assertEqual(self.file(), {nv.TRY, nv.ARGS_TRY, "xreport", "xwatchdog-try", nv.STATO})
+        self.assertEqual((self.a / nv.TRY).read_bytes(), NVCLEAN_KC)
+        self.assertEqual((self.a / nv.ARGS_TRY).read_text(), ARGS + " nvc=0")
+        self.assertEqual((self.a / "xwatchdog-try").read_text(), "1200\n")
+        self.rifiuta("già una prova preparata", self.prepara)
+
+    def test_arguments_of_every_phase(self):
+        for f, piu in ((1, "nvc=0"), (2, "nvc_gsponly=1 nvc_sync=1"), (3, "nvc_gpuclient=0"), (4, "nvc_gpuclient=0")):
+            self.assertEqual(nv.argomenti(ARGS + " nvc=0 nvc_force=1", f), f"{ARGS} {piu}")
+
+    def test_the_collection_gets_its_name_last(self):
+        """In qualunque momento vada via la corrente, o non c'è la collezione di prova o c'è anche tutto il resto."""
+        vero, visti = os.replace, []
+
+        def replace(da, a):
+            vero(da, a)
+            if (self.a / nv.TRY).exists():
+                visti.append(Path(a).name)
+                self.assertTrue({nv.ARGS_TRY, "xreport", "xwatchdog-try"} <= self.file())
+                self.assertEqual((self.a / nv.TRY).read_bytes(), NVCLEAN_KC)
+        with mock.patch.object(os, "replace", replace):
+            self.prepara()
+        self.assertEqual(visti, [nv.TRY])
+
+    def test_power_cut_at_every_write_then_again(self):
+        """La corrente va via a ogni scrittura: la volta dopo si riparte, e niente resta in giro."""
+        class Buio(BaseException):
+            pass
+        vero, n = os.replace, 0
+        while True:
+            n += 1
+            conta = [0]
+
+            def replace(da, a, conta=conta, ferma=n):
+                conta[0] += 1
+                if conta[0] == ferma:
+                    raise Buio
+                vero(da, a)
+            try:
+                with mock.patch.object(os, "replace", replace):
+                    self.prepara()
+                break
+            except Buio:
+                self.assertFalse((self.a / nv.TRY).exists())
+                s = nv.stato(self.disco())
+                if s.get("stato") == "pronta":          # l'ultimo cambio di nome: detto pronta, ma la collezione non c'è
+                    nv.annulla(self.disco())
+                    self.assertEqual(self.file(), {nv.STATO})
+        self.assertGreater(n, 5)
+        self.assertEqual(self.file(), {nv.TRY, nv.ARGS_TRY, "xreport", "xwatchdog-try", nv.STATO})
+
+    def test_refusals_write_nothing(self):
+        def no(pezzo, fase=1):
+            prima = self.file()
+            self.montaggi.clear()
+            self.rifiuta(pezzo, self.prepara, fase)
+            self.assertEqual(self.file(), prima)
+            self.assertFalse(any(w for _, w in self.montaggi))
+        no("Adesso tocca alla fase 1", 2)
+        self.passate(1)
+        no("Prima servono i file di NVIDIA", 2)
+        (self.a / nv.STATO).unlink()
+        (self.a / nv.ARGS_TRY).write_text(ARGS + " cpus=4")
+        no("prova di qualcun altro")
+        (self.a / nv.ARGS_TRY).unlink()
+        (self.pezzi / "xkc-nvclean.bin").write_bytes(NVCLEAN_KC[:-1])
+        no("rovinata")
+        (self.pezzi / "xkc-nvclean.bin").write_bytes(NVCLEAN_KC)
+        for v in ("0x1002", "0x10de"):
+            (self.dir / "pci/scheda/vendor").write_text(v)
+            (self.dir / "pci/scheda/device").write_text("0x67df" if v == "0x1002" else "0x2503")
+            no("non vedo una scheda NVIDIA")
+
+    def test_no_space_in_the_boot_partition(self):
+        self.spazio = 2 * len(NVCLEAN_KC)
+        self.assertIn("parte il macOS normale", self.rifiuta("non c'è posto", self.prepara))
+        self.assertEqual(self.file(), {nv.STATO})
+
+    def test_what_is_written_reads_back_different(self):
+        vero = nv._sha
+        with mock.patch.object(nv, "_sha", lambda p, *k: "0" * 64 if p.name == nv.TRY_TMP else vero(p, *k)):
+            self.assertIn("Ho tolto tutto", self.rifiuta("non è uguale", self.prepara))
+        self.assertEqual(self.file(), {nv.STATO})
+
+    def test_a_report_file_that_was_already_there_stays(self):
+        (self.a / "xreport").write_text("suo")
+        self.prepara()
+        nv.annulla(self.disco())
+        self.assertEqual((self.a / "xreport").read_text(), "suo")
+
+    def test_undo(self):
+        self.prepara()
+        out = self.parla("5", "", "5", "togli", "n", "0")
+        self.assertIn("Non ho cambiato niente", out)
+        self.assertEqual(self.file(), {nv.STATO})
+        self.prepara()
+
+
+class Registri(Mondo):
+    def test_first_phase_then_second(self):
+        self.firmware()
+        self.prepara()
+        self.rifiuta("non è ancora partita", nv.raccogli, self.disco())
+        self.caricatore()
+        out = self.parla("1", "4", "s", "1", "0")
+        self.assertIn("Esito: riuscita", out)
+        self.assertEqual({f.name for f in self.a.iterdir()}, {*nv.STABILI, "xkernel", "boot.log", hana.INSTALLED, nv.STATO})
+        self.assertTrue((self.prova / "Registri/prova-01-fase1/riassunto.txt").is_file())
+        self.assertEqual((self.prova / "Registri/prova-01-fase1/privati/boot-try.log").read_text(), PRESA)
+        self.rifiuta("Non c'è una prova da leggere", nv.raccogli, self.disco())
+        self.assertIn("Fase 2 di 4", self.parla("3", "", "0"))
+
+    def test_second_phase(self):
+        self.firmware()
+        self.passate(1)
+        self.volume["/private/var/db/nvclean.state"] = STATO_OK.format("ok", "PASSED").encode()      # di una volta prima
+        self.prepara(2)
+        self.caricatore()
+        r = nv.raccogli(self.disco())
+        self.assertFalse(r["nuovo"])
+        self.assertEqual(nv.giudizio(2, {**r, "scrivania": True, "immagine": None})[0], nv.FALLITA)
+        for res, bar, esito in (("gsp-only", "PASSED", nv.RIUSCITA), ("gsp-only", "FAILED", nv.FALLITA), ("running", "PASSED", nv.FALLITA),
+                                ("skipped", "", nv.NON_CHIARA), ("failed", "", nv.FALLITA), ("ok", "PASSED", nv.FALLITA)):
+            self.volume["/private/var/db/nvclean.state"] = STATO_OK.format(res, bar).encode()
+            r = nv.raccogli(self.disco())
+            self.assertEqual(nv.giudizio(2, {**r, "scrivania": True, "immagine": None})[0], esito, res)
+
+    def test_the_picture_needs_a_person(self):
+        self.firmware()
+        self.passate(1, 2)
+        self.prepara(3)
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode())
+        r = nv.raccogli(self.disco())
+        for im, esito in ((True, nv.RIUSCITA), (False, nv.FALLITA), (None, nv.NON_CHIARA)):
+            self.assertEqual(nv.giudizio(3, {**r, "scrivania": True, "immagine": im})[0], esito)
+        out = self.parla("4", "s", "s", "0")
+        self.assertIn("Schermo acceso: 1920x1080", out)
+        for segreto in ("deadbeef", "1234567890123", "0xe0123456"):
+            self.assertNotIn(segreto, (self.prova / "Registri/prova-03-fase3/riassunto.txt").read_text(encoding="utf-8"))
+
+    def test_loader_that_refuses_the_test(self):
+        self.prepara()
+        (self.a / "boot.log").write_text("test boot: \\anathema\\xkc-try.bin NOT used (cannot write the tried copy (ESP full?)), stable\n")
+        out = self.parla("4", "s", "s", "0")
+        self.assertIn("Esito: non partita", out)
+        self.assertFalse((self.a / nv.TRY).exists())
+        self.assertEqual(nv.stato(self.disco())["esiti"]["1"], nv.NON_PARTITA)
+
+    def test_not_yet_back_on_the_normal_macos(self):
+        self.prepara()
+        self.caricatore()
+        (self.a / "boot.log").write_text(PRESA)
+        self.assertIn("avvia il macOS normale", self.parla("4", "n", "0"))
+        self.assertTrue((self.a / nv.TRIED).exists())
+
+    def test_stick_full_keeps_the_logs_on_the_disk(self):
+        self.prepara()
+        self.caricatore()
+        r = nv.raccogli(self.disco())
+        with mock.patch.object(nv, "_scrivi", side_effect=OSError(28, "pieno")):
+            self.rifiuta("restano sul disco", nv.salva, self.disco(), r, "x", nv.RIUSCITA)
+        self.assertTrue((self.a / "boot-try.log").exists())
+
+    def test_nothing_private_in_a_clean_line(self):
+        for r in ("GPU-1a2b3c4d-1111-2222-3333-444455556666", "mac 00:11:22:aa:bb:cc", "at 0xffffff8012345678", "Serial Number: C02ABC",
+                  "ip 192.168.1.7", "/Users/tizio/x", "id 0123456789abcdef"):
+            p = nv.pulita(r)
+            for pezzo in ("1a2b3c4d", "aa:bb", "12345678", "C02ABC", "192.168", "tizio", "0123456789"):
+                self.assertNotIn(pezzo, p)
+        self.assertEqual(nv.pulita("stage: head 0, 0x1f, link up"), "stage: head 0, 0x1f, link up")
+
+
+if __name__ == "__main__":
+    unittest.main()

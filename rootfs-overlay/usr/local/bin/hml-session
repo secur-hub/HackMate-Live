@@ -8,6 +8,7 @@
 #   43  apri una shell di root
 #   44  riavvia il computer          45  spegni il computer
 #   46  avvia Stambha (macOS 27, strada sperimentale)
+#   47  prova della scheda NVIDIA (hml-prova-nvidia, solo sulla chiavetta della prova)
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
@@ -87,7 +88,7 @@ while :; do
 	python3 "$LIB/guide.py"
 	rc=$?
 	case "$rc" in
-		0 | 42 | 43 | 44 | 45 | 46) ;;
+		0 | 42 | 43 | 44 | 45 | 46 | 47) ;;
 		*)
 			fallback_menu "$rc"
 			rc=$?
@@ -108,6 +109,12 @@ while :; do
 			rm -f "$RUN/tool-running"
 			echo stambha >"$RUN/last-tool"
 			echo post >"$RUN/guide-stage"
+			;;
+		47)
+			clear
+			/usr/local/bin/hml-prova-nvidia
+			printf '\n   %s' "$(L 'Premi Invio per tornare alla guida. ' 'Press Enter to go back to the guide. ')"
+			read -r _
 			;;
 		42) exit 42 ;;
 		43)

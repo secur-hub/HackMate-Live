@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prova di una scheda NVIDIA sotto macOS 27 (solo con la chiavetta della prova): vedi hmlnvidia.py.
+export PYTHONPATH=/usr/local/lib/hackmate-live
+exec python3 /usr/local/lib/hackmate-live/prova_nvidia.py "$@"

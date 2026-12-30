@@ -41,6 +41,7 @@ import hmlanathema as hana
 import hmlassist as hassist
 import hmlaudio
 import hmlcorrezioni
+import hmlnvidia as hnvidia
 import hmlsoloefi as hse
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
@@ -55,6 +56,7 @@ def escape(text: str) -> str:
 
 EXIT_HACKMATE, EXIT_RESTART, EXIT_SHELL, EXIT_REBOOT, EXIT_POWEROFF = 0, 42, 43, 44, 45
 EXIT_STAMBHA = 46
+EXIT_NVIDIA = 47          # hml-prova-nvidia: solo sulla chiavetta della prova
 STAMBHA_URL = "github.com/garvitsurana271/stambha"
 
 
@@ -5060,6 +5062,9 @@ class Guide(App):
         ]
         if hana.assist_available():
             choices.append(("assist-mac", assist_mac_name()))
+        if hnvidia.disponibile():
+            choices.insert(1, ("nvidia", L("Prova della scheda NVIDIA con macOS 27 (ricerca)",
+                                           "Test the NVIDIA card with macOS 27 (research, in Italian)")))
 
         def chosen(key: str | None) -> None:
             if key == "first":
@@ -5089,6 +5094,8 @@ class Guide(App):
             elif key == "soloefi":
                 if not isinstance(self.screen, SoloEfiScreen):
                     self.set_timer(0.1, lambda: self.push_screen(SoloEfiScreen()))
+            elif key == "nvidia":
+                self.finish(EXIT_NVIDIA)
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":
