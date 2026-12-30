@@ -83,6 +83,14 @@ MENU
 	esac
 }
 
+# Voce del menu di avvio «Installa macOS 27 (grafico)»: prima l'installatore grafico, una volta sola; quando si
+# chiude (o se la grafica non parte) si apre la guida come sempre.
+if grep -qw hml.installatore /proc/cmdline 2>/dev/null && [ ! -e "$RUN/installatore-avvio" ] \
+	&& [ -x /usr/local/bin/hml-installatore-grafico ]; then
+	: >"$RUN/installatore-avvio"
+	/usr/local/bin/hml-installatore-grafico || true
+fi
+
 while :; do
 	python3 "$LIB/guide.py"
 	rc=$?

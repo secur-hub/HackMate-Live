@@ -25,8 +25,11 @@ usa soltanto caratteri e colori disponibili ovunque.
 from __future__ import annotations
 
 import functools
+import os
+import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -549,6 +552,29 @@ class PasswordModal(ModalScreen[str]):
         self.dismiss("")
 
 
+GRAPHIC_INSTALLER = "/usr/local/bin/hml-installatore-grafico"
+
+
+def graphic_installer_available() -> bool:
+    """La live ha l'installatore grafico (lo script e il motore web)? Con «Solo testo» non si propone."""
+    if (hs.RUN / "text-mode").exists() and not Path("/dev/dri").is_dir():
+        return False
+    return os.access(GRAPHIC_INSTALLER, os.X_OK)
+
+
+def open_graphic_installer(app) -> int:
+    """Apre l'installatore grafico e aspetta che si chiuda. 0 se si è visto; altrimenti la guida resta com'era."""
+    hs.log("guida: apro l'installatore grafico")
+    try:
+        with app.suspend():
+            rc = subprocess.call([GRAPHIC_INSTALLER])
+    except Exception as exc:  # noqa: BLE001 - senza grafica (o senza sospensione del terminale) si resta nella guida
+        hs.log(f"guida: installatore grafico: {type(exc).__name__}: {exc}")
+        return 1
+    hs.log(f"guida: installatore grafico chiuso ({rc})")
+    return rc
+
+
 class _Btn:
     """Descrizione di un pulsante (testo, attivo, visibile): la schermata lo ricrea se cambia."""
 
@@ -716,10 +742,13 @@ class AnathemaScreen(StepScreen):
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
-        primary, second, third, cpu = _Btn(), _Btn(), _Btn(), _Btn()
+        primary, second, third, cpu, gfx = _Btn(), _Btn(), _Btn(), _Btn(), _Btn()
         self._draw(st, primary, second, third)
         if self._cpu_disks and not st.get("running"):
             cpu.label, cpu.hidden = L("Processori", "Processors"), False
+        if st.get("built") and graphic_installer_available():
+            # la stessa installazione in una finestra grafica (installatore_web.py): mentre scrive mostra l'avanzamento
+            gfx.label, gfx.hidden = L("Installatore grafico", "Graphical installer"), False
         self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
         other = hana.loader_for_other_pc(self._plan or {}, self._intel_on)
         if (st.get("stick") and self._intel_ready and (other or not self._intel_on) and not st.get("running")
@@ -727,7 +756,8 @@ class AnathemaScreen(StepScreen):
             self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
             self.call_later(self._ask_intel)
         spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
-                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label))
+                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label),
+                None if gfx.hidden else str(gfx.label))
         if spec != self._buttons:
             self._buttons = spec
             # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
@@ -738,15 +768,17 @@ class AnathemaScreen(StepScreen):
             bar = self.query_one("#actions", Horizontal)
         except NoMatches:
             return
-        for bid in ("#primary", "#second", "#third", "#cpu"):
+        for bid in ("#primary", "#second", "#third", "#cpu", "#grafico"):
             for old in bar.query(bid):
                 await old.remove()
-        label, disabled, second, third, cpu = spec
+        label, disabled, second, third, cpu, gfx = spec
         new = [Button(label, id="primary", variant="primary", disabled=disabled)]
         if third is not None:
             new.append(Button(third, id="third"))
         if cpu is not None:
             new.append(Button(cpu, id="cpu"))
+        if gfx is not None:
+            new.append(Button(gfx, id="grafico"))
         if second is not None:
             new.append(Button(second, id="second"))
         await bar.mount(*new)
@@ -986,6 +1018,19 @@ class AnathemaScreen(StepScreen):
                 self._ask_remove()
         elif bid == "cpu":
             self._ask_cpu()
+        elif bid == "grafico":
+            self._open_graphic()
+
+    def _open_graphic(self) -> None:
+        """L'installatore grafico: le stesse funzioni e le stesse conferme, in una finestra. Se la grafica non parte si resta
+        qui, con un avviso: tutto si può fare anche da questa guida."""
+        rc = open_graphic_installer(self.app)
+        if rc != 0:
+            self._say("warn", L("L'installatore grafico non è partito su questo schermo: continua da qui, è la stessa "
+                                "installazione.",
+                                "The graphical installer did not start on this screen: carry on from here, it is the "
+                                "same installation."))
+        self.refresh_state()
 
     def _ask_open(self) -> None:
         c = self._selected()

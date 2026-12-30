@@ -35,6 +35,17 @@ cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$SRC/tools/ricerca-igpu/diri
 # OpenGL accelerato Intel (facoltativo): lo script (la correzione anathema-media-x86.patch è già copiata con Metal)
 cp "$SRC/tools/ricerca-igpu/opengl-intel.sh" "$I/"
 
+log "Aggiungo la pagina dell'installatore grafico (tools/installatore-grafico/web)"
+W="$T/usr/local/lib/hackmate-live/installatore-grafico"
+rm -rf "$W"
+if [ -f "$SRC/tools/installatore-grafico/web/index.html" ]; then
+	cp -R "$SRC/tools/installatore-grafico/web" "$W"
+	find "$W" -name '.*' -exec rm -rf {} + 2>/dev/null || true
+else
+	warn "tools/installatore-grafico/web/index.html non c'è: la live non avrà l'installatore grafico"
+	rm -f "$T/usr/local/bin/hml-installatore-grafico"
+fi
+
 log "Compilo la libreria di compatibilità per Stambha"
 # Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume
 # l'ambiente di build può essere stato creato prima che servisse gcc.

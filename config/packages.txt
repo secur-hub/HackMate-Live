@@ -81,6 +81,11 @@ foot
 font-dejavu
 font-terminus
 kbd-bkeymaps
+# Installatore grafico di macOS 27 (tools/installatore-grafico): la pagina si apre con WebKitGTK dentro lo
+# stesso cage, disegnata via software. È il motore web più piccolo di Alpine che regge una pagina moderna
+# (cog/WPE non ci sono; chromium pesa il triplo, firefox-esr una volta e mezza): circa 100 MB in più di ISO.
+webkit2gtk-4.1
+py3-gobject3
 
 # --- Emergenza -------------------------------------------------------------
 nano
