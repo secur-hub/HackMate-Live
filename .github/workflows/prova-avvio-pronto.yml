@@ -4,7 +4,12 @@ name: prova-avvio-pronto
 # preparazione all'apertura dell'app, ambienti nuovi copiati da un modello). Stesso Mac, stesso ambiente, stessi programmi.
 # Programmi: Prova Programma (nostro), 7-Zip, Notepad++, LibreOffice, scaricati dal sito ufficiale con l'impronta fissata in
 # tools/programmi-windows/prove/freeware/elenco.tsv, solo dentro la prova. Nessun componente di Microsoft, nessun file di Apple.
+# A ogni push del file su prova/f40b parte solo il lavoro su Linux (così GitHub conosce il workflow); le misure partono a mano
+# oppure con «[misura]» (Intel) o «[misura arm]» (Apple Silicon) nel messaggio del commit.
 on:
+  push:
+    branches: [prova/f40b]
+    paths: [".github/workflows/prova-avvio-pronto.yml", "tools/programmi-windows/prove/pronto/**"]
   workflow_dispatch:
     inputs:
       app_dopo:
@@ -54,7 +59,8 @@ jobs:
 
   misura:
     needs: nostri
-    runs-on: ${{ inputs.macchina }}
+    if: "github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[misura')"
+    runs-on: ${{ inputs.macchina || (contains(github.event.head_commit.message, '[misura arm]') && 'macos-15' || 'macos-15-intel') }}
     timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +68,7 @@ jobs:
         with: { name: pronto-nostri, path: nostri }
       - name: Le due app
         run: |
-          for i in 1 2 3 4; do gh run download "${{ inputs.app_prima }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
+          for i in 1 2 3 4; do gh run download "${{ inputs.app_prima || '52757840043' }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
           if [ -n "${{ inputs.app_dopo }}" ]; then for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
           else   # l'app di questo ramo, costruita qui con lo stesso motore (anche su Apple Silicon si costruisce per Intel)
             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
@@ -71,7 +77,7 @@ jobs:
           fi
           ls -l prima dopo nostri
       - name: Misure
-        run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni }}" "${{ inputs.programmi }}"
+        run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni || '3' }}" "${{ inputs.programmi }}"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "tempi-avvio-${{ inputs.macchina }}", path: registri, retention-days: 30, if-no-files-found: ignore }
+        with: { name: "tempi-avvio-${{ runner.arch }}", path: registri, retention-days: 30, if-no-files-found: ignore }
