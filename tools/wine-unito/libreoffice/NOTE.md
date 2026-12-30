@@ -39,6 +39,13 @@ la registra (`__CxxRegisterExceptionObject` in `call_catch_block`/`call_catch_bl
 `dlls/ntdll/unwind.c`), agganciata in `compila.sh` dopo `cartelle-utente.patch`. Cambia ucrtbase, msvcrt, msvcr* e ntdll, già
 ricompilate dal motore. La correzione 37 resta.
 
+## Prove su Linux con clang 19 (run 52719513567)
+- Prima della correzione: `eccezioni.exe` prova 10 rossa (`__finally` 2 volte); LibreOffice non fa il PDF (fermato dopo 300 s).
+  Traccia `+seh`: catch di `com.sun.star.container.NoSuchElementException` (FH4), nel catch un `throw;` (info tutte a 0) da
+  kernelbase; `__CxxUnregisterExceptionObject` del frame del catch una prima volta subito, poi di nuovo → «already unregistered,
+  in_use 1» (20 volte).
+- Dopo la correzione: tutte le prove di `eccezioni.exe` ok, PDF fatto (19013 byte), nessun «already unregistered».
+
 ## Strumenti su questo ramo
 - `eccezioni.cpp`, `eccezioni.sh`: programma nostro (clang, bersaglio MSVC, solo librerie di Wine) con gli schemi
   del bridge UNO di LibreOffice: catch annidati, rilancio, `__try/__except` che prende un'eccezione C++ dentro un
