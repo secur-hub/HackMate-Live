@@ -5,6 +5,7 @@
 Stampa una riga GUIDA {json}."""
 import asyncio
 import json
+import os
 import sys
 
 LIB = "/usr/local/lib/hackmate-live"
@@ -92,7 +93,8 @@ async def giro():
                 app.screen.query_one("#yes").press()
                 visto["lanciata"] = await aspetta(pilot, hana.running, 60)
                 visto["testi"].append(testi(app.screen)[-1500:])
-        print("GUIDA " + json.dumps(visto, ensure_ascii=False), flush=True)
+        # non print: con la guida aperta Textual tiene il testo e lo scrive solo alla fine
+        os.write(1, ("GUIDA " + json.dumps(visto, ensure_ascii=False) + "\n").encode())
         if visto["lanciata"]:
             await asyncio.sleep(7200)
 
