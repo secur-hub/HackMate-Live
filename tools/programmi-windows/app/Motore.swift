@@ -77,7 +77,10 @@ final class Motore {
     func variabili(_ segno: String? = nil) -> [String: String] {
         var v = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("WINE") && !$0.key.hasPrefix("DYLD_") && !$0.key.hasPrefix("DXMT") && !$0.key.hasPrefix("ARRACK") && !$0.key.hasPrefix("HML_") }
         v["WINEPREFIX"] = prefisso.path; v["WINEMSYNC"] = "1"; v["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
-        v["WINEDEBUG"] = risposta("debug") ?? (ambiente == .giochi ? "-all" : "fixme-all")
+        v["WINEDEBUG"] = risposta("debug") ?? (ambiente == .giochi ? "-all,err+module,err+mscoree" : "fixme-all")   // le DLL mancanti si devono leggere: servono al riconoscimento dei componenti
+        // i programmi .NET 5 e più nuovi senza il loro .NET: niente finestra di Microsoft «scarica .NET», solo il messaggio nel registro,
+        // così l'app riconosce quale .NET manca e lo installa lei (dotnetRichiesto)
+        v["DOTNET_DISABLE_GUI_ERRORS"] = "1"
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"

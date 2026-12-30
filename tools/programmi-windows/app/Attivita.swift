@@ -77,19 +77,32 @@ final class Centro {
     }
     func ricorda(_ f: URL, _ a: Ambiente) { if let i = improntaDiFile(f) { var s = scelte.leggi(); s[i] = a; try? scelte.scrivi(s) } }
 
-    func apri(_ f: URL, in a: Ambiente, msi: Bool) {
+    /// essenziali: i componenti di Microsoft da preparare prima, se l'utente l'ha chiesto e ne ha accettato la licenza.
+    func apri(_ f: URL, in a: Ambiente, msi: Bool, essenziali: [Componente] = []) {
         let m = motori[a]!, racc = raccolte[a]!, nome = f.lastPathComponent
         fai(nome, a, fermabile: true, { t, passo in
             t.riprova = { self.togli(t); self.apri(f, in: a, msi: msi) }
             try m.prepara(crea: true, passo: passo, fermati: { t.fermata })
             if t.fermata { throw Guaio(titolo: "Operazione interrotta", consiglio: "Non è stato cambiato niente: puoi ricominciare quando vuoi.") }
+            if !essenziali.isEmpty {
+                let lista = daInstallare(essenziali.map(\.id), catalogo: Componenti.catalogo(), installati: m.componentiInstallati()); var mancati: [String] = []
+                for (i, k) in lista.enumerated() where !t.fermata {
+                    do { try m.installaComponente(k, avanzamento: { passo("Componenti essenziali di Microsoft (\(i + 1) di \(lista.count)): \($0)") }, fermati: { t.fermata }) }
+                    catch { mancati.append(k.nome); diario("essenziale non installato: \(k.id): \((error as? Guaio)?.consiglio ?? "")") }   // non ferma l'installazione del programma
+                }
+                diario("essenziali in \(a.rawValue): \(lista.count - mancati.count) di \(lista.count)")
+                if !mancati.isEmpty { passo("Non installati: \(mancati.joined(separator: ", ")). Si possono riprovare da «Componenti di Windows…».") }
+                if t.fermata { throw Guaio(titolo: "Operazione interrotta", consiglio: "L'ambiente è pronto: puoi ricominciare quando vuoi.") }
+            }
             passo("Apro «\(nome)»…"); self.principale { t.fermabile = false }
             let r = nuovoRegistro(nome), scrivania = Raccolta.sullaScrivania(), prima = racc.collegamenti()
             let voci = Set((try m.elenco(registro: r)).voci.map(\.chiave)); m.copiaRegistro()
             let p: Process; guard let w = percorsoWindows(f.path) else { throw Guaio(titolo: "«\(nome)» ha un nome che Windows non accetta", consiglio: consiglioNome) }
             self.cambiaSospese { $0.append(Sospesa(id: t.id, file: f.path, ambiente: a, quando: Date(), pid: getpid())) }
-            if msi { p = try m.avvia(["msiexec", "/i", w], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
-            else { p = try m.avvia([w], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
+            // solo nelle prove automatiche (HML_PROVA): parametri in più per l'installatore, per esempio quelli per installare senza domande
+            let piu = risposta("argomenti").map(argomenti) ?? []
+            if msi { p = try m.avvia(["msiexec", "/i", w] + piu, in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
+            else { p = try m.avvia([w] + piu, in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
             self.principale { t.stato = .aperto; t.testo = "Sto aprendo la finestra di «\(nome)»…" }
             // da qui in poi l'ambiente è libero: si può installare o aprire altro insieme
             DispatchQueue.global().async { self.segui(t, p, f, m, racc, r, prima, voci, scrivania, msi) }
@@ -121,8 +134,13 @@ final class Centro {
         let codice = p?.terminationStatus ?? 0, u = spiegaUscita(codice, msi: msi)
         if u.riavvio, processi(segno: t.id).isEmpty, finestre(di: m.tuttiProcessi()).isEmpty { m.server("-k"); m.server("-w") }
         diario("finito \(nome) in \(m.ambiente.rawValue): codice \(codice)")
+        // si è chiuso senza finestra e con un errore: gli manca un componente di Microsoft?
+        let mancano = t.nuovi.isEmpty && !finestra && codice != 0 && !u.annullata && !u.riavvio && Componenti.cartella != nil ? m.componentiMancanti(registro: r) : []
         principale {
-            if !t.nuovi.isEmpty { t.stato = .finita; t.testo = (t.nuovi.count == 1 ? "Installato: " : "Installati: ") + t.nuovi.map(\.nome).joined(separator: ", ") }
+            if !mancano.isEmpty {
+                t.stato = .guaio; t.guaio = Guaio(titolo: "A «\(nome)» manca \(elencoNomi(mancano))", consiglio: "È un componente gratuito di Microsoft: si scarica da Microsoft dopo che ne hai accettato la licenza.", registro: r); t.testo = t.guaio!.titolo
+                DispatchQueue.main.async { self.componenti(mancano, per: nome, t) { self.apri(f, in: m.ambiente, msi: msi) } }
+            } else if !t.nuovi.isEmpty { t.stato = .finita; t.testo = (t.nuovi.count == 1 ? "Installato: " : "Installati: ") + t.nuovi.map(\.nome).joined(separator: ", ") }
             else if u.annullata || codice == 0 || u.riavvio { t.stato = .finita; t.testo = u.annullata ? u.testo : "«\(nome)» ha finito." }
             else if finestra && !msi { t.stato = .finita; t.testo = "«\(nome)» si è chiuso." }
             else { t.stato = .guaio; t.guaio = Guaio(titolo: "«\(nome)» non è andato a buon fine", consiglio: u.testo, registro: r, riparabile: true); t.testo = t.guaio!.titolo }
@@ -173,6 +191,21 @@ final class Centro {
                 self.principale { t.nuovi = nuovi; t.testo = "Installati: " + nuovi.map(\.nome).joined(separator: ", ") }
             }, poi: { t in if t.stato == .guaio, t.guaio?.riparabile == false, fm.fileExists(atPath: f.path) { t.riprova = { self.togli(t); self.apri(f, in: s.ambiente, msi: f.pathExtension.lowercased() == "msi") } } })
         }
+    }
+
+    /// A un programma aperto dall'app mancano componenti di Microsoft: con il permesso si scaricano, si installano e il programma si riapre.
+    func componenti(_ c: [Componente], per nome: String, _ t: Attivita, riapri: @escaping () -> Void) {
+        let a = t.ambiente, m = motori[a]!
+        guard Componenti.permesso(c, programma: nome) else {
+            diario("componenti non scaricati per \(nome)"); t.guaio?.consiglio = "Non ho scaricato niente. Quando vuoi, riaprilo e premi «Accetto», oppure usa «Componenti di Windows…»."; cambiato?(); return
+        }
+        togli(t)
+        fai("Componenti per «\(nome)»", a, fermabile: true, { x, passo in
+            let lista = daInstallare(c.map(\.id), catalogo: Componenti.catalogo(), installati: m.componentiInstallati())
+            for (i, k) in lista.enumerated() { try m.installaComponente(k, avanzamento: { passo(lista.count > 1 ? "(\(i + 1) di \(lista.count)) \($0)" : $0) }, fermati: { x.fermata }) }
+            diario("installato da solo \(lista.map(\.id).joined(separator: ",")) per \(nome)")
+            self.principale { x.testo = "Fatto: \(elencoNomi(lista.isEmpty ? c : lista)) di Microsoft è installato. Riapro «\(nome)»…" }
+        }, poi: { x in if x.stato == .finita { self.togli(x); riapri() } })
     }
 
     // MARK: programmi installati

@@ -29,6 +29,14 @@ mkdir -p "$HOME/Downloads" "$HOME/Documents"; cp "$W"/nostri/Installa*.exe "$W"/
 launchctl setenv HML_PROVA "$P"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"; sleep 5
 echo "exe: $(g predefinita exe); msi: $(g predefinita msi); docx: $(g predefinita docx)"; DOCX=$(g predefinita docx)
+# solo se il pacchetto porta i componenti (licenze_microsoft=AGREE): al posto delle prove di sempre
+if [ -d "$W/componenti" ]; then
+  C=$W/componenti; launchctl unsetenv HML_PROVA; echo "== componenti"
+  (cd "$R" && HML_LICENZE_MICROSOFT=AGREE PW_CACHE="$C/cache" bash "$C/prove/prova.sh" - "$C/programmi" "$C/script")
+  echo "== riconoscimento automatico"
+  (cd "$R" && HML_LICENZE_MICROSOFT=AGREE PW_CACHE="$C/cache" bash "$C/prove/automatica.sh" - "$C/programmi")
+  df -g / | tail -1; echo "== finito"; exit 0
+fi
 vedi niente "scrivania vuota"
 
 echo "== 1 apertura"; prova "l'app si apre" app; sleep 5; prova "e mostra la sua finestra" test "$(g finestre "Programmi Windows")" -ge 1

@@ -20,6 +20,25 @@ I comandi di ogni ambiente
   Ripara             rimette a posto i file di Windows e le icone. Non cancella programmi né documenti
                      Se non ci riesce propone di ricominciare da capo: l'ambiente di prima resta in «Messi da parte»
 
+Componenti di Windows
+  Molti programmi vogliono pezzi gratuiti di Microsoft: Visual C++ 2005-2022, .NET Framework 4.8, .NET Desktop
+  Runtime 6 e 8, DirectX (d3dx9, d3dcompiler, XAudio), i caratteri core, MSXML, Visual Basic 6.
+  Nell'app non ce n'è nessuno: si scaricano dai server di Microsoft sul tuo Mac, e solo dopo che hai accettato
+  la licenza di Microsoft premendo «Accetto».
+  - Da soli: se un programma non parte perché gli manca uno di questi pezzi (l'app lo legge nei messaggi di Wine,
+    per esempio «MSVCP140.dll not found»), la prima volta compare la finestra con le licenze di Microsoft e la
+    casella «Installa da solo i componenti di Microsoft quando un programma li chiede». Con «Accetto», da lì in
+    poi l'app scarica e installa da sola quello che serve e riapre il programma: vedi solo l'avanzamento e un
+    avviso alla fine. Con «Non ora» non si scarica niente.
+  - Il consenso si toglie in Programmi Windows › Impostazioni…: da lì in poi l'app chiede di nuovo ogni volta.
+  - A mano: in ogni ambiente il bottone «Componenti di Windows…» mostra quali sono installati e quali no, con
+    descrizione, peso e licenza. «Scegli gli essenziali» e «Scegli .NET» scelgono i gruppi; prima di scaricare
+    c'è sempre la licenza da accettare. Si può annullare; se qualcosa va storto lo dice e c'è il registro.
+  - Quando un ambiente si crea, la domanda «Dove metto…» ha la casella «Prepara anche i componenti essenziali
+    di Windows (scaricati da Microsoft)», spenta di base.
+  - Le scelte e i registri stanno nella cartella dell'ambiente, in «hackmate-componenti».
+  - Il software che si compra (Office e simili) non c'entra: qui ci sono solo i pezzi gratuiti.
+
 Dove stanno le cose
   I documenti stanno nelle cartelle del Mac: Documenti, Scrivania e Download sono le stesse.
   Gli ambienti sono in  Libreria/Application Support/Programmi Windows  della tua cartella Inizio.
@@ -32,6 +51,17 @@ Limiti
   Non tutti i programmi di Windows funzionano. Quelli che vogliono un driver di Windows, gli antivirus e i giochi con
   anticheat nel sistema non partono. I giochi con DirectX 11 vogliono una scheda grafica con Metal.
   Office è di Microsoft e vuole il tuo account o la tua chiave: qui non c'è niente per farne a meno.
+
+Componenti di Microsoft (Visual C++, .NET, DirectX, caratteri)
+  Molti programmi vogliono librerie gratuite di Microsoft: Visual C++ 2005-2022, .NET Framework 4.8, .NET 6 e 8,
+  le parti di DirectX (D3DX9, d3dcompiler, XAudio), MSXML, Visual Basic 6 e i caratteri core (Arial, Times New Roman...).
+  NON sono dentro l'app. Quando un programma ne ha bisogno, l'app le scarica dai server ufficiali di Microsoft sul tuo Mac,
+  solo dopo che hai accettato le licenze di Microsoft (una volta sola), controlla che ogni file sia proprio quello giusto
+  (impronta sha256) e le mette nell'ambiente. Restano soggette alle licenze di Microsoft, che si leggono dai link mostrati.
+  Non si scarica mai software da comprare. I file scaricati stanno in  Libreria/Caches/Programmi Windows/componenti:
+  si possono cancellare quando vuoi. .NET Framework 4.8 toglie Wine Mono dall'ambiente in cui si installa.
+  I caratteri core Microsoft non li offre più dal 2002: si scaricano i pacchetti originali, intatti, dalla copia del
+  progetto corefonts su SourceForge, controllati con la loro impronta.
 
 Che cosa c'è dentro e licenze
   L'app è software libero, GPL-3.0: https://github.com/secur-hub/HackMate-Live, tools/programmi-windows.

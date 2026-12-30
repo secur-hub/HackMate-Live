@@ -5,6 +5,7 @@ import AppKit
 final class Avviatore: NSObject, NSApplicationDelegate {
     private let p: Programma, m: Motore, coda = DispatchQueue(label: "avvio")
     private var aperti: [String: Process] = [:], inizi: [String: Date] = [:], visti = Set<String>(), documenti: [URL] = [], partito = false, pannello: Pannello?, registri: [String: URL] = [:]
+    private var documentoDi: [String: URL] = [:], lavori = 0, tentati = Set<String>()   // lavori: controlli e installazioni di componenti in corso
     init(_ p: Programma) { self.p = p; m = Motore(p.ambiente) }
 
     func application(_ a: NSApplication, open u: [URL]) { let f = u.filter(\.isFileURL); if partito { f.forEach { avvia($0) } } else { documenti += f } }
@@ -38,7 +39,7 @@ final class Avviatore: NSObject, NSApplicationDelegate {
                 if let documento { guard let w = percorsoWindows(documento.path) else { throw Guaio(titolo: "«\(documento.lastPathComponent)» ha un nome che Windows non accetta", consiglio: consiglioNome) }; a.append(w) }
                 let c = p.cartella.isEmpty ? m.prefisso.appendingPathComponent(p.file).deletingLastPathComponent() : cartellaMac(p.cartella)
                 let q = try m.avvia(a, in: c, segno: segno, registro: r); diario("avviato \(p.nome) \(q.processIdentifier)")
-                DispatchQueue.main.async { self.aperti[segno] = q; self.inizi[segno] = adesso; self.registri[segno] = r }
+                DispatchQueue.main.async { self.aperti[segno] = q; self.inizi[segno] = adesso; self.registri[segno] = r; self.documentoDi[segno] = documento }
             } catch { DispatchQueue.main.async { t.close(); if self.pannello === t { self.pannello = nil }; self.mostra(error as? Guaio ?? Guaio(titolo: "«\(self.p.nome)» non parte", consiglio: error.localizedDescription)) } }
         }
     }
@@ -66,13 +67,55 @@ final class Avviatore: NSObject, NSApplicationDelegate {
             guard !q.isRunning, processi(segno: segno).isEmpty else { continue }
             aperti[segno] = nil; pannello?.close(); pannello = nil; diario("chiuso \(p.nome) codice \(q.terminationStatus)")
             let fermato = q.terminationReason == .uncaughtSignal && [SIGKILL, SIGTERM].contains(q.terminationStatus)   // «Chiudi tutto» o la chiusura di Wine: non è un guasto
-            if !visti.contains(segno), q.terminationStatus != 0, !fermato {
-                mostra(Guaio(titolo: "«\(p.nome)» non si è aperto", consiglio: "Riprova. Se succede ancora, usa «Ripara»: programmi e documenti restano. (codice \(q.terminationStatus))", registro: registri[segno], riparabile: true))
+            // una finestra c'era, ma forse era solo l'avviso di Microsoft che manca .NET (se DOTNET_DISABLE_GUI_ERRORS non è arrivato)
+            let soloAvvisoNet = visti.contains(segno) && q.terminationStatus != 0 && registri[segno].map { dotnetRichiesto(codaDelRegistro($0, ultimi: 1_000_000)) != nil } == true
+            if !visti.contains(segno) || soloAvvisoNet, q.terminationStatus != 0, !fermato {
+                controlla(Guaio(titolo: "«\(p.nome)» non si è aperto", consiglio: "Riprova. Se succede ancora, usa «Ripara»: programmi e documenti restano. (codice \(q.terminationStatus))", registro: registri[segno], riparabile: true), documentoDi[segno])
             }
+            documentoDi[segno] = nil
         }
         seFinito()
     }
-    private func seFinito() { if partito, aperti.isEmpty, pannello == nil { diario("esce \(p.nome)"); NSApp.terminate(nil) } }
+    private func seFinito() { if partito, aperti.isEmpty, pannello == nil, lavori == 0 { diario("esce \(p.nome)"); NSApp.terminate(nil) } }
+
+    /// Si è chiuso senza finestra: forse gli manca un componente gratuito di Microsoft. Allora, con il permesso dell'utente
+    /// (dato una volta per tutte o adesso), lo si scarica da Microsoft, lo si installa e si riapre il programma. Se no, il solito avviso.
+    private func controlla(_ solito: Guaio, _ documento: URL?) {
+        guard let r = solito.registro, Componenti.cartella != nil else { mostra(solito); return }
+        lavori += 1
+        coda.async { [self] in
+            let mancano = m.componentiMancanti(registro: r)
+            DispatchQueue.main.async { [self] in
+                lavori -= 1
+                let nuovi = mancano.filter { !tentati.contains($0.id) }
+                if mancano.isEmpty { mostra(solito); return }
+                if nuovi.isEmpty { mostra(Guaio(titolo: "«\(p.nome)» non parte nemmeno con \(elencoNomi(mancano))", consiglio: "Ho già installato quello che chiedeva, ma non basta. Prova «Ripara»; se succede ancora, forse questo programma non funziona con Wine.", registro: r, riparabile: true)); return }
+                if Componenti.permesso(nuovi, programma: p.nome) { installaERiapri(nuovi, documento); return }
+                diario("componenti non scaricati per \(p.nome)")
+                mostra(Guaio(titolo: "«\(p.nome)» non può partire senza \(elencoNomi(nuovi))", consiglio: "Non ho scaricato niente. Quando vuoi, riaprilo e premi «Accetto», oppure usa «Componenti di Windows…» in Programmi Windows.", registro: r))
+            }
+        }
+    }
+    private func installaERiapri(_ c: [Componente], _ documento: URL?) {
+        var ferma = false; let cat = Componenti.catalogo()
+        let t = Pannello.mostra(p.nome, icona: NSApp.applicationIconImage) { ferma = true }
+        pannello?.close(); pannello = t; lavori += 1; t.testo("Scarico \(elencoNomi(c)) da Microsoft…")
+        coda.async { [self] in
+            var guaio: Guaio?, lista: [Componente] = []
+            do {
+                try m.prepara(crea: false, passo: { s in DispatchQueue.main.async { t.testo(s) } })
+                lista = daInstallare(c.map(\.id), catalogo: cat, installati: m.componentiInstallati())
+                for (i, x) in lista.enumerated() { try m.installaComponente(x, avanzamento: { s in DispatchQueue.main.async { t.testo(lista.count > 1 ? "(\(i + 1) di \(lista.count)) \(s)" : s) } }, fermati: { ferma }) }
+            } catch { guaio = error as? Guaio ?? Guaio(titolo: "\(elencoNomi(c)) non è stato installato", consiglio: error.localizedDescription) }
+            DispatchQueue.main.async { [self] in
+                c.forEach { tentati.insert($0.id) }; lavori -= 1
+                if let g = guaio { t.close(); if pannello === t { pannello = nil }; mostra(g); return }
+                diario("installato da solo \(lista.map(\.id).joined(separator: ",")) per \(p.nome)")
+                t.testo("Fatto: \(elencoNomi(lista.isEmpty ? c : lista)) di Microsoft è installato. Riapro «\(p.nome)»…")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in t.close(); if pannello === t { pannello = nil }; avvia(documento) }
+            }
+        }
+    }
 
     private func mostra(_ g: Guaio) {
         let b = ["Chiudi", "Apri Programmi Windows"]
@@ -110,6 +153,17 @@ func chiedi(_ chiave: String, _ titolo: String, _ testo: String, _ bottoni: [Str
     if bottoni.count > 1, let u = a.buttons.last, bottoni.last == "Annulla" { u.keyEquivalent = "\u{1b}" }
     NSApp.activate(ignoringOtherApps: true); let i = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     diario("risposta \(chiave): \(bottoni[max(0, min(i, bottoni.count - 1))])"); return i
+}
+
+/// La stessa domanda con una casella sotto (spenta all'inizio). Nelle prove: «chiave.casella=1» la accende.
+func chiedi(_ chiave: String, _ titolo: String, _ testo: String, _ bottoni: [String], casella: String) -> (bottone: Int, casella: Bool) {
+    diario("domanda \(chiave): \(titolo) | \(testo) | casella: \(casella)")
+    if let r = risposta(chiave), let i = bottoni.firstIndex(where: { $0.hasPrefix(r) }) { let k = risposta(chiave + ".casella") == "1"; diario("risposta \(chiave): \(bottoni[i])\(k ? " con la casella" : "")"); return (i, k) }
+    let a = NSAlert(); a.messageText = titolo; a.informativeText = testo; bottoni.forEach { a.addButton(withTitle: $0) }
+    if bottoni.count > 1, let u = a.buttons.last, bottoni.last == "Annulla" { u.keyEquivalent = "\u{1b}" }
+    a.showsSuppressionButton = true; a.suppressionButton?.title = casella; a.suppressionButton?.state = .off
+    NSApp.activate(ignoringOtherApps: true); let i = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue, k = a.suppressionButton?.state == .on
+    diario("risposta \(chiave): \(bottoni[max(0, min(i, bottoni.count - 1))])\(k ? " con la casella" : "")"); return (i, k)
 }
 
 private var delegato: NSApplicationDelegate?

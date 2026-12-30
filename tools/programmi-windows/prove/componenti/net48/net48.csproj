@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Programma nostro per .NET Framework 4.8. Si compila anche su Linux e macOS: l'SDK prende da NuGet i
+       «reference assembly» liberi di Microsoft, che servono solo a compilare e non finiscono nell'uscita. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>prova-net48</AssemblyName>
+    <RootNamespace>Prova</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <DebugType>none</DebugType>
+    <Company>HackMate-Live</Company>
+    <Product>Prova dei componenti</Product>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+</Project>
