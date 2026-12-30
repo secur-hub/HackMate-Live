@@ -128,7 +128,8 @@ prima=$(sha256sum <"$M/stick/stick.img")
 [ "$(python3 -I /hml/attesa_grafica.py immagine stato "$M/stick/stick.img")" = corretta ] || errore "attesa della grafica nella copia"
 esito "$(tail -1 "$W/scrivi.txt")"
 intel() { env -u LICENZE_APPLE HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 \
-	unshare -n bash /hml/costruisci-in-alpine.sh intel >"$W/scrivi.txt" 2>&1; }
+	unshare -n bash "$H/costruisci-in-alpine.sh" intel >"$W/scrivi.txt" 2>&1; }      # la stessa cartella del corredo: il
+# corredo vale solo con lo stesso chiavetta-intel.sh (patch_impronta), e qui quello è finto
 intel || errore "fase intel senza rete"
 [ "$(mcopy -n -i "$M/stick/stick.img" ::/anathema/scheda -)" = "skl 59160000 no 19,9 1" ] || errore "caricatore sbagliato"
 [ "$prima" = "$(sha256sum <"$M/stick/stick.img.originale")" ] && grep -qx metal=1 "$M/intel.txt" || errore "stato dei driver"
