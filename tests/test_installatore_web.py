@@ -46,6 +46,7 @@ class FakeHana:
         self.on = {}
         self.identity_model = {}
         self.release_ok = True
+        self.tmp = tempfile.mkdtemp(prefix="hml-iw-area-")
 
     # stato
     def area_mnt(self):
@@ -161,6 +162,31 @@ class FakeHana:
     def wifi_error(self, ssid, key):
         return "" if ssid else "nome mancante"
 
+    # posti accanto agli altri sistemi (install_places, place_extra)
+    def install_places(self, d):
+        if d["name"] != "nvme0n1":
+            return {"gpt": False, "why": "il disco è vuoto", "table": "", "free": [], "parts": []}
+        return {"gpt": True, "why": "", "table": "impronta-1", "esp": None, "esp_why": "",
+                "free": [{"start": 1000, "end": 900000000, "size": 460 * GB, "ok": True, "why": ""}],
+                "parts": [{"n": 1, "dev": "/dev/nvme0n1p1", "size": 40 * GB, "what": "NTFS", "label": "Dati",
+                           "ok": True, "why": ""},
+                          {"n": 2, "dev": "/dev/nvme0n1p2", "size": GB, "what": "FAT32", "label": "",
+                           "ok": False, "why": "troppo piccola"}]}
+
+    def _sector(self, d):
+        return 512
+
+    def place_extra(self, d, places, choice):
+        extra = dict(self.disk_identity(d), HML_DOVE=choice["kind"], HML_DOVE_TABELLA=places["table"])
+        if choice["kind"] == "libero":
+            extra.update(HML_DOVE_INIZIO=str(choice["start"]), HML_DOVE_FINE=str(choice["end"]))
+        else:
+            extra["HML_DOVE_PARTE"] = str(choice["n"])
+        return extra
+
+    def work_dir(self):
+        return Path(self.tmp)
+
     # azioni
     def start(self, phase, *args, **kw):
         self.calls.append(("start", phase, args, kw))
@@ -177,7 +203,9 @@ class Server(unittest.TestCase):
         (self.web / "app.js").write_text("console.log(1)")
         (self.web / ".segreto").write_text("no")
         self.hana = FakeHana()
-        self.srv = iw.make_server(0, self.web, iw.Service(self.hana), token=TOKEN)
+        hw = {"summary": [["Modello", "PC di prova"], ["Processore", "Intel Core i5"], ["Memoria", "16 GB"],
+                          ["Tipo", "PC fisso"], ["Rete cablata", "Intel I219-V"]]}
+        self.srv = iw.make_server(0, self.web, iw.Service(self.hana, hardware=lambda: hw), token=TOKEN)
         self.port = self.srv.server_address[1]
         self.thread = threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
@@ -208,8 +236,8 @@ class Server(unittest.TestCase):
 
     def good(self, **over):
         d = self.hana.disks[0]
-        body = {"dev": d["dev"], "nome": d["name"], "identita": self.hana.disk_identity(d),
-                "password": "Hackmate2026!", "processori": "tutti", "assistenza": True}
+        body = {"disco": d["dev"], "nome": d["name"], "modo": "intero", "tabella": "", "driver": {"intel": False},
+                "wifi": None, "processori": "tutti", "chiudi_aperte": False}
         body.update(over)
         return body
 
@@ -227,6 +255,10 @@ class Letture(Server):
         self.assertIn(f'<meta name="hml-token" content="{TOKEN}">'.encode(), data)
         self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
         self.assertIsNone(r.getheader("Access-Control-Allow-Origin"))
+        cookie = r.getheader("Set-Cookie")
+        self.assertIn(f"hml_token={TOKEN}", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("HttpOnly", cookie)
 
     def test_niente_file_nascosti_ne_fuori_cartella(self):
         for path in ("/.segreto", "/../installatore_web.py", "/%2e%2e/installatore_web.py", "/a/../../etc/passwd"):
@@ -238,31 +270,57 @@ class Letture(Server):
         self.assertEqual(status, 421)
 
     def test_stato(self):
-        status, data, _r = self.req("GET", "/api/stato")
+        status, data, _r = self.req("GET", "/api/stato?lingua=it")
         self.assertEqual(status, 200)
-        self.assertTrue(data["pronto"])
-        self.assertTrue(data["chiavetta_completa"])
+        self.assertEqual((data["fase"], data["pronto"], data["dove"]), ("pronto", True, "chiavetta"))
+        self.assertEqual(data["spazio_minimo"], FakeHana.TARGET_BYTES)
+        self.hana.is_built = False
+        _s, data, _r = self.req("GET", "/api/stato")
+        self.assertFalse(data["pronto"])
 
-    def test_dischi_con_identita_e_motivi(self):
-        status, data, _r = self.req("GET", "/api/dischi")
+    def test_dischi_con_posti_identita_e_motivi(self):
+        status, data, _r = self.req("GET", "/api/dischi?lingua=it")
         self.assertEqual(status, 200)
-        names = [d["name"] for d in data["dischi"]]
-        self.assertEqual(names, ["sdb", "nvme0n1", "sdc", "sda"])
-        self.assertEqual(data["dischi"][0]["identita"]["HML_DISCO_MISURA"], str(64 * GB))
-        self.assertTrue(data["dischi"][1]["interno"])
-        self.assertEqual(data["dischi"][3]["why"], "è la chiavetta di HackMate-Live")
-        self.assertEqual(data["dischi"][3]["identita"], {})
+        self.assertEqual([d["name"] for d in data], ["sdb", "nvme0n1", "sdc", "sda"])
+        self.assertEqual(data[0]["identita"]["HML_DISCO_MISURA"], str(64 * GB))
+        nvme = data[1]
+        self.assertTrue(nvme["places"]["gpt"])
+        self.assertEqual((nvme["places"]["sector"], nvme["places"]["total"]), (512, 500 * GB // 512))
+        self.assertEqual(data[3]["why"], "è la chiavetta di HackMate-Live")
+        self.assertIsNone(data[3]["places"])
 
-    def test_altre_letture(self):
-        for path in ("/api/hardware", "/api/driver", "/api/utente", "/api/avanzamento"):
-            status, data, _r = self.req("GET", path)
-            self.assertEqual(status, 200, path)
-            self.assertIsInstance(data, dict)
+    def test_hardware_dal_riepilogo(self):
+        _s, data, _r = self.req("GET", "/api/hardware?lingua=it")
+        self.assertEqual((data["tipo"], data["modello"], data["processore"], data["memoria"]),
+                         ("desktop", "PC di prova", "Intel Core i5", "16 GB"))
+        self.assertEqual(data["righe"][0], ["Modello", "PC di prova"])
+
+    def test_driver(self):
+        _s, data, _r = self.req("GET", "/api/driver")
+        self.assertEqual(data, {})
+        self.hana.plan = {"name": "HD 530", "model": "skl", "network": "1"}
+        _s, data, _r = self.req("GET", "/api/driver")
+        self.assertEqual((data["name"], data["network_name"], data["cpu"]["default"]), ("HD 530", "Intel I219-V", "tutti"))
+
+    def test_utente_solo_alla_fine(self):
+        _s, data, _r = self.req("GET", "/api/utente")
+        self.assertEqual(data["password"], "")
 
     def test_avanzamento_senza_password(self):
         _s, data, _r = self.req("GET", "/api/avanzamento")
         self.assertNotIn("Hackmate2026!", json.dumps(data))
         self.assertEqual(data["done"], [["usb-disco", "OK", 3]])
+        self.assertIn("usb-disco", data["etichette"])
+
+    def test_lingua_per_richiesta(self):
+        iw.hmli18n._current = "it"
+        self.hana.disks[3]["why"] = None
+        seen = []
+        orig = self.hana.install_targets
+        self.hana.install_targets = lambda: (seen.append(iw.get_lang()), orig())[1]
+        self.req("GET", "/api/dischi?lingua=en")
+        self.assertEqual(seen, ["en"])
+        self.assertEqual(iw.get_lang(), "it")     # dopo la richiesta torna quella di prima
 
 
 class Sicurezza(Server):
@@ -272,9 +330,16 @@ class Sicurezza(Server):
         self.assertEqual(self.starts(), [])
 
     def test_post_token_sbagliato(self):
-        status, _d, _r = self.req("POST", "/api/installa", self.good(), token=False, headers={"X-HML-Token": "x"})
+        status, _d, _r = self.req("POST", "/api/installa", self.good(), token=False,
+                                  headers={"X-HML-Token": "x", "Cookie": "hml_token=y"})
         self.assertEqual(status, 403)
         self.assertEqual(self.starts(), [])
+
+    def test_post_con_il_biscotto(self):
+        status, data, _r = self.req("POST", "/api/installa", self.good(), token=False,
+                                    headers={"Cookie": f"altro=1; hml_token={TOKEN}"})
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["ok"])
 
     def test_post_da_altra_origine(self):
         for headers in ({"Origin": "http://esempio.it"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"},
@@ -300,107 +365,142 @@ class Sicurezza(Server):
 
 
 class Installa(Server):
-    def test_tutto_a_posto_scrive_come_la_guida(self):
+    def refused(self, body, code):
+        status, data, _r = self.req("POST", "/api/installa", body)
+        self.assertEqual(status, 200)
+        self.assertEqual((data["ok"], data["codice"]), (False, code), data)
+        self.assertTrue(data["errore"])
+
+    def test_tutto_il_disco_come_la_guida(self):
         status, data, _r = self.req("POST", "/api/installa", self.good())
-        self.assertEqual(status, 200, data)
+        self.assertEqual((status, data["ok"]), (200, True), data)
         (call,) = self.starts()
         _s, phase, args, kw = call
         self.assertEqual((phase, args), ("scrivi", ("/dev/sdb",)))
-        self.assertEqual(kw["password"], "Hackmate2026!")
+        self.assertEqual(kw["password"], "Hackmate2026!")      # quella proposta, come Invio nella guida
         self.assertEqual(kw["extra"]["HML_DISCO_MISURA"], str(64 * GB))
         self.assertEqual(kw["extra"]["HML_DISCO_MODELLO"], "Disco sdb")
         self.assertEqual(kw["extra"]["HML_CPUS"], "tutti")
         self.assertEqual(kw["extra"]["HML_NEL_DISCO"], "assistenza")
+        self.assertNotIn("HML_DOVE", kw["extra"])
         self.assertNotIn("Hackmate2026!", json.dumps(kw["extra"]))     # la password va solo a start(), mai nelle variabili
+        _s, prog, _r = self.req("GET", "/api/avanzamento")
+        self.assertEqual([p[0] for p in prog["previsti"]][:3], ["usb-controllo", "usb-disco", "usb-gpt"])
+        self.assertEqual(prog["done"], [])      # il riepilogo di prima non conta
 
-    def test_nome_sbagliato(self):
-        status, data, _r = self.req("POST", "/api/installa", self.good(nome="sdx"))
-        self.assertEqual((status, data["codice"]), (409, "conferma_nome"))
+    def test_spazio_libero(self):
+        d = self.hana.disks[1]
+        body = self.good(disco=d["dev"], nome=d["name"], modo="libero", tabella="impronta-1", inizio=1000, fine=900000000)
+        status, data, _r = self.req("POST", "/api/installa", body)
+        self.assertTrue(data["ok"], data)
+        extra = self.starts()[0][3]["extra"]
+        self.assertEqual((extra["HML_DOVE"], extra["HML_DOVE_INIZIO"], extra["HML_DOVE_FINE"], extra["HML_DOVE_TABELLA"]),
+                         ("libero", "1000", "900000000", "impronta-1"))
+        self.assertEqual(extra["HML_DISCO_MODELLO"], "Disco nvme0n1")
+
+    def test_spazio_libero_cambiato_o_tabella_cambiata(self):
+        d = self.hana.disks[1]
+        base = self.good(disco=d["dev"], nome=d["name"], modo="libero", tabella="impronta-1", inizio=1000, fine=900000000)
+        self.refused(dict(base, tabella="vecchia"), "tabella_cambiata")
+        self.refused(dict(base, inizio=5), "spazio")
+        self.refused(self.good(modo="libero", tabella=""), "solo_intero")
         self.assertEqual(self.starts(), [])
 
-    def test_nome_mancante(self):
+    def test_partizione(self):
+        d = self.hana.disks[1]
+        base = self.good(disco=d["dev"], nome=d["name"], modo="partizione", tabella="impronta-1")
+        self.refused(dict(base, partizione=2), "partizione")       # troppo piccola
+        self.refused(dict(base, partizione=9), "partizione")
+        _s, data, _r = self.req("POST", "/api/installa", dict(base, partizione=1))
+        self.assertTrue(data["ok"], data)
+        extra = self.starts()[0][3]["extra"]
+        self.assertEqual((extra["HML_DOVE"], extra["HML_DOVE_PARTE"]), ("partizione", "1"))
+
+    def test_nome_sbagliato_o_mancante(self):
+        self.refused(self.good(nome="sdx"), "conferma_nome")
         body = self.good()
         del body["nome"]
-        status, _d, _r = self.req("POST", "/api/installa", body)
-        self.assertEqual(status, 409)
+        self.refused(body, "conferma_nome")
         self.assertEqual(self.starts(), [])
 
     def test_disco_cambiato_dietro_lo_stesso_nome(self):
+        shown = self.hana.disk_identity(self.hana.disks[0])
         self.hana.identity_model["sdb"] = "Un altro disco"
-        status, data, _r = self.req("POST", "/api/installa", self.good(identita={"HML_DISCO_MISURA": str(64 * GB),
-                                                                              "HML_DISCO_MODELLO": "Disco sdb"}))
-        self.assertEqual((status, data["codice"]), (409, "disco_cambiato"))
+        self.refused(self.good(identita=shown), "disco_cambiato")
         self.assertEqual(self.starts(), [])
 
-    def test_identita_mancante(self):
-        status, data, _r = self.req("POST", "/api/installa", self.good(identita=None))
-        self.assertEqual((status, data["codice"]), (409, "disco_cambiato"))
-
-    def test_disco_interno_vuole_un_si_in_piu(self):
-        d = self.hana.disks[1]
-        body = self.good(dev=d["dev"], nome=d["name"], identita=self.hana.disk_identity(d))
-        status, data, _r = self.req("POST", "/api/installa", body)
-        self.assertEqual((status, data["codice"]), (409, "conferma_interno"))
-        self.assertEqual(self.starts(), [])
-        status, _d, _r = self.req("POST", "/api/installa", dict(body, conferma_interno=True))
-        self.assertEqual(status, 200)
-        self.assertEqual(len(self.starts()), 1)
+    def test_identita_ricontrollata_dallo_script(self):
+        self.hana.identity_model["sdb"] = "Modello letto da sys"
+        self.req("POST", "/api/installa", self.good())
+        self.assertEqual(self.starts()[0][3]["extra"]["HML_DISCO_MODELLO"], "Modello letto da sys")
 
     def test_partizioni_aperte(self):
         d = self.hana.disks[2]
-        body = self.good(dev=d["dev"], nome=d["name"], identita=self.hana.disk_identity(d))
-        status, data, _r = self.req("POST", "/api/installa", body)
-        self.assertEqual((status, data["codice"]), (409, "conferma_chiusura"))
+        body = self.good(disco=d["dev"], nome=d["name"])
+        self.refused(body, "conferma_chiusura")
         self.assertNotIn(("release", d["dev"]), self.hana.calls)
         self.hana.release_ok = False
-        status, data, _r = self.req("POST", "/api/installa", dict(body, chiudi_partizioni=True))
-        self.assertEqual((status, data["codice"]), (409, "partizioni_aperte"))
+        self.refused(dict(body, chiudi_aperte=True), "partizioni_aperte")
         self.assertEqual(self.starts(), [])
         self.hana.release_ok = True
-        status, _d, _r = self.req("POST", "/api/installa", dict(body, chiudi_partizioni=True))
-        self.assertEqual(status, 200)
+        _s, data, _r = self.req("POST", "/api/installa", dict(body, chiudi_aperte=True))
+        self.assertTrue(data["ok"])
 
     def test_disco_non_adatto_o_sparito(self):
         d = self.hana.disks[3]
-        status, data, _r = self.req("POST", "/api/installa", self.good(dev=d["dev"], nome=d["name"]))
-        self.assertEqual((status, data["codice"]), (409, "disco_non_adatto"))
-        status, data, _r = self.req("POST", "/api/installa", self.good(dev="/dev/sdz", nome="sdz"))
-        self.assertEqual((status, data["codice"]), (404, "disco_sparito"))
+        self.refused(self.good(disco=d["dev"], nome=d["name"]), "disco_non_adatto")
+        self.refused(self.good(disco="/dev/sdz", nome="sdz"), "disco_sparito")
         self.assertEqual(self.starts(), [])
 
     def test_password_non_valida(self):
-        status, data, _r = self.req("POST", "/api/installa", self.good(password="corta"))
-        self.assertEqual((status, data["codice"]), (400, "password"))
+        self.refused(self.good(password="corta"), "password")
         self.assertEqual(self.starts(), [])
 
     def test_non_pronto_o_gia_in_corso(self):
         self.hana.is_built = False
-        status, data, _r = self.req("POST", "/api/installa", self.good())
-        self.assertEqual((status, data["codice"]), (409, "non_pronto"))
+        self.refused(self.good(), "non_pronto")
         self.hana.is_built, self.hana.is_running = True, True
-        status, data, _r = self.req("POST", "/api/installa", self.good())
-        self.assertEqual((status, data["codice"]), (409, "in_corso"))
+        self.refused(self.good(), "in_corso")
         self.assertEqual(self.starts(), [])
 
-    def test_senza_driver_va_detto(self):
+    def test_driver_non_pronti(self):
         self.hana.plan = {"model": "kbl", "network": "1"}
-        status, data, _r = self.req("POST", "/api/installa", self.good())
-        self.assertEqual((status, data["codice"]), (409, "conferma_senza_driver"))
-        status, _d, _r = self.req("POST", "/api/installa", self.good(senza_driver=True))
-        self.assertEqual(status, 200)
-
-    def test_driver_di_un_altro_computer(self):
-        self.hana.plan, self.hana.on = {"model": "kbl"}, {"altro": "1"}
-        status, data, _r = self.req("POST", "/api/installa", self.good(senza_driver=True))
-        self.assertEqual((status, data["codice"]), (409, "driver_altro_pc"))
+        self.refused(self.good(driver={"intel": True}), "driver_non_pronti")
         self.assertEqual(self.starts(), [])
+
+    def test_driver_pronti_poi_scrittura(self):
+        self.hana.plan = {"model": "kbl", "network": "1", "metal": "desktop"}
+        self.hana.intel_ready = lambda *a, **k: True
+
+        def intel(*a, **k):
+            self.hana.calls.append(("start_intel", a, k))
+            self.hana.on = {"modello": "kbl", "rete": "1"}
+            return True, ""
+        self.hana.start_intel = intel
+        _s, data, _r = self.req("POST", "/api/installa", self.good(driver={"intel": True}))
+        self.assertTrue(data["ok"], data)
+        (call,) = [c for c in self.hana.calls if c[0] == "start_intel"]
+        self.assertFalse(call[2]["licenses"])
+        for _ in range(50):
+            if self.starts():
+                break
+            import time
+            time.sleep(0.05)
+        self.assertEqual(len(self.starts()), 1)        # dopo i driver, la scrittura
+        _s, prog, _r = self.req("GET", "/api/avanzamento")
+        self.assertEqual(prog["previsti"][0][0], "intel-driver")
+
+    def test_senza_driver_toglie_quelli_di_un_altro_computer(self):
+        self.hana.plan, self.hana.on = {"model": "kbl"}, {"altro": "1"}
+        _s, data, _r = self.req("POST", "/api/installa", self.good(driver={"intel": False}))
+        self.assertTrue(data["ok"])
+        self.assertIn(("remove_intel",), self.hana.calls)
 
     def test_wifi(self):
-        self.hana.plan, self.hana.on = {"model": "kbl"}, {"rete": "anawifi"}
-        status, data, _r = self.req("POST", "/api/installa", self.good(wifi={"ssid": "", "chiave": "x"}))
-        self.assertEqual((status, data["codice"]), (400, "wifi"))
-        status, _d, _r = self.req("POST", "/api/installa", self.good(wifi={"ssid": "Casa", "chiave": "12345678"}))
-        self.assertEqual(status, 200)
+        self.hana.plan, self.hana.on = {"model": "kbl"}, {"rete": "anawifi", "modello": "kbl"}
+        self.refused(self.good(wifi={"nome": "", "password": "x"}), "wifi")
+        _s, data, _r = self.req("POST", "/api/installa", self.good(wifi={"nome": "Casa", "password": "12345678"}))
+        self.assertTrue(data["ok"])
         extra = self.starts()[0][3]["extra"]
         self.assertEqual((extra["HML_WIFI_SSID"], extra["HML_WIFI_CHIAVE"]), ("Casa", "12345678"))
 
@@ -416,36 +516,24 @@ class Installa(Server):
 
 
 class Altro(Server):
-    def test_annulla_vuole_conferma(self):
+    def test_annulla(self):
         self.hana.is_running = True
-        status, _d, _r = self.req("POST", "/api/annulla", {})
-        self.assertEqual(status, 409)
-        self.assertNotIn(("stop",), self.hana.calls)
-        status, data, _r = self.req("POST", "/api/annulla", {"conferma": True})
+        status, data, _r = self.req("POST", "/api/annulla", {})
         self.assertEqual((status, data["fermato"]), (200, True))
         self.assertIn(("stop",), self.hana.calls)
+        _s, prog, _r = self.req("GET", "/api/avanzamento")
+        self.assertTrue(prog["fermata"])
 
     def test_annulla_senza_token(self):
         self.hana.is_running = True
-        status, _d, _r = self.req("POST", "/api/annulla", {"conferma": True}, token=False)
+        status, _d, _r = self.req("POST", "/api/annulla", {}, token=False)
         self.assertEqual(status, 403)
         self.assertNotIn(("stop",), self.hana.calls)
 
-    def test_controllo_password(self):
-        status, data, _r = self.req("POST", "/api/utente", {"password": "abc{defgh"})
-        self.assertEqual(status, 200)
-        self.assertEqual((data["errore"], data["tasti_spostati"]), ("", "{"))
-
-    def test_driver_solo_se_pronti(self):
-        self.hana.plan = {"model": "kbl", "network": "1"}
-        status, data, _r = self.req("POST", "/api/driver", {"azione": "aggiungi"})
-        self.assertEqual((status, data["codice"]), (409, "driver_non_pronti"))
-        self.assertFalse([c for c in self.hana.calls if c[0] == "start_intel"])
-        self.hana.intel_ready = lambda *a, **k: True
-        status, _d, _r = self.req("POST", "/api/driver", {"azione": "aggiungi"})
-        self.assertEqual(status, 200)
-        (call,) = [c for c in self.hana.calls if c[0] == "start_intel"]
-        self.assertFalse(call[2]["licenses"])
+    def test_riavvia_non_mentre_scrive(self):
+        self.hana.is_running = True
+        _s, data, _r = self.req("POST", "/api/riavvia", {})
+        self.assertEqual((data["ok"], data["codice"]), (False, "in_corso"))
 
     def test_errore_interno_senza_dettagli(self):
         def boom():
@@ -467,15 +555,15 @@ class Prova(unittest.TestCase):
         svc = iw.Service(fake)
         self.assertTrue(svc.stato()["prova"])
         d = real.disks[0]
-        out = svc.installa({"dev": d["dev"], "nome": d["name"], "identita": real.disk_identity(d),
-                            "password": "Hackmate2026!", "senza_driver": True})
+        out = svc.installa({"disco": d["dev"], "nome": d["name"], "modo": "intero"})
         self.assertTrue(out["ok"])
         self.assertEqual([c for c in real.calls if c[0] == "start"], [])      # quello vero mai chiamato
         import time
-        time.sleep(0.05)
+        time.sleep(0.3)
         prog = svc.avanzamento()
         self.assertTrue(prog["finished"])
-        self.assertEqual(len(prog["done"]), len(ip.STEPS))
+        self.assertEqual(len(prog["done"]), len(prog["previsti"]))
+        self.assertEqual(prog["done"][0][0], "usb-controllo")
 
 
 class Token(unittest.TestCase):

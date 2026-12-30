@@ -8,15 +8,15 @@ in qualche decina di secondi e sul disco non si scrive niente. /api/stato ha "pr
 
 from __future__ import annotations
 
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 import hmlanathema as hana
 import hmlsys as hs
 
-# i passi di «scrivi» come li conta il riepilogo di costruisci-in-alpine.sh, con la durata finta in secondi
-STEPS = [("usb-controllo", 3), ("usb-disco", 12), ("usb-password", 3), ("usb-italiano", 3), ("usb-processori", 2),
-         ("usb-disco-intero", 4), ("usb-installato", 2)]
+SECONDS_PER_MINUTE = 3       # un «minuto» dei passi previsti dura 3 secondi
 
 
 class ProvaHana:
@@ -29,12 +29,21 @@ class ProvaHana:
         self._started = 0.0
         self._stopped = False
         self._dev = ""
+        self._steps: list[tuple[str, int]] = []
+        self._phase = ""
+        self._on: dict = {}
+        self._history: list[tuple[str, str, int]] = []      # i passi delle fasi finte di prima (driver, poi scrittura)
+        self._work = Path(tempfile.mkdtemp(prefix="hml-prova-"))
+        (self._work / "logs").mkdir()
         self.prova = True
 
     def __getattr__(self, name):
         return getattr(self._real, name)
 
     # macOS 27 «c'è»
+    def work_dir(self) -> Path:
+        return self._work
+
     def _mounted(self, path) -> bool:
         return True if str(path) == str(self._real.area_mnt()) else self._real._mounted(path)
 
@@ -51,7 +60,12 @@ class ProvaHana:
         return self._real.requirements(online=False if online is None else online)
 
     def intel_state(self) -> dict:
-        return {}
+        if self._phase == "intel" and self._finished():
+            return dict(self._on)
+        return dict(self._on) if self._phase == "scrivi" else {}
+
+    def intel_ready(self, *_a, **_k) -> bool:
+        return True      # come sulla chiavetta completa: i driver di questa scheda sono pronti
 
     def intel_refused(self) -> str:
         return ""
@@ -75,7 +89,7 @@ class ProvaHana:
         return {"state": "ok", "free": 0} if self._finished() else {"state": "", "free": 0}
 
     def load_state(self) -> dict:
-        return {"phase": "scrivi" if self._started else "", "stick": True}
+        return {"phase": self._phase, "stick": True}
 
     def written_drivers(self) -> dict:
         return {"disco": self._dev} if self._finished() else {}
@@ -85,10 +99,15 @@ class ProvaHana:
         return (time.time() - self._started) * self._speed if self._started else 0.0
 
     def _finished(self) -> bool:
-        return bool(self._started) and not self._stopped and self._elapsed() >= sum(s for _n, s in STEPS)
+        return bool(self._started) and not self._stopped and self._elapsed() >= sum(s for _n, s in self._steps)
 
     def running(self) -> bool:
         return bool(self._started) and not self._stopped and not self._finished()
+
+    def _begin(self, phase: str, steps: list[tuple[str, int]]) -> None:
+        if self._started and self._finished():
+            self._history += self.progress()["done"]
+        self._phase, self._steps, self._started, self._stopped = phase, steps, time.time(), False
 
     def start(self, phase: str, *args: str, **kw) -> tuple[bool, str]:
         with self._lock:
@@ -96,16 +115,37 @@ class ProvaHana:
                 return False, "Una costruzione è già in corso."
             if phase != "scrivi":
                 return False, "Nella modalità di prova si prova solo l'installazione."
-            self._dev, self._started, self._stopped = (args[0] if args else ""), time.time(), False
             extra = kw.get("extra") or {}
+            from installatore_web import planned_steps
+            plan = planned_steps(extra.get("HML_DOVE") or "intero", {"metal": self._on.get("metal") == "1"},
+                                 "HML_WIFI_SSID" in extra, "HML_NEL_DISCO" in extra)
+            self._dev = args[0] if args else ""
+            self._begin("scrivi", [(name, minutes * SECONDS_PER_MINUTE) for name, minutes in plan
+                                   if not name.startswith(("intel-", "metal-"))])
             hs.log(f"installatore prova: scrittura FINTA su {self._dev} (misura {extra.get('HML_DISCO_MISURA')}, "
                    f"processori {extra.get('HML_CPUS')}): sul disco non si scrive niente")
             return True, ""
 
-    def start_intel(self, *_a, **_k) -> tuple[bool, str]:
-        return False, "Nella modalità di prova i driver non si aggiungono."
+    def start_intel(self, plan: dict, network="0", licenses: bool = False, metal: bool = False, audio: str = "",
+                    opengl: bool = False, laptop=None) -> tuple[bool, str]:
+        with self._lock:
+            if self.running():
+                return False, "Una costruzione è già in corso."
+            self._on = {"modello": plan.get("model", ""), "piattaforma": plan.get("platform", ""),
+                        "rete": str(network), "audio": audio, "metal": "1" if metal else "0"}
+            steps = [("intel-driver", 2 * SECONDS_PER_MINUTE)] + ([("metal-pezzi", 2 * SECONDS_PER_MINUTE)] if metal else [])
+            self._begin("intel", steps)
+            hs.log("installatore prova: driver FINTI (prova)")
+            return True, ""
 
     def remove_intel(self) -> tuple[bool, str]:
+        return True, ""
+
+    def release_disk(self, disk: dict) -> tuple[bool, str]:
+        hs.log(f"installatore prova: partizioni aperte di {disk.get('dev')} NON chiuse (prova)")
+        return True, ""
+
+    def open_stick_copy(self, part: str = "") -> tuple[bool, str]:
         return True, ""
 
     def stop(self) -> None:
@@ -113,7 +153,7 @@ class ProvaHana:
 
     def progress(self) -> dict:
         done, t, current = [], self._elapsed(), ""
-        for name, secs in STEPS:
+        for name, secs in self._steps:
             if not self._started:
                 break
             if t >= secs:
@@ -122,9 +162,14 @@ class ProvaHana:
             else:
                 current = name if not self._stopped else ""
                 break
-        failed = "usb-disco" if self._stopped and len(done) < len(STEPS) else ""
+        failed = ""
+        # il riepilogo finto, come lo scrive costruisci-in-alpine.sh: il servizio lo usa per contare i passi nuovi
+        hs.write(self._work / "logs/riepilogo.txt", "".join(f"{n:<28} {r}  {m:4d} min\n"
+                                                            for n, r, m in self._history + done))
+        done = self._history + done
         tail = [f"=== [prova] {n}" for n, _r, _m in done] + ([f"=== [prova] {current}"] if current else [])
-        if self._finished():
+        finished = self._finished() and self._phase == "scrivi"
+        if finished:
             tail.append("=== [prova] fatto: disco scritto (FINTO, modalità di prova)")
-        return {"done": done, "current": current, "failed": failed, "tail": tail[-12:], "finished": self._finished(),
+        return {"done": done, "current": current, "failed": failed, "tail": tail[-12:], "finished": finished,
                 "running": self.running()}
