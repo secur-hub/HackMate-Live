@@ -638,6 +638,7 @@ def main():
     ap.add_argument("--cache", required=True)
     ap.add_argument("--driver", required=True)
     ap.add_argument("--json")
+    ap.add_argument("--metodo27", default="", help="CLASSE:selettore,... metodi di macOS 27 da raccontare")
     ap.add_argument("--intorno", default="", help="IMMAGINE:0xDISTANZA,... funzioni da raccontare (selettori e chiamate)")
     a = ap.parse_args()
     qui = Path(__file__).resolve().parent
@@ -897,6 +898,29 @@ def main():
         if not u:
             continue
         racconta(u, u.img.address + int(dist, 16))
+
+    for voce in filter(None, a.metodo27.split(",")):
+        cl, _, sel = voce.partition(":")
+        ind = o.trova_classe(cl)
+        imp = None
+        while ind and imp is None:
+            n2, sup, met, _, _ = o.classi.get(ind, ("?", 0, {}, [], 0))
+            if sel in met:
+                imp = met[sel][0]
+                cl = n2
+            ind = sup if sup in o.classi else 0
+        img = c.image_at(imp) if imp else None
+        if not img:
+            print(f"\n== -[{voce}]: non trovato")
+            continue
+        nome = Path(img.path).name
+        u = usi.get(nome)
+        if u is None or u.img.path != img.path:
+            u = Usi(o, nome, img.path)
+            u.prepara()
+            usi["_" + nome] = u
+        print(f"\n== -[{cl} {sel}] in {nome}+{imp - img.address:#x}")
+        racconta(u, imp)
 
     if a.json:
         Path(a.json).write_text(json.dumps(righe, indent=1, ensure_ascii=False))
