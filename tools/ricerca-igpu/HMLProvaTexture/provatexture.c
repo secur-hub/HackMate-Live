@@ -243,6 +243,11 @@ static const struct caso CASI[] = {
 	BUF("buffer RGBA8 offset 256", 70, 1, CONDIV, 64, 256, 256, CONDIV),
 	BUF("buffer R8 riga 1000", 10, 1, CONDIV, 1000, 1000, 0, CONDIV),
 	BUF("buffer R8 riga 1024 (1000 punti)", 10, 1, CONDIV, 1000, 1024, 0, CONDIV),
+	/* descrittori che la validazione di Metal rifiuta di sicuro: senza il ripiego «validazione» abort, con il ripiego no */
+	BUF("buffer RGBA8 riga 260 (non allineata)", 70, 1, CONDIV, 64, 260, 0, CONDIV),
+	{"buffer RGBA8 2D con 4 campioni (sbagliato)", 70, 1, CONDIV, T2D, 64, 64, 1, 1, 4, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0, 256, 0, CONDIV},
+	{"BGRA8 2D con 4 campioni (sbagliato)", 80, 5, PRIV, T2D, 64, 64, 1, 1, 4, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0},
+	{"BGRA8 2D larga 0 (sbagliato)", 80, 5, PRIV, T2D, 0, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0},
 	{"buffer RGBA8 tipo TextureBuffer", 70, 1, CONDIV, 9, 4096, 1, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0, 16384, 0, CONDIV},
 	{"buffer RGBA8 tipo TextureBuffer memoria non scelta", 70, 1, -1, 9, 4096, 1, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0, 16384, 0, CONDIV},
 };
