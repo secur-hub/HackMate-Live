@@ -63,14 +63,23 @@ avvio() { # variante programma
 esc() { basename "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }   # il nome del programma come espressione per pgrep
 chiudi() { local e; e=$(esc "$(get EXE $1)"); pkill -f "$e" 2>/dev/null; sleep 2; pkill -9 -f "$e" 2>/dev/null; sleep 1; }
 
-echo "== misure: $GIRI giri, varianti a turno (secondi fino alla prima finestra)"
+# Modi: caldo = wineserver acceso (-p) e programma appena chiuso; freddo = wineserver spento, file nella cache del Mac;
+# purge = come freddo, con la cache dei file del Mac svuotata (come dopo un riavvio).
+prepara_modo() { # variante modo programma
+    case $2 in
+        caldo) chiudi $3; env $(amb "$1" | tr '\n' ' ') "$(get DIR $1)/bin/wineserver" -p 60 ;;
+        freddo) spegni $1 ;;
+        purge) spegni $1; sync; sudo -n purge 2>/dev/null ;;
+    esac; }
+MODI=${MODI:-caldo freddo purge}
+echo "== misure: $GIRI giri, modi $MODI, varianti a turno (secondi fino alla prima finestra)"
 : > "$L/tempi.tsv"
 for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue
     for n in "${NOMI[@]}"; do spegni $n; avvio $n $p > /dev/null; sleep 3; spegni $n; done   # primo avvio dopo l'installazione: non si conta
     for g in $(seq "$GIRI"); do for n in "${NOMI[@]}"; do
-        spegni $n; sync; sudo -n purge 2>/dev/null; r=$(avvio $n $p); echo -e "$p\t$n\tfreddo\t$g\t$r" >> "$L/tempi.tsv"; sleep 3; chiudi $p
-        env $(amb "$n" | tr '\n' ' ') "$(get DIR $n)/bin/wineserver" -p 30
-        r=$(avvio $n $p); echo -e "$p\t$n\tcaldo\t$g\t$r" >> "$L/tempi.tsv"; sleep 3; spegni $n
+        spegni $n; avvio $n $p > /dev/null; sleep 3   # il caldo vuole il programma già partito una volta con questo wineserver
+        for m in $MODI; do prepara_modo $n $m $p; r=$(avvio $n $p); echo -e "$p\t$n\t$m\t$g\t$r" >> "$L/tempi.tsv"; sleep 3; done
+        spegni $n
     done; done
 done
 python3 - "$L/tempi.tsv" "$B" <<'P' | tee "$R/tabella.txt"
@@ -88,28 +97,24 @@ for (p, n, m), v in sorted(d.items()):
 P
 
 [ "${PROFILO:-0}" = 1 ] || exit 0
-echo "== dove va il tempo, un avvio a freddo per programma e variante"
-for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(get EXE $p)"); e=$(esc "$b"); for n in "${NOMI[@]}"; do
-    o="$R/profilo-$p-$n"; mkdir -p "$o"; spegni $n; sync; sudo -n purge 2>/dev/null
-    ( for i in $(seq 400); do q=$(ps -axo pid=,command= | grep -E "$e" | grep -vE 'conta-finestra|perl|grep|sample|env ' | awk 'END{print $1}'); [ -n "$q" ] && break; sleep 0.05; done
+PV=${PROFILO_VARIANTI:-$B}; PM=${PROFILO_MODI:-caldo freddo}
+echo "== dove va il tempo: varianti $PV, modi $PM"
+for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(get EXE $p)"); e=$(esc "$b"); for n in $PV; do for m in $PM; do
+    o="$R/profilo-$p-$n-$m"; mkdir -p "$o"; spegni $n; avvio $n $p > /dev/null; sleep 3; prepara_modo $n $m $p
+    ( for i in $(seq 400); do q=$(ps -axo pid=,command= | grep -E "$e" | grep -vE 'conta-finestra|perl|grep|sample|env ' | awk 'END{print $1}'); [ -n "$q" ] && break; sleep 0.02; done
       [ -n "$q" ] && sudo -n sample "$q" "${SECONDI_PROFILO:-8}" 1 -mayDie -file "$o/programma.txt" > /dev/null 2>&1 ) &
-    ( for i in $(seq 400); do s=$(pgrep -n wineserver); [ -n "$s" ] && break; sleep 0.05; done
+    ( for i in $(seq 400); do s=$(pgrep -n wineserver); [ -n "$s" ] && break; sleep 0.02; done
       [ -n "$s" ] && sudo -n sample "$s" "${SECONDI_PROFILO:-8}" 1 -mayDie -file "$o/wineserver.txt" > /dev/null 2>&1 ) &
     r=$(avvio $n $p); wait
     vino $n "$MODULI" "$b" > "$o/moduli.txt" 2>/dev/null
-    echo "-- $p, $n: $r; $(wc -l < "$o/moduli.txt" | tr -d ' ') librerie"
-    python3 "$qui/profilo.py" "$o/programma.txt" "$o/moduli.txt" 2>&1 | head -60 | tee "$o/riassunto.txt"
+    echo "-- $p, $n, $m: $r; $(wc -l < "$o/moduli.txt" | tr -d ' ') librerie"
+    python3 "$qui/profilo.py" "$o/programma.txt" "$o/moduli.txt" "$(get DIR $n)" 2>&1 | head -70 | tee "$o/riassunto.txt"
     echo "   wineserver:"; python3 "$qui/profilo.py" "$o/wineserver.txt" 2>&1 | sed -n '/funzioni Unix/,$p' | head -12
-    spegni $n
-    # le librerie caricate, con il tempo: quante e in quanto, fino alla finestra
-    rm -f "$o/loaddll.txt"; env $(amb "$n" | tr '\n' ' ') WINEDEBUG=+timestamp,+loaddll CONTA_USCITA="$o/loaddll.txt" "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" > "$o/finestra-loaddll.txt" 2>&1
-    sleep 2; spegni $n
-    python3 - "$o/loaddll.txt" <<'P'
-import re, sys
-t = [(float(m[1]), m[2]) for m in re.finditer(rb'^(\d+\.\d+):.*Loaded L"([^"]*)" at [0-9a-fA-F]+: (\w+)', open(sys.argv[1], 'rb').read(), re.M)]
-if t:
-    n = sum(1 for _, k in t if k == b'builtin'); print(f"   librerie caricate: {len(t)} ({n} di Wine) in {t[-1][0] - t[0][0]:.2f} s dalla prima all'ultima")
-P
-    sed 's/^/   con +loaddll: /' "$o/finestra-loaddll.txt"
-done; done
+    # chi parte, che cosa carica e chi aspetta chi: i silenzi più lunghi, con le righe prima e dopo
+    case ",${SILENZI:-}," in *",$p,"*)
+        spegni $n; avvio $n $p > /dev/null; sleep 3; prepara_modo $n $m $p; rm -f "$o/traccia.txt"
+        env $(amb "$n" | tr '\n' ' ') WINEDEBUG=+timestamp,+pid,+process,+loaddll,+server CONTA_USCITA="$o/traccia.txt" "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" | sed 's/^/   con la traccia: /'
+        sleep 2; python3 "$qui/silenzi.py" "$o/traccia.txt" 0.15 | head -150 ;;
+    esac
+done; done; done
 exit 0
