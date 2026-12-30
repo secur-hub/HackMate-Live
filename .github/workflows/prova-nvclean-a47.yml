@@ -1,0 +1,136 @@
+# Prova a tavolino A47 (solo ricerca, ramo prova/a47-nvidia): NVClean e AnathemaMetalNub di Anathema (il driver NVIDIA per
+# Turing, sottomodulo tools/m27/kext = summythq/anathema-drivers) si costruiscono su Linux alla versione fissata, SENZA
+# firmware NVIDIA (NVC_NO_FIRMWARE=1), e si collegano nella collezione dei driver di macOS 27.3 come la fa Anathema 0.1.5?
+# Due versioni dei driver: 8ed6c7a (quella di Anathema 0.1.5, NVClean mai avviato su una Turing vera) e 39f8921 (NVClean
+# e8c5e9b21160 con AnathemaMetalNub: la coppia avviata sulla GTX 1650 il 22-23 dicembre).
+# Nessun avvio, nessuna scheda, nessun file di Apple e nessun binario salvato: solo registri di testo (nomi e numeri).
+# Il KDK di macOS 27.3 si scarica da Apple per il collegamento: licenze_apple=AGREE autorizzato dal proprietario per le prove.
+name: prova-nvclean-a47
+
+on:
+  push:
+    branches: [prova/a47-nvidia]
+    paths:
+      - ".github/workflows/prova-nvclean-a47.yml"
+      - "tools/ricerca-nvidia/a47/kc-con-nvclean.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-nvclean-a47
+  cancel-in-progress: true
+
+jobs:
+  costruisci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        driver:
+          - 8ed6c7ab9131c6e7f10e00d8c0ada2c5ffdf5a9f   # Anathema 0.1.5 (070cf06)
+          - 39f8921173cf5e5e60e53fce853c6b78a28577e0   # NVClean e8c5e9b21160 + AnathemaMetalNub, provati sulla GTX 1650
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5   # installer-v0.1.5
+      LICENZE_APPLE: AGREE
+      DRV: ${{ matrix.driver }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Spazio e LLVM 18
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          # i controlli di NVClean sul computer di costruzione usano anche i sanitizer di clang (libclang-rt-18-dev)
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 llvm-18 lld-18 libclang-rt-18-dev >/dev/null
+          echo /usr/lib/llvm-18/bin >>"$GITHUB_PATH"
+          sudo mkdir -p /work && sudo chmod 777 /work
+          df -h / | tail -1
+
+      - name: Anathema 0.1.5 e i driver alla versione scelta
+        run: |
+          git init -q /work/ana && cd /work/ana
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          echo "sottomodulo fissato da 0.1.5: $(git ls-tree HEAD tools/m27/kext | awk '{print $3}')"
+          rm -rf tools/m27/kext && git init -q tools/m27/kext
+          git -C tools/m27/kext remote add origin https://github.com/summythq/anathema-drivers
+          git -C tools/m27/kext fetch -q --depth 1 origin "$DRV" && git -C tools/m27/kext checkout -q FETCH_HEAD
+          echo "driver: $(git -C tools/m27/kext rev-parse HEAD)"
+
+      - name: anathema-kextld e anathema-media (Rust di 0.1.5)
+        run: |
+          cd /work/ana
+          cargo build -q --locked --release -p anathema-kc --bin anathema-kextld
+          cargo build -q --locked --release -p anathema-media
+          ls -l target/release/anathema-kextld target/release/anathema-media
+
+      - name: NVClean (NVC_NO_FIRMWARE=1, con i controlli sul computer di costruzione)
+        env:
+          NVC_WORK: /work/nvw
+          NVC_NO_FIRMWARE: "1"
+        run: |
+          cd /work/ana
+          mkdir -p /work/rapporto
+          ANATHEMA_KEXTLD=$PWD/target/release/anathema-kextld bash tools/m27/kext/NVClean/build.sh 2>&1 | tee /work/rapporto/nvclean-build.log | tail -40
+          [ "${PIPESTATUS[0]}" = 0 ]
+          K=/work/nvw/NVClean.kext/Contents/MacOS/NVClean
+          bid=$(cd tools/m27/kext/NVClean && b="src build build.sh ../AnathemaAccel/AnaScanout.h"; [ -f ../AnathemaFB/AnaBusyMarks.h ] && grep -q AnaBusyMarks build.sh && b="$b ../AnathemaFB/AnaBusyMarks.h"; find $b -type f | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-12)
+          {
+            echo "driver $DRV"
+            echo "build id di NVClean: $bid"
+            echo "NVClean: $(stat -c %s "$K") byte, sha256 $(sha256sum "$K" | cut -c1-64)"
+            echo "firmware dentro: $(grep -c incbin /work/nvw/out/fw/firmware.s || true) incbin (deve essere 0)"
+            echo "simboli importati (llvm-nm -u): $(llvm-nm -u "$K" | wc -l)"
+            echo "versione dei sorgenti NVIDIA: $(git -C /work/nvw/ogkm describe --tags)"
+            echo "MacKernelSDK: $(git -C /work/nvw/MacKernelSDK rev-parse HEAD)"
+            echo "personalità:"; python3 -I -c 'import plistlib,sys; p=plistlib.load(open(sys.argv[1],"rb"))
+          for n,v in p["IOKitPersonalities"].items(): print("  ", n, v.get("IOPCIClassMatch"), v.get("IOPCIMatch"), v.get("IOProbeScore"))
+          print("   librerie:", " ".join(sorted(p["OSBundleLibraries"])))' /work/nvw/NVClean.kext/Contents/Info.plist
+          } | tee /work/rapporto/nvclean.txt
+
+      - name: AnathemaMetalNub
+        run: |
+          cd /work/ana
+          SDK_HEADERS=/work/nvw/MacKernelSDK/Headers ANATHEMA_KEXTLD=$PWD/target/release/anathema-kextld \
+            bash tools/m27/kext/AnathemaMetalNub/build.sh /work/nub 2>&1 | tee /work/rapporto/metalnub-build.log
+          M=/work/nub/AnathemaMetalNub.kext/Contents/MacOS/AnathemaMetalNub
+          echo "AnathemaMetalNub: $(stat -c %s "$M") byte, sha256 $(sha256sum "$M" | cut -c1-64)" | tee -a /work/rapporto/nvclean.txt
+
+      - name: KDK di macOS 27.3 (licenza Apple accettata per le prove)
+        run: |
+          [ "$LICENZE_APPLE" = AGREE ] || exit 1
+          AM=/work/ana/target/release/anathema-media
+          K27=$(sed -n 's/^M27_KDK_BUILD=//p' /work/ana/tools/m27/r273/pipeline/builds.conf)
+          echo "K27=$K27" >>"$GITHUB_ENV"
+          mkdir -p /work/kdk
+          for t in 1 2 3; do
+            "$AM" kdk fetch "$K27" --out /work/kdk 2>&1 | tail -1 && break
+            echo "KDK $K27: tentativo $t fallito"; rm -f /work/kdk/*"_$K27.dmg"; sleep 30
+          done
+          dmg=$(ls /work/kdk/*"_$K27.dmg")
+          "$AM" kdk extract "$dmg" "/work/kdk/k_$K27" | tail -1
+          rm -f "$dmg"
+          df -h / | tail -1
+
+      - name: Collegamento nella collezione dei driver (kcbuild di 0.1.5)
+        run: |
+          mkdir -p /work/ext
+          cp -R /work/nvw/NVClean.kext /work/nub/AnathemaMetalNub.kext /work/ext/
+          rc=0
+          sh tools/ricerca-nvidia/a47/kc-con-nvclean.sh /work/ana "/work/kdk/k_$K27" /work/ext /work/kc \
+            net.summyt.anathema.nvclean net.summyt.anathema.metalnub 2>&1 | tee /work/rapporto/collegamento.txt || rc=$?
+          cp /work/kc/kcbuild.log /work/rapporto/kcbuild.log 2>/dev/null || true
+          grep -E '^net\.summyt\.' /work/kc/xkc_raw.bin.map > /work/rapporto/mappa-nostri.txt 2>/dev/null || true
+          echo "uscita del collegamento: $rc" | tee -a /work/rapporto/collegamento.txt
+          { echo "### driver ${DRV:0:7}"; echo '```'; cat /work/rapporto/nvclean.txt /work/rapporto/collegamento.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          [ "$rc" = 0 ]
+
+      - name: Registri (solo testo)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-nvclean-${{ matrix.driver }}
+          path: /work/rapporto/
+          retention-days: 14
