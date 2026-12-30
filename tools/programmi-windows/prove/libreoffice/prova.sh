@@ -38,7 +38,7 @@ curl -fsSL --retry 4 -A "$UA" -o "$f" "$URL" || { echo "NO scaricamento"; exit 1
 mio=$(shasum -a 256 "$f" | cut -c1-64); uff=$(curl -fsSL -A "$UA" "$URL.sha256" 2>/dev/null | grep -oE '^[0-9a-f]{64}' || true)
 echo "sha256 $mio (sito: ${uff:-non pubblicata}), $(du -m "$f" | cut -f1) MB"
 [ -z "$uff" ] || [ "$uff" = "$mio" ] || { echo "NO impronta diversa da quella del sito"; rm -f "$f"; exit 1; }
-t=$(date +%s); WINEDLLOVERRIDES="winemenubuilder.exe=d" entro 1500 "$WINE" msiexec /i "$(win "$f")" /qn /l*v "$(win "$R/msi.txt")" > "$R/msiexec.txt" 2>&1; c=$?; spegni; rm -f "$f"
+t=$(date +%s); WINEDLLOVERRIDES="winemenubuilder.exe=d" entro 1500 "$WINE" msiexec /i "$(win "$f")" /qn ${MSI_IN_PIU:-} /l*v "$(win "$R/msi.txt")" > "$R/msiexec.txt" 2>&1; c=$?; spegni; rm -f "$f"
 echo "msiexec uscita $c in $(( $(date +%s) - t )) s"; iconv -f UTF-16LE -t UTF-8 "$R/msi.txt" > "$R/msi8.txt" 2>/dev/null && mv "$R/msi8.txt" "$R/msi.txt"
 grep -aE 'Installation success|Installazione|completed successfully|Product: .*--' "$R/msi.txt" | tail -3 | tr -d '\r'
 PR="$WINEPREFIX/drive_c/Program Files/LibreOffice/program"; [ -f "$PR/soffice.exe" ] || { echo "NO soffice.exe non c'è"; tail -40 "$R/msi.txt"; exit 1; }
@@ -62,6 +62,8 @@ prova() {  # prova NOME [ENV=...] -- [argomenti in più]
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$es" "$pdf" "$t" "$c" "$g" "$u" >> "$RIS"
   echo "RISULTATO $n: $es, pdf $pdf, $t s, uscita $c, già tolte $g, cadute $u"
   grep -E 'Unhandled|page fault|^=>|^  [0-9]+ 0x|Backtrace|Modules:|err:seh|err:module|err:msvcrt|err:ole' "$l" | grep -v 'Wine-dbg' | head -40 | sed 's/^/    /'
+  if [ "$es" != VA ]; then echo "    ultime righe:"; grep -v 'already unregistered' "$l" | tail -12 | cut -c1-220 | sed 's/^/      /'
+    entro 30 env WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' | awk 'NR>3 {print $1}' | sort -u | tr '\n' ' ' | sed 's/^/    processi rimasti: /'; echo; spegni; fi
 }
 
 for v in "${VAR[@]}"; do
@@ -100,11 +102,12 @@ for v in "${VAR[@]}"; do
                  prova regola; DOC=prova.docx prova regola-docx ;;
     finestra|finestra-nativo)
                  x=""; [ $v = finestra ] || x=$(ov n,b)
+                 cp "$T/doc/prova.odt" "$T/doc/prova-$v.odt"    # un documento per prova: niente «Document in Use» dal giro prima
                  echo "  apro Writer con il documento, aspetto 120 s"
                  WINEDLLOVERRIDES="winemenubuilder.exe=d${x:+;$x}" "$WINE" "C:\\Program Files\\LibreOffice\\program\\soffice.exe" "-env:UserInstallation=file:///C:/profili/$v" \
-                   --norestore --nologo "$(win "$T/doc/prova.odt")" > "$R/$v.txt" 2>&1 &
+                   --norestore --nologo "$(win "$T/doc/prova-$v.odt")" > "$R/$v.txt" 2>&1 &
                  sleep 120; entro 60 env WINEDEBUG=-all "$WINE" "$N/finestre.exe" 2>/dev/null | tr -d '\r' | grep -v '|finestre.exe|' | cut -c1-300 | sed 's/^/    aperta: /'
-                 entro 60 env WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' | grep -iE 'soffice|winedbg' | sed 's/^/    processo: /'
+                 entro 60 env WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' | grep -viE '^(Image|=|$)' | awk '{print $1}' | sort -u | tr '\n' ' ' | sed 's/^/    processi: /'; echo
                  grep -E 'Unhandled|page fault|already unregistered' "$R/$v.txt" | sort | uniq -c | head | sed 's/^/    /'; spegni; kill %1 2>/dev/null ;;
     *) echo "variante sconosciuta $v" ;;
   esac

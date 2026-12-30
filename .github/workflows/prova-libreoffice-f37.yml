@@ -60,6 +60,7 @@ jobs:
           for i in 1 2 3 4; do gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n freeware-nostri -D nostri && break; rm -rf nostri; sleep $((i * 20)); done
       - name: LibreOffice ${{ matrix.versione }} con il motore ${{ matrix.motore }}
         run: |
+          export MSI_IN_PIU="$(sed -n 's/^msi: //p' $L/giro.txt)"
           bash $L/prova.sh "${{ matrix.motore }}" "${{ matrix.versione }}" "${{ matrix.url }}" nostri $(sed -n 's/^varianti: //p' $L/giro.txt)
       - uses: actions/upload-artifact@v4
         if: always()

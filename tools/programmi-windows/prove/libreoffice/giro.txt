@@ -1,4 +1,5 @@
 # Che cosa prova il giro (lo legge prova-libreoffice-f37.yml a ogni push di prova/f37a).
-# Giro 3: quale libreria basta, altri formati, la finestra di Writer, la regola nel registro come la metterebbe l'app.
-versioni: 26.8.4 25.8
-varianti: base solo-vcrt solo-concrt solo-msvcp nativo nativo-2 nativo-html nativo-csv finestra-nativo regola finestra
+# Giro 4: la regola nel registro (come la metterebbe l'app) con l'aggiornamento automatico di LibreOffice spento.
+versioni: 25.8 26.8.4
+msi: ISCHECKFORPRODUCTUPDATES=0
+varianti: base regola finestra nativo nativo-2
