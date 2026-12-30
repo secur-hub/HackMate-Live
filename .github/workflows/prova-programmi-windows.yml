@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Script
-        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh
+        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC1090,SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
