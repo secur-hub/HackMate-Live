@@ -6,6 +6,7 @@ import sys
 
 e = json.load(open(sys.argv[1], encoding="utf-8"))
 disco, modo = sys.argv[2], sys.argv[3]
+lettere = "".join(sys.argv[4].split()) if len(sys.argv) > 4 else "ABCDEF"
 err = []
 
 
@@ -18,7 +19,7 @@ for p in e.get("passi", []):
     print("  " + p.replace("\n", "\n    ")[:4000])
 print("== elenco della guida (install_targets)")
 visti = {d.get("lettera"): d for d in e.get("elenco", []) if d.get("lettera")}
-for x in "ABCDEF":
+for x in lettere:
     d = visti.get(x)
     if not d:
         esito(f"elenco {x}: NON c'è")

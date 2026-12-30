@@ -102,16 +102,21 @@ dici("efibootmgr prima:\n" + esito["efibootmgr_prima"])
 
 # 3. la voce di avvio di «Windows» (il bootmgfw.efi finto del disco C), come se ci fosse già da prima
 if compito.get("finestre"):
-    c = next((d for d in elenco if lettera(d) == "C"), None)
+    c = next((d for d in elenco if lettera(d) == ("G" if b == "G" else "C")), None)
     if c:
         dici("voce di Windows:", efi("-c", "-d", c["dev"], "-p", "1", "-L", "Windows Boot Manager",
                                      "-l", "\\EFI\\Microsoft\\Boot\\bootmgfw.efi")[-600:])
 
 # 4. «Installa su un disco», come _ask_disk/_write: identità del disco scelto, niente password nuova (resta quella della
 #    copia: l'accesso automatico della prova la conosce)
+if (compito.get("modo") or "") == "tolta":              # G: la FAT32 «MACOS» si toglie a mano, poi si usa lo spazio libero
+    dici("tolgo la 4:", cmd("sgdisk", f"--backup=/root/prima-di-togliere.gpt", disco["dev"])[-200:], "|", cmd("sgdisk", "-d", "4", disco["dev"])[-200:])
+    cmd("sync")
+    time.sleep(3)
+    disco = next(d for d in hana.install_targets() if lettera(d) == b)
 extra = dict(hana.disk_identity(disco))
 modo = compito.get("modo") or "intero"
-if modo == "libero":
+if modo in ("libero", "partizione", "tolta"):
     import pilota_f33b                                  # come F33b chiede lo spazio libero: in un file a parte
     args, extra = pilota_f33b.scelta(hana, disco, extra, esito)
 else:

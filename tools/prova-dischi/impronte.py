@@ -105,7 +105,8 @@ def leggi(path):
     raise SystemExit(f"{path}: niente JSON")
 
 
-def confronta(prima, dopo, bersaglio, mac=""):
+def confronta(prima, dopo, bersaglio, mac="", dentro=""):
+    # dentro: la partizione di macOS deve stare tutta dove stava quella di prima (una partizione che c'era già)
     a, b, errori, note = leggi(prima), leggi(dopo), [], []
     for x, d in a.items():
         e = b.get(x)
@@ -123,6 +124,8 @@ def confronta(prima, dopo, bersaglio, mac=""):
                             f" (stesso inizio: {v['inizio'] == w['inizio']})")
                 if v["inizio"] != w["inizio"]:
                     errori.append(f"{x} {k}: la partizione di macOS 27 non comincia più dove cominciava")
+                if dentro and w["inizio"] + w["settori"] > v["inizio"] + v["settori"]:
+                    errori.append(f"{x} {k}: macOS è uscito dalla partizione che c'era")
                 continue
             if w is None:
                 errori.append(f"{x} {k}: la partizione non c'è più")
@@ -158,6 +161,6 @@ if __name__ == "__main__":
     if sys.argv[1] in ("prima", "dopo"):
         stampa(sys.argv[2], sys.argv[3:])
     elif sys.argv[1] == "confronta":
-        sys.exit(confronta(*sys.argv[2:6]))
+        sys.exit(confronta(*sys.argv[2:7]))
     else:
         raise SystemExit(__doc__)

@@ -54,7 +54,7 @@ on:
         type: string
         default: '["ingresso","caduta"]'
       doppio_avvio:
-        description: "Al posto del PC B85: i dischi della prova del doppio avvio (es. «C D E»; vedi prova-dischi-doppio-avvio.yml)"
+        description: "Al posto del PC B85: i dischi della prova del doppio avvio (es. «C D E», «C:libero G:partizione G:tolta»; vedi prova-dischi-doppio-avvio.yml)"
         type: string
         default: ""
       doppio_modo:

@@ -8,6 +8,8 @@
 #   C  «con Windows»: EFI 100 MiB (\EFI\Microsoft\Boot\bootmgfw.efi), MSR 16 MiB, NTFS 8 GiB con file di prova, il resto libero
 #   D  «con macOS»: EFI 200 MiB, APFS (un contenitore finto: solo l'intestazione), HFS+ 4 GiB con file di prova, il resto libero
 #   E  «con Linux»: EFI 512 MiB (\EFI\debian\grubx64.efi finto), ext4 8 GiB con file di prova, il resto libero
+#   G  come un Latitude 5285: 256 GB, voci della tabella dal settore 2016, EFI 300 MiB (Microsoft, BOOT, OC, Dell), MSR,
+#      NTFS 118 GiB, FAT32 «MACOS» da circa 120 GiB, ripristino di Windows in fondo
 #   F  tabella MBR (DOS): una partizione NTFS da 8 GiB, il resto libero
 # Servono sgdisk, sfdisk, mkfs.vfat, mkntfs, mkfs.exfat, mkfs.hfsplus, mkfs.ext4, mtools, losetup, python3, efi-shell-x64.
 set -euo pipefail
@@ -73,6 +75,17 @@ for x in $QUALI; do
 		mkfs.ext4 -q -F -L linux -U 0f330f33-0f33-4f33-8f33-0f330f330f33 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "${l}p2"
 		m=$(mktemp -d); mount "${l}p2" "$m"; riempi "$m" E; mkdir -p "$m/etc"; echo "PRETTY_NAME=\"Linux finto\"" > "$m/etc/os-release"; umount "$m"; rmdir "$m"
 		losetup -d "$l" ;;
+	G) truncate -s 256060514304 "$f"
+		sgdisk -o -j 2016 "$f" >/dev/null
+		sgdisk -n 1:2048:+300M -t 1:EF00 -c 1:"EFI system partition" -n 2:0:+16M -t 2:0C01 -c 2:"Microsoft reserved partition" \
+			-n 3:0:+118G -t 3:0700 -c 3:"Basic data partition" -n 4:0:-600M -t 4:0700 -c 4:"MACOS" -n 5:0:0 -t 5:2700 -c 5:"Recovery" "$f" >/dev/null
+		sgdisk -p "$f" | grep -i 'table begins\|usable'
+		l=$(loop "$f"); efi "${l}p1" ESP EFI/Microsoft/Boot/bootmgfw.efi EFI/BOOT/BOOTX64.EFI EFI/OC/OpenCore.efi EFI/Dell/prova.efi
+		nsh "${l}p1" EFI/Microsoft/Boot HMLDOPPIO-WINDOWS-FINTO-AVVIATO; nsh "${l}p1" . HMLDOPPIO-WINDOWS-FINTO-AVVIATO
+		mkntfs -Q -q -L Windows "${l}p3" 2>/dev/null; m=$(mktemp -d); ntfs-3g "${l}p3" "$m"; mkdir -p "$m/Windows/System32"; riempi "$m" G
+		echo "finto" > "$m/Windows/System32/prova.txt"; umount "$m"
+		mkfs.vfat -F 32 -n MACOS "${l}p4" >/dev/null; mount -t vfat "${l}p4" "$m"; riempi "$m" G4; umount "$m"
+		mkntfs -Q -q -L Ripristino "${l}p5" 2>/dev/null; ntfs-3g "${l}p5" "$m"; riempi "$m" G5; umount "$m"; rmdir "$m"; losetup -d "$l" ;;
 	F) truncate -s $((64 * G)) "$f"; printf 'label: dos\nstart=2048, size=%d, type=7, bootable\n' $((8 * G / 512)) | sfdisk -q "$f"
 		l=$(loop "$f"); mkntfs -Q -q -L DATI-MBR "${l}p1" 2>/dev/null; m=$(mktemp -d); ntfs-3g "${l}p1" "$m"; riempi "$m" F; umount "$m"; rmdir "$m"; losetup -d "$l" ;;
 	*) echo "disco sconosciuto: $x"; exit 2 ;;

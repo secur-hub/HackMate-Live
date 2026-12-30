@@ -21,6 +21,15 @@ def scelta(hana, disco, extra, esito):
         esito["f33b"]["messaggio"] = posti.get("why", "")
         print("PILOTA solo tutto il disco:", posti.get("why", ""), flush=True)
         _fine(esito, 3)
+    if esito["compito"].get("modo") == "partizione":
+        # «Una partizione che c'è già»: quella FAT32 «MACOS», e le altre non devono essere proposte se non per misura
+        p = next((p for p in posti["parts"] if p["ok"] and p["label"] == "MACOS"), None)
+        if not p:
+            esito["f33b"]["messaggio"] = "la partizione MACOS non si può scegliere"
+            _fine(esito, 5)
+        choice = {"kind": "partizione", "n": p["n"], "part": p, "size": p["size"], "first": bool(esito["compito"].get("primo"))}
+        esito["f33b"]["scelta"] = choice
+        return (disco["dev"],), dict(extra, **hana.place_extra(disco, posti, choice))
     liberi = [f for f in posti["free"] if f["ok"]]
     if not liberi:
         esito["f33b"]["messaggio"] = "nessuno spazio libero adatto: " + "; ".join(f["why"] for f in posti["free"])
