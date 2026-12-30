@@ -158,6 +158,16 @@ suono)
   /usr/sbin/system_profiler SPAudioDataType 2>/dev/null | grep -vE 'Serial|UUID' | sed 's/^ *//' | grep -v '^$' | head -40 | p audio
   for c in IOAudioHDAController IOAudioHDAHDMI IOAudioEngine AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IODisplayConnect AppleHDAController; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
   /usr/sbin/sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | grep -E '^-iahda|^cpus=|^-v$' | tr '\n' ' ' | p argomenti; echo
+  # che cosa risponde il dispositivo Metal (per confrontare 3E9B e 1912), come l'utente
+  fermo 120 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript $Q/metal-caps.js 2>&1 | p metal-caps
+  /usr/sbin/system_profiler SPDisplaysDataType 2>/dev/null | grep -vE 'Serial|UUID|ID:' | sed 's/^ *//' | grep -v '^$' | head -30 | p schermi
+  # il registro unificato: logd acceso? log show stampa qualcosa? (sul NUC vero con la 1.13 è vuoto)
+  echo "logd: $(/usr/bin/pgrep -x logd >/dev/null && echo acceso || echo spento); diagnosticd: $(/usr/bin/pgrep -x diagnosticd >/dev/null && echo acceso || echo spento)" | p registro
+  echo "righe di log show --last 5m: $(fermo 120 /usr/bin/log show --last 5m --style compact 2>&1 | wc -l | tr -d ' ')" | p registro
+  /usr/bin/log show --last 5m --style compact 2>&1 | head -3 | cut -c1-160 | p registro
+  /bin/ls -la /private/var/db/diagnostics 2>&1 | head -12 | p registro; /usr/bin/du -sh /private/var/db/diagnostics /private/var/db/uuidtext 2>&1 | p registro
+  fermo 30 /usr/bin/log config --status 2>&1 | head -5 | p registro
+  /bin/launchctl print system/com.apple.logd 2>&1 | grep -E 'state|pid|last exit' | head -5 | p registro
   # basta aprire un'uscita Core Audio? afplay e say come l'utente, prima dei pannelli (anche Telegram è caduto sul NUC vero)
   for x in "afplay /System/Library/Sounds/Ping.aiff" "say prova" "afplay /System/Library/Sounds/Glass.aiff"; do riapri
     c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); k=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')
