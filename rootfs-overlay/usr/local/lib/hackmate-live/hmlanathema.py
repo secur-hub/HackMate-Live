@@ -1003,7 +1003,8 @@ def install_targets() -> list[dict]:
     cancellano), anche con Windows o macOS. Ogni disco c'è sempre: quelli che non si possono usare hanno 'ok' falso e il
     motivo in 'why' (il disco da cui gira la live, quello con l'area di lavoro, uno troppo piccolo, un pezzo di RAID).
     [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'macos', 'empty', 'boots', 'unknown',
-      'open', 'ok', 'why'}]
+      'open', 'ok', 'why', 'side_only'}]
+    'side_only': non si può cancellare (c'è l'area di lavoro), ma macOS 27 può andare accanto (install_places);
     'kind': "usb", "nvme", "mmc" (scheda SD o eMMC) o "sata" (gli altri dischi interni);
     'boots': che cosa si avvia da quel disco (esp_boots: OpenCore, Windows... e macOS se c'è un volume APFS o HFS+);
     'unknown': c'è una partizione EFI che non si è riusciti a guardare; 'empty': nessuna partizione e nessun file system;
@@ -1081,10 +1082,15 @@ def _install_targets() -> list[dict]:
                     f"it is part of a RAID ({raid}): erasing it breaks the whole RAID, on the other disks too. If you "
                     "no longer need the RAID, remove it in the BIOS (Intel RST) or in Windows and try again; if the "
                     "computer has the disks in RAID mode, set SATA/NVMe to AHCI mode in the BIOS")
+        # con l'area di lavoro il disco non si cancella, ma macOS 27 può andare accanto, nello spazio libero o in un'altra
+        # partizione (install_places non offre mai quella dell'area né quelle aperte)
+        has_area = bool(area_dev) and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in [d, *below])
+        side_only = bool(why) and size >= TARGET_BYTES and has_area and name != boot     # mai la chiavetta della live
         out.append({"dev": d.get("path") or f"/dev/{name}", "name": name,
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
                     "kind": kind, "contents": items, "windows": windows or "Windows" in boots, "macos": macos,
-                    "empty": empty, "boots": boots, "unknown": unknown, "open": opened, "ok": not why, "why": why})
+                    "empty": empty, "boots": boots, "unknown": unknown, "open": opened, "ok": not why, "why": why,
+                    "side_only": side_only})
     # prima quelli che si possono usare, poi gli altri; nell'ordine di lsblk
     return [d for d in out if d["ok"]] + [d for d in out if not d["ok"]]
 
