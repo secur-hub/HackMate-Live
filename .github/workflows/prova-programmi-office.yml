@@ -1,0 +1,51 @@
+name: prova-programmi-office
+
+# Office di Microsoft installato e aperto dentro l'app «Programmi Windows», già costruita dal giro APP_DA. Sì del proprietario alla licenza d'uso il
+# 30/12/2026, solo per questa prova e su questi Mac, che poi si cancellano. Office arriva dai server di Microsoft e qui resta: escono solo esiti,
+# il diario dell'app e foto cifrate. Nessun account, nessuna attivazione.
+# Nel messaggio del commit: «programmi finti» prova le prove con il finto Office, senza scaricare niente da Microsoft.
+on:
+  push:
+    branches: [prova/programmi-windows]
+    paths: [".github/workflows/prova-programmi-office.yml", "tools/programmi-windows/prove/office/vero.sh", "tools/programmi-windows/prove/office/prova.xml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-programmi-office
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  APP_DA: "52750852776"
+
+jobs:
+  office:
+    strategy: { fail-fast: false, matrix: { parte: [avvii, documenti, rete] } }
+    name: office ${{ matrix.parte }}
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    env: { PARTE: "${{ matrix.parte }}", OFFICE_VERSIONE: 16.0.20729.20116, PROVA_GENERALE: "${{ contains(github.event.head_commit.message, 'programmi finti') && 'si' || 'no' }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: App, programmi di prova, e il disegno senza scheda grafica
+        run: |
+          gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-nostri -D nostri
+          gh run download 52528201098 -R "$GITHUB_REPOSITORY" -n programmi-prove -D "$RUNNER_TEMP/prove"; tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
+          echo "LIBRERIA=$(find "$RUNNER_TEMP/prove" -name opengl-processore.dylib | head -1)" >> "$GITHUB_ENV"; shasum -a 256 app/*
+      - name: Office dal sito di Microsoft
+        run: |
+          if [ "$PROVA_GENERALE" = si ]; then cp -R nostri/office "$RUNNER_TEMP/office"
+          elif [ "$PARTE" = rete ]; then mkdir "$RUNNER_TEMP/office"; curl -fsSL --retry 5 -o "$RUNNER_TEMP/office/setup.exe" https://officecdn.microsoft.com/pr/wsus/setup.exe
+          else bash tools/programmi-windows/prove/office/scarica.sh "$RUNNER_TEMP/office"; fi
+      - name: Prova
+        run: OFFICE_SORGENTE="$RUNNER_TEMP/office" OFFICE_XML="$PWD/tools/programmi-windows/prove/office/prova.xml" bash tools/programmi-windows/prove/prova.sh office-vero app/*.dmg nostri
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4      # solo esiti, diario dell'app e foto cifrate: niente di Office
+        if: always()
+        with: { name: "registri-office-${{ matrix.parte }}", path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 7, if-no-files-found: ignore }
