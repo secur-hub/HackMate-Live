@@ -93,8 +93,10 @@ static IDispatch *avvia_uno(const WCHAR *prog)
     return d;
 }
 static IDispatch *avvia(const WCHAR *prog) { IDispatch *d = avvia_uno(prog); if (d) tenuti.push_back(d); return d; }     // il primo dell'elenco e' sempre il programma
+static HANDLE acceso_ancora;      // il programma di Office, per sapere fra quanto esce da solo
 static void quit(IDispatch *app, Lista a = Lista())      // prima si lasciano documenti e celle, poi si chiede di chiudere, poi si lascia il programma
 {
+    static const WCHAR *k[] = { L"XLMAIN", L"PPTFrameClass", L"OpusApp" }; for (int i = 0; i < 3 && !acceso_ancora; i++) { HWND h = FindWindowW(k[i], NULL); DWORD p = 0; if (h) GetWindowThreadProcessId(h, &p); if (p) acceso_ancora = OpenProcess(SYNCHRONIZE, FALSE, p); }
     lascia_fino(1); bool ok = fai(app, L"Quit", a); dice("chiusura", ok, errore); lascia_fino(0); printf("CHIUSURA chiesta e riferimenti lasciati alle %.1f\n", ora()); fflush(stdout);
 }
 static void aspetta_file(const WCHAR *f, int secondi) { for (int i = 0; i < secondi && GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES; i++) Sleep(1000); }
@@ -429,6 +431,7 @@ static int apri_finta(const WCHAR *classe)
 {
     WNDCLASSW c = {}; c.lpfnWndProc = finestra_finta; c.lpszClassName = classe; c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&c); c.lpfnWndProc = DefWindowProcW; c.lpszClassName = L"Net UI Tool Window"; RegisterClassW(&c);
     c.lpszClassName = L"XLDESK"; RegisterClassW(&c); c.lpszClassName = L"NetUIHWND"; RegisterClassW(&c);
+    if (getenv("HMLQUINTO")) LoadLibraryW(L"d2d1.dll");      // cosi' si prova anche il controllo della libreria aperta
     if (getenv("HMLQUINTO") && !wcscmp(classe, L"XLMAIN")) { FILE *f = _wfopen(L"C:\\partenze.txt", L"r"); if (f) { if (fscanf(f, "%d", &partenze) != 1) partenze = 0; fclose(f); } partenze++; f = _wfopen(L"C:\\partenze.txt", L"w"); if (f) { fprintf(f, "%d", partenze); fclose(f); } }
     HWND h = CreateWindowExW(0, classe, L"Finestra finta", WS_OVERLAPPEDWINDOW | WS_MAXIMIZE | WS_VISIBLE, 0, 0, 1000, 700, NULL, NULL, NULL, NULL); MSG m; if (!h) return 1; while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); } if (m.wParam == 5) Sleep(200000); return 0;
 }
@@ -534,5 +537,7 @@ int main()
     else if (a == L"powerpoint-presto" || a == L"powerpoint-tardi") r = powerpoint_dubbi(a == L"powerpoint-presto");
     else if (a == L"powerpoint-licenza" && c > 3) r = powerpoint_licenza(_wtoi(v[2]), v[3]);
     else puts("uso: comando sconosciuto");
-    lascia_fino(0); OleUninitialize(); printf("USO uscito alle %.1f\n", ora()); return r;
+    lascia_fino(0); OleUninitialize(); 
+    if (acceso_ancora) { double da = ora(); fflush(stdout); bool u = WaitForSingleObject(acceso_ancora, 120000) == WAIT_OBJECT_0; printf(u ? "PROGRAMMA uscito da solo %.1f s dopo la chiusura e il rilascio\n" : "PROGRAMMA ancora acceso %.1f s dopo la chiusura e il rilascio\n", ora() - da); }
+    printf("USO uscito alle %.1f\n", ora()); return r;
 }
