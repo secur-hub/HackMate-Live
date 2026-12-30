@@ -8,7 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       traccia: { description: "canali di WINEDEBUG per il giro con la traccia", default: "+seh" }
-concurrency: { group: prova-libreoffice-wine-${{ github.ref }}, cancel-in-progress: false }
+concurrency:
+  group: prova-libreoffice-wine-${{ github.ref }}
+  cancel-in-progress: false
 env:
   LO_URL: https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi
   LO_SHA: ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db
