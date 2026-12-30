@@ -9,9 +9,9 @@ permissions: { contents: read, actions: read }
 concurrency: { group: prova-wine-aggiorna, cancel-in-progress: true }
 env:
   ARRACK_REV: cdfc9b1
-  UNITO_DA: "52528201098"       # il motore da provare
+  UNITO_DA: "52658185481"       # il motore da provare
   GUASTO_DA: "52448554238"      # il motore con la 77 sbagliata: la prova del servizio deve accorgersene
-  PRIMA_DA: "52348156052"       # il motore unito di prima
+  PRIMA_DA: "52528201098"       # il motore unito di prima
   M27_DA: "52201334017"         # wine-m27, la base delle prove con Office vero
   GH_TOKEN: "${{ github.token }}"
 jobs:
