@@ -1,0 +1,102 @@
+Titolo:  finally-una-volta
+Origine: Wine di sviluppo, commit 91c8ca4b61 (msvcrt) e 5981c27087 (ntdll) del 14 dicembre 2026, https://gitlab.winehq.org/wine/wine, presi così come sono (senza le prove)
+Autore:  Jacek Caban (CodeWeavers)
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Quando un __except prende un'eccezione, __C_specific_handler srotola la stessa funzione fino al codice di quel __except. Wine 11.23
+  andava avanti oltre il record del __except e chiamava anche i __finally che lo racchiudono, se il compilatore aveva messo il codice del
+  __except fuori dal loro intervallo: quei __finally giravano subito e poi una seconda volta all'uscita vera.
+  Con clang 19 o più nuovo (come quello di Arrack e di Gcenx) Wine compila le sue __TRY/__FINALLY come __try/__finally veri, e la
+  pulizia dei blocchi catch di C++ (call_catch_block4 di vcruntime140_1, call_catch_block di ucrtbase) ha proprio questa forma. Un
+  «throw;» dentro un catch di un programma fatto con Visual C++ (__CxxFrameHandler4) la faceva girare due volte: l'eccezione corrente
+  veniva tolta e a volte distrutta mentre era ancora in uso. È il motivo per cui LibreOffice cadeva all'avvio (prima
+  «already unregistered» della correzione 37, poi una lettura a FFFFFFFFFFFFFFFF) e probabilmente la causa prima vista con il servizio
+  di installazione di Office. La correzione 37 resta come rete di sicurezza.
+  Da ricompilare: msvcrt, ucrtbase e le msvcr* (stesso sorgente), ntdll.
+
+diff --git a/dlls/msvcrt/except.c b/dlls/msvcrt/except.c
+index b70d74e5f6..5f71fa34b8 100644
+--- a/dlls/msvcrt/except.c
++++ b/dlls/msvcrt/except.c
+@@ -1126,7 +1126,11 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *
+         {
+             if (pc < base + table->ScopeRecord[i].BeginAddress) continue;
+             if (pc >= base + table->ScopeRecord[i].EndAddress) continue;
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetPc == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+ 
+             if (rec->ExceptionFlags & EXCEPTION_TARGET_UNWIND &&
+                 dispatch->TargetPc >= base + table->ScopeRecord[i].BeginAddress &&
+@@ -1204,7 +1208,11 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *
+         {
+             if (pc < base + table->ScopeRecord[i].BeginAddress) continue;
+             if (pc >= base + table->ScopeRecord[i].EndAddress) continue;
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetPc == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+ 
+             if (rec->ExceptionFlags & EXCEPTION_TARGET_UNWIND &&
+                 dispatch->TargetPc >= base + table->ScopeRecord[i].BeginAddress &&
+@@ -1281,7 +1289,11 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *
+         {
+             if (pc < base + table->ScopeRecord[i].BeginAddress) continue;
+             if (pc >= base + table->ScopeRecord[i].EndAddress) continue;
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetIp == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+ 
+             if (rec->ExceptionFlags & EXCEPTION_TARGET_UNWIND &&
+                 dispatch->TargetIp >= base + table->ScopeRecord[i].BeginAddress &&
+diff --git a/dlls/ntdll/unwind.c b/dlls/ntdll/unwind.c
+index 7fd4babc83..d6a301c8ac 100644
+--- a/dlls/ntdll/unwind.c
++++ b/dlls/ntdll/unwind.c
+@@ -881,7 +881,11 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *
+         {
+             if (pc < base + table->ScopeRecord[i].BeginAddress) continue;
+             if (pc >= base + table->ScopeRecord[i].EndAddress) continue;
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetPc == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+ 
+             if (rec->ExceptionFlags & EXCEPTION_TARGET_UNWIND &&
+                 dispatch->TargetPc >= base + table->ScopeRecord[i].BeginAddress &&
+@@ -1573,7 +1577,11 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *
+         {
+             if (pc < base + table->ScopeRecord[i].BeginAddress) continue;
+             if (pc >= base + table->ScopeRecord[i].EndAddress) continue;
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetPc == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+ 
+             if (rec->ExceptionFlags & EXCEPTION_TARGET_UNWIND &&
+                 dispatch->TargetPc >= base + table->ScopeRecord[i].BeginAddress &&
+@@ -2265,7 +2273,11 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *
+         {
+             if (pc < base + table->ScopeRecord[i].BeginAddress) continue;
+             if (pc >= base + table->ScopeRecord[i].EndAddress) continue;
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetIp == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+ 
+             if (rec->ExceptionFlags & EXCEPTION_TARGET_UNWIND &&
+                 dispatch->TargetIp >= base + table->ScopeRecord[i].BeginAddress &&

@@ -1,0 +1,65 @@
+name: prova-libreoffice-wine
+# LibreOffice nel Wine 11.23 con le correzioni di Office, compilato su Linux con clang 19 come il motore per Mac: prima e dopo le correzioni
+# di tools/wine-unito/libreoffice/*.patch. Solo programmi liberi (Wine, LibreOffice); niente file di Microsoft.
+on:
+  push:
+    branches: [prova/f37b]
+    paths: ['tools/wine-unito/libreoffice/**', 'tools/wine-unito/finally-una-volta.patch', '.github/workflows/prova-libreoffice-wine.yml']
+  workflow_dispatch:
+    inputs:
+      traccia: { description: "canali di WINEDEBUG per il giro con la traccia", default: "+seh" }
+concurrency:
+  group: prova-libreoffice-wine-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  LO_URL: https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi
+  LO_SHA: ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db
+  TRACCIA: ${{ inputs.traccia || '+seh' }}
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q clang-19 lld-19 llvm-19 flex bison clang lld llvm xvfb xauth \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxi-dev libxcursor-dev libxcomposite-dev libxfixes-dev \
+            libfreetype-dev libfontconfig-dev fonts-dejavu-core >/dev/null
+      - name: Pezzi degli altri rami e sorgente di Wine 11.23
+        run: |
+          mkdir altri && bash tools/wine-unito/prendi.sh altri
+          git clone -q --depth 1 --branch wine-11.23 https://github.com/wine-mirror/wine.git wine-src
+          test "$(git -C wine-src rev-parse HEAD)" = "$(git -C wine-src rev-parse wine-11.23^{commit})"
+          cd wine-src; for p in ../altri/office-patch/patches/*.patch ../altri/office-minori/patches/*.patch; do patch -s -p1 --forward < "$p"; done
+          cat ../altri/office-patch/patches/*.patch ../altri/office-minori/patches/*.patch | sha256sum | cut -c1-16 > ../chiave.txt
+          find . -path ./.git -prune -o -exec touch -h -d '2001-01-01' {} +     # così la compilazione salvata resta buona
+      - uses: actions/cache/restore@v4
+        with: { path: wb, key: "wine-11.23-linux-${{ hashFiles('chiave.txt') }}-3" }
+      - name: Compila Wine (prima)
+        run: |
+          mkdir -p wb; cd wb
+          export PATH=/usr/lib/llvm-19/bin:$PATH     # clang 19 come nel motore: __TRY/__FINALLY di Wine diventano __try/__finally veri
+          [ -f Makefile ] || ../wine-src/configure x86_64_CC=clang --enable-win64 --without-gstreamer --without-gnutls --without-sdl \
+            --without-krb5 --without-pulse --without-alsa --without-cups --without-dbus --without-v4l2 --without-wayland --without-vulkan \
+            --without-opengl --without-usb --without-pcap --without-netapi --without-capi --without-unwind --disable-tests > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+          make -j"$(nproc)" > make.log 2>&1 || { grep -E 'error' make.log | head -40; exit 1; }
+      - uses: actions/cache/save@v4
+        if: always()
+        continue-on-error: true
+        with: { path: wb, key: "wine-11.23-linux-${{ hashFiles('chiave.txt') }}-3" }
+      - name: Programma di prova e LibreOffice
+        run: |
+          bash tools/wine-unito/libreoffice/eccezioni.sh $PWD/eccezioni.exe
+          for i in 1 2 3; do curl -fsSL --retry 3 -o lo.msi "$LO_URL" && break; sleep 20; done
+          echo "$LO_SHA  lo.msi" | sha256sum -c -
+          printf '<html><body><h1>Prova</h1><p>Documento di prova di HackMate-Live.</p></body></html>\n' > prova.html
+      - name: Giro prima della correzione
+        run: bash tools/wine-unito/libreoffice/giro.sh prima "$TRACCIA" || true
+      - name: Compila Wine (dopo)
+        run: |
+          shopt -s nullglob; cd wine-src
+          for p in ../tools/wine-unito/finally-una-volta.patch ../tools/wine-unito/libreoffice/*.patch; do echo "applico $(basename "$p")"; patch -p1 --forward < "$p"; done
+          cd ../wb && PATH=/usr/lib/llvm-19/bin:$PATH make -j"$(nproc)" > make2.log 2>&1 || { grep -E 'error' make2.log | head -40; exit 1; }
+      - name: Giro dopo la correzione
+        run: bash tools/wine-unito/libreoffice/giro.sh dopo "$TRACCIA"

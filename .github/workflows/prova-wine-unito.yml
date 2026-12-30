@@ -4,7 +4,7 @@ name: prova-wine-unito
 # Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
 on:
   push:
-    branches: [prova/wine-unito]
+    branches: [prova/wine-unito, prova/f37b]
     paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   # con «in parallelo» nel messaggio del commit non ferma i giri già avviati
-  group: "prova-wine-unito-${{ contains(github.event.head_commit.message, 'macOS 27') }}-${{ contains(github.event.head_commit.message, 'in parallelo') && github.sha || '' }}"
+  group: "prova-wine-unito-${{ github.ref_name }}-${{ contains(github.event.head_commit.message, 'macOS 27') }}-${{ contains(github.event.head_commit.message, 'in parallelo') && github.sha || '' }}"
   cancel-in-progress: true
 
 env:
@@ -22,9 +22,12 @@ env:
   VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
-  PRIMA_DA: "52348156052"         # il motore unito di prima, senza le patch per il disegno perso, per confronto
-  PROVE_DA: "52528201098"         # il giro da cui si prendono i programmi di prova per macOS 27
-  UNITO_DA: "52528201098"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  PRIMA_DA: "52658185481"         # il motore unito di prima, con la 58, la 59 e la 60 di Direct2D ma senza finally-una-volta, per confronto
+  D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
+  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: con finally-una-volta, __C_specific_handler a 64 bit
+  CAMBIANO: "lib/wine/x86_64-windows/ntdll.dll lib/wine/x86_64-windows/ucrtbase.dll lib/wine/x86_64-windows/msvcrt.dll lib/wine/x86_64-windows/msvcr80.dll lib/wine/x86_64-windows/msvcr90.dll lib/wine/x86_64-windows/msvcr100.dll lib/wine/x86_64-windows/msvcr110.dll lib/wine/x86_64-windows/msvcr120.dll"
+  PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
+  UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
@@ -55,6 +58,15 @@ jobs:
       - name: Il motore
         if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: bash tools/wine-unito/compila.sh arrack altri dxmt uscita
+      - name: Che cosa cambia rispetto al motore di prima (dove cambia solo la data si tiene il file di prima)
+        if: "!contains(github.event.head_commit.message, 'motore già pronto')"
+        run: |
+          bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito motore-prima
+          python3 tools/wine-unito/confronta-motori.py motore-prima/motore uscita/motore --tieni $CAMBIANO | tee confronto-motori.txt; e=${PIPESTATUS[0]}
+          (cd uscita && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); diff motore-prima/SHA256.txt uscita/SHA256.txt || true
+          for x in monta.sh office.sh office.reg CARATTERI.txt LEGGIMI.txt PATCH.txt; do cmp -s motore-prima/$x uscita/$x && echo "$x uguale" || echo "$x diverso"; done
+          diff -rq motore-prima/patches uscita/patches || true; diff -rq motore-prima/licenze uscita/licenze || true
+          { echo '```'; cat confronto-motori.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: registri-compila, path: "arrack/deps-unito/build/*.log", retention-days: 7, if-no-files-found: ignore }
@@ -75,19 +87,25 @@ jobs:
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/blocco${a#*:}.exe $F/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/disegno${a#*:}.exe altri/disegno-prove/disegno.cpp -ld3d9 -ld3d11 -ldxgi -ld2d1 -lopengl32 -lgdi32 -luser32 -luuid -ldxguid
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O2 -static -o prove/curve${a#*:}.exe altri/d2d1/office-installa/curve.cpp -ld2d1 -lwindowscodecs -lole32 -luuid
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/durata${a#*:}.exe altri/d2d1/office-patch/ricompila/durata.cpp -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lpsapi
           done
+          $M/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/ridisegna.exe altri/d2d1/office-patch/ricompila/ridisegna.cpp -ld3d11 -ldxgi -ld2d1 -ldwrite -ldxguid -luuid -lole32 -luser32
+          clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o prove/conta-gl.dylib altri/d2d1/office-patch/ricompila/conta-gl.c
           clang -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/conta $F/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
           clang -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/disegno-conta tools/wine-unito/disegno-conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
           clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o prove/opengl-processore.dylib $F/opengl-processore.c
+          PATH="$M:$PATH" bash tools/wine-unito/libreoffice/eccezioni.sh "$PWD/prove/eccezioni.exe" || echo "::warning::eccezioni.exe non compilato"
           tar czf prove.tgz prove
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
+  # Con «solo d2d1» si fa solo il lavoro d2d1.
   # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome (e solo nome, se c'è anche «solo nome»).
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -138,7 +156,7 @@ jobs:
 
   office:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno')"
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -201,8 +219,40 @@ jobs:
         if: always()
         with: { name: registri-office, path: "registri/*.txt\nregistri/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/puntuali/*.txt\nregistri/puntuali/*.log\nregistri/nome/*.txt\nregistri/nome/*.diff\nregistri/cartelle/*.txt", retention-days: 14, if-no-files-found: ignore }
 
+  libreoffice:     # LibreOffice 26.8.4 (libero, scaricato dal sito ufficiale con sha256 fissato) con il motore di prima e con questo
+    needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      LO_URL: https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi
+      LO_SHA: ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore di prima e motore nuovo con monta.sh, e LibreOffice
+        run: |
+          tar xzf prove.tgz; bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima-pezzi
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; cp -cR motore motore-prima
+          bash unito/monta.sh motore; bash prima-pezzi/monta.sh motore-prima
+          clang -fobjc-arc -O1 -o finestre-aperte tools/wine-unito/libreoffice/finestre-aperte.m -framework Foundation -framework CoreGraphics
+          for i in 1 2 3; do curl -fsSL --retry 3 -o lo.msi "$LO_URL" && break; sleep 20; done; echo "$LO_SHA  lo.msi" | shasum -a 256 -c -
+      - name: Con il motore nuovo
+        run: bash tools/wine-unito/libreoffice/mac.sh motore nuovo lo.msi prove/eccezioni.exe | tee lo-nuovo.txt; e=${PIPESTATUS[0]}; { echo '```'; cat lo-nuovo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Con il motore di prima (deve cadere)
+        if: always()
+        run: bash tools/wine-unito/libreoffice/mac.sh motore-prima prima lo.msi prove/eccezioni.exe | tee lo-prima.txt; { echo '```'; cat lo-prima.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-libreoffice, path: "lo-*.txt\neccezioni-*.txt", retention-days: 14, if-no-files-found: ignore }
+
   nome:     # un Mac tutto suo: con il DNS muto GitHub può perdere il computer, e con lui i registri di tutto il lavoro
     needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -238,7 +288,7 @@ jobs:
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -271,7 +321,7 @@ jobs:
 
   finestre:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -309,7 +359,7 @@ jobs:
 
   disegno:     # le tre patch per il disegno perso (riaggancio-win32u, riaggancio-winemac, wined3d-misura-prima-della-copia) in macOS 15
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo nome')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo nome') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 150
     strategy:
@@ -351,7 +401,7 @@ jobs:
 
   misure:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno')"
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 120
     strategy:
@@ -393,6 +443,70 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "misure-${{ matrix.computer }}", path: "arrack/computer-*.json", retention-days: 30, if-no-files-found: ignore }
+
+  d2d1:     # la 58, la 59 e la 60: gli stessi disegni prima e dopo, forme con curve uguali, disegnatori creati e buttati, lavoro del compilatore OpenGL
+    needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    name: "d2d1 (${{ matrix.nome }})"
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nome: forme }
+          - { nome: disegno }
+          - { nome: giri-a, varianti: "prima nuova" }
+          - { nome: giri-b, varianti: "nuova prima" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore con monta.sh, e la d2d1 di prima e di adesso
+        run: |
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; bash tools/wine-unito/scarica.sh "$D2D1_DA" wine-unito motore-prima
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mkdir p vecchie registri; mv arrack/engine/run p/motore; bash unito/monta.sh p/motore
+          WINEPREFIX="$PWD/p/motore/template" WINEDEBUG=-all p/motore/bin/wine regedit /S unito/office.reg; WINEPREFIX="$PWD/p/motore/template" p/motore/bin/wineserver -w
+          cp prove/{durata64.exe,durata32.exe,ridisegna.exe,conta-gl.dylib,opengl-processore.dylib} p/
+          for a in x86_64: i386:-32; do
+            cp "motore-prima/motore/lib/wine/${a%:*}-windows/d2d1.dll" "p/d2d1-prima${a#*:}.dll"; cp "unito/motore/lib/wine/${a%:*}-windows/d2d1.dll" "p/d2d1-nuova${a#*:}.dll"
+            cp "p/d2d1-prima${a#*:}.dll" "vecchie/${a%:*}.dll"
+          done; shasum -a 256 p/d2d1-*.dll
+      - name: Forme con curve uguali
+        if: matrix.nome == 'forme'
+        run: |
+          bash tools/wine-unito/forme.sh p/motore prove registri/forme vecchie 2>&1 | tee forme.txt; e=${PIPESTATUS[0]}
+          { echo '```'; cat forme.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Disegnatori creati e buttati, memoria, chiusura, più fili
+        if: always() && matrix.nome == 'forme'
+        run: |
+          bash altri/d2d1/office-patch/ricompila/durata.sh p registri nuova 2>&1 | tee durata.txt; e=${PIPESTATUS[0]}
+          { echo '```'; cat durata.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Prove di disegno, prima e dopo, sullo stesso computer
+        if: matrix.nome == 'disegno'
+        run: |
+          mv prove uscita-prove; export GRAFICA="$PWD/p/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/p/motore/lib/wine-wined3d"; M=p/motore
+          for v in prima nuova; do
+            for c in x86_64:system32: i386:syswow64:-32; do IFS=: read -r a s x <<< "$c"; for d in "$M/lib/wine/$a-windows" "$M/template/drive_c/windows/$s"; do cp "p/d2d1-$v$x.dll" "$d/d2d1.nuovo"; mv -f "$d/d2d1.nuovo" "$d/d2d1.dll"; done; done
+            bash altri/office-patch/prova.sh $M $v registri
+          done
+          bash altri/office-patch/confronta.sh registri "prima nuova" nuova > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Finestre ridisegnate, tempi e lavoro del compilatore OpenGL di Apple
+        if: matrix.varianti
+        run: |
+          bash altri/d2d1/office-patch/ricompila/prova.sh p registri "${{ matrix.varianti }}" "fermo tiene hwnd-nuovo wic" 8 2>&1 | tee giri.txt
+          # il totale di otto giri per ogni modo: adesso il compilatore deve lavorare meno
+          awk '/^== /{m=$2; v=$4; sub(",","",m); sub(",","",v)} /ms a giro/{sub(/.*:/,""); for(i=1;i<=NF;i++) t[m,v]+=$i/1000} /compilatore Apple/{sub(/.*:/,""); for(i=1;i<=NF;i++) c[m,v]+=$i}
+            END{n=split("fermo tiene hwnd-nuovo wic",q," "); for(i=1;i<=n;i++){m=q[i]; printf "%s: compilatore da %.1f a %.1f s, tempo da %.1f a %.1f s\n",m,c[m,"prima"],c[m,"nuova"],t[m,"prima"],t[m,"nuova"]
+              if(!(c[m,"nuova"]<c[m,"prima"]))e=1} exit e}' giri.txt > somma.txt && e=0 || e=1
+          cat somma.txt; { echo '```'; cat somma.txt giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q 'PROVE FINITE' giri.txt || e=1; ! grep -E '^ *(FERMO|ERRORE)|uscita [1-9]' giri.txt || e=1; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-d2d1-${{ matrix.nome }}", path: "registri/*.txt\nregistri/*.log\n*.txt", retention-days: 14, if-no-files-found: ignore }
 
   # Con «macOS 27» nel messaggio del commit: il motore già costruito (UNITO_DA) nella nostra copia di macOS 27, nel simulatore.
   # Non si scarica niente da Apple; nei registri solo testo e numeri. I metodi sono di prova-arrack-m27.yml e prova-wine-finestre.yml.
