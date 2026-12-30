@@ -1,0 +1,289 @@
+# Prova a tavolino A49 (solo ricerca, ramo prova/a49-nvidia-metal): le fasi 4 e 5 della GTX 1660 (Turing TU116) si
+# possono costruire da noi, alla versione fissata, senza scheda e senza copia di macOS?
+#   nvk          NVK (il driver Vulkan di Mesa per NVIDIA, con il pezzo per il client AnathemaGPU di NVClean) per macOS,
+#                costruito su Linux SENZA l'SDK di Apple, con lo script di Anathema (driver 39f8921, porta 6ccd8ffe).
+#   pr474        NVClean e AnathemaMetalNub della PR #474 (scrivania disegnata dalla scheda) dentro i driver di 0.1.5
+#                (8ed6c7a), senza firmware NVIDIA (NVC_NO_FIRMWARE=1), con tutti i controlli del loro build.sh; e
+#                cachecheck.py (il programma che cambia la cache condivisa, provato su file finti).
+#   metal-macos  il livello Metal (AnathemaMetal.bundle, libanametal, caricatore Vulkan) sopra quel NVK, con
+#                NVClean/tools/metal/build.sh di 39f8921, su una macchina macOS di GitHub con l'SDK di Xcode (già
+#                installato: nessun SDK scaricato da noi, niente nel repository); poi i programmi di prova sotto
+#                Rosetta: NVK senza scheda deve dire «0 GPU» senza cadere.
+# Nessun avvio di macOS 27, nessuna copia di macOS, nessun firmware NVIDIA, nessun file di Apple salvato. L'unico
+# artifact è NVK (Mesa, MIT) per passarlo da una macchina all'altra, tenuto 3 giorni.
+name: prova-metal-nvidia-a49
+
+on:
+  push:
+    branches: [prova/a49-nvidia-metal]
+    paths:
+      - ".github/workflows/prova-metal-nvidia-a49.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# bash con pipefail anche sulle macchine senza contenitore: un errore prima di «| tail» ferma il passo
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: prova-metal-nvidia-a49
+  cancel-in-progress: true
+
+env:
+  # Anathema main del 23/12, commit «metal on tu116: 150 of 150»: tools/m27/kext uguale a anathema-drivers 39f8921
+  # (albero 857cfda8) e tools/m27/metal quello provato sulla GTX 1650
+  ANA_METAL: 29f6075083112d06bd0f26b8421f3523b81fbfcf
+  KEXT_TREE: 857cfda8983ff16f6cc7fe1ce9b72d239e251396
+  ANA_015: 070cf06ac279470e83da11e4fde85b65909a51d5     # installer-v0.1.5 (la nostra 1.13)
+  DRV_015: 8ed6c7ab9131c6e7f10e00d8c0ada2c5ffdf5a9f     # i suoi driver
+  PR474: 4c8b89a2807b68bdb91e50bb23e081f6a813d76c       # testa della PR #474 (aperta)
+  MKS: 3f750085caa17ec3a7880f11c11bf4f48cd6a164         # MacKernelSDK (solo intestazioni, acidanthera)
+
+jobs:
+  nvk:
+    name: NVK per macOS su Linux, senza SDK di Apple
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Pacchetti di Debian 13 (la lista in testa a tools/nvk/build.sh)
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git curl xz-utils \
+            python3 python3-mako python3-yaml python3-packaging meson ninja-build bison flex bindgen pkgconf glslang-tools \
+            clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev libclang-cpp19-dev libclc-19 libclc-19-dev llvm-spirv-19 \
+            libllvmspirvlib-19-dev spirv-tools libdrm-dev libelf-dev zlib1g-dev rustup gcc libc6-dev >/dev/null
+          # rustup fa anche da cargo/rustc se chiamato con quel nome
+          for t in cargo rustc rustdoc; do command -v $t >/dev/null || ln -s "$(command -v rustup)" /usr/local/bin/$t; done
+          git config --global --add safe.directory '*'
+          df -h / | tail -1
+
+      - name: Anathema del 23/12 (driver 39f8921)
+        run: |
+          git init -q /w/ana && cd /w/ana
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANA_METAL" && git checkout -q FETCH_HEAD
+          [ "$(git rev-parse HEAD:tools/m27/kext)" = "$KEXT_TREE" ] || { echo "tools/m27/kext non è l'albero di 39f8921"; exit 1; }
+          echo "ok: tools/m27/kext = albero di anathema-drivers 39f8921"
+
+      - name: NVK (NVClean/tools/nvk/build.sh, porta 6ccd8ffe, Mesa 41b693e0)
+        run: |
+          cd /w/ana
+          JOBS=4 bash tools/m27/kext/NVClean/tools/nvk/build.sh /w/nvk 2>&1 | tail -30
+
+      - name: Registri di NVK se è fallito
+        if: failure()
+        run: for f in /w/nvk/log/*; do echo "== $f"; tail -40 "$f"; done
+
+      - name: Cosa è uscito
+        run: |
+          O=/w/nvk/out; export PATH=$PATH:/usr/lib/llvm-19/bin
+          for f in "$O"/*; do
+            h=$(llvm-objdump --macho --private-headers "$f")
+            echo "$(basename "$f"): $(stat -c %s "$f") byte, sha256 $(sha256sum "$f" | cut -c1-64), firma $(grep -q LC_CODE_SIGNATURE <<<"$h" && echo ad-hoc || echo NO), macOS minimo $(awk '/LC_BUILD_VERSION/{b=1} b&&$1=="minos"{print $2; exit}' <<<"$h")"
+          done
+          echo "librerie usate da libvulkan_nouveau.dylib:"; llvm-objdump --macho --dylibs-used "$O/libvulkan_nouveau.dylib" | tail -n +2
+          echo "simboli importati: $(llvm-nm -m -u "$O/libvulkan_nouveau.dylib" | wc -l)"
+          mkdir -p /w/art && cp "$O"/* /w/art/ && cp /w/nvk/mesa/docs/license.rst /w/art/mesa-license.rst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nvk-a49
+          path: /w/art
+          retention-days: 3
+          if-no-files-found: error
+
+  pr474:
+    name: NVClean della PR 474 dentro i driver 0.1.5, senza firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Spazio e LLVM 18
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 llvm-18 lld-18 libclang-rt-18-dev >/dev/null
+          echo /usr/lib/llvm-18/bin >>"$GITHUB_PATH"
+          sudo mkdir -p /work && sudo chmod 777 /work
+
+      - name: Anathema 0.1.5, driver 8ed6c7a, e NVClean + nub della PR 474
+        run: |
+          git init -q /work/ana && cd /work/ana
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANA_015" && git checkout -q FETCH_HEAD
+          rm -rf tools/m27/kext && git init -q tools/m27/kext
+          git -C tools/m27/kext remote add origin https://github.com/summythq/anathema-drivers
+          git -C tools/m27/kext fetch -q --depth 1 origin "$DRV_015" && git -C tools/m27/kext checkout -q FETCH_HEAD
+          git init -q /work/pr && git -C /work/pr remote add origin https://github.com/summythq/anathema
+          git -C /work/pr fetch -q --depth 1 origin "$PR474" && git -C /work/pr checkout -q FETCH_HEAD
+          for h in AnathemaAccel/AnaScanout.h AnathemaFB/AnaBusyMarks.h AnathemaFB/AnaScanout.h; do
+            cmp -s "/work/pr/tools/m27/kext/$h" "tools/m27/kext/$h" && echo "uguale in 0.1.5 e nella PR: $h" || echo "DIVERSO: $h"
+          done
+          for d in NVClean AnathemaMetalNub; do rm -rf "tools/m27/kext/$d"; cp -R "/work/pr/tools/m27/kext/$d" tools/m27/kext/; done
+          echo "AnathemaGA di 0.1.5 contro quello della PR (righe diverse):"; diff /work/pr/tools/m27/kext/AnathemaAccel/AnathemaGA.cpp tools/m27/kext/AnathemaAccel/AnathemaGA.cpp | grep -c '^[<>]' || true
+
+      - name: anathema-kextld (Rust di 0.1.5)
+        run: cd /work/ana && cargo build -q --locked --release -p anathema-kc --bin anathema-kextld
+
+      - name: NVClean della PR (NVC_NO_FIRMWARE=1, controlli sul computer di costruzione)
+        env:
+          NVC_WORK: /work/nvw
+          NVC_NO_FIRMWARE: "1"
+        run: |
+          cd /work/ana
+          ANATHEMA_KEXTLD=$PWD/target/release/anathema-kextld bash tools/m27/kext/NVClean/build.sh > /work/nvclean-build.log 2>&1 || { tail -60 /work/nvclean-build.log; exit 1; }
+          tail -25 /work/nvclean-build.log
+          K=/work/nvw/NVClean.kext/Contents/MacOS/NVClean
+          bid=$(cd tools/m27/kext/NVClean && find src build build.sh ../AnathemaAccel/AnaScanout.h ../AnathemaFB/AnaBusyMarks.h -type f | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-12)
+          echo "build id ricalcolato: $bid (la PR dice cd80567ed904)"
+          echo "NVClean: $(stat -c %s "$K") byte, sha256 $(sha256sum "$K" | cut -c1-64), simboli importati $(llvm-nm -u "$K" | wc -l)"
+          echo "firmware dentro: $(grep -c incbin /work/nvw/out/fw/firmware.s 2>/dev/null || echo 0) incbin (deve essere 0)"
+
+      - name: AnathemaMetalNub della PR (si fa da parte con nvc_pipe=1)
+        run: |
+          cd /work/ana
+          SDK_HEADERS=/work/nvw/MacKernelSDK/Headers ANATHEMA_KEXTLD=$PWD/target/release/anathema-kextld \
+            bash tools/m27/kext/AnathemaMetalNub/build.sh /work/nub | tail -2
+          M=/work/nub/AnathemaMetalNub.kext/Contents/MacOS/AnathemaMetalNub
+          echo "AnathemaMetalNub: $(stat -c %s "$M") byte, sha256 $(sha256sum "$M" | cut -c1-64)"
+
+      - name: cachefix su file finti (cachecheck.py della PR, 26C5056a e 26C62)
+        run: |
+          cd /work/pr/tools/m27/kext/NVClean/tools/desktop
+          python3 -I cachecheck.py 2>&1 | tail -30
+
+  metal-macos:
+    name: Metal sopra NVK su macOS di GitHub, SDK di Xcode
+    needs: nvk
+    runs-on: macos-latest
+    timeout-minutes: 200
+    env:
+      W: /Users/runner/w
+    steps:
+      - name: Macchina, Xcode e SDK
+        run: |
+          sw_vers; echo "processore: $(uname -m), $(sysctl -n hw.ncpu) core, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          [ -z "$X" ] || sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+          SDK=$(xcrun --sdk macosx --show-sdk-path); echo "SDK=$SDK" >>"$GITHUB_ENV"
+          echo "SDK: $SDK, versione $(xcrun --sdk macosx --show-sdk-version)"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then echo "ROSETTA=1" >>"$GITHUB_ENV"; echo "Rosetta: c'è"; else echo "Rosetta: non c'è (i programmi x86_64 non si avviano qui)"; fi
+          mkdir -p "$W"
+
+      - name: Attrezzi (Homebrew) e numpy
+        run: |
+          brew install -q lld llvm glslang spirv-tools cmake ninja coreutils gnu-sed gnu-tar xz >/dev/null 2>&1 || brew install lld llvm glslang spirv-tools cmake ninja coreutils gnu-sed gnu-tar xz
+          for p in coreutils gnu-sed gnu-tar; do echo "$(brew --prefix $p)/libexec/gnubin" >>"$GITHUB_PATH"; done
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install numpy && echo "$RUNNER_TEMP/py/bin" >>"$GITHUB_PATH"
+          echo "LLVMBIN=$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin" >>"$GITHUB_ENV"
+
+      - name: ld64.lld con l'SDK di Xcode
+        run: |
+          export PATH=$PATH:$LLVMBIN
+          ld64.lld --version; clang --version | head -1
+          printf 'int main(void){return 0;}\n' >"$RUNNER_TEMP/t.c"
+          clang -target x86_64-apple-macos15 -isysroot "$SDK" -c "$RUNNER_TEMP/t.c" -o "$RUNNER_TEMP/t.o"
+          if ld64.lld -arch x86_64 -platform_version macos 15.0 27.2 -syslibroot "$SDK" -adhoc_codesign -o "$RUNNER_TEMP/t" "$RUNNER_TEMP/t.o" -lSystem 2>"$RUNNER_TEMP/ld.err"; then
+            echo "ld64.lld collega con l'SDK così com'è"
+          else
+            head -5 "$RUNNER_TEMP/ld.err"
+            # come dice build.sh: un lld vecchio si ferma su «arm64e.x1» nei .tbd. Copia SOLO su questa macchina, senza quel nome
+            cp -R "$SDK" "$RUNNER_TEMP/MacOSX.sdk"
+            find "$RUNNER_TEMP/MacOSX.sdk" -name '*.tbd' -print0 | xargs -0 python3 -I -c 'import re, sys
+          for f in sys.argv[1:]:
+              s = open(f).read(); t = re.sub(r",\s*arm64e\.x1-\w+|arm64e\.x1-\w+,\s*", "", s)
+              if t != s: open(f, "w").write(t)'
+            echo "SDK=$RUNNER_TEMP/MacOSX.sdk" >>"$GITHUB_ENV"
+            ld64.lld -arch x86_64 -platform_version macos 15.0 27.2 -syslibroot "$RUNNER_TEMP/MacOSX.sdk" -adhoc_codesign -o "$RUNNER_TEMP/t" "$RUNNER_TEMP/t.o" -lSystem
+          fi
+
+      - name: Anathema del 23/12, MacKernelSDK, anathema-kextld
+        run: |
+          git init -q "$W/ana" && cd "$W/ana"
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANA_METAL" && git checkout -q FETCH_HEAD
+          [ "$(git rev-parse HEAD:tools/m27/kext)" = "$KEXT_TREE" ] || exit 1
+          git clone -q https://github.com/acidanthera/MacKernelSDK.git "$W/mks" && git -C "$W/mks" checkout -q "$MKS"
+          # anathema-kextld serve solo per AnathemaMetalNub (già costruito su Linux da A47): se su macOS non si costruisce,
+          # un finto che scrive un file vuoto, e il nub di questa run non conta
+          if cargo build -q --locked --release -p anathema-kc --bin anathema-kextld; then
+            echo "KEXTLD=$W/ana/target/release/anathema-kextld" >>"$GITHUB_ENV"
+          else
+            echo "anathema-kextld non si costruisce su macOS: nub finto"
+            printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { : > "$2"; exit 0; }; shift; done\n' >"$W/kextld-finto"; chmod +x "$W/kextld-finto"
+            echo "KEXTLD=$W/kextld-finto" >>"$GITHUB_ENV"
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: nvk-a49
+          path: /Users/runner/w/nvk
+
+      - name: Livello Metal (NVClean/tools/metal/build.sh di 39f8921; la prima volta costruisce LLVM 23.1.5 per macOS)
+        run: |
+          cd "$W/ana"
+          SDK_HEADERS="$W/mks/Headers" ANATHEMA_KEXTLD="$KEXTLD" LLVM="$LLVMBIN" JOBS=$(sysctl -n hw.ncpu) \
+            bash tools/m27/kext/NVClean/tools/metal/build.sh "$W/metal" "$W/nvk" 2>&1 | tail -40
+
+      - name: Registri del livello Metal se è fallito
+        if: failure()
+        run: for f in "$W"/metal/log/*; do echo "== $f"; grep -m20 -iE 'error|undefined|FAILED' "$f" || tail -20 "$f"; done
+
+      - name: Cosa è uscito (la cartella per la chiavetta, «metal»)
+        run: |
+          export PATH=$PATH:$LLVMBIN
+          O="$W/metal/stick/metal"
+          echo "== sums (sha256, nome sulla chiavetta, dove va nel volume di macOS)"; cat "$O/sums"
+          ls -l "$O" "$O/files" "$O/bin"
+          L="$O/files/libanametal.dylib"
+          echo "== librerie usate da libanametal.dylib"; llvm-objdump --macho --dylibs-used "$L" | tail -n +2
+          echo "== macOS minimo e SDK dichiarati"; llvm-objdump --macho --private-headers "$L" | awk '/LC_BUILD_VERSION/{b=1} b&&($1=="minos"||$1=="sdk"){print; n++} n==2{exit}'
+          echo "== simboli importati da Metal.framework (privati compresi)"; llvm-nm -m -u "$L" | grep -c 'from Metal' || true
+          echo "AnathemaMetalNub: $(shasum -a 256 "$W/AnathemaMetalNub.kext/Contents/MacOS/AnathemaMetalNub" 2>/dev/null | cut -c1-64)"
+          shasum -a 256 "$W/metal/AnathemaMetalNub.kext/Contents/MacOS/AnathemaMetalNub" 2>/dev/null || true
+
+      - name: Senza scheda, sotto Rosetta (NVK deve dire 0 GPU senza cadere)
+        if: env.ROSETTA == '1'
+        run: |
+          O="$W/metal/stick/metal"; N="$W/nvk"; chmod +x "$N/nvkprobe" "$N/nvkwork" "$O"/bin/* || true
+          echo "== nvkprobe libvulkan_nouveau.dylib (nessun servizio AnathemaGPU su questa macchina)"
+          set +e
+          arch -x86_64 "$N/nvkprobe" "$N/libvulkan_nouveau.dylib"; echo "uscita $?"
+          echo "== caricatore Vulkan con il solo NVK (VK_ICD_FILENAMES)"
+          mkdir -p "$RUNNER_TEMP/vk"; cp "$O/files/libvulkan.1.4.363.dylib" "$O/files/libvulkan_nouveau.dylib" "$RUNNER_TEMP/vk/"
+          printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s/libvulkan_nouveau.dylib","api_version":"1.4.370","library_arch":"64"}}\n' "$RUNNER_TEMP/vk" >"$RUNNER_TEMP/vk/icd.json"
+          cat >"$RUNNER_TEMP/vk/conta.c" <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          typedef void *(*gipa_t)(void *, const char *);
+          int main(int c, char **v) {
+            void *h = dlopen(v[1], RTLD_NOW | RTLD_LOCAL); if (!h) { printf("dlopen del caricatore: %s\n", dlerror()); return 2; }
+            gipa_t gipa = (gipa_t)dlsym(h, "vkGetInstanceProcAddr");
+            int (*ci)(const void *, const void *, void **) = (int (*)(const void *, const void *, void **))gipa(0, "vkCreateInstance");
+            struct { int sType; const void *pNext; uint32_t flags; const void *app; uint32_t nl; const void *l; uint32_t ne; const void *e; } ici = { 1 };
+            void *inst = 0; int r = ci(&ici, 0, &inst); printf("vkCreateInstance: %d\n", r); if (r) return 1;
+            int (*ep)(void *, uint32_t *, void *) = (int (*)(void *, uint32_t *, void *))gipa(inst, "vkEnumeratePhysicalDevices");
+            uint32_t n = 0; r = ep(inst, &n, 0); printf("vkEnumeratePhysicalDevices: %d, %u GPU\n", r, n); return 0; }
+          C
+          clang -target x86_64-apple-macos13 -isysroot "$SDK" -o "$RUNNER_TEMP/vk/conta" "$RUNNER_TEMP/vk/conta.c"
+          VK_ICD_FILENAMES="$RUNNER_TEMP/vk/icd.json" VK_LOADER_DEBUG=error arch -x86_64 "$RUNNER_TEMP/vk/conta" "$RUNNER_TEMP/vk/libvulkan.1.4.363.dylib"; echo "uscita $?"
+          echo "== il livello Metal si carica su questo macOS? (solo per sapere: il PC avrà 27.3)"
+          cat >"$RUNNER_TEMP/vk/apri.c" <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          int main(int c, char **v) { for (int i = 1; i < c; i++) { void *h = dlopen(v[i], RTLD_NOW | RTLD_LOCAL); printf("%s: %s\n", v[i], h ? "caricato" : dlerror()); } return 0; }
+          C
+          clang -target x86_64-apple-macos13 -isysroot "$SDK" -o "$RUNNER_TEMP/vk/apri" "$RUNNER_TEMP/vk/apri.c"
+          arch -x86_64 "$RUNNER_TEMP/vk/apri" "$O/files/AnathemaMetal" "$O/files/libanametal.dylib"
+          echo "== mtldevs: i dispositivi Metal che vede questa macchina (il nostro livello non c'è: nessun acceleratore lo nomina)"
+          arch -x86_64 "$O/bin/mtldevs"; echo "uscita $?"
+          ANATHEMA_METAL=1 arch -x86_64 "$O/bin/mtldevs"; echo "uscita $?"
+          exit 0
