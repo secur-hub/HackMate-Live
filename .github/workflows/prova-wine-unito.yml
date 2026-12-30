@@ -4,7 +4,7 @@ name: prova-wine-unito
 # Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
 on:
   push:
-    branches: [prova/wine-unito, prova/f37b, prova/f39]
+    branches: [prova/wine-unito, prova/f37b, prova/f39, prova/f40c]
     paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
 
 permissions:
@@ -22,10 +22,10 @@ env:
   VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
-  PRIMA_DA: "52658185481"         # il motore unito di prima, con la 58, la 59 e la 60 di Direct2D ma senza finally-una-volta, per confronto
+  PRIMA_DA: "52749995713"         # il motore unito di prima (F39, con finally-una-volta, senza cache-caratteri), per confronto
   D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
-  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: con finally-una-volta, __C_specific_handler a 64 bit
-  CAMBIANO: "lib/wine/x86_64-windows/ntdll.dll lib/wine/x86_64-windows/ucrtbase.dll lib/wine/x86_64-windows/msvcrt.dll lib/wine/x86_64-windows/msvcr80.dll lib/wine/x86_64-windows/msvcr90.dll lib/wine/x86_64-windows/msvcr100.dll lib/wine/x86_64-windows/msvcr110.dll lib/wine/x86_64-windows/msvcr120.dll"
+  # il solo file del motore che può cambiare rispetto a PRIMA_DA: con cache-caratteri, win32u.so (la parte del Mac)
+  CAMBIANO: "lib/wine/x86_64-unix/win32u.so"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
   UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
@@ -175,6 +175,19 @@ jobs:
           cp -R motore/template pfx-caratteri
       - name: Caratteri liberi al posto di quelli di Office
         run: bash tools/wine-unito/caratteri-prova.sh motore pfx-caratteri uscita-prove > caratteri.txt && e=0 || e=1; cat caratteri.txt; exit $e
+      # cache-caratteri accesa: tre giri nello stesso prefisso (il primo crea la cache, il secondo la usa e la rinnova quando arriva
+      # il carattere nuovo in C:\windows\Fonts, prima del terzo la cache si rovina apposta), confrontati giro per giro con un prefisso senza cache
+      - name: Caratteri con la cache dei caratteri accesa (WINE_CACHE_CARATTERI=1)
+        if: always()
+        run: |
+          e=0; cp -R motore/template pfx-senza; cp -R motore/template pfx-cache; c=pfx-cache/drive_c/windows/fontfiles.dat
+          for g in 1 2 3; do
+            if [ $g = 3 ]; then python3 -c 'import sys; f=open(sys.argv[1],"r+b"); f.seek(200); f.write(b"rovinato"); f.close()' $c && echo "cache rovinata apposta"; fi
+            bash tools/wine-unito/caratteri-prova.sh motore pfx-senza uscita-prove > senza-$g.txt || e=1
+            WINE_CACHE_CARATTERI=1 bash tools/wine-unito/caratteri-prova.sh motore pfx-cache uscita-prove > cache-$g.txt || e=1
+            if diff senza-$g.txt cache-$g.txt; then echo "giro $g: uguale senza e con la cache ($(wc -c < $c 2>/dev/null || echo 0) byte)"; else echo "::error::giro $g diverso con la cache"; e=1; fi
+          done
+          [ -s $c ] || { echo "::error::la cache non c'è"; e=1; }; cat cache-1.txt; exit $e
       - name: Prove della serie Office
         if: always()
         run: |
