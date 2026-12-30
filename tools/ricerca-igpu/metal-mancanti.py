@@ -298,15 +298,15 @@ def leggi_driver(percorso, an):
             try:
                 if testa & 0x80000000:
                     e = ind + 8 + i * 12
-                    nome, tipi, _ = struct.unpack("<iii", m.leggi(e, 12))
-                    sel, t = m.stringa(m.u64(e + nome)), m.stringa(e + 4 + tipi)
+                    nome, tipi, imp = struct.unpack("<iii", m.leggi(e, 12))
+                    sel, t, imp = m.stringa(m.u64(e + nome)), m.stringa(e + 4 + tipi), e + 8 + imp
                 else:
-                    nome, tipi, _ = struct.unpack("<QQQ", m.leggi(ind + 8 + i * (testa & 0xFFFC), 24))
+                    nome, tipi, imp = struct.unpack("<QQQ", m.leggi(ind + 8 + i * (testa & 0xFFFC), 24))
                     sel, t = m.stringa(nome), m.stringa(tipi)
             except LookupError:
                 continue
             if sel:
-                out[sel] = t
+                out[sel] = (imp, t)
         return out
 
     def protocolli(ind):
@@ -358,7 +358,7 @@ def leggi_driver(percorso, an):
                     cl = m.legami[cat + 8].removeprefix("_OBJC_CLASS_$_")
                 else:
                     cl = nome_classe(m.u64(cat + 8))
-                categorie[cl].update(metodi(m.u64(cat + 16)))
+                categorie[cl].update({k: v[1] for k, v in metodi(m.u64(cat + 16)).items()})
             except LookupError:
                 continue
     return m, classi, categorie
@@ -513,6 +513,38 @@ def esame_implementazione(o, imp, cs):
     return ("chiama", ", ".join(chiamate[:3])) if chiamate else ("?", f"{n} istruzioni lette")
 
 
+def costante_driver(dm, imp, cs):
+    """il valore che un metodo del driver restituisce sempre, se è una costante senza chiamate; altrimenti None"""
+    if not imp:
+        return None
+    try:
+        dati = dm.leggi(imp, 64)
+    except LookupError:
+        return None
+    val = None
+    for n, (ia, isz, mn, op) in enumerate(cs.disasm_lite(dati, imp)):
+        if n > 12:
+            return None
+        if mn == "xor" and op in ("eax, eax", "rax, rax"):
+            val = 0
+        elif mn == "mov" and re.fullmatch(r"(eax|rax|al), (0x[0-9a-f]+|\d+)", op):
+            val = int(op.split(", ")[1], 0)
+        elif mn in ("push", "pop") or (mn == "mov" and op == "rbp, rsp"):
+            continue
+        elif mn == "ret":
+            return val
+        else:
+            return None
+    return None
+
+
+DOMANDE = re.compile(r"^(supports|is[A-Z]|has[A-Z]|max|min[A-Z]|recommended|readWrite|argumentBuffers|location|"
+                     r"registryID|name$|family|sparse|currentAllocated|are[A-Z]|should|peerGroup|lowPower|removable|"
+                     r"headless|maxThreads|counterSets|architecture|queryTimestamp|sizeOf|heapBufferSizeAndAlign|"
+                     r"heapTextureSizeAndAlign|minimumLinear|minimumTexture|gpu|vendor|device[A-Z]|feature|"
+                     r"programmableSample|accelerator|acceleratorPort|hasUnifiedMemory|requiresIOSurface)")
+
+
 def tipo_ritorno(t):
     if not t:
         return "?"
@@ -549,7 +581,7 @@ def main():
     print(f"== Cache di macOS 27: {len(c.image_list)} immagini, intestazione ObjC v{c.objc_version}, "
           f"base dei selettori {'sì' if c.selector_base else 'no'}")
 
-    _, dclassi, dcat = leggi_driver(a.driver, an)
+    dm, dclassi, dcat = leggi_driver(a.driver, an)
     print(f"== Driver: {len(dclassi)} classi, categorie su {len(dcat)} classi esterne")
     for p in sorted(o.c.image_list, key=lambda x: x[1]):
         if BASI.search(p[1]):
@@ -566,7 +598,7 @@ def main():
             visti.add(nome)
             if nome in dclassi:
                 sup, interno, met, prot, _ = dclassi[nome]
-                out.append((nome, "driver", {s: (None, t) for s, t in met.items()}, prot))
+                out.append((nome, "driver", dict(met), prot))
                 nome = sup
                 continue
             ind = o.trova_classe(nome)
@@ -669,6 +701,52 @@ def main():
         return p
 
     righe = []
+    print("\n== Domande di capacità che QuartzCore, CoreDisplay, SkyLight e CoreImage fanno al dispositivo (MTLIGAccelDevice):"
+          " chi risponde e che cosa (a tavolino)")
+    dev = "MTLIGAccelDevice" if "MTLIGAccelDevice" in dclassi else next((n for n in dclassi if n.endswith("Device")), None)
+    if dev:
+        ch = catena(dev)
+        imp_da = {}
+        for n, or_, met, _ in ch:
+            for sel, (imp, t) in met.items():
+                imp_da.setdefault(sel, (n, or_, imp, t))
+        prots = espandi([p for _, _, _, pr in ch for p in pr])
+        nel_protocollo = {}
+        for p in prots:
+            d = o.trova_protocollo(p)
+            if d:
+                for sel, (obbl, t) in d[1].items():
+                    nel_protocollo.setdefault(sel, (p, t))
+        domande = []
+        for sel in set(nel_protocollo) | {x for x in imp_da if DOMANDE.match(x)}:
+            if not DOMANDE.match(sel):
+                continue
+            per = {}
+            for nome in ("QuartzCore", "CoreDisplay", "SkyLight", "CoreImage"):
+                u = usi.get(nome)
+                if u and u.per_sel.get(sel):
+                    l = u.per_sel[sel]
+                    per[nome] = (len(l), sum(1 for x in l if u.controllato(sel, x)))
+            if not per:
+                continue
+            domande.append((-(100 * per.get("QuartzCore", (0, 0))[0] + 50 * per.get("CoreDisplay", (0, 0))[0] +
+                              sum(v[0] for v in per.values())), sel, per))
+        for _, sel, per in sorted(domande):
+            usi_t = "; ".join(f"{k} {n}" + (f" (controllati {kk})" if kk else "") for k, (n, kk) in per.items())
+            if sel not in imp_da:
+                risposta = "NESSUNO la implementa"
+            else:
+                n, or_, imp, t = imp_da[sel]
+                if or_ == "driver":
+                    v = costante_driver(dm, imp, cs)
+                    risposta = f"driver {n}: " + (f"sempre {v}" if v is not None else "calcolata")
+                else:
+                    e, dt = esame_implementazione(o, imp, cs)
+                    risposta = f"macOS 27 {n}: {e} ({dt})"
+            t = (nel_protocollo.get(sel) or (None, None))[1] or (imp_da.get(sel) or (0, 0, 0, None))[3]
+            print(f"  {sel} [{tipo_ritorno(t)}] -> {risposta} | {usi_t}")
+            righe.append({"selettore": sel, "tipo": "domanda", "risposta": risposta, "usi": {k: list(v) for k, v in per.items()}})
+
     print("\n== Selettori dei protocolli che nessuno implementa (driver di Tahoe + classi madri di macOS 27 + adattatore),"
           " in ordine di probabilità")
     for s, info in sorted(mancanti.items(), key=lambda kv: -peso(kv[0], kv[1])):
