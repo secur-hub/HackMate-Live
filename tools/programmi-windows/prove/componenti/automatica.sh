@@ -18,6 +18,8 @@ rispondi() { printf '%s\n' "$@" > "$P/risposte.txt"; }
 fine() { echo "== esiti"; cat "$E"; { echo "### riconoscimento automatico"; echo '```'; cat "$E"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   grep -E 'riconosciuto|licenza|installato da solo|componenti|guaio' "$D" | tail -40 | sed 's/^/  diario /'
   for f in "$B"/Registri/*.log "$B"/Programmi/hackmate-componenti/registri/*.log; do [ ! -f "$f" ] || cp "$f" "$R/$(basename "$f" | tr '?*"<>|:' -)"; done
+  # i registri delle installazioni fatte dall'app: le righe che dicono com'è andata
+  grep -ahE '^(ERRORE|FATTO)|^uscita |^fermato|^-- |err:' "$R"/*.log 2>/dev/null | tail -40 | cut -c1-300 | sed 's/^/  registro /'
   pkill -f 'MacOS/Programmi Windows' 2>/dev/null; [ ! -d "$B/Programmi" ] || WINEPREFIX="$B/Programmi" "$APP/Contents/Resources/motore/bin/wineserver" -k 2>/dev/null
   launchctl unsetenv HML_PROVA; launchctl unsetenv HML_COMPONENTI; launchctl unsetenv PW_CACHE
   find "$R" -type f -exec env LC_ALL=C sed -i '' "s|$HOME|~|g" {} +
@@ -45,6 +47,6 @@ echo "  $(( $(date +%s) - t )) s dal doppio clic"
 if aspetta 180 test -s "$X.txt"; then ok "il programma e' ripartito da solo"
 else no "il programma non e' ripartito da solo: lo si apre ancora una volta"; open "$X.exe"; aspetta 180 test -s "$X.txt"; fi
 cat "$X.txt" 2>/dev/null
-prova "e funziona con la msvbvm60 vera" grep -q '== chiede: ok' "$X.txt"
+prova "e funziona con la msvbvm60 vera" grep -qs '== chiede: ok' "$X.txt"
 "$APP/Contents/Resources/componenti/elenco-componenti.sh" "$B/Programmi" > "$R/elenco.txt" 2>&1
 prova "elenco-componenti: vb6run installato" eval "tr -d ' \n' < '$R/elenco.txt' | grep '\"id\":\"vb6run\",\"installato\":true' > /dev/null"

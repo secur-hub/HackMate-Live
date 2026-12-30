@@ -10,7 +10,7 @@ name: prova-componenti-windows
 # Nessun file di Microsoft finisce nel repository, negli artifact, nelle cache o nei registri: si controlla a ogni giro.
 on:
   push:
-    branches: [prova/f32c]
+    branches: [prova/f32c, prova/f32e]
     paths: [".github/workflows/prova-componenti-windows.yml", "tools/programmi-windows/prove/componenti/**", "tools/programmi-windows/componenti/**"]
   workflow_dispatch:
     inputs:
@@ -121,6 +121,7 @@ jobs:
         with: { name: programmi-componenti, path: programmi }
       - name: L'app da provare
         run: |
+          echo "PW_CACHE=$RUNNER_TEMP/cache-componenti" >> "$GITHUB_ENV"   # una sola cache dei download per le due prove (vb6run: 316 MB), resta qui
           if [ -n "${{ inputs.app_da }}" ]; then gh run download "${{ inputs.app_da }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app
           else gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; fi
           ls -l app

@@ -8,7 +8,7 @@ name: verifica-componenti-windows
 # Le prove che installano davvero i componenti stanno in prova-componenti-windows (ramo prova/f32c), con licenze_microsoft=AGREE.
 on:
   push:
-    branches: [prova/f32a]
+    branches: [prova/f32a, prova/f32e]
     paths: [".github/workflows/verifica-componenti-windows.yml", "tools/programmi-windows/componenti/**"]
   workflow_dispatch:
 

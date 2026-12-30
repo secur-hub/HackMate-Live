@@ -15,7 +15,8 @@ APP="/Applications/Programmi Windows.app"; MO="$APP/Contents/Resources/motore"; 
 B="$HOME/Library/Application Support/Programmi Windows"; AMB=Componenti; P="$B/$AMB"
 export WINEPREFIX="$P" WINEDEBUG=-all WINEMSYNC=1 WINEDLLOVERRIDES="winemenubuilder.exe=d"
 # per installa-componente.sh: il Wine dell'app, un ambiente come «Programmi», la cache dei download fuori dai registri
-export PW_WINE="$WINE" PW_AMBIENTE=Programmi PW_REGISTRI="$R/installazioni" PW_CACHE="${PW_CACHE:-$T/cache}"
+# PW_WINEDEBUG: gli errori di Wine (non i fixme) finiscono nel registro di ogni installazione, che è solo testo
+export PW_WINE="$WINE" PW_AMBIENTE=Programmi PW_REGISTRI="$R/installazioni" PW_CACHE="${PW_CACHE:-$T/cache}" PW_WINEDEBUG="${PW_WINEDEBUG:-err+all,fixme-all}"
 ok() { echo "ok   $1" | tee -a "$E"; }
 no() { echo "NO   $1" | tee -a "$E"; }
 fine() { echo "== esiti"; cat "$E"
@@ -23,6 +24,18 @@ fine() { echo "== esiti"; cat "$E"
   "$MO/bin/wineserver" -k 2>/dev/null; ! grep -q '^NO' "$E"; exit $?; }
 trap fine EXIT
 entro() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }   # entro SECONDI comando...: macOS non ha timeout
+# quando un'installazione non riesce: la coda del suo registro (con i messaggi di Wine) e i registri di testo che gli
+# installatori di Microsoft lasciano nella cartella temporanea (.NET, Visual C++), copiati senza i caratteri nulli
+racconta() { # componente file-con-l-uscita segno-del-tempo
+  local reg f d="$R/installazioni/temp-$1"
+  reg=$(sed -n 's/^REGISTRO //p' "$2" | head -1)
+  if [ -f "$reg" ]; then echo "     -- coda del registro ($(wc -l < "$reg" | tr -d ' ') righe)"; grep -av '^"' "$reg" | tail -60 | cut -c1-300 | sed 's/^/     | /'; fi
+  while IFS= read -r -d '' f; do
+    mkdir -p "$d"; LC_ALL=C tr -d '\000' < "$f" | head -c 3000000 > "$d/$(basename "$f" | tr -c 'A-Za-z0-9._\n-' _).txt"
+    echo "     -- registro dell'installatore: ${f#"$P/drive_c/"}"
+    LC_ALL=C tr -d '\000\r' < "$f" | grep -aiE 'error|errore|fail|0x8|exit code|return|result|abort|rollback' | tail -25 | cut -c1-300 | sed 's/^/     | /'
+  done < <(find "$P/drive_c/users" "$P/drive_c/windows/temp" -type f -newer "$3" \( -iname '*.log' -o -iname '*.txt' -o -iname '*.htm*' \) -print0 2>/dev/null)
+}
 
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
 if [ "$DMG" != - ]; then hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$DMG" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || exit 1; fi
@@ -58,9 +71,9 @@ giro prima prima
 echo "== componenti"
 "$K/elenco-componenti.sh" "$P" > "$R/elenco-prima.txt" 2>&1 || true; head -c 600 "$R/elenco-prima.txt"; echo
 for c in $(awk '!/^#/ && NF {print $1}' "$Q/attese.txt" | awk '!visto[$0]++'); do
-  t=$(date +%s)
+  t=$(date +%s); touch "$T/segno-$c"; sleep 1
   if entro 2400 "$K/installa-componente.sh" "$P" "$c" --accetto-licenza > "$R/installazioni/$c.txt" 2>&1 < /dev/null
-  then ok "installato $c in $(( $(date +%s) - t )) s"; else no "installazione di $c, $(( $(date +%s) - t )) s"; tail -15 "$R/installazioni/$c.txt" | sed 's/^/     /'; fi
+  then ok "installato $c in $(( $(date +%s) - t )) s"; else no "installazione di $c, $(( $(date +%s) - t )) s"; tail -15 "$R/installazioni/$c.txt" | sed 's/^/     /'; racconta "$c" "$R/installazioni/$c.txt" "$T/segno-$c"; fi
   "$MO/bin/wineserver" -w
 done
 # una seconda volta non deve rifare niente né rompere niente

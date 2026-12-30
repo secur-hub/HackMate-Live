@@ -25,7 +25,8 @@
 #   ERRORE codice id messaggio    non riuscito
 #   REGISTRO percorso             il registro con tutti i particolari
 # Variabili (per l'app e per le prove): PW_WINE (il wine da usare), PW_CACHE (la cache dei download), PW_CATALOGO, PW_REGISTRI,
-#   PW_AMBIENTE (Programmi o Giochi, se il nome della cartella non lo dice), PW_JS (comando per piano.js invece di osascript).
+#   PW_AMBIENTE (Programmi o Giochi, se il nome della cartella non lo dice), PW_JS (comando per piano.js invece di osascript),
+#   PW_WINEDEBUG (i messaggi di Wine nel registro, es. «err+all,fixme-all»; di solito nessuno).
 # Le ricette vengono dalle informazioni di winetricks (LGPL-2.1, https://github.com/Winetricks/winetricks): il codice è nostro.
 set -u
 QUI=$(cd "$(dirname "$0")" && pwd)
@@ -168,7 +169,7 @@ else WINE="/Applications/Programmi Windows.app/Contents/Resources/motore/bin/win
 [ -x "$WINE" ] || esci 5 - "non trovo il motore Wine dell'app ($WINE)"
 WINESERVER="$(dirname "$WINE")/wineserver"
 for v in $(env | grep -E '^(WINE|DYLD_|DXMT|ARRACK)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$v"; done
-export WINEPREFIX="$AMB" WINEDEBUG=-all WINEMSYNC=1
+export WINEPREFIX="$AMB" WINEDEBUG="${PW_WINEDEBUG:--all}" WINEMSYNC=1
 BASE_OVERRIDES="winemenubuilder.exe=d"
 TIPO=${PW_AMBIENTE:-$(basename "$AMB")}
 W3D="$(dirname "$(dirname "$WINE")")/lib/wine-wined3d"
@@ -208,6 +209,8 @@ percorso_file() { # id nome -> percorso (tmp:nome = estratto prima)
   local f; for f in "$CACHE"/*/"$2"; do echo "$f"; return; done
   echo ""
 }
+# un percorso del Mac come lo vede Wine: dentro l'ambiente C:\..., fuori Z:\...
+percorso_win() { local x; case "$1" in "$AMB/drive_c/"*) x=${1#"$AMB/drive_c/"}; printf 'C:\\%s' "${x//\//\\}" ;; *) printf 'Z:%s' "${1//\//\\}" ;; esac; }
 minuscolo() { echo "$1" | tr 'A-Z' 'a-z'; }
 somiglia() { # nome modello (senza badare a maiuscole)
   local n m; n=$(minuscolo "$1"); m=$(minuscolo "$2")
@@ -217,8 +220,26 @@ somiglia() { # nome modello (senza badare a maiuscole)
 # i nomi dentro un pacchetto (.cab, .exe che contiene un .cab, .zip)
 nomi_in() { bsdtar -tf "$1" 2>> "$REG" || tar -tf "$1" 2>> "$REG"; }
 estrai() { # pacchetto destinazione nome...
-  local p=$1 d=$2; shift 2; mkdir -p "$d"
-  bsdtar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1 || tar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1
+  local p=$1 d=$2 c; shift 2; mkdir -p "$d"
+  bsdtar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1 && return 0
+  # un .msi (o un altro pacchetto) con dentro i .cab: si tirano fuori e si prova con ognuno, come fa cabextract
+  if cab_dentro "$p" "$d/.cab-dentro"; then
+    for c in "$d/.cab-dentro"/*.cab; do
+      bsdtar -xf "$c" -C "$d" "$@" >> "$REG" 2>&1 && { rm -rf "$d/.cab-dentro"; return 0; }
+    done
+    rm -rf "$d/.cab-dentro"
+  fi
+  tar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1
+}
+# i .cab dentro un file (un .msi li ha in un flusso tutto di fila): uno per ogni intestazione «MSCF» con la sua lunghezza
+cab_dentro() { # file cartella
+  mkdir -p "$2"
+  perl -e 'open(F, "<:raw", $ARGV[0]) or exit 1; local $/; my $d = <F>; my ($i, $n) = (0, 0);
+    while (($i = index($d, "MSCF\0\0\0\0", $i)) >= 0) {
+      my $l = unpack("V", substr($d, $i + 8, 4));
+      if ($l > 36 && $i + $l <= length($d)) { open(O, ">:raw", "$ARGV[1]/" . $n++ . ".cab") or exit 1; print O substr($d, $i, $l); close O; }
+      $i += 4; }
+    exit($n ? 0 : 1)' "$1" "$2" 2>> "$REG"
 }
 command -v bsdtar > /dev/null || bsdtar() { tar "$@"; }
 # apre un pacchetto che si estrae da solo: prima con bsdtar, se non va con il pacchetto stesso in Wine (/Q /T:), che estrae soltanto
@@ -239,7 +260,16 @@ regedit_() { # righe REGEDIT4 sullo stdin
 }
 reg_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 leggi_winver() { # la versione di Windows scritta da winecfg nel registro dell'utente
-  awk 'BEGIN{s=0} /^\[/{s=($0 ~ /^\[Software\\\\Wine\]/)} s && /^"Version"=/{sub(/^"Version"="/,""); sub(/"$/,""); print; exit}' "$AMB/user.reg" 2>/dev/null
+  local v
+  v=$(awk 'BEGIN{s=0} /^\[/{s=($0 ~ /^\[Software\\\\Wine\]/)} s && /^"Version"=/{sub(/^"Version"="/,""); sub(/"$/,""); print; exit}' "$AMB/user.reg" 2>/dev/null)
+  [ -n "$v" ] && { echo "$v"; return; }
+  # se non c'è, Wine usa quella scritta in HKLM (CurrentBuildNumber): la si legge, perché winecfg -v la cambia e
+  # togliere soltanto «Version» lascerebbe l'ambiente con la versione dell'installazione (per esempio Windows 7)
+  v=$(awk 'BEGIN{s=0} /^\[/{s=($0 ~ /^\[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\]/)} s && /^"CurrentBuildNumber"=/{gsub(/[^0-9]/,""); print; exit}' "$AMB/system.reg" 2>/dev/null)
+  case "$v" in
+    '') ;; 2600) echo winxp ;; 3790) echo winxp64 ;; 600[0-2]) echo vista ;; 7600|7601) echo win7 ;; 9200) echo win8 ;; 9600) echo win81 ;;
+    *) if [ "$v" -ge 22000 ] 2>/dev/null; then echo win11; elif [ "$v" -ge 10240 ] 2>/dev/null; then echo win10; fi ;;
+  esac
 }
 
 opzione() { # riga chiave -> valore
@@ -275,7 +305,7 @@ passo() { # id riga
       while IFS= read -r x; do [ -n "$x" ] && args+=("$x"); done <<< "$(elenco "$(opzione "$r" argomenti)")"
       EXTRA_OV=""
       if v=$(opzione "$r" variabili); then while IFS= read -r x; do case "$x" in WINEDLLOVERRIDES=*) EXTRA_OV=${x#WINEDLLOVERRIDES=} ;; esac; done < <(elenco "$v"); fi
-      if [ "$verbo" = msi ]; then TEMPO=$(opzione "$r" tempo || echo 600) wine_ msiexec /i "$f" ${args[@]+"${args[@]}"}; x=$?
+      if [ "$verbo" = msi ]; then TEMPO=$(opzione "$r" tempo || echo 600) wine_ msiexec /i "$(percorso_win "$f")" ${args[@]+"${args[@]}"}; x=$?
       else (cd "$(dirname "$f")" && TEMPO=$(opzione "$r" tempo || echo 1200) wine_ "$f" ${args[@]+"${args[@]}"}); x=$?; fi
       EXTRA_OV=""
       echo "uscita $x" >> "$REG"
@@ -345,7 +375,7 @@ passo() { # id riga
       done < <(elenco "$(opzione "$r" dll)"); return 0 ;;
     togli_mono)
       local u
-      for u in $(TEMPO=120 env WINEDLLOVERRIDES="$BASE_OVERRIDES" "$WINE" uninstaller --list 2>/dev/null | grep -i 'Wine Mono' | sed -n 's/^\({[^}]*}\).*/\1/p'); do
+      for u in $(env WINEDEBUG=-all WINEDLLOVERRIDES="$BASE_OVERRIDES" "$WINE" uninstaller --list 2>&1 < /dev/null | tr -d '\r' | grep -i 'Wine Mono' | sed -n 's/^\({[^}]*}\).*/\1/p'); do
         echo "tolgo Wine Mono $u" >> "$REG"; TEMPO=600 wine_ uninstaller --remove "$u"
       done
       TEMPO=60 wine_ reg delete 'HKLM\Software\Microsoft\NET Framework Setup\NDP\v3.5' /f
@@ -355,10 +385,12 @@ passo() { # id riga
       done; return 0 ;;
     winver)
       [ -n "${WINVER_PRIMA+x}" ] || WINVER_PRIMA=$(leggi_winver)
-      TEMPO=180 wine_ winecfg -v "$(opzione "$r" versione)" ;;
+      x=$(opzione "$r" versione)
+      [ "$x" = winxp ] && [ -d "$AMB/drive_c/windows/syswow64" ] && x=winxp64   # in un ambiente a 64 bit XP è winxp64
+      TEMPO=180 wine_ winecfg -v "$x" ;;
     winver_ripristina)
       if [ -n "${WINVER_PRIMA:-}" ]; then TEMPO=180 wine_ winecfg -v "$WINVER_PRIMA"
-      else TEMPO=60 wine_ reg delete 'HKCU\Software\Wine' /v Version /f; fi
+      else TEMPO=180 wine_ winecfg -v win10; fi   # non si sapeva: quella di Wine per gli ambienti nuovi
       unset WINVER_PRIMA; return 0 ;;
     segna)
       f="$AMB/drive_c/$(opzione "$r" file)"; mkdir -p "$(dirname "$f")"; : > "$f"; echo "segnato dai componenti di Programmi Windows" > "$f" ;;
