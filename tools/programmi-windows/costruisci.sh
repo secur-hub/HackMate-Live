@@ -23,7 +23,7 @@ codesign -s - -f "$M/lib/winbridge.dylib"
 echo "wine-11.23 unito-$(cat "$N/SHA256.txt" "$N/office.reg" "$R"/*.m "$R"/*.c | shasum -a 256 | cut -c1-10) mono-11.3.0 gecko-2.47.4" | tee "$M/versione.txt"
 
 echo "== app"; P="$Q/app"
-swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Riconosci,Motore,Componenti,Avviatori,Attivita,Avviatore,Finestra}.swift
+swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Riconosci,Motore,Componenti,Avviatori,Attivita,Avviatore,Finestra,Script}.swift
 $C -o "$A/MacOS/Programmi Windows" "$P/main.c" -L"$A/Frameworks" -lProgrammi -Wl,-rpath,@executable_path/../Frameworks
 $C -fobjc-arc -framework AppKit -o "$A/Resources/avvia" "$P/avvia.m"
 swiftc -o disegna "$P/icona.swift"; ./disegna "$A/Resources/icona.icns"; ./disegna --generica "$A/Resources/generica.icns"

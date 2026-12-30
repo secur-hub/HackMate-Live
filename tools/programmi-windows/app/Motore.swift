@@ -89,13 +89,13 @@ final class Motore {
         return v
     }
 
-    /// Avvia Wine e torna subito.
-    func avvia(_ argomenti: [String], in cartella: URL? = nil, segno: String? = nil, registro: URL) throws -> Process {
-        let p = Process(); p.executableURL = Self.wine; p.arguments = argomenti; p.environment = variabili(segno)
+    /// Avvia Wine e torna subito. extra: variabili in più (o al posto di quelle di base); uscite: dove va quello che scrive, se non nel registro.
+    func avvia(_ argomenti: [String], in cartella: URL? = nil, segno: String? = nil, registro: URL, extra: [String: String] = [:], uscite: (Pipe, Pipe)? = nil) throws -> Process {
+        let p = Process(); p.executableURL = Self.wine; p.arguments = argomenti; p.environment = variabili(segno).merging(extra) { $1 }
         if let cartella, fm.fileExists(atPath: cartella.path) { p.currentDirectoryURL = cartella } else { p.currentDirectoryURL = Posti.dischi(ambiente).deletingLastPathComponent().path == prefisso.path && fm.fileExists(atPath: prefisso.path) ? prefisso : fm.homeDirectoryForCurrentUser }
         let f = open(registro.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
         let h = f >= 0 ? FileHandle(fileDescriptor: f, closeOnDealloc: true) : FileHandle.nullDevice
-        p.standardOutput = h; p.standardError = h; p.standardInput = FileHandle.nullDevice
+        if let uscite { p.standardOutput = uscite.0; p.standardError = uscite.1 } else { p.standardOutput = h; p.standardError = h }; p.standardInput = FileHandle.nullDevice
         diario("wine \(ambiente.rawValue) \(argomenti.joined(separator: " "))")
         do { try p.run() } catch {
             throw Guaio(titolo: "Il motore di Programmi Windows non parte", consiglio: "Copia di nuovo l'app nella cartella Applicazioni e riprova. Se macOS l'ha bloccata, apri Impostazioni di Sistema › Privacy e sicurezza e premi «Apri comunque».", registro: registro)

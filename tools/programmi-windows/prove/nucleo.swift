@@ -31,6 +31,22 @@ func ok(_ n: String, _ b: Bool, _ d: Any = "") { print(b ? "ok   \(n)" : "NO   \
     let a = Archivio<[String: Ambiente]>(file: d.appendingPathComponent("s.json"), vuoto: [:]); try a.scrivi(["k": .giochi]); ok("scelte ricordate", a.leggi() == ["k": .giochi]); try Data("{rott".utf8).write(to: a.file); ok("scelte rovinate: si riparte e si tiene la copia", a.leggi().isEmpty && ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).contains { $0.contains("rovinato") })
     let g = d.appendingPathComponent("uno.exe"), h = d.appendingPathComponent("altro nome.exe"); try Data(repeating: 7, count: 900_000).write(to: g); try fm.copyItem(at: g, to: h); ok("stesso file, altro nome", improntaDiFile(g) == improntaDiFile(h)); var k = Data(repeating: 7, count: 900_000); k[899_999] = 1; try k.write(to: h); ok("file diverso", improntaDiFile(g) != improntaDiFile(h))
     ok("annullata", spiegaUscita(66, msi: true).annullata && spiegaUscita(194, msi: true).riavvio && !spiegaUscita(3, msi: false).testo.isEmpty)
+    // file .bat e .cmd
+    ok("script riconosciuti", èScript("A b.BAT") && èScript("x.cmd") && !èScript("x.exe") && !èScript("bat"))
+    ok("impostazioni di base: Programmi, nella finestra", ImpostazioniScript().ambienteScelto == .programmi && !ImpostazioniScript().inConsole)
+    ok("«chiedi ogni volta»", ImpostazioniScript(ambiente: "chiedi").ambienteScelto == nil && ImpostazioniScript(ambiente: "Giochi", uscita: "console").ambienteScelto == .giochi && ImpostazioniScript(uscita: "console").inConsole)
+    let vecchie = Archivio<ImpostazioniScript>(file: d.appendingPathComponent("i.json"), vuoto: ImpostazioniScript()); ok("impostazioni mancanti: quelle di base", vecchie.leggi() == ImpostazioniScript())
+    try vecchie.scrivi(ImpostazioniScript(ambiente: "Giochi")); ok("impostazioni ricordate", vecchie.leggi().ambienteScelto == .giochi)
+    ok("pagina OEM", paginaOEM(lingua: "en", regione: "US") == 437 && paginaOEM(lingua: "it", regione: "IT") == 850 && paginaOEM(lingua: "en", regione: "GB") == 850)
+    ok("uscita OEM 850 e 437: accenti", testoComando([0x50, 0x65, 0x72, 0x63, 0x68, 0x8a, 0x20, 0x63, 0x69, 0x74, 0x74, 0x85], pagina: 850) == "Perchè città" && testoComando([0x8a, 0x82, 0x97, 0x95, 0x8d], pagina: 437) == "èéùòì")
+    ok("uscita OEM: dove le pagine sono diverse", testoComando([0x9b, 0xd5], pagina: 437) == "¢╒" && testoComando([0x9b, 0xd5], pagina: 850) == "øı")
+    ok("uscita già in UTF-8", testoComando(Array("già fatto".utf8), pagina: 850) == "già fatto")
+    var resto: [UInt8] = Array("uno\r\ndue\ntr".utf8); let r1 = righeComplete(&resto, pagina: 850); resto += Array("e\r\n".utf8); let r2 = righeComplete(&resto, pagina: 850)
+    ok("righe con CRLF e LF, anche spezzate", r1 == ["uno", "due"] && r2 == ["tre"] && resto.isEmpty, "\(r1) \(r2)")
+    var spezzato: [UInt8] = [0xc3]; ok("carattere UTF-8 spezzato fra due letture", righeComplete(&spezzato, pagina: 850).isEmpty && { spezzato += [0xa8, 10]; return righeComplete(&spezzato, pagina: 850) == ["è"] }())
+    let inizio = primeRighe(Data([0xef, 0xbb, 0xbf] + Array("@echo off\r\nrem Perch".utf8) + [0x8a] + Array("\r\n".utf8) + Array(repeating: UInt8(ascii: "x"), count: 300)), 8, pagina: 850)
+    ok("prime righe di uno script", inizio.count == 3 && inizio[0] == "@echo off" && inizio[1] == "rem Perchè" && inizio[2].count == 200, inizio)
+    ok("prime righe: non più di quelle chieste", primeRighe(Data(String(repeating: "a\n", count: 50).utf8), 8, pagina: 437).count == 8)
     print(male == 0 ? "NUCLEO: tutte riuscite" : "NUCLEO: \(male) non riuscite"); exit(male == 0 ? 0 : 1)
 } }
 let fm = FileManager.default

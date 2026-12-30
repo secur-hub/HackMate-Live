@@ -5,7 +5,7 @@ name: prova-programmi-windows
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
 on:
   push:
-    branches: [prova/programmi-windows, prova/f32b, prova/f32f]
+    branches: [prova/programmi-windows, prova/f32b, prova/f32f, prova/f38, prova/f39]
     paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
 
 permissions:
@@ -73,7 +73,7 @@ jobs:
   prove:
     needs: app
     if: "!contains(github.event.head_commit.message, 'solo app')"
-    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna, componenti] } }
+    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna, componenti, script] } }
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:

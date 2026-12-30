@@ -35,6 +35,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "essenziali": a.map { FinestraComponenti.mostra($0); FinestraComponenti.essenziali($0) }
         case "impostazioni": FinestraImpostazioni.mostra()
         case "consenso-via": Componenti.togli()
+        case "script":   // «script /percorso/file.cmd|argomenti»: come «Esegui di nuovo» con gli argomenti
+            let x = c[1].split(separator: "|", maxSplits: 1).map(String.init); Script.apri(URL(fileURLWithPath: x[0]), argomenti: x.count > 1 ? x[1] : "")
+        case "ferma-script": FinestraScript.aperte.last?.fermati()
+        case "ambiente-script", "uscita-script": FinestraImpostazioni.mostra(); FinestraImpostazioni.sola?.scegli(c[0], c[1])
         case "foto": if let v = (NSApp.keyWindow ?? finestra)?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
         default: diario("comando sconosciuto")
         }
@@ -56,6 +60,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: aprire e installare
     func apri(_ f: URL) { apri(f, in: nil) }
     func apri(_ f: URL, in scelto: Ambiente?) {
+        if èScript(f.lastPathComponent) { Script.apri(f, in: scelto); return }
         diario("apri \(f.path)")
         do {
             let msi = try Centro.controlla(f), c = Centro.solo
@@ -79,8 +84,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return i == 0 ? .programmi : i == 1 ? .giochi : nil
     }
     @objc func installa(_ s: Any?) {
-        let p = NSOpenPanel(); p.message = "Scegli il programma da installare o da aprire (.exe o .msi)"; p.prompt = "Apri"; p.allowsMultipleSelection = false
-        p.allowedContentTypes = ["exe", "msi"].flatMap { UTType.types(tag: $0, tagClass: .filenameExtension, conformingTo: nil) }; p.directoryURL = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        let p = NSOpenPanel(); p.message = "Scegli il programma da installare o da aprire (.exe o .msi), o un file di comandi (.bat o .cmd)"; p.prompt = "Apri"; p.allowsMultipleSelection = false
+        p.allowedContentTypes = ["exe", "msi", "bat", "cmd"].flatMap { UTType.types(tag: $0, tagClass: .filenameExtension, conformingTo: nil) }; p.directoryURL = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
         guard let f = finestra else { return }
         f.makeKeyAndOrderFront(nil); p.beginSheetModal(for: f) { r in if r == .OK, let u = p.url { DispatchQueue.main.async { self.apri(u) } } }
     }
@@ -141,7 +146,7 @@ final class Finestra: NSWindow, NSWindowDelegate {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 780, height: 600), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         title = "Programmi Windows"; isReleasedWhenClosed = false; minSize = NSSize(width: 640, height: 460); delegate = self; setFrameAutosaveName("principale")
         let installa = Bottone("Installa un programma…") { a.installa(nil) }; installa.keyEquivalent = "\r"; installa.controlSize = .large
-        let spiega = testo("Fai doppio clic su un file .exe o .msi, trascinalo qui sotto, oppure premi il bottone.", .systemFont(ofSize: 13), .secondaryLabelColor, righe: 2); spiega.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let spiega = testo("Fai doppio clic su un file .exe o .msi (o su un .bat o .cmd), trascinalo qui sotto, oppure premi il bottone.", .systemFont(ofSize: 13), .secondaryLabelColor, righe: 2); spiega.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let testa = NSStackView(views: [spiega, molla(), installa]); testa.spacing = 16; testa.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 14, right: 20)
         let corpo = NSStackView(views: sezioni); corpo.orientation = .vertical; corpo.alignment = .leading; corpo.spacing = 16; corpo.edgeInsets = NSEdgeInsets(top: 4, left: 20, bottom: 20, right: 20); corpo.translatesAutoresizingMaskIntoConstraints = false
         let scorri = NSScrollView(), capovolta = Capovolta(); capovolta.translatesAutoresizingMaskIntoConstraints = false; capovolta.addSubview(corpo)
@@ -255,7 +260,7 @@ final class Sezione: NSView {
     }
 
     // MARK: trascinare un file sulla sezione ne sceglie l'ambiente
-    private func file(_ i: NSDraggingInfo) -> [URL] { ((i.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []).filter { ["exe", "msi"].contains($0.pathExtension.lowercased()) } }
+    private func file(_ i: NSDraggingInfo) -> [URL] { ((i.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []).filter { ["exe", "msi", "bat", "cmd"].contains($0.pathExtension.lowercased()) } }
     override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { guard !file(i).isEmpty else { return [] }; scatola.borderColor = .controlAccentColor; scatola.borderWidth = 2; return .copy }
     override func draggingExited(_ i: NSDraggingInfo?) { scatola.borderColor = .separatorColor; scatola.borderWidth = 1 }
     override func draggingEnded(_ i: NSDraggingInfo) { draggingExited(nil) }

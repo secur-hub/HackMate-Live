@@ -1,6 +1,6 @@
 #!/bin/bash
 # Su un Mac: prova l'app come la usa una persona, con «open» al posto del doppio clic e programmi nostri.
-#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | componenti
+#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | componenti | script
 # I registri restano in ./registri. Nessuna fotografia dello schermo resta su disco: servono a contare i colori.
 set -uo pipefail
 G=$1 DMG=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") N=$(cd "$3" && pwd); Q=$(cd "$(dirname "$0")" && pwd)
@@ -195,5 +195,54 @@ componenti() {   # solo con il catalogo finto (prove/componenti-finti): niente d
   prova "la casella accesa e la licenza chiesta" eval 'dopo "risposta ambiente: Giochi con la casella" && dopo "risposta licenza: Accetto"' 
   prova "dopo la licenza accettata" test "$(awk '{print $2, $3}' "$C/chiamate.txt" | tr '\n' ' ')" = "finto-base --accetto-licenza finto-vc --accetto-licenza "
   echo "-- chiamate agli script finti"; cat "$C/chiamate.txt"; cp "$C/chiamate.txt" "$R/"; cp -R "$B/Programmi/hackmate-componenti" "$R/componenti-Programmi" 2>/dev/null
+}
+script() {   # i file .bat e .cmd: scritti qui, con CRLF e accenti nella pagina dei comandi di Windows (0x8a è «è», 0x85 è «à»)
+  local S="$HOME/Documents/Prove script" C X="$HOME/Downloads/scaricato.bat"; C="$S/Con spazi d'è (prova)"; mkdir -p "$C"
+  printf '@echo off\r\necho ciao dal bat> scritto.txt\r\necho Perch\x8a no: citt\x85 e caff\x8a\r\necho riga di errore 1>&2\r\n' > "$S/scrive.bat"
+  printf '@echo off\r\necho primo=[%%~1]\r\necho secondo=[%%~2]\r\necho tutti=%%*\r\necho cartella=%%CD%%\r\n' > "$C/mio script.cmd"
+  printf '@echo off\r\necho sto per fallire\r\nexit /b 3\r\n' > "$S/fallisce.bat"
+  printf '@echo off\r\necho parto\r\n:giro\r\nset /a n+=1 > nul\r\ngoto giro\r\n' > "$S/lungo.bat"
+  printf '@echo off\r\necho dalla console> console.txt\r\n' > "$S/console.bat"
+  sessione "doppio clic su un .bat: ambiente di base"
+  prova "doppio clic: .bat e .cmd si aprono con la nostra app" test "$(g predefinita bat)|$(g predefinita cmd)" = "Programmi Windows.app|Programmi Windows.app"
+  segna; open "$S/scrive.bat"
+  prova ".bat aperto con «open»: Programmi creato da zero e script eseguito" aspetta 420 dopo 'script finito scrive.bat in Programmi: codice 0'
+  prova "in «Programmi», senza domande e senza creare Giochi" eval '! dopo "domanda ambiente" && [ ! -e "$B/Giochi" ]'
+  prova "lavora nella cartella del file" test "$(tr -d '\r' < "$S/scritto.txt")" = "ciao dal bat"
+  prova "testo con accenti, scritto da cmd nella sua pagina, letto bene" dopo 'script riga: Perchè no: città e caffè'
+  prova "e gli errori a parte" dopo 'script err: riga di errore'
+  sessione "un .cmd con spazi e accenti nel percorso, e gli argomenti"
+  segna; open "$C/mio script.cmd"
+  prova ".cmd aperto con «open»" aspetta 120 dopo 'script finito mio script.cmd in Programmi: codice 0'; prova "senza argomenti" dopo 'script riga: primo=\[\]'
+  prova "nella sua cartella" dopo "script riga: cartella=Z:.*Prove script.Con spazi d"; grep 'cartella=' "$D" | tail -1
+  segna; comando "script $C/mio script.cmd|uno \"due tre\" quattro"
+  prova "con gli argomenti di «Esegui di nuovo»" aspetta 60 dopo 'script finito mio script.cmd in Programmi: codice 0'
+  prova "il primo" dopo 'script riga: primo=\[uno\]'; prova "il secondo, con lo spazio" dopo 'script riga: secondo=\[due tre\]'; prova "tutti come scritti, virgolette comprese" dopo 'script riga: tutti=uno "due tre" quattro'
+  sessione "uno script che fallisce"
+  segna; open "$S/fallisce.bat"; prova "codice di uscita 3" aspetta 60 dopo 'script finito fallisce.bat in Programmi: codice 3'; prova "e quello che ha scritto" dopo 'script riga: sto per fallire'
+  sessione "fermare uno script"
+  segna; open "$S/lungo.bat"; aspetta 60 dopo 'script riga: parto'; sleep 2; comando "foto $T/script.png"; aspetta 10 test -s "$T/script.png"; mkdir -p foto; cp "$T/script.png" foto/script.png
+  comando "ferma-script x"; prova "il bottone «Ferma» lo ferma" aspetta 30 dopo 'script finito lungo.bat in Programmi: codice .*\(fermato\)'
+  sessione "l'ambiente si sceglie nelle Impostazioni"
+  comando "ambiente-script Giochi"; prova "«Giochi» scelto e ricordato" aspetta 10 grep -q '"ambiente" : "Giochi"' "$B/impostazioni-script.json"
+  comando "foto $T/impostazioni.png"; aspetta 10 test -s "$T/impostazioni.png"; cp "$T/impostazioni.png" foto/impostazioni.png
+  segna; open "$S/scrive.bat"; prova "eseguito in Giochi, creato da zero" aspetta 420 dopo 'script finito scrive.bat in Giochi: codice 0'; prova "l'ambiente Giochi c'è" test -d "$B/Giochi/drive_c"
+  comando "ambiente-script chiedi"; aspetta 10 grep -q '"ambiente" : "chiedi"' "$B/impostazioni-script.json"
+  rispondi "ambiente-script=Programmi"; segna; open "$S/scrive.bat"; prova "«Chiedi ogni volta»: chiede" aspetta 30 dopo 'domanda ambiente-script'; prova "ed esegue dove si è risposto" aspetta 60 dopo 'script finito scrive.bat in Programmi: codice 0'
+  rispondi "ambiente-script=Annulla"; segna; open "$S/scrive.bat"; prova "chiede ancora" aspetta 30 dopo 'risposta ambiente-script: Annulla'; sleep 5; prova "e con «Annulla» non esegue" eval '! dopo "script scrive.bat in"'
+  comando "ambiente-script Programmi"; prova "di nuovo «Programmi»" aspetta 10 grep -q '"ambiente" : "Programmi"' "$B/impostazioni-script.json"
+  sessione "uno script scaricato da Internet"
+  cp "$S/scrive.bat" "$X"; xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$X"; rm -f "$HOME/Downloads/scritto.txt"
+  rispondi "script-internet=Annulla"; segna; open "$X"; prova "chiede, con il nome" aspetta 30 dopo 'domanda script-internet: «scaricato.bat» viene da Internet'
+  prova "e le prime righe" eval 'dopo "^@echo off" && dopo "^echo Perchè no: città e caffè"'; sleep 5; prova "con «Annulla» non esegue" test ! -e "$HOME/Downloads/scritto.txt"
+  rispondi "script-internet=Esegui"; segna; open "$X"; prova "con «Esegui» esegue" aspetta 60 dopo 'script finito scaricato.bat in Programmi: codice 0'; prova "e scrive" test -e "$HOME/Downloads/scritto.txt"
+  rispondi "script-internet=Annulla"; segna; open "$X"; prova "la volta dopo non chiede più" aspetta 60 dopo 'script finito scaricato.bat in Programmi: codice 0'; prova "nessuna domanda" eval '! dopo "domanda script-internet"'
+  prova "gli script fatti sul Mac non chiedono" test "$(grep -c 'domanda script-internet' "$D")" = 2
+  sessione "nella console di Wine"
+  comando "uscita-script console"; prova "scelta la console" aspetta 10 grep -q '"uscita" : "console"' "$B/impostazioni-script.json"
+  segna; open "$S/console.bat"; prova "si apre la console di Wine" aspetta 60 dopo 'script console.bat in Programmi \(console\)'; prova "e lo script lavora" aspetta 60 test -s "$S/console.txt"
+  sleep 3; echo "finestre: $(g elenco x | grep -vi -e 'Programmi Windows' -e Dock -e Finder | head -5 | tr '\n' ';')"
+  WINEPREFIX="$B/Programmi" "$APP/Contents/Resources/motore/bin/wineserver" -k; prova "chiusa la console, l'app se ne accorge" aspetta 30 dopo 'script finito console.bat in Programmi: console chiusa'
+  comando "uscita-script finestra"; aspetta 10 grep -q '"uscita" : "finestra"' "$B/impostazioni-script.json"
 }
 "$G"
