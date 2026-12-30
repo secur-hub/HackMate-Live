@@ -40,7 +40,8 @@
 #   suono    F41, chiavetta completa NUOVA (chiavetta_da): il NUC8 BE (UHD 620 3EA9 con la VBT del NUC8, HDMI via LSPCON, HDA del NUC8 con
 #            ALC233 e codec HDMI, IOAudioHDA, Metal, attesa corretta, 4 processori): si aprono Monitor, Sfondo, Salvaschermo e Suono e si
 #            conta se WindowServer cade; in più, nell'ordine: -nometal, -senzaattesa, -iahdaoff (IOAudioHDA spento) o -noaudio
-#            (caricatore senza audio e senza Wi-Fi), -dp (monitor DisplayPort sull'uscita C). Rapporti d'arresto solo in testo
+#            (caricatore senza audio e senza Wi-Fi), -dp (monitor DisplayPort sull'uscita C), -1600 (monitor
+#            finto a 1600x900, come quello del NUC vero). Rapporti d'arresto solo in testo
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -79,8 +80,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp]
-          assert parti and not {p for p in parti if not re.fullmatch(r"suono(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?", p)} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600]
+          assert parti and not {p for p in parti if not re.fullmatch(r"suono(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?", p)} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -510,8 +511,8 @@ jobs:
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [[ $PARTE = metal* || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* || $PARTE = metal-4 ]] || smp=1; [[ $PARTE != attesa-lunga-2* ]] || smp=2; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom")
             elif [[ $PARTE = suono* ]]; then      # F41: UHD 620 3EA9 con la VBT del NUC8, HDMI via LSPCON (uscita B) o DisplayPort (C); HDA del NUC8 con ALC233 e codec HDMI
-              local mo=B; [[ $PARTE != *-dp ]] || mo=C
-              igd=(-device "hml-igd,id=igd,addr=02.0,modello=cfl-gt2,vbt=/work/vbt/vbt-nuc8.bin,lspcon=ls,monitor=$mo,audio=on,romfile=/work/hml-gop.rom"
+              local mo=B r=; [[ $PARTE != *-dp* ]] || mo=C; [[ $PARTE != *-1600 ]] || r=,xres=1600,yres=900      # -1600: monitor finto 1600x900 come il 20M35 del NUC vero
+              igd=(-device "hml-igd,id=igd,addr=02.0,modello=cfl-gt2,vbt=/work/vbt/vbt-nuc8.bin,lspcon=ls,monitor=$mo$r,audio=on,romfile=/work/hml-gop.rom"
                 -audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-9dc8-nuc8,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0
                 -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc233,muto-coef10=on)
             else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
