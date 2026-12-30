@@ -13,8 +13,12 @@ on:
       - "rootfs-overlay/usr/local/lib/hackmate-live/hmlnvidia.py"
       - "rootfs-overlay/usr/local/lib/hackmate-live/prova_nvidia.py"
       - "rootfs-overlay/usr/local/lib/hackmate-live/guide.py"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/**"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**"
       - "rootfs-overlay/usr/local/bin/hml-session"
+      - "config/packages.txt"
       - "tests/test_hmlnvidia.py"
+      - "tests/test_hwprobe_nvidia.py"
 
 permissions:
   contents: read
@@ -44,6 +48,7 @@ jobs:
       - name: Prova NVIDIA e guida
         run: |
           python3 tests/test_hmlnvidia.py
+          python3 tests/test_hwprobe_nvidia.py
           python3 -m unittest discover -s tests -p 'test_guide.py'
 
   # quello che della collezione si può provare senza Apple: NVClean 39f8921 si costruisce senza firmware ed è la build giusta, e le
@@ -57,6 +62,11 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 llvm-18 lld-18 libclang-rt-18-dev zstd >/dev/null
           echo /usr/lib/llvm-18/bin >>"$GITHUB_PATH"; sudo mkdir -p /work && sudo chmod 777 /work
       - run: bash tools/ricerca-nvidia/pc-1660/nvclean.sh /work/nv
+      # la RX 570 può restare nello slot: né NVClean né gli altri driver video di Anathema la prendono; il controllo sa dire di no
+      - run: |
+          C=tools/ricerca-nvidia/pc-1660/chi_prende.py; K=/work/nv/ana/tools/m27/kext
+          python3 -I $C /work/nv/ext/NVClean.kext /work/nv/ext/AnathemaMetalNub.kext $K/AnathemaAccel $K/AnathemaFB
+          if python3 -I $C /work/nv/ext/NVClean.kext $K/AnathemaHDA; then echo "::error::AnathemaHDA prende l'audio della RX 570 e il controllo non lo vede"; exit 1; fi
       - run: |
           git init -q /work/src; cd /work/src; git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV"; git checkout -q FETCH_HEAD
           for pt in "$GITHUB_WORKSPACE"/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/070cf06/*.patch; do git apply "$pt" || echo "(patch del sottomodulo: $(basename "$pt"))"; done
@@ -76,10 +86,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: /banco/uscita
-          key: banco-gtx1660-${{ env.ANATHEMA_REV }}-${{ hashFiles('tools/ricerca-nvidia/pc-1660/banco/attrezzi.sh') }}
+          key: banco-gtx1660-${{ env.ANATHEMA_REV }}-${{ hashFiles('tools/ricerca-nvidia/pc-1660/banco/attrezzi.sh', 'rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**') }}
       - name: anathema-media, caricatore e apfsck dai sorgenti
         run: |
-          [ -s /banco/uscita/type8.patch ] || docker run --rm -e ANATHEMA_REV -v /banco/uscita:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" alpine:3.25 sh /b/attrezzi.sh
+          [ -s /banco/uscita/type8.patch ] || docker run --rm -e ANATHEMA_REV -v /banco/uscita:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 sh /b/attrezzi.sh
           git init -q /banco/apfsprogs; cd /banco/apfsprogs
           git fetch -q --depth 1 https://github.com/linux-apfs/apfsprogs b9c4cb404f88ffab6c4f260bbab29a8fb4784907; git checkout -q FETCH_HEAD
           git apply /banco/uscita/type8.patch; make -s -C apfsck

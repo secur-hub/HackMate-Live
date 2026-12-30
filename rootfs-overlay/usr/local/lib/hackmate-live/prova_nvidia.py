@@ -85,6 +85,25 @@ def voce_licenza(d: dict) -> None:
     print("\nFatto: i due file e la licenza sono in macOS 27, e riletti sono uguali. Non si è avviato né installato niente.")
 
 
+def voce_monitor(fase: int) -> dict:
+    """Con l'HDMI (e nel dubbio) si aggiunge nvc_60hz=1. Solo nelle fasi che accendono lo schermo."""
+    if fase < 3:
+        return {}
+    doc = nv.monitor()
+    if doc.get("output") == "nessuno":
+        raise nv.Errore("Non vedo un monitor attaccato alla scheda NVIDIA: collegalo alla GTX e riparti dalla chiavetta. Non ho scritto niente.")
+    risposta = ""
+    if q := nv.domanda(doc):
+        print("\n" + q["text"])
+        for i, (_, testo) in enumerate(q["choices"], 1):
+            print(f"  {i}) {testo}")
+        n = chiedi("Scrivi il numero e premi Invio (Invio da solo = non lo so): ")
+        risposta = q["choices"][int(n) - 1][0] if n in ("1", "2", "3") else "non_so"
+    dove = nv.uscita(doc, risposta)
+    print(f"Monitor: {dove['testo']}." + (" Per questa prova: 1920x1080 a 60 Hz, il modo più semplice." if dove["piu"] else ""))
+    return dove
+
+
 def voce_prepara(d: dict, cartella, man: dict) -> None:
     s = nv.stato(d)
     fase = nv.prossima(s)
@@ -95,15 +114,19 @@ def voce_prepara(d: dict, cartella, man: dict) -> None:
     print(f"\nFase {fase} di {max(nv.FASI)}: {nv.FASI[fase][0]}." + (f" (L'ultima volta: {ultimo}.)" if ultimo else ""))
     print("macOS 27 parte UNA volta con il driver NVIDIA di prova. Alla partenza dopo torna da solo quello normale.")
     print(f"Dopo {nv.GUARDIANO // 60} minuti il PC si riavvia da solo, anche se va tutto bene.")
+    dove = voce_monitor(fase)
+    if altri := nv.altri_interni(d):
+        print(f"ATTENZIONE: nel PC ci sono altri dischi interni ({altri}). La live non li tocca, ma macOS 27 quando è acceso li vede:")
+        print("prima di accendere macOS 27 stacca il cavo di Windows e dell'altro macOS, a PC spento.")
     if fase == 4:
         print("Questa si fa da freddo: dopo aver preparato, spegni, togli la spina per 30 secondi e riaccendi.")
     if chiedi("Scrivi PREPARA per continuare, o premi solo Invio per tornare indietro: ").upper() != "PREPARA":
         print("Non ho cambiato niente.")
         return
     print("Preparo e rileggo tutto (un minuto o due): non staccare niente.")
-    nv.prepara(d, fase, cartella, man, nv.impronte_registri(d))
+    nv.prepara(d, fase, cartella, man, nv.impronte_registri(d), dove)
     print(f"\nPronta: fase {fase}. Adesso torna alla guida, spegni il computer, togli la chiavetta della live e accendi dal")
-    print("disco USB di macOS 27. Che cosa guardare è nel foglio PER CHI STA AL PC.")
+    print("disco di macOS 27. Che cosa guardare è nel foglio PER CHI STA AL PC.")
 
 
 def voce_registri(d: dict) -> None:
@@ -118,7 +141,7 @@ def voce_registri(d: dict) -> None:
     scrivania = si_no("Durante la prova sei arrivato alla Scrivania di macOS?")
     immagine = si_no("L'immagine sul monitor era giusta (colori, forme, niente righe)?") if fase > 2 else None
     esito, perche = nv.giudizio(fase, {**r, "scrivania": scrivania, "immagine": immagine})
-    testo = nv.riassunto(r, esito, perche, nv.schede(), scrivania, immagine)
+    testo = nv.riassunto(r, esito, perche, [f"{s['nome']} {s['id']}" for s in nv.schermi()], scrivania, immagine)
     dove = nv.salva(d, r, testo, esito)
     print("\n" + SEPARA + "\n" + testo + SEPARA)
     print(f"Salvato sulla chiavetta, parte {nv.ETICHETTA_PROVA}, cartella {dove}.")
@@ -137,10 +160,25 @@ def voce_annulla(d: dict) -> None:
         print("Tolti." if nv.togli_firmware(d) else "Non c'erano.")
 
 
+def voce_scheda() -> None:
+    q = nv.quadro()
+    print(f"\nScheda: {', '.join(nv.schede()) or 'NESSUNA scheda NVIDIA GTX 16 o RTX 20 in questo PC'}")
+    altre = [f"{x['nome']} {x['id']}" for x in q["schermi"] if not x["turing"]]
+    if altre and nv.schede():
+        print(f"C'è anche: {', '.join(altre)}. Il monitor deve stare solo sulla GTX; se la prova non parte, la prima cosa è toglierla.")
+    if q["perche"]:
+        print("COSÌ LA PROVA NON SI PUÒ FARE. " + q["perche"])
+    else:
+        b = q["schermata"]
+        print("Schermata d'avvio: sulla GTX, giusto" + (f" ({b['modo']}, {b['bit']} bit)." if q["certo"] else " (c'è solo lei)."))
+        print(f"Monitor: {nv.uscita(nv.monitor())['testo'] or 'non si sa'}")
+        senza = nv.senza_posto(q)
+        print(f"Spazio per la scheda: {'manca un indirizzo (BAR ' + senza + ')' if senza else 'a posto'}. La voce «Above 4G» del BIOS non è obbligatoria.")
+
+
 def voce_controlla(d: dict) -> None:
     s = nv.stato(d)
-    print(f"\nScheda: {', '.join(nv.schede()) or 'NESSUNA scheda NVIDIA GTX 16 o RTX 20 in questo PC'}")
-    print(f"Disco di macOS 27 della prova: {d['nome'] or d['disco']} (USB)")
+    print(f"Disco di macOS 27 della prova: {d['nome'] or d['disco']} ({'INTERNO' if d['interno'] else 'USB'})")
     print("File di NVIDIA in macOS 27: " + ("presenti e giusti" if nv.firmware_pronto(d) else "non ci sono ancora"))
     for f, (nome, _) in nv.FASI.items():
         print(f"  Fase {f}, {nome}: {s['esiti'].get(str(f), 'da fare')}")
@@ -156,7 +194,7 @@ VOCI = (("1", "Controlla scheda, disco e a che punto siamo"), ("2", "Licenza e f
 
 def main() -> int:
     print("\nProva della scheda NVIDIA sotto macOS 27\n" + SEPARA)
-    print("Lavora solo sul disco USB di macOS 27 della prova. Gli altri dischi non si aprono: è comunque meglio staccarli.")
+    print("Lavora solo sul disco di macOS 27 della prova. Windows e l'altro macOS non si aprono: è comunque meglio staccarli.")
     if hana.running():
         print("Una costruzione o un'installazione è in corso: aspetta che finisca.")
         return 1
@@ -165,6 +203,25 @@ def main() -> int:
     except nv.Errore as exc:
         print(exc)
         return 1
+    with nv.protetti() as sicuri:
+        if not sicuri:
+            print("Non riesco a mettere in sola lettura tutti i dischi interni: la prova si può fare solo con un disco USB.")
+        return menu(cartella, man)
+
+
+def confermato(d: dict) -> bool:
+    """Un disco interno si usa solo se chi è al PC ne scrive il nome."""
+    if not nv.da_confermare(d):
+        return True
+    print(f"\nIl macOS 27 della prova è su un disco INTERNO: {d['nome']}, {nv.hs.human_size(d['byte'])}")
+    print("L'ho riconosciuto dal suo codice. Se è il disco di Windows, dell'altro macOS o con dati tuoi, premi solo Invio.")
+    if nv.conferma(d, chiedi("Se è quello giusto scrivi il suo nome, com'è scritto qui sopra: ")):
+        return True
+    print("Il nome non è lo stesso: non ho scritto niente.")
+    return False
+
+
+def menu(cartella, man: dict) -> int:
     while True:
         print()
         for k, v in VOCI:
@@ -178,7 +235,11 @@ def main() -> int:
         if scelta not in ("1", "2", "3", "4", "5"):
             continue
         try:
+            if scelta == "1":
+                voce_scheda()                           # si dice anche quando il disco manca
             d = nv.disco_della_prova(man)               # si cerca ogni volta: un disco può essere stato staccato
+            if scelta != "1" and not confermato(d):
+                continue
             {"1": voce_controlla, "2": voce_licenza, "4": voce_registri, "5": voce_annulla}[scelta](d) if scelta != "3" \
                 else voce_prepara(d, cartella, man)
         except nv.Errore as exc:

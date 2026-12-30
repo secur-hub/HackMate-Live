@@ -71,7 +71,7 @@ jobs:
         run: |
           mkdir -p /work/uscita
           sudo env ANATHEMA_REV="$ANATHEMA_REV" bash tools/ricerca-nvidia/pc-1660/disco.sh /work/uscita/macos27-gtx1660.img
-          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/nvidia/collezione.json /work/stabile.bin >/work/nvidia/manifesto.json
+          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/nvidia/collezione.json "$(cat /work/gpt.txt)" /work/stabile.bin >/work/nvidia/manifesto.json
       - name: Chiavetta della prova
         run: |
           D=/work/dati/alpine; mkdir -p "$D" /work/foglio

@@ -1,6 +1,6 @@
 """Prova di una scheda NVIDIA Turing (GTX 16, RTX 20) sotto macOS 27, dalla live e senza Internet.
 
-Tre lavori, tutti su UN solo disco USB, quello di macOS 27 della prova:
+Tre lavori, tutti su UN solo disco, quello di macOS 27 della prova:
   1. licenza e firmware: dal pacchetto ufficiale di NVIDIA, che il proprietario ha copiato sulla chiavetta, si mostra la
      licenza intera; solo dopo «ACCETTO» si estraggono due file e si mettono in /private/var/db/nvclean del volume M27;
   2. prova «una sola partenza»: la collezione dei driver con NVClean va in \\anathema\\xkc-try.bin, mai in xkc.bin;
@@ -9,6 +9,15 @@ Il programma da usare è hml-prova-nvidia (F9 lo mostra solo se la chiavetta ha 
 
 Il pacchetto non si esegue mai: è uno script con in coda un tar compresso (zstd), e qui si legge solo quella coda. La
 live non ha né il pacchetto né i due file: non vanno nel repository, in un artifact o in una cache.
+
+Quale disco: uno USB, riconosciuto da quello che c'è dentro. Uno interno solo se il GUID della sua tabella GPT è quello
+dell'immagine scritta per questa prova (sta nel manifesto della chiavetta: nasce a caso con l'immagine, quindi Windows e gli
+altri macOS non possono averlo e non si aprono nemmeno in lettura), se dentro c'è quello che ci deve essere e se chi è al PC ne
+scrive il nome. Finché la voce è aperta il kernel tiene TUTTI i dischi interni in sola lettura (blockdev --setro); quello
+della prova si riapre solo durante ogni scrittura. Se un disco interno non si riesce a proteggere, valgono solo quelli USB.
+
+Quale scheda: con due schede montate il firmware può accendere la schermata d'avvio su quella sbagliata, e NVClean la vuole
+nella BAR1 della sua. Si confronta l'indirizzo dato dal firmware a Linux con le BAR di ogni scheda; nel dubbio non si prepara.
 
 Perché questo ordine nella partizione EFI: il caricatore di Anathema (0.1.5, take_try) prende xkc-try.bin anche se
 xargs-try.txt non c'è, e NVClean senza argomenti accende subito lo schermo della scheda. Quindi argomenti, rapporto e
@@ -47,7 +56,7 @@ ETICHETTA_PEZZI = "HML-NVIDIA"       # ext4: Alpine con anathema-media e la coll
 PEZZI = "nvidia"                     # cartella in /work, con manifesto.json
 FORMATO = 1
 
-SYS_PCI = Path("/sys/bus/pci/devices")
+RADICE = Path("/")                   # le prove la cambiano: sotto ci sono sys/bus/pci, sys/firmware/efi e sys/kernel/boot_params
 SCHEDE = range(0x1E00, 0x2200)       # Turing: TU102..TU117
 
 GUARDIANO = 1200                     # secondi: poi macOS si riavvia SEMPRE, anche se va tutto bene (xwatchdog-try)
@@ -88,17 +97,83 @@ def _sha(path: Path, avanti=None) -> str:
 # La scheda e i dischi (solo lettura)
 # --------------------------------------------------------------------------
 
-def schede() -> list[str]:
-    """Le schede video NVIDIA Turing del PC, «10de:2184»."""
+NOMI = {"1002": "AMD Radeon", "10de": "NVIDIA", "8086": "grafica Intel del processore"}
+MEMORIA, SENZA_POSTO = 0x200, 0x20000000                    # IORESOURCE_MEM e IORESOURCE_UNSET di Linux
+
+
+def schermi() -> list[dict]:
+    """Le schede video del PC: {'id': «10de:2184», 'nome', 'turing', 'barre': {numero: (inizio, fine)}}."""
     out = []
-    for d in sorted(SYS_PCI.glob("*")):
+    for d in sorted((RADICE / "sys/bus/pci/devices").glob("*")):
         try:
             v, p, c = (int((d / n).read_text(), 16) for n in ("vendor", "device", "class"))
         except (OSError, ValueError):
             continue
-        if v == 0x10DE and p in SCHEDE and c >> 16 == 3:
-            out.append(f"{v:04x}:{p:04x}")
+        if c >> 16 != 3:
+            continue
+        barre = {}
+        for n, riga in enumerate(_leggi(d / "resource").splitlines()[:6]):
+            try:
+                da, a, tipo = (int(x, 16) for x in riga.split())
+            except ValueError:
+                continue
+            if tipo & MEMORIA and not tipo & SENZA_POSTO and da:
+                barre[n] = (da, a)
+        out.append({"id": f"{v:04x}:{p:04x}", "nome": NOMI.get(f"{v:04x}", "altra scheda video"),
+                    "turing": v == 0x10DE and p in SCHEDE, "barre": barre})
     return out
+
+
+def schede() -> list[str]:
+    """Le schede video NVIDIA Turing del PC, «10de:2184»."""
+    return [s["id"] for s in schermi() if s["turing"]]
+
+
+def schermata() -> dict:
+    """La schermata d'avvio che il firmware ha dato a Linux (screen_info in testa a boot_params): {'dove','modo','bit'}, {} se non
+    è quella di un avvio UEFI."""
+    try:
+        b = (RADICE / "sys/kernel/boot_params/data").read_bytes()[:0x40]
+    except OSError:
+        return {}
+    if len(b) < 0x40 or b[0x0F] != 0x70:                    # VIDEO_TYPE_EFI
+        return {}
+    numero = lambda da, n: int.from_bytes(b[da:da + n], "little")       # noqa: E731
+    dove = numero(0x18, 4) | (numero(0x3A, 4) << 32 if numero(0x36, 4) & 2 else 0)
+    return {"dove": dove, "modo": f"{numero(0x12, 2)}x{numero(0x14, 2)}", "bit": numero(0x16, 2)} if dove else {}
+
+
+def di_chi(indirizzo: int, tutte: list[dict]) -> dict | None:
+    """La scheda video che ha quell'indirizzo in una sua BAR."""
+    return next((s for s in tutte if any(da <= indirizzo <= a for da, a in s["barre"].values())), None)
+
+
+def quadro() -> dict:
+    """{'schermi','schermata','su': la scheda con la schermata d'avvio o None,'certo','perche'}; perche vuoto = si può provare."""
+    tutte, b = schermi(), schermata()
+    su = di_chi(b["dove"], tutte) if b else None
+    q = {"schermi": tutte, "schermata": b, "su": su, "certo": bool(su), "perche": ""}
+    if not any(s["turing"] for s in tutte):
+        q["perche"] = "In questo PC non vedo una scheda NVIDIA GTX 16 o RTX 20."
+    elif not (RADICE / "sys/firmware/efi").exists():
+        q["perche"] = ("La chiavetta è partita nel modo vecchio (CSM o Legacy). Nel BIOS spegni il CSM, poi all'accensione scegli la "
+                       "voce UEFI della chiavetta.")
+    elif su and not su["turing"]:
+        q["perche"] = spiega(su)
+    elif not su:
+        if len(tutte) == 1:                                 # una scheda sola: la schermata non può essere altrove
+            q["su"] = tutte[0]
+        else:
+            q["perche"] = ("Ci sono due schede video e non riesco a capire quale ha la schermata d'avvio. A PC spento e senza spina "
+                           "togli quella che non è la GTX, poi riparti dalla chiavetta.")
+    return q
+
+
+def spiega(altra: dict) -> str:
+    return (f"La schermata d'avvio è sulla scheda {altra['nome']} ({altra['id']}), non sulla GTX: così il driver NVIDIA non può partire.\n"
+            "  1. Attacca il monitor solo alla GTX. Nel BIOS metti la GTX come uscita video primaria: «Initiate Graphic Adapter» su PEG,\n"
+            "     con la GTX nello slot lungo più vicino al processore. Poi riparti dalla chiavetta.\n"
+            f"  2. Se non basta: a PC spento e senza spina togli la {altra['nome']}, e riprova.")
 
 
 @contextlib.contextmanager
@@ -146,10 +221,88 @@ def _uuid_avvio(args: str) -> str:
     return m.group(1).upper() if m else ""
 
 
-def _esamina(disco: dict, parti: list[dict], man: dict) -> dict:
-    """Un disco USB: {'disco','nome','efi','apfs','perche'}; perche vuoto = è quello della prova."""
+def _guid(dev: str) -> str:
+    """Il GUID della tabella GPT del disco, come lo ha già letto il sistema."""
+    rc, out = hs.run(["lsblk", "-dnro", "PTUUID", dev], timeout=10)
+    return out.strip().upper() if rc == 0 and re.fullmatch(r"[0-9A-Fa-f-]{36}", out.strip()) else ""
+
+
+def _sola_lettura(dev: str) -> bool:
+    rc, out = hs.run(["blockdev", "--getro", dev], timeout=10)
+    return rc == 0 and out.strip() == "1"
+
+
+def _interni() -> list[tuple[dict, list[dict]]]:
+    """I dischi non USB, con le partizioni; non quello da cui è partita la live. Solo l'elenco: non si apre niente."""
+    tutti, boot = hana._lsblk(), hs.boot_disk()
+    return [(d, [p for p in tutti if p["_disk"].get("name") == d.get("name") and p is not d]) for d in tutti
+            if d.get("type") == "disk" and (d.get("tran") or "").lower() != "usb" and d.get("name") != boot and int(d.get("size") or 0)
+            and not re.match(r"(loop|ram|zram|sr|fd)\d", str(d.get("name")))]
+
+
+@contextlib.contextmanager
+def protetti():
+    """Finché dura, il kernel rifiuta le scritture su tutti i dischi interni. Dà True se è riuscito con tutti."""
+    global _confermato
+    nostri, tutti = [], True
+    for d, parti in _interni():
+        dev = _percorso(d)
+        if any(p.get("mountpoint") for p in (d, *parti)):       # in uso dalla live: non si cambia sotto i piedi
+            tutti = False
+        elif not _sola_lettura(dev):
+            hs.run(["blockdev", "--setro", dev], timeout=10)
+            if _sola_lettura(dev):
+                nostri.append(dev)
+            else:
+                tutti = False
+    try:
+        yield tutti
+    finally:
+        _confermato = None
+        for dev in nostri:                                  # la guida, dopo, deve poter installare su un disco interno
+            hs.run(["blockdev", "--setrw", dev], timeout=10)
+
+
+_confermato: tuple[str, str] | None = None                  # (disco, GUID) di quello interno, dopo che la persona ne ha scritto il nome
+
+
+def da_confermare(d: dict) -> bool:
+    return d["interno"] and _confermato != (d["disco"], d["gpt"])
+
+
+def conferma(d: dict, scritto: str) -> bool:
+    global _confermato
+    uguale = bool(d["nome"]) and " ".join(scritto.split()).casefold() == d["nome"].casefold()
+    if uguale:
+        _confermato = (d["disco"], d["gpt"])
+    return uguale
+
+
+@contextlib.contextmanager
+def scrivibile(d: dict):
+    """Ogni scrittura sul disco della prova passa di qui. Quello interno si riapre solo adesso, e solo se è ancora lui."""
+    if not d["interno"]:
+        yield
+        return
+    if da_confermare(d):
+        raise Errore("Il disco interno non è stato confermato. Non ho scritto niente.")
+    altri = [_percorso(x) for x, _ in _interni() if _percorso(x) != d["disco"]]
+    if _guid(d["disco"]) != d["gpt"] or not all(map(_sola_lettura, (d["disco"], *altri))):
+        raise Errore("I dischi interni sono cambiati rispetto a prima. Torna alla guida e ricomincia. Non ho scritto niente.")
+    try:
+        rc, out = hs.run(["blockdev", "--setrw", d["disco"]], timeout=10)
+        if rc != 0:
+            raise Errore("Il disco interno non accetta scritture. Non ho scritto niente.")
+        yield
+    finally:
+        os.sync()
+        hs.run(["blockdev", "--setro", d["disco"]], timeout=10)
+
+
+def _esamina(disco: dict, parti: list[dict], man: dict, interno: bool = False) -> dict:
+    """Un disco che può essere quello della prova: {'disco','nome','efi','apfs','interno','gpt','perche'}; perche vuoto = è lui."""
     d = {"disco": _percorso(disco), "nome": " ".join(str(disco.get("model") or "").split()), "byte": int(disco.get("size") or 0),
-         "efi": "", "apfs": "", "volume": "", "perche": "", "nostro": False}
+         "efi": "", "apfs": "", "volume": "", "perche": "", "nostro": False, "interno": interno, "gpt": man["gpt"].upper() if interno else ""}
     tipi = [(p.get("parttype") or "").lower() for p in parti]
     efi = [p for p, t in zip(parti, tipi) if t == hana.GPT_EFI]
     apfs = [p for p, t in zip(parti, tipi) if t == hana.GPT_APFS]
@@ -179,11 +332,16 @@ def _esamina(disco: dict, parti: list[dict], man: dict) -> dict:
             d["perche"] = "la collezione di prova è fatta per un'altra copia di macOS 27"
         elif _sha(a / "xkc.bin") not in man["stabili"]:
             d["perche"] = "la sua collezione stabile non è quella con cui è stata preparata la prova"
+    if interno and not d["perche"]:                         # un altro macOS aggiunto dopo nello stesso contenitore: non si tocca
+        rc, out = am("apfs-edit", d["volume"])
+        if rc != 0 or re.findall(r'volume "([^"]*)" role system', out) != ["M27"]:
+            d["perche"] = "nel suo contenitore non c'è solo il macOS 27 della prova"
     return d
 
 
 def dischi(man: dict) -> list[dict]:
-    """I dischi USB, tranne quello della live. Quelli interni (Windows, l'altro macOS) non si aprono e non si elencano."""
+    """I dischi USB, tranne quello della live, e quello interno solo se ha il GUID della prova. Gli altri interni (Windows, l'altro
+    macOS) non si aprono e non si elencano."""
     tutti = hana._lsblk()
     boot, out = hs.boot_disk(), []
     for d in tutti:
@@ -195,6 +353,16 @@ def dischi(man: dict) -> list[dict]:
         if any(p.get("mountpoint") for p in parti):
             continue
         out.append(_esamina(d, parti, man))
+    interni = _interni() if man.get("gpt") else []
+    nomi = [" ".join(str(d.get("model") or "").split()).casefold() for d in tutti if d.get("type") == "disk"]
+    for d, parti in interni:
+        if _guid(_percorso(d)) != man["gpt"].upper():
+            continue
+        nome = " ".join(str(d.get("model") or "").split())
+        perche = "è in uso dalla live" if any(p.get("mountpoint") for p in (d, *parti)) else \
+            "non riesco a mettere al sicuro tutti gli altri dischi interni: serve un disco USB" if not all(_sola_lettura(_percorso(x)) for x, _ in interni) else \
+            "ha lo stesso nome di un altro disco: attaccalo da solo" if not nome or nomi.count(nome.casefold()) != 1 else ""
+        out.append(_esamina(d, parti, man, True) if not perche else {"disco": _percorso(d), "nome": nome, "perche": perche, "interno": True})
     return out
 
 
@@ -202,12 +370,19 @@ def disco_della_prova(man: dict) -> dict:
     trovati = dischi(man)
     buoni = [d for d in trovati if not d["perche"]]
     if len(buoni) > 1:
-        raise Errore("Ci sono due dischi USB con il macOS 27 della prova: staccane uno e riprova. Non ho scritto niente.")
+        raise Errore("Ci sono due dischi con il macOS 27 della prova: staccane uno e riprova. Non ho scritto niente.")
     if buoni:
         return buoni[0]
-    righe = [f"  - {d['nome'] or d['disco']}: {d['perche']}" for d in trovati]
-    raise Errore("Non trovo il disco USB con il macOS 27 della prova. Attaccalo e riprova. Non ho scritto niente."
-                 + ("\nDischi USB guardati:\n" + "\n".join(righe) if righe else ""))
+    righe = [f"  - {d['nome'] or d['disco']}{' (interno)' if d['interno'] else ''}: {d['perche']}" for d in trovati]
+    altri = len(_interni()) - sum(d["interno"] for d in trovati)
+    raise Errore("Non trovo il disco con il macOS 27 della prova. Attaccalo e riprova. Non ho scritto niente."
+                 + ("\nDischi guardati:\n" + "\n".join(righe) if righe else "")
+                 + (f"\nDischi interni non aperti, perché non sono quello della prova: {altri}." if altri else ""))
+
+
+def altri_interni(d: dict) -> int:
+    """Quanti dischi interni ci sono oltre a quello della prova: macOS 27, quando è acceso, li vede e può aprirli."""
+    return sum(_percorso(x) != d["disco"] for x, _ in _interni())
 
 
 # --------------------------------------------------------------------------
@@ -248,7 +423,7 @@ def manifesto(cartella: Path) -> dict:
     k = m.get("collezione") if isinstance(m.get("collezione"), dict) else {}
     esa = lambda s, n: isinstance(s, str) and re.fullmatch(rf"[0-9a-f]{{{n}}}", s)       # noqa: E731
     buono = (m.get("formato") == FORMATO and esa(m.get("anathema"), 40) and re.fullmatch(r"[0-9A-Fa-f-]{36}", str(m.get("uuid")))
-             and isinstance(m.get("stabili"), list) and m["stabili"] and all(esa(s, 64) for s in m["stabili"])
+             and re.fullmatch(r"([0-9A-Fa-f-]{36})?", str(m.get("gpt", ""))) and isinstance(m.get("stabili"), list) and m["stabili"] and all(esa(s, 64) for s in m["stabili"])
              and re.fullmatch(r"[\w.-]+", str(k.get("file"))) and isinstance(k.get("byte"), int) and esa(k.get("sha256"), 64))
     if not buono:
         raise Errore("I pezzi della prova sulla chiavetta sono incompleti: la chiavetta va rifatta.")
@@ -471,8 +646,9 @@ def metti_firmware(d: dict, testo: bytes, file: dict[str, bytes]) -> None:
         for n, b in tutti.items():
             (qui / n).write_bytes(b)
             ops += ["put", f"{NVCLEAN}/{n}", "--from", f"{dentro}/{n}", "--mode", "644", "--owner", "0:0"]
-        rc, out = am("apfs-edit", d["volume"], "--volume", "M27", *ops)
-        os.sync()
+        with scrivibile(d):
+            rc, out = am("apfs-edit", d["volume"], "--volume", "M27", *ops)
+            os.sync()
         for dev in (d["disco"], d["apfs"]):                  # si rilegge dal disco, non dalla memoria
             hs.run(["blockdev", "--flushbufs", dev], timeout=60)
         if rc != 0:
@@ -493,8 +669,9 @@ def togli_firmware(d: dict) -> bool:
     ci_sono = [n for n in (*FIRMWARE, LICENZA) if am("apfs-edit", d["volume"], "--volume", "M27", "stat", f"{NVCLEAN}/{n}")[0] == 0]
     if not ci_sono:
         return False
-    rc, out = am("apfs-edit", d["volume"], "--volume", "M27", *[x for n in ci_sono for x in ("rm", f"{NVCLEAN}/{n}")])
-    os.sync()
+    with scrivibile(d):
+        rc, out = am("apfs-edit", d["volume"], "--volume", "M27", *[x for n in ci_sono for x in ("rm", f"{NVCLEAN}/{n}")])
+        os.sync()
     if rc != 0:
         hs.log(f"nvidia firmware: {out.strip()[-600:]}")
         raise Errore("Non sono riuscito a togliere i file di NVIDIA. macOS normale non li usa.")
@@ -514,8 +691,10 @@ def _scrivi(path: Path, dati: bytes) -> None:
     os.replace(tmp, path)
 
 
+@contextlib.contextmanager
 def _efi(d: dict, scrivi: bool = False):
-    return montata(d["efi"], "vfat", scrivi)
+    with scrivibile(d) if scrivi else contextlib.nullcontext(), montata(d["efi"], "vfat", scrivi) as m:
+        yield m
 
 
 def _apri(m: Path | None) -> Path:
@@ -544,9 +723,46 @@ def prossima(s: dict) -> int:
     return next((f for f in FASI if s["esiti"].get(str(f)) != RIUSCITA), max(FASI) + 1)
 
 
-def argomenti(stabili: str, fase: int) -> str:
-    """La riga di xargs.txt com'è, senza vecchi argomenti di NVClean, con quelli della fase."""
-    return " ".join([*[t for t in stabili.split() if not re.match(r"nvc(_|=)", t)], *FASI[fase][1]])
+def monitor() -> dict:
+    """Su quale uscita della GTX è il monitor (hwprobe.nvidia, ricerca A50)."""
+    from hwprobe import nvidia
+    return nvidia.display_output(str(RADICE))
+
+
+def domanda(doc: dict) -> dict:
+    """La domanda da fare quando non è sicuro: {'text','choices','proposal'}, {} se è sicuro."""
+    from hwprobe import nvidia
+    return nvidia.question(doc)
+
+
+def uscita(doc: dict, risposta: str = "") -> dict:
+    """{'testo','piu'}: che cosa scrivere nel riassunto e che cosa aggiungere agli argomenti. Nel dubbio, come con l'HDMI."""
+    from hwprobe import nvidia
+    if risposta:
+        return {"testo": {"hdmi": "HDMI", "dp": "DisplayPort"}.get(risposta, "non si sa") + " (detto da chi è al PC)", "piu": nvidia.answer_args(risposta)}
+    return {"testo": nvidia.summary_value(doc) or "non si sa", "piu": nvidia.nvclean_args(doc or {"certain": False})}
+
+
+def argomenti(stabili: str, fase: int, piu: list[str] = ()) -> str:
+    """La riga di xargs.txt com'è, senza vecchi argomenti di NVClean, con quelli della fase. Via anche anfb=: il framebuffer
+    generico di Anathema prenderebbe ogni scheda video, compresa una AMD rimasta nello slot. piu (nvc_60hz=1) solo con lo schermo."""
+    return " ".join([*[t for t in stabili.split() if not re.match(r"nvc(_|=)|anfb=", t)], *della_fase(fase, piu)])
+
+
+def della_fase(fase: int, piu: list[str] = ()) -> list[str]:
+    return [*FASI[fase][1], *(x for x in piu if fase >= 3 and x == "nvc_60hz=1")]
+
+
+def _schermata_mac(registro: str) -> int:
+    """L'indirizzo della schermata d'avvio che il caricatore ha dato a macOS, 0 se non c'è."""
+    m = re.search(r"^framebuffer: .* at 0x([0-9a-f]+) \(passed", registro, re.M)
+    return int(m.group(1), 16) if m else 0
+
+
+def senza_posto(q: dict) -> str:
+    """Le BAR della scheda NVIDIA che servono (registri, memoria video, istanze) e non hanno un indirizzo."""
+    s = next((x for x in (q["su"], *q["schermi"]) if x and x["turing"]), None)
+    return ", ".join(str(n) for n in (0, 1, 3) if s and n not in s["barre"])
 
 
 def _pulisci(a: Path, s: dict) -> None:
@@ -555,7 +771,7 @@ def _pulisci(a: Path, s: dict) -> None:
         (a / n).unlink(missing_ok=True)
     os.sync()
     if (a / TRY).exists():
-        raise Errore("Non riesco a togliere la prova dalla partizione di avvio: spegni e stacca il disco USB.")
+        raise Errore("Non riesco a togliere la prova dalla partizione di avvio: spegni e stacca il disco di macOS 27.")
     nostri = [TRIED, ARGS_TRY, ARGS_TRIED, "boot-try.log", "xwatchdog-try", f"{ARGS_TRY}.tmp", f"{STATO}.tmp", "xwatchdog-try.tmp"]
     if not s.get("xreport_c_era"):
         nostri += ["xreport", "xreport.tmp"]
@@ -563,11 +779,15 @@ def _pulisci(a: Path, s: dict) -> None:
         (a / n).unlink(missing_ok=True)
 
 
-def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = None) -> dict:
+def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = None, dove: dict | None = None) -> dict:
     """Mette la prova della fase nella partizione EFI. Restituisce lo stato scritto. prima: i registri di NVClean che ci
-    sono già ({nome: impronta}), per riconoscere dopo quelli nuovi."""
-    if not schede():
-        raise Errore("In questo PC non vedo una scheda NVIDIA GTX 16 o RTX 20. Non ho scritto niente.")
+    sono già ({nome: impronta}), per riconoscere dopo quelli nuovi. dove: il monitor, da uscita()."""
+    q = quadro()
+    if q["perche"]:
+        raise Errore(q["perche"] + "\nNon ho scritto niente.")
+    if fase > 1 and (senza := senza_posto(q)):
+        raise Errore(f"Il BIOS non ha dato posto in memoria alla scheda NVIDIA (BAR {senza}). Spegni, togli la spina per un minuto e riprova. "
+                     "Se nel BIOS c'è la voce «Above 4G», accendila. Non ho scritto niente.")
     col = cartella / man["collezione"]["file"]
     byte, sha = man["collezione"]["byte"], man["collezione"]["sha256"]
     if not col.is_file() or col.stat().st_size != byte or _sha(col) != sha:
@@ -586,7 +806,10 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
         impronte, args = _impronte(a), _leggi(a / "xargs.txt").strip()
         if impronte["xkc.bin"] not in man["stabili"] or _uuid_avvio(args) != man["uuid"].upper():
             raise Errore("Il disco è cambiato rispetto a prima: non è più quello della prova. Non ho scritto niente.")
-        riga = argomenti(args, fase)
+        if (altra := di_chi(_schermata_mac(_leggi(a / "boot.log")), q["schermi"])) and not altra["turing"]:
+            raise Errore("L'ultima volta macOS 27 è partito con la schermata su un'altra scheda.\n" + spiega(altra) + "\nSe l'hai già sistemato, "
+                         "fai partire una volta il macOS 27 normale, spegni dal menu Apple e riprova. Non ho scritto niente.")
+        riga = argomenti(args, fase, (dove or {}).get("piu", ()))
     if fase > 1 and not firmware_pronto(d):
         raise Errore("Prima servono i file di NVIDIA (voce «Licenza e file di NVIDIA»). Non ho scritto niente.")
 
@@ -595,7 +818,8 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
             a = _apri(m)
             era = s.get("xreport_c_era") if s.get("stato") == "in preparazione" else (a / "xreport").exists()
             s = {"formato": FORMATO, "prova": int(s.get("prova") or 0) + 1, "fase": fase, "stato": "in preparazione",
-                 "esiti": s["esiti"], "xreport_c_era": bool(era), "stabili": impronte, "collezione": sha, "prima": prima or {}}
+                 "esiti": s["esiti"], "xreport_c_era": bool(era), "stabili": impronte, "collezione": sha, "prima": prima or {},
+                 "monitor": (dove or {}).get("testo", ""), "argomenti": " ".join(della_fase(fase, (dove or {}).get("piu", ())))}
             _scrivi(a / STATO, json.dumps(s, indent=1).encode())
             _pulisci(a, s)
             st = os.statvfs(a)
@@ -617,7 +841,7 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
             a = _apri(m)
             if _sha(a / TRY_TMP) != sha or _leggi(a / ARGS_TRY) != riga or _leggi(a / "xwatchdog-try").strip() != str(GUARDIANO) \
                     or not (a / "xreport").is_file() or _impronte(a) != impronte:
-                raise Errore("Riletto, quello che ho scritto non è uguale: il disco USB può essere rovinato.")
+                raise Errore("Riletto, quello che ho scritto non è uguale: il disco può essere rovinato.")
         with _efi(d, scrivi=True) as m:
             a = _apri(m)
             s["stato"] = "pronta"
@@ -631,9 +855,9 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
     except (OSError, Errore) as exc:
         hs.log(f"nvidia prepara: {exc}")
         tolta = _annulla(d)
-        motivo = str(exc) if isinstance(exc, Errore) else "La scrittura sul disco USB non è riuscita."
+        motivo = str(exc) if isinstance(exc, Errore) else "La scrittura sul disco non è riuscita."
         raise Errore(motivo + (" Ho tolto tutto: parte il macOS normale." if tolta else
-                               " Non sono riuscito a rimettere a posto: spegni e stacca il disco USB, poi chiedi aiuto.")) from None
+                               " Non sono riuscito a rimettere a posto: spegni, stacca il disco di macOS 27 e chiedi aiuto.")) from None
     return s
 
 
@@ -656,7 +880,7 @@ def _annulla(d: dict) -> bool:
 def annulla(d: dict) -> None:
     """Torna indietro: toglie la prova, partita o no. xkc.bin e xargs.txt non sono mai cambiati."""
     if not _annulla(d):
-        raise Errore("Non sono riuscito a togliere la prova. Spegni, stacca il disco USB e chiedi aiuto.")
+        raise Errore("Non sono riuscito a togliere la prova. Spegni, stacca il disco di macOS 27 e chiedi aiuto.")
 
 
 # --------------------------------------------------------------------------
@@ -744,6 +968,55 @@ def giudizio(fase: int, f: dict) -> tuple[str, str]:
         (FALLITA, "NVClean dice di aver acceso lo schermo, ma l'immagine non si vedeva")
 
 
+# le righe di A48 § 4.2: (gruppo, che cosa cercare, in parole semplici)
+SEGNALI = (
+    ("barre", r"has no address assigned|reads as address 0\b", "la scheda non ha ricevuto un indirizzo"),
+    ("barre", r"is outside every host bridge window", "un pezzo della scheda è fuori dallo spazio dato dal BIOS"),
+    ("barre", r"overlaps PCI configuration space \(MCFG\)", "un pezzo della scheda è sopra lo spazio di configurazione PCI"),
+    ("barre", r"config registers say 0x[0-9a-f]+, IOKit 0x", "macOS ha spostato un pezzo della scheda"),
+    ("barre", r"BARs usable:.*\bNO\b|BARs not usable, refused|Check Above 4G Decoding|BAR\d 0x[0-9a-f]+ NOT usable", "NVClean dice che lo spazio non si può usare"),
+    ("barre", r"the root port forwards only \d+ MB of it", "lo slot lascia passare solo una parte della memoria video"),
+    ("ciechi", r"no _CRS\b|no ACPI MCFG table found", "il BIOS non dice dove si può stare"),
+    ("sopra", r"does not fit|stays \d+ MiB|graphics card \S+ is above 4 GiB", "il BIOS ha messo la scheda sopra i 4 GB: la voce «Above 4G» c'è ed è accesa"),
+    ("schermata", r"no usable boot screen|the boot screen \(.*\) is not in this card's BAR1", "la schermata d'avvio non era sulla GTX: CSM acceso o uscita primaria sbagliata"),
+)
+
+
+def segnali(r: dict) -> dict[str, list[str]]:
+    """{gruppo: [in parole semplici]} dai registri di questa prova; «buone» se NVClean ha trovato a posto tutte e tre le BAR."""
+    testo = r["grezzi"].get("boot-try.log", b"").decode("utf-8", "replace") + "\n"
+    if r["nuovo"]:
+        testo += r["grezzi"].get("nvclean.state", b"").decode("utf-8", "replace")
+    out: dict[str, list[str]] = {}
+    for gruppo, che, parole in SEGNALI:
+        if re.search(che, testo):
+            out.setdefault(gruppo, []).append(parole)
+    if "barre" not in out and re.search(r"BARs usable: BAR0 yes, BAR1 yes, BAR3 yes", testo):
+        out["buone"] = []
+    return out
+
+
+def _in_parole(r: dict) -> list[str]:
+    s = segnali(r)
+    righe = []
+    if "barre" in s:
+        righe.append("Spazio della scheda (BAR): PROBLEMA, " + "; ".join(s["barre"]))
+    elif "buone" in s:
+        righe.append("Spazio della scheda (BAR): a posto. Se il PC si è riavviato da solo, la causa è un'altra")
+    else:
+        righe.append("Spazio della scheda (BAR): non si sa, NVClean non l'ha scritto")
+    if "ciechi" in s:
+        righe.append("ATTENZIONE: " + "; ".join(s["ciechi"]) + ", quindi il controllo dello spazio non è completo")
+    righe += [f"Nota: {x}" for x in s.get("sopra", [])]
+    dove = _schermata_mac(r["grezzi"].get("boot-try.log", b"").decode("utf-8", "replace"))
+    su = di_chi(dove, schermi()) if dove else None
+    if "schermata" in s or su and not su["turing"]:
+        righe.append("Schermata d'avvio: PROBLEMA, " + "; ".join(s.get("schermata", [f"era sulla scheda {su['nome'] if su else ''}, non sulla GTX"])))
+    elif su:
+        righe.append("Schermata d'avvio: sulla scheda NVIDIA, giusto")
+    return righe
+
+
 def impronte_registri(d: dict) -> dict[str, str]:
     """Le impronte dei registri di NVClean che sono sul disco adesso."""
     with in_memoria() as (qui, dentro):
@@ -759,7 +1032,7 @@ def raccogli(d: dict) -> dict:
         if s.get("stato") != "pronta":
             raise Errore("Non c'è una prova da leggere: prima preparala e falla partire.")
         if (a / TRY).is_file() and not re.search(r"test boot: \S+ NOT used", _leggi(a / "boot.log")):
-            raise Errore("La prova è pronta ma non è ancora partita: avvia il PC dal disco USB di macOS 27, poi torna qui.")
+            raise Errore("La prova è pronta ma non è ancora partita: avvia il PC dal disco di macOS 27, poi torna qui.")
         grezzi = {n: (a / n).read_bytes() for n in REGISTRI_EFI if (a / n).is_file()}
         intatti = _impronte(a) == s.get("stabili")
     with in_memoria() as (qui, dentro):
@@ -781,7 +1054,8 @@ def riassunto(r: dict, esito: str, perche: str, scheda: list[str], scrivania, im
     si = {True: "sì", False: "no", None: "non si sa"}
     righe = [
         f"Prova {s['prova']}, fase {s['fase']}: {FASI[s['fase']][0]}", f"Esito: {esito}", f"Perché: {pulita(perche)}", "",
-        f"Scheda: {', '.join(scheda) or 'non vista dalla live'}", f"Argomenti della fase: {' '.join(FASI[s['fase']][1])}",
+        f"Schede video: {', '.join(scheda) or 'non viste dalla live'}", f"Monitor: {pulita(s.get('monitor') or '') or 'non guardato in questa fase'}",
+        f"Argomenti della fase: {pulita(s.get('argomenti') or ' '.join(FASI[s['fase']][1]))}",
         f"Il caricatore ha usato i file di prova: {si[r['presa']]}" + (f" ({pulita(r['rifiuto'])})" if r["rifiuto"] else ""),
         f"Poi è ripartito il macOS normale: {si[r['tornato']]}", f"Collezione e argomenti stabili intatti: {si[r['intatti']]}",
         f"Chi era al PC ha visto la Scrivania: {si[scrivania]}", f"Chi era al PC ha visto bene l'immagine: {si[immagine]}", "",
@@ -793,6 +1067,9 @@ def riassunto(r: dict, esito: str, perche: str, scheda: list[str], scrivania, im
         righe += ["Errori:"] + [f"  {pulita(e)}" for e in c["errori"][:12]] if c["errori"] else ["Errori: nessuno"]
     else:
         righe.append("NVClean non ha scritto niente in questa prova.")
+    righe += _in_parole(r) if r["presa"] else []
+    if r["nuovo"] and r["storia"]:
+        righe.append("Ultime partenze di NVClean: " + " / ".join(pulita(x)[:80] for x in r["storia"]))
     panico = re.search(rb"panic\([^)]*\)[^\n]{0,160}", r["grezzi"].get("report.txt", b"") + b"\n" + r["grezzi"].get("kernel-prev.log", b""))
     if panico:
         righe.append("Panic: " + pulita(panico.group(0).decode("utf-8", "replace")))

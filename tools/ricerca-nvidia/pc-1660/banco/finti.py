@@ -19,6 +19,7 @@ from pathlib import Path
 
 W = Path(sys.argv[1])
 UUID = "11111111-2222-4333-8444-555555555555"
+GPT = "16601660-AAAA-4BBB-8CCC-166016601660"      # il codice del disco della prova: banco.py lo mette nella sua GPT
 ANATHEMA = os.environ["ANATHEMA_REV"]
 R = random.Random(1660)
 MB = 1 << 20
@@ -76,7 +77,7 @@ print("pacchetto finto:", b, "byte")
     "pacchetto": ["NVIDIA-Linux-x86_64-620.70.06.run", b, sha(W / "pacchetto.run")], "licenza": hashlib.sha256(lic).hexdigest(),
     "firmware": {k: [len(v), hashlib.sha256(v).hexdigest()] for k, v in fw.items()}}))
 (W / "manifesto.json").write_text(json.dumps({
-    "formato": 1, "anathema": ANATHEMA, "uuid": UUID, "stabili": [sha(W / "xkc.bin")],
+    "formato": 1, "anathema": ANATHEMA, "uuid": UUID, "gpt": GPT, "stabili": [sha(W / "xkc.bin")],
     "collezione": {"file": "xkc-nvclean.bin", "byte": (W / "xkc-nvclean.bin").stat().st_size, "sha256": sha(W / "xkc-nvclean.bin")}}))
 (W / "xargs.txt").write_text(f"-v keepsyms=1 debug=0x14e cpus=1 rd=uuid boot-uuid={UUID} serial=3 anxlog=1")
 (W / "hackmate-installato.json").write_text(json.dumps({"formato": 1, "anathema": {"commit": ANATHEMA}}))

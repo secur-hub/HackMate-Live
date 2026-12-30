@@ -62,7 +62,7 @@ jobs:
       - name: Disco
         run: |
           sudo env ANATHEMA_REV="$ANATHEMA_REV" bash tools/ricerca-nvidia/pc-1660/disco.sh /work/mac.img
-          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/nvidia/collezione.json /work/stabile.bin >/work/nvidia/manifesto.json
+          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/nvidia/collezione.json "$(cat /work/gpt.txt)" /work/stabile.bin >/work/nvidia/manifesto.json
       - name: Partenze
         run: |
           rc=0; sudo python3 -I tools/ricerca-nvidia/pc-1660/simulatore.py /work/mac.img /work/nvidia /work/sim | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?

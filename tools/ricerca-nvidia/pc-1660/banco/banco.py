@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+GPT = "16601660-AAAA-4BBB-8CCC-166016601660"       # come in finti.py
 QUI = Path(__file__).resolve().parent
 RADICE = QUI.parents[3]
 W = Path(sys.argv[1]).resolve()
@@ -111,7 +112,7 @@ def disco_mac():
     print(sh("docker", "run", "--rm", "-v", f"{W}:/w", "banco-attrezzi", "/w/uscita/anathema-media", "apfs-mkfs", "/w/apfs.img",
              "--blocks", str(900 * MB // 4096), "--name", "M27", "--from-dir", "/w/finti/mac").strip())
     sh("truncate", "-s", str(1104 * MB), img)
-    sh("sgdisk", "-a", "8", "-n", f"1:40:{40 + 200 * 2048 - 1}", "-t", "1:ef00", "-n", f"2:{202 * 2048}:{202 * 2048 + 900 * 2048 - 1}", "-t", "2:af0a", img)
+    sh("sgdisk", "-U", GPT, "-a", "8", "-n", f"1:40:{40 + 200 * 2048 - 1}", "-t", "1:ef00", "-n", f"2:{202 * 2048}:{202 * 2048 + 900 * 2048 - 1}", "-t", "2:af0a", img)
     esp = W / "esp.img"
     sh("truncate", "-s", str(200 * MB), esp)
     sh("mkfs.vfat", "-F", "32", "-n", "ANATHEMA", esp)
@@ -141,21 +142,28 @@ def disco_windows():
 
 # -- le macchine
 def qemu(*disco, seriale, piu=(), lento=0):
-    """disco: (file, 'usb' o 'sata'); lento: byte al secondo in scrittura sui dischi USB di macOS."""
+    """disco: (file, 'usb' o 'sata', eventuale nome del modello); lento: byte al secondo in scrittura sul disco della prova."""
     seriale.write_text("")
     c = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-display", "none", "-nic", "none", "-no-reboot",
          "-serial", f"file:{seriale}", "-device", "qemu-xhci,id=x", *piu]
-    for i, (f, come) in enumerate(disco):
-        freno = f",throttling.bps-write={lento}" if lento and come == "usb" and "chiavetta" not in str(f) else ""
+    for i, (f, come, *nome) in enumerate(disco):
+        freno = f",throttling.bps-write={lento}" if lento and not re.search("chiavetta|windows|altro", Path(f).name) else ""
+        nome = nome[0] if nome else f"BANCO {Path(f).stem}"
         c += ["-drive", f"file={f},format=raw,if=none,id=d{i},cache=writeback{freno}",
-              "-device", f"usb-storage,bus=x.0,drive=d{i}" if come == "usb" else f"ide-hd,bus=ide.{i},drive=d{i}"]
+              "-device", f"usb-storage,bus=x.0,drive=d{i}" if come == "usb" else f"ide-hd,bus=ide.{i},drive=d{i},model={nome}"]
     return subprocess.Popen(c, stdout=subprocess.DEVNULL, stderr=open(W / "qemu.err", "w"))
 
 
-def live(passi, *disco, taglio=None, lento=0, fermo=420):
-    """Accende la live finta con questi passi. taglio: secondi dopo «SCRIVO» in cui va via la corrente. Torna il testo."""
+def live(passi, *disco, taglio=None, lento=0, fermo=420, video=()):
+    """Accende la live finta con questi passi. taglio: secondi dopo «SCRIVO» in cui va via la corrente. Torna il testo.
+    video: con OVMF e queste schede video, per vedere una schermata d'avvio vera."""
     ser = W / "seriale.txt"
-    p = qemu(*disco, seriale=ser, lento=lento, piu=[
+    uefi = []
+    if video:
+        vars_ = copia("/usr/share/OVMF/OVMF_VARS_4M.fd", W / "vars-live.fd")
+        uefi = ["-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={vars_}",
+                "-vga", "none", *[x for v in video for x in ("-device", v)]]
+    p = qemu(*disco, seriale=ser, lento=lento, piu=[*uefi,
         "-smp", "2", "-m", "2048", "-kernel", str(W / "vmlinuz"), "-initrd", str(W / "initrd"),
         "-append", f"console=ttyS0 quiet root=/dev/vda rootfstype=ext4 rw modules=ext4,virtio_blk init=/banco/init.sh panic=5 prova={passi}",
         "-drive", f"file={W}/vm.img,format=raw,if=virtio,snapshot=on"])
@@ -212,10 +220,10 @@ def apfs_sano(img):
     return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
 
 
-def caricatore(img, fino, massimo=150, lento=0):
-    """Il caricatore vero di Anathema con OVMF, dal disco USB, finché fino() è vera (o il tempo finisce). Poi via la corrente."""
+def caricatore(img, fino, massimo=150, lento=0, come="usb"):
+    """Il caricatore vero di Anathema con OVMF, dal disco della prova, finché fino() è vera (o il tempo finisce). Poi via la corrente."""
     vars_ = copia("/usr/share/OVMF/OVMF_VARS_4M.fd", W / "vars.fd")
-    p = qemu((img, "usb"), seriale=W / "caricatore.txt", lento=lento, piu=[
+    p = qemu((img, come), seriale=W / "caricatore.txt", lento=lento, piu=[
         "-m", "4096", "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={vars_}"])
     t0, visto = time.time(), False
     while time.time() - t0 < massimo and p.poll() is None and not visto:
@@ -238,7 +246,8 @@ def main():
     sh("docker", "build", "-q", "-t", "banco-attrezzi", "-", input="FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc\n")
     macchina(), chiavetta(), disco_mac(), disco_windows()
     chi, win = (W / "chiavetta.img", "usb"), (W / "windows.img", "sata")
-    altro = (copia(W / "mac.img", W / "altro-macos.img"), "sata")        # l'altro macOS, uguale in tutto ma interno: il caso più difficile
+    altro = (copia(W / "mac.img", W / "altro-macos.img"), "sata")        # l'altro macOS, uguale in tutto ma non nel codice GPT: il caso più difficile
+    sh("sgdisk", "-U", "R", altro[0])
     interni = {f: sha(f) for f, _ in (win, altro)}
     vergine = W / "mac.img"
 
@@ -261,6 +270,8 @@ def main():
     t0 = time.time()
     caricatore(a, lambda: time.time() - t0 > 60)
     esito("caricatore: la seconda partenza è quella normale", stabile(a) and "xkc-try.bin" not in efi(a) and leggi(a, "xkc-tried.bin") == prima)
+    esito("caricatore: è quello con le porte USB ricordate", "usbseen.txt".encode("utf-16-le") in (U / "BOOTX64.EFI").read_bytes())
+    print("caricatore, schermata:", sh("mcopy", "-n", "-i", f"{a}@@{ESP}", "::/anathema/boot.log", "-", ok=False).split("framebuffer:")[-1][:80])
     print("caricatore, ultime righe:", [r for r in testo_seriale().splitlines() if r.strip()][-4:])
 
     # posto finito nella EFI fra la preparazione e la partenza
@@ -291,8 +302,37 @@ def main():
     esito("dopo il giro il volume è sano e la collezione stabile è intatta", s and stabile(g), nota)
     passo("i file di NVIDIA si tolgono", "firmware_tolto", ch2, (g, "usb"))
 
+    # due schede, e l'uscita del monitor
+    k = copia(con_prova, W / "k.img")
+    passo("RX 570 nello slot: schermata sulla scheda sbagliata, non si sa, poi giusta", "annulla,due_schede,prepara", chi, (k, "usb"), win, altro)
+    passo("HDMI o DisplayPort quando la scheda non lo dice", "annulla,monitor_da_chiedere", chi, (k, "usb"))
+    esito("xkc.bin e xargs.txt intatti anche dopo HDMI e DisplayPort", stabile(k))
+    for nome, video in (("la prima delle due", ("VGA,addr=2", "ati-vga,addr=3")), ("la seconda delle due", ("ati-vga,addr=2", "VGA,addr=3")),
+                        ("due schede accese dal firmware", ("VGA,addr=2", "qxl,addr=3"))):
+        t = passo(f"schermata d'avvio vera (OVMF): {nome}", "schermata_vera", chi, video=video)
+        print("  ", *[r for r in t.splitlines() if r.startswith("BANCO schermi")])
+
+    # l'SSD della prova dentro il PC, accanto a Windows e all'altro macOS
+    si = (copia(vergine, W / "interno.img"), "sata", "BANCO SSD-PROVA")
+    t = passo("SSD interno: nome sbagliato, sola lettura del kernel", "interno,nome_sbagliato,sola_lettura", chi, win, altro, si)
+    print("\n".join(r for r in t.splitlines() if re.match(r"(NAME|sd[a-z]) ", r)))
+    esito("SSD interno: dopo il nome sbagliato è identico a prima", sha(si[0]) == sha(vergine))
+    passo("SSD interno: firmware, prova pronta", "interno,firmware,prepara", chi, win, altro, si)
+    s, nota = apfs_sano(si[0])
+    esito("SSD interno: volume sano e collezione stabile intatta", s and stabile(si[0]), nota)
+    pronto_int = copia(si[0], W / "interno-pronto.img")
+    esito("SSD interno: il caricatore dal disco SATA usa la prova una volta", caricatore(si[0], lambda: "xkc-tried.bin" in efi(si[0]) and not {"xkc-try.bin", "xargs-try.txt"} & efi(si[0]), come="sata") and stabile(si[0]))
+    passo("SSD interno: le quattro fasi", "interno,annulla,giro", (copia(chi[0], W / "chiavetta3.img"), "usb"), (pronto_int, *si[1:]), win, altro)
+    esito("SSD interno: collezione stabile intatta dopo il giro", stabile(pronto_int))
+    diverso = (copia(vergine, W / "diverso.img"), *si[1:])
+    sh("sgdisk", "-U", "R", diverso[0])
+    imp = sha(diverso[0])
+    passo("SSD interno con un altro codice: non si apre", "codice_diverso", chi, win, diverso)
+    esito("  e resta identico", sha(diverso[0]) == imp)
+    passo("lo stesso disco due volte, uno USB e uno interno", "due_dischi", chi, (copia(vergine, W / "x1.img"), "usb"), (copia(vergine, W / "x2.img"), "sata"))
+
     # dischi sbagliati
-    passo("nessun disco USB: Windows e l'altro macOS, interni, non si guardano", "senza_disco", chi, win, altro)
+    passo("nessun disco della prova: Windows e l'altro macOS, interni, non si guardano", "senza_disco", chi, win, altro)
     passo("due dischi uguali", "due_dischi", chi, (copia(vergine, W / "x1.img"), "usb"), (copia(vergine, W / "x2.img"), "usb"))
     wusb = (copia(win[0], W / "winusb.img"), "usb")
     imp = sha(wusb[0])
@@ -320,6 +360,18 @@ def main():
         v = passo(f"corrente tolta {t} s dopo l'inizio della scrittura del firmware", "firmware_tutto_o_niente,firmware", chi, (d, "usb"))
         print("  ", [r for r in v.splitlines() if r.startswith("BANCO dopo") or r.startswith("BANCO il cont")], "FINITO" if "FINITO" in out else "")
         esito(f"  e il volume è sano per apfsck ({t} s)", s, nota)
+
+    # e sull'SSD interno
+    pronto = copia(vergine, W / "interno-p.img")
+    passo("(preparo l'SSD interno con il firmware)", "interno,firmware", chi, win, altro, (pronto, *si[1:]))
+    tagli["SSD interno"] = []
+    for che, t in (("taglio_prepara", 0.1), ("taglio_prepara", 1.5), ("taglio_prepara", 4.0), ("taglio_firmware", 0.3), ("taglio_firmware", 2.0)):
+        d = (copia(pronto if "prepara" in che else vergine, W / "interno-d.img"), *si[1:])
+        out = live(f"interno,{che}", chi, win, altro, d, taglio=t, lento=10 * MB)
+        tagli["SSD interno"].append("SCRIVO" in out and "FINITO" not in out)
+        s, nota = apfs_sano(d[0])
+        passo(f"SSD interno, corrente tolta {t} s dopo ({che[7:]})", "interno,mai_a_meta,annulla,prepara" if "prepara" in che else "interno,firmware_tutto_o_niente,firmware", chi, win, altro, d)
+        esito(f"  e sono sani volume e collezione stabile ({che[7:]}, {t} s)", s and stabile(d[0]), nota)
 
     for che, m in tagli.items():
         esito(f"tagli davvero a metà della scrittura ({che}): {sum(m)} su {len(m)}", sum(m) >= len(m) - 2)

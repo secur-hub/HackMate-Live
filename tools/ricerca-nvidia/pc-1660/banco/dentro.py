@@ -2,7 +2,8 @@
 """Dentro la macchina del banco: Alpine 3.25 con il kernel e i pacchetti della live, dischi USB e SATA veri per Linux.
 
 Usa hmlnvidia.py e prova_nvidia.py come sono nella live; di finto ci sono solo le impronte del pacchetto inventato e la
-scheda PCI (QEMU non può fingere una 10de:2184). La riga del kernel dice che cosa fare: prova=passo,passo,...
+schede PCI con quello che il BIOS dice della schermata d'avvio (QEMU non può fingere una 10de:2184); con OVMF, il passo
+«schermata_vera» guarda invece quello che c'è davvero. La riga del kernel dice che cosa fare: prova=passo,passo,...
 Ogni passo scrive «BANCO nome ok» o «BANCO nome NO motivo» sulla seriale; «SCRIVO» è il segnale per togliere la corrente.
 """
 import hashlib
@@ -10,6 +11,7 @@ import json
 import os
 import re
 import resource
+import struct
 import subprocess
 import sys
 import time
@@ -26,8 +28,10 @@ RIGA = Path("/proc/cmdline").read_text()
 FINTI = json.loads(Path("/banco/finti.json").read_text())
 nv.PACCHETTO = tuple(FINTI["pacchetto"])
 nv.FIRMWARE = {k: tuple(v) for k, v in FINTI["firmware"].items()}
-PCI = Path("/run/pci")
-nv.SYS_PCI = PCI
+PC = Path("/run/pc")
+nv.RADICE = PC
+GTX, RX = 0xC0000000, 0xE0000000
+INTERNO = ""                    # il nome del disco interno della prova: si scrive dopo ogni scelta che non sia «controlla»
 hs.RUN.mkdir(parents=True, exist_ok=True)
 
 
@@ -35,11 +39,36 @@ def dico(*a):
     print(*a, flush=True, file=sys.__stdout__)              # sempre sulla seriale, anche mentre tastiera() raccoglie lo schermo
 
 
-def scheda(dev="0x2184"):
-    d = PCI / "0000:01:00.0"
+def scheda(dev="0x2184", posto="0000:01:00.0", chi="0x10de", barre=((0, 0xF6000000, 16), (1, GTX, 256), (3, 0xD0000000, 32))):
+    d = PC / "sys/bus/pci/devices" / posto
     d.mkdir(parents=True, exist_ok=True)
-    for n, v in (("vendor", "0x10de"), ("device", dev), ("class", "0x030000")):
-        (d / n).write_text(v)
+    righe = {n: f"0x{da:016x} 0x{da + (mb << 20) - 1:016x} 0x{0x140204:016x}" for n, da, mb in barre}
+    for n, v in (("vendor", chi), ("device", dev), ("class", "0x030000"), ("resource", "\n".join(righe.get(n, " ".join(["0x" + "0" * 16] * 3)) for n in range(13)))):
+        (d / n).write_text(v + "\n")
+    return d
+
+
+def avvio(dove):
+    """La testa di boot_params come la scrive Linux dopo un avvio UEFI."""
+    (PC / "sys/firmware/efi").mkdir(parents=True, exist_ok=True)
+    f = PC / "sys/kernel/boot_params/data"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    b = bytearray(4096)
+    b[0x0F] = 0x70
+    struct.pack_into("<HHHII", b, 0x12, 1920, 1080, 32, dove, 0)
+    f.write_bytes(b)
+
+
+def presa(valore):
+    """La GTX dice da sé su quale uscita è il monitor: 0x801 DisplayPort, 0x101 HDMI; None non si legge."""
+    d = PC / "sys/bus/pci/devices/0000:01:00.0"
+    (d / "resource0").unlink(missing_ok=True)
+    if valore is not None:
+        (d / "config").write_bytes(b"\xde\x10\x84\x21\x07\x00" + bytes(58))
+        with open(d / "resource0", "wb") as fh:
+            fh.truncate(0x700000)
+            fh.seek(0x688300)
+            fh.write(struct.pack("<I", valore))
 
 
 def tastiera(*risposte):
@@ -47,6 +76,8 @@ def tastiera(*risposte):
     import builtins
     import contextlib
     import io
+    if INTERNO and risposte[0] != "1":
+        risposte = (risposte[0], INTERNO, *risposte[1:])
     r, out = iter(risposte), io.StringIO()
 
     def leggi(domanda=""):
@@ -76,7 +107,8 @@ def contiene(testo, *pezzi):
 
 def disco():
     c, m = nv.pezzi()
-    return nv.disco_della_prova(m), c, m
+    with nv.protetti():
+        return nv.disco_della_prova(m), c, m
 
 
 def efi():
@@ -204,22 +236,121 @@ def senza_scheda():
     pretendi(efi() == prima, "la EFI è cambiata")
 
 
+def due_schede():
+    """La RX 570 ancora nello slot: la prova si prepara solo se la schermata d'avvio è sulla GTX."""
+    prima = efi()
+    scheda("0x67df", "0000:02:00.0", "0x1002", ((0, RX, 256), (2, 0xF0000000, 2), (5, 0xF7000000, 1)))
+    avvio(RX + 0x10000)
+    contiene(tastiera("1"), "COSÌ LA PROVA NON SI PUÒ FARE", "AMD Radeon (1002:67df)")
+    contiene(tastiera("3", "prepara"), "è sulla scheda AMD Radeon (1002:67df)", "PEG", "togli la AMD", "Non ho scritto niente")
+    avvio(0x9000000)
+    contiene(tastiera("3", "prepara"), "non riesco a capire", "Non ho scritto niente")
+    pretendi(efi() == prima, "la EFI è cambiata")
+    avvio(GTX)
+    contiene(tastiera("1"), "C'è anche: AMD Radeon 1002:67df", "sulla GTX, giusto")
+
+
+def schermata_vera():
+    """Con OVMF e due schede video di QEMU: quello che Linux sa davvero della schermata d'avvio."""
+    nv.RADICE = Path("/")
+    tutte, b = nv.schermi(), nv.schermata()
+    su = nv.di_chi(b["dove"], tutte) if b else None
+    dico("BANCO schermi:", json.dumps(tutte), "schermata:", b, "su:", su and su["id"])
+    pretendi(len(tutte) == 2 and su, "la schermata d'avvio non è in nessuna scheda")
+    pretendi(Path("/sys/firmware/efi").exists() and b["bit"] == 32, "non è un avvio UEFI a 32 bit")
+    dove = [d for d in Path("/sys/bus/pci/devices").glob("*") if (d / "boot_vga").exists() and (d / "boot_vga").read_text().strip() == "1"]
+    pretendi(not dove or nv._leggi(dove[0] / "device").strip()[2:] == su["id"][5:], "Linux dice un'altra scheda")
+    vero = nv.schermi
+    for buona in (True, False):                             # la scheda accesa è la «GTX», poi è l'altra
+        nv.schermi = lambda buona=buona: [{**s, "turing": (s["id"] == su["id"]) == buona} for s in vero()]
+        q = nv.quadro()
+        pretendi(q["certo"] and bool(q["perche"]) != buona, q)
+    nv.schermi = vero
+
+
+def interno():
+    """Da qui in poi il disco della prova è quello interno."""
+    global INTERNO
+    INTERNO = "BANCO SSD-PROVA"
+    dico(subprocess.run(["lsblk", "-o", "NAME,SIZE,TRAN,MODEL,PTUUID,RO"], capture_output=True, text=True).stdout)
+
+
+def nome_sbagliato():
+    global INTERNO
+    prima, giusto = efi(), INTERNO
+    for INTERNO in ("BANCO windows", " ", "sdb", "BANCO SSD"):
+        contiene(tastiera("3", "prepara"), "disco INTERNO", "Il nome non è lo stesso: non ho scritto niente")
+        contiene(tastiera("5", "TOGLI"), "Il nome non è lo stesso")
+    INTERNO = giusto
+    pretendi(efi() == prima, "la EFI è cambiata")
+
+
+def _scrive(dev):
+    """Il primo settore riscritto uguale a se stesso: se si potesse, non cambierebbe niente."""
+    try:
+        fd = os.open(dev, os.O_RDWR)
+        try:
+            b = os.pread(fd, 512, 0)
+            os.pwrite(fd, b, 0)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True
+    except PermissionError:
+        return False
+
+
+def sola_lettura():
+    """Il kernel rifiuta davvero le scritture sui dischi interni, anche sulle loro partizioni e con mount."""
+    _, m = nv.pezzi()
+    interni = {nv._percorso(d): [nv._percorso(p) for p in parti] for d, parti in nv._interni()}
+    pretendi(len(interni) >= 2, interni)
+    with nv.protetti() as tutti:
+        pretendi(tutti, "protetti() dice di no")
+        for d, parti in interni.items():
+            for x in (d, *parti):
+                pretendi(not _scrive(x), f"si scrive su {x}")
+            for p in parti:                                 # mount può ripiegare da solo sulla sola lettura: conta se si scrive
+                if hs.run(["mount", "-t", "vfat", "-o", "rw", p, "/mnt"], timeout=30)[0] == 0:
+                    try:
+                        Path("/mnt/prova.txt").write_text("x")
+                        scritto = True
+                    except OSError:
+                        scritto = False
+                    hs.run(["umount", "/mnt"], timeout=30)
+                    pretendi(not scritto, f"{p} si monta in scrittura")
+        if INTERNO:
+            d = nv.disco_della_prova(m)
+            pretendi(nv.conferma(d, INTERNO), "nome")
+            with nv.scrivibile(d):
+                for x in interni:
+                    pretendi(_scrive(x) == (x == d["disco"]), f"mentre si scrive sulla prova: {x}")
+            pretendi(not _scrive(d["disco"]), "dopo la scrittura resta aperto")
+    for x in interni:
+        pretendi(_scrive(x), f"{x} non è tornato com'era")
+
+
+def codice_diverso():
+    """Un SSD uguale in tutto ma con un altro codice nella GPT: non si apre."""
+    contiene(tastiera("3"), "Non trovo il disco", "Dischi interni non aperti")
+
+
 def senza_disco():
-    contiene(tastiera("3"), "Non trovo il disco USB")
+    contiene(tastiera("3"), "Non trovo il disco con il macOS 27", "Dischi interni non aperti, perché non sono quello della prova: 2")
 
 
 def due_dischi():
-    contiene(tastiera("3"), "due dischi USB")
+    contiene(tastiera("3"), "Ci sono due dischi con il macOS 27")
 
 
 def altro_disco():
-    contiene(tastiera("3"), "Non trovo il disco USB", "dati di altri")
+    contiene(tastiera("3"), "Non trovo il disco con il macOS 27", "dati di altri")
 
 
 def mac_finito(state=b"", presa=True):
     """Al posto di macOS: i registri che il caricatore e NVClean lasciano (il caricatore vero lo prova il banco con OVMF)."""
     d, _, _ = disco()
-    with nv._efi(d, scrivi=True) as m:
+    with nv.montata(d["efi"], "vfat", scrivi=True) as m:      # come farebbe macOS: senza le protezioni della live
         a = m / "anathema"
         for x, y in ((nv.TRY, nv.TRIED), (nv.ARGS_TRY, nv.ARGS_TRIED)):
             if (a / x).exists():
@@ -237,21 +368,40 @@ def mac_finito(state=b"", presa=True):
 
 def giro():
     """Le quattro fasi, una dopo l'altra, con un macOS che risponde sempre bene; in mezzo una che non finisce."""
-    s = "nvclean 2\nbuild e8c5e9b21160\nresult {}\nattempts 0\nstage {}\nboot_ms {}\npinned:\n BAR1 test: PASSED: 0 of 4\n{}errors:\ntrace:\n"
+    s = "nvclean 2\nbuild e8c5e9b21160\nresult {}\nattempts 0\nstage {}\nboot_ms {}\npinned:\n BARs usable: BAR0 yes, BAR1 yes, BAR3 yes\n BAR1 test: PASSED: 0 of 4\n{}errors:\ntrace:\n"
     lit = " display: lit 2560x1440 on head 0, DP-1\n"
+    stabile, args = efi()["xargs.txt"], None
     for fase, state, risposte, esito in ((1, "", ("s",), "riuscita"), (2, s.format("running", "GSP boot", 1, ""), ("n",), "non riuscita"),
                                          (2, s.format("gsp-only", "idle", 2, ""), ("s",), "riuscita"), (3, s.format("ok", "display up", 3, lit), ("s", "s"), "riuscita"),
                                          (4, s.format("ok", "display up", 4, lit), ("s", "s"), "riuscita")):
-        contiene(tastiera("3", ""), f"Fase {fase} di 4")
+        presa({3: 0x101, 4: 0x801}.get(fase))               # fase 3 con l'HDMI, fase 4 con il DisplayPort
+        contiene(tastiera("3", ""), f"Fase {fase} di 4", *{3: ["Monitor: HDMI", "1920x1080 a 60 Hz"], 4: ["Monitor: DisplayPort"]}.get(fase, []))
         prepara()
+        with nv._efi(disco()[0]) as m:
+            args = (m / "anathema" / nv.ARGS_TRY).read_text().split()
+        pretendi(("nvc_60hz=1" in args) == (fase == 3) and efi()["xargs.txt"] == stabile, args)
         contiene(tastiera("4"), "non è ancora partita")
         mac_finito(state.encode())
         out = tastiera("4", *risposte)
-        contiene(out, f"fase {fase}", f"Esito: {esito}\n")
+        contiene(out, f"fase {fase}", f"Esito: {esito}\n", "a posto" if state else "non si sa")
         for segreto in ("12345678", "C02XXXX", "11111111-2222"):
             pretendi(segreto not in out, f"nel riassunto c'è {segreto}")
     contiene(tastiera("3"), "Le quattro fasi sono riuscite")
     dico(out)
+
+
+def monitor_da_chiedere():
+    """L'uscita non si capisce: la live chiede, e senza risposta fa come con l'HDMI."""
+    d, _, _ = disco()
+    with nv.montata(d["efi"], "vfat", scrivi=True) as m:
+        (m / "anathema" / nv.STATO).write_text(json.dumps({"prova": 2, "stato": "letta", "esiti": {"1": "riuscita", "2": "riuscita"}}))
+    presa(None)
+    for risposta, c_e in (("2", False), ("1", True), ("", True)):
+        contiene(tastiera("3", risposta, "prepara"), "HDMI o DisplayPort?", "Pronta: fase 3")
+        with nv._efi(disco()[0]) as m:
+            pretendi(("nvc_60hz=1" in (m / "anathema" / nv.ARGS_TRY).read_text()) == c_e, risposta)
+            pretendi("nvc" not in (m / "anathema/xargs.txt").read_text(), "xargs.txt")
+        annulla()
 
 
 def taglio_firmware():
@@ -280,6 +430,7 @@ def taglio_prepara():
 
 def main():
     scheda()
+    avvio(GTX)
     # la live scrive qui il disco da cui è partita; quando non lo sa resta vuoto (passo «ignoto»)
     passi = re.search(r"prova=(\S+)", RIGA).group(1).split(",")
     if "ignoto" not in passi:

@@ -8,6 +8,8 @@ import io
 import json
 import os
 import shutil
+import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -24,12 +26,14 @@ import hmlsys as hs  # noqa: E402
 import prova_nvidia as ui  # noqa: E402
 
 UUID = "11111111-2222-4333-8444-555555555555"
+GPT, ALTRA_GPT = "AAAAAAAA-0000-4000-8000-000000000001", "BBBBBBBB-0000-4000-8000-000000000002"
+GTX, RX = 0xC0000000, 0xE0000000            # le BAR della memoria video, come le darebbe il BIOS
 ARGS = f"-v keepsyms=1 cpus=1 rd=uuid boot-uuid={UUID} serial=3 anxlog=1"
 STABILE, NVCLEAN_KC = b"stabile" * 5000, b"collezione con nvclean" * 4000
 sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 FW = {"gsp_tu10x.bin": b"finto gsp" * 999, "ucodes_tu10x.bin": b"finti ucode" * 777}
 LICENZA = b"NVIDIA licence, invented for the test\n" + b"\n".join(b"line %d" % i for i in range(200)) + b"\nthe end\n"
-MAN = {"formato": 1, "anathema": hana.ANATHEMA_REV, "uuid": UUID, "stabili": [sha(STABILE)],
+MAN = {"formato": 1, "anathema": hana.ANATHEMA_REV, "uuid": UUID, "gpt": GPT, "stabili": [sha(STABILE)],
        "collezione": {"file": "xkc-nvclean.bin", "byte": len(NVCLEAN_KC), "sha256": sha(NVCLEAN_KC)}}
 PRESA = ("TEST BOOT: \\anathema\\xkc-try.bin (88000 bytes) used once, now \\anathema\\xkc-tried.bin; the next boot is back\n"
          "TEST BOOT: \\anathema\\xargs-try.txt (99 bytes) used once, now \\anathema\\xargs-tried.txt; the next boot\n")
@@ -65,7 +69,7 @@ SENZA_MAGICO = [sys.executable, "-c", "import sys, shutil; sys.stdin.buffer.read
 
 
 class Mondo(unittest.TestCase):
-    """Un PC finto: la chiavetta della live, il disco USB della prova, un disco interno con Windows."""
+    """Un PC finto: la chiavetta della live, il disco USB della prova, i dischi interni con Windows e con l'altro macOS."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -73,7 +77,7 @@ class Mondo(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.efi, self.prova, self.pezzi = self.dir / "efi", self.dir / "prova", self.dir / "pezzi"
         a = self.efi / "anathema"
-        for d in (a, self.efi / "EFI/BOOT", self.prova / "NVIDIA", self.pezzi, self.dir / "pci/scheda"):
+        for d in (a, self.efi / "EFI/BOOT", self.prova / "NVIDIA", self.pezzi, self.dir / "pc/sys/firmware/efi"):
             d.mkdir(parents=True)
         self.a = a
         (a / "xkc.bin").write_bytes(STABILE)
@@ -82,18 +86,20 @@ class Mondo(unittest.TestCase):
         (a / hana.INSTALLED).write_text(json.dumps({"anathema": {"commit": hana.ANATHEMA_REV}}))
         (self.pezzi / "xkc-nvclean.bin").write_bytes(NVCLEAN_KC)
         (self.pezzi / "manifesto.json").write_text(json.dumps(MAN))
-        for n, v in (("vendor", "0x10de"), ("device", "0x2184"), ("class", "0x030000")):
-            (self.dir / "pci/scheda" / n).write_text(v + "\n")
+        self.scheda("0000_01_00.0", 0x10DE, 0x2184, {0: 0xF6000000, 1: GTX, 3: 0xD0000000})
+        self.avvio(GTX)
+        self.interno, self.guid, self.ro, self.setro_rotto = False, {"nvme0n1": ALTRA_GPT, "sdb": ALTRA_GPT[:-1] + "3"}, set(), set()
+        self.modelli, self.sistemi, self.comandi = {}, ["M27"], []
         self.run = self.prova / "NVIDIA" / nv.PACCHETTO[0]
         self.volume, self.modi, self.pulito, self.libero = {}, {}, True, 10**9
         self.montaggi, self.edit_rotto, self.stacca = [], False, None
         self.uuid, self.parti_in_piu, self.altri = UUID, [], []
         self.metti(pacchetto())
         for ogg, nome, val in ((nv, "montata", self._montata), (nv, "am", self._am), (nv, "in_memoria", self._in_memoria),
-                               (nv, "SYS_PCI", self.dir / "pci"), (nv, "FIRMWARE", {k: (len(v), sha(v)) for k, v in FW.items()}),
+                               (nv, "RADICE", self.dir / "pc"), (nv, "FIRMWARE", {k: (len(v), sha(v)) for k, v in FW.items()}),
                                (nv, "decompressore", lambda: SENZA_MAGICO), (nv, "MARGINE_EFI", 1000),
                                (hana, "_lsblk", self._lsblk), (hs, "boot_disk", lambda: "sda"), (hs, "log", lambda m: None),
-                               (hs, "run", lambda *k, **kw: (0, "")), (hana, "running", lambda: False)):
+                               (hs, "run", self._run), (nv, "_confermato", None), (hana, "running", lambda: False)):
             p = mock.patch.object(ogg, nome, val)
             p.start()
             self.addCleanup(p.stop)
@@ -113,16 +119,63 @@ class Mondo(unittest.TestCase):
         self.addCleanup(p.stop)
 
     # -- il PC finto
+    def scheda(self, bdf, v, p, barre, classe=0x030000) -> Path:
+        d = self.dir / "pc/sys/bus/pci/devices" / bdf
+        d.mkdir(parents=True, exist_ok=True)
+        for n, x in (("vendor", f"0x{v:04x}"), ("device", f"0x{p:04x}"), ("class", f"0x{classe:06x}")):
+            (d / n).write_text(x + "\n")
+        grandi = {0: 16 << 20, 1: 256 << 20, 3: 32 << 20}
+        (d / "resource").write_text("".join(f"0x{barre.get(n, 0):016x} 0x{barre[n] + grandi.get(n, 1 << 20) - 1 if n in barre else 0:016x} "
+                                            f"0x{0x140204 if n in barre else 0:016x}\n" for n in range(13)))
+        return d
+
+    def rx570(self):
+        self.scheda("0000_02_00.0", 0x1002, 0x67DF, {0: RX, 2: 0xF0000000, 5: 0xF7000000})
+        self.scheda("0000_02_00.1", 0x1002, 0xAAF0, {0: 0xF7100000}, 0x040300)
+
+    def avvio(self, dove, tipo=0x70):
+        b = bytearray(0x1000)
+        b[0x0F] = tipo
+        struct.pack_into("<HHHII", b, 0x12, 1920, 1080, 32, dove & 0xFFFFFFFF, 0)
+        struct.pack_into("<II", b, 0x36, 2, dove >> 32)
+        f = self.dir / "pc/sys/kernel/boot_params/data"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b)
+
+    def uscita_accesa(self, valore):
+        """Il registro del motore video che dice DisplayPort (0x801) o TMDS (0x101): vedi hwprobe.nvidia."""
+        d = self.dir / "pc/sys/bus/pci/devices/0000_01_00.0"
+        (d / "config").write_bytes(b"\xde\x10\x84\x21\x07\x00" + bytes(58))
+        with open(d / "resource0", "wb") as fh:
+            fh.truncate(0x700000)
+            fh.seek(0x688300)
+            fh.write(struct.pack("<I", valore))
+
+    def _run(self, c, **k):
+        nome = Path(c[-1]).name
+        self.comandi.append(c)
+        if c[0] == "lsblk" and "PTUUID" in c:
+            return 0, self.guid.get(nome, "") .lower() + "\n"
+        if c[0] == "blockdev" and c[1] == "--getro":
+            return 0, f"{int(nome in self.ro)}\n"
+        if c[0] == "blockdev" and c[1] in ("--setro", "--setrw"):
+            if nome not in self.setro_rotto:
+                (self.ro.add if c[1] == "--setro" else self.ro.discard)(nome)
+            return 0, ""
+        return 0, ""
+
     def _lsblk(self):
         def disco(nome, tran, parti, modello="Finto"):
-            d = {"name": nome, "path": f"/dev/{nome}", "type": "disk", "tran": tran, "size": 64 * 10**9, "model": modello}
+            d = {"name": nome, "path": f"/dev/{nome}", "type": "disk", "tran": tran, "size": 64 * 10**9, "model": self.modelli.get(nome, modello + " " + nome)}
+            d["_disk"] = d
             return [d, *[{"name": f"{nome}{i}", "path": f"/dev/{nome}{i}", "type": "part", "size": 10**8, "_disk": d, **p}
                          for i, p in enumerate(parti, 1)]]
         mac = [{"parttype": hana.GPT_EFI, "fstype": "vfat"}, {"parttype": hana.GPT_APFS.upper(), "fstype": "apfs"}]
         self.mac = mac
         out = disco("sda", "usb", [{"label": "HML-PROVA", "fstype": "vfat"}, {"label": "HML-NVIDIA", "fstype": "ext4"}])
         out += disco("nvme0n1", "nvme", [mac[0], {"fstype": "ntfs"}]) + disco("sdb", "sata", mac)      # Windows e l'altro macOS
-        out += disco("sdc", "usb", mac + self.parti_in_piu, "Disco prova")
+        if self.interno is not None:
+            out += disco("sdc", "sata" if self.interno else "usb", mac + self.parti_in_piu, "Disco  prova")
         for n in self.altri:
             out += disco(n, "usb", mac)
         return out
@@ -132,6 +185,9 @@ class Mondo(unittest.TestCase):
         self.montaggi.append((dev, scrivi))
         nome = Path(dev).name
         self.assertIn(nome, ("sda1", "sdc1", *[f"{n}1" for n in self.altri]), "questo disco non si deve aprire mai")
+        if scrivi and nome == "sdc1" and self.interno:
+            self.assertNotIn("sdc", self.ro)
+            self.assertTrue({"nvme0n1", "sdb"} <= self.ro, "mentre si scrive su un disco interno, gli altri sono in sola lettura")
         yield self.prova if nome == "sda1" else self.efi
 
     @contextlib.contextmanager
@@ -154,7 +210,7 @@ class Mondo(unittest.TestCase):
         if not r:
             stato = "  cleanly unmounted" if self.pulito else "  not editable: the container was not cleanly unmounted (block 0)"
             return 0, f'container: transaction 9, 100 blocks of 1 bytes, {self.libero} free\n{stato}\n  volume "Preboot" role preboot editable\n' \
-                      '  volume "M27" role system editable'
+                      + "".join(f'  volume "{n}" role system editable\n' for n in self.sistemi).rstrip("\n")
         self.assertEqual(r[:2], ["--volume", "M27"])
         r, nuovo = r[2:], dict(self.volume)
         while r:
@@ -172,7 +228,7 @@ class Mondo(unittest.TestCase):
                 nuovo[p] = b""
             self.assertEqual(r[:4], ["--mode", "755" if op == "mkdir" else "644", "--owner", "0:0"])
             r = r[4:]
-        if self.edit_rotto:
+        if self.edit_rotto or "sdc" in self.ro:
             return 1, "error: write"
         self.volume = nuovo
         return 0, "written"
@@ -187,7 +243,7 @@ class Mondo(unittest.TestCase):
             nv.metti_firmware(self.disco(), nv.licenza(f), nv.firmware(f))
 
     def prepara(self, fase=1):
-        return nv.prepara(self.disco(), fase, self.pezzi, MAN, nv.impronte_registri(self.disco()))
+        return nv.prepara(self.disco(), fase, self.pezzi, MAN, nv.impronte_registri(self.disco()), nv.uscita(nv.monitor()) if fase > 2 else None)
 
     def caricatore(self, log=PRESA, state=b""):
         """Quello che fa take_try, poi una partenza del macOS normale."""
@@ -348,7 +404,7 @@ class Dischi(Mondo):
 
     def test_manifest(self):
         for c in ({"formato": 2}, {"uuid": "x"}, {"stabili": []}, {"stabili": [MAN["collezione"]["sha256"]]}, {"collezione": None},
-                  {"collezione": {**MAN["collezione"], "file": "../xkc.bin"}}):
+                  {"collezione": {**MAN["collezione"], "file": "../xkc.bin"}}, {"gpt": "x"}, {"gpt": None}):
             (self.pezzi / "manifesto.json").write_text(json.dumps({**MAN, **c}))
             self.rifiuta("va rifatta", nv.manifesto, self.pezzi)
 
@@ -374,7 +430,8 @@ class UnaSolaPartenza(Mondo):
 
     def test_arguments_of_every_phase(self):
         for f, piu in ((1, "nvc=0"), (2, "nvc_gsponly=1 nvc_sync=1"), (3, "nvc_gpuclient=0"), (4, "nvc_gpuclient=0")):
-            self.assertEqual(nv.argomenti(ARGS + " nvc=0 nvc_force=1", f), f"{ARGS} {piu}")
+            self.assertEqual(nv.argomenti(ARGS + " nvc=0 nvc_force=1 anfb=1", f), f"{ARGS} {piu}")
+            self.assertEqual(nv.argomenti(ARGS, f, ["nvc_60hz=1", "altro=1"]), f"{ARGS} {piu}" + (" nvc_60hz=1" if f > 2 else ""))
 
     def test_the_collection_gets_its_name_last(self):
         """In qualunque momento vada via la corrente, o non c'è la collezione di prova o c'è anche tutto il resto."""
@@ -434,9 +491,8 @@ class UnaSolaPartenza(Mondo):
         (self.pezzi / "xkc-nvclean.bin").write_bytes(NVCLEAN_KC[:-1])
         no("rovinata")
         (self.pezzi / "xkc-nvclean.bin").write_bytes(NVCLEAN_KC)
-        for v in ("0x1002", "0x10de"):
-            (self.dir / "pci/scheda/vendor").write_text(v)
-            (self.dir / "pci/scheda/device").write_text("0x67df" if v == "0x1002" else "0x2503")
+        for v, p in ((0x1002, 0x67DF), (0x10DE, 0x2503)):
+            self.scheda("0000_01_00.0", v, p, {1: GTX})
             no("non vedo una scheda NVIDIA")
 
     def test_no_space_in_the_boot_partition(self):
@@ -462,6 +518,209 @@ class UnaSolaPartenza(Mondo):
         self.assertIn("Non ho cambiato niente", out)
         self.assertEqual(self.file(), {nv.STATO})
         self.prepara()
+
+
+class DueSchede(Mondo):
+    """La RX 570 rimasta nello slot: conta solo quale scheda ha la schermata d'avvio."""
+
+    def test_boot_screen_on_the_gtx(self):
+        self.rx570()
+        self.assertEqual(nv.quadro()["perche"], "")
+        self.prepara()
+        out = self.parla("1", "0")
+        self.assertIn("C'è anche: AMD Radeon 1002:67df", out)
+        self.assertIn("Schermata d'avvio: sulla GTX, giusto (1920x1080, 32 bit)", out)
+        self.assertIn("non è obbligatoria", out)
+
+    def test_boot_screen_on_the_rx570(self):
+        self.rx570()
+        self.avvio(RX + 0x1000)
+        t = self.rifiuta("è sulla scheda AMD Radeon (1002:67df)", self.prepara)
+        for pezzo in ("PEG", "togli la AMD Radeon", "Non ho scritto niente"):
+            self.assertIn(pezzo, t)
+        self.assertFalse((self.a / nv.TRY).exists() or (self.a / nv.STATO).exists())
+        self.assertIn("COSÌ LA PROVA NON SI PUÒ FARE", self.parla("1", "0"))
+
+    def test_unknown_with_two_cards_is_a_no_with_one_is_a_yes(self):
+        self.avvio(0x12340000)
+        self.assertEqual((nv.quadro()["perche"], nv.quadro()["certo"]), ("", False))
+        self.rx570()
+        self.rifiuta("non riesco a capire", self.prepara)
+        (self.dir / "pc/sys/kernel/boot_params/data").unlink()
+        self.rifiuta("non riesco a capire", self.prepara)
+
+    def test_above_4_gb_is_fine_too(self):
+        self.scheda("0000_01_00.0", 0x10DE, 0x2184, {0: 0xF6000000, 1: 0x4000000000, 3: 0x4010000000})
+        self.rx570()
+        self.avvio(0x4000000000)
+        self.assertTrue(nv.quadro()["certo"])
+        self.prepara()
+
+    def test_started_in_the_old_way(self):
+        (self.dir / "pc/sys/firmware/efi").rmdir()
+        self.rifiuta("CSM", self.prepara)
+
+    def test_card_without_an_address(self):
+        self.scheda("0000_01_00.0", 0x10DE, 0x2184, {0: 0xF6000000, 1: GTX})
+        self.prepara()                              # con nvc=0 il driver non la tocca
+        nv.annulla(self.disco())
+        self.firmware()
+        self.passate(1)
+        self.rifiuta("(BAR 3)", self.prepara, 2)
+
+    def test_where_macos_really_drew_the_last_time(self):
+        self.rx570()
+        (self.a / "boot.log").write_text(f"framebuffer: 1920x1080 stride 1920 at {RX:#x} (passed to kernel)\n")
+        self.rifiuta("L'ultima volta macOS 27 è partito con la schermata su un'altra scheda", self.prepara)
+        (self.a / "boot.log").write_text(f"framebuffer: 1920x1080 stride 1920 at {GTX:#x} (passed to kernel)\n")
+        self.prepara()
+
+    def test_who_takes_the_cards(self):
+        """chi_prende.py: gli elenchi dei driver sono inventati."""
+        import plistlib
+        def kext(nome, **p):
+            d = self.dir / f"{nome}.kext"
+            d.mkdir(exist_ok=True)
+            (d / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": f"net.summyt.anathema.{nome}", "IOKitPersonalities": {"x": p}}))
+            return str(d)
+        nostro = kext("nvclean", IOProviderClass="IOPCIDevice", IOPCIMatch="0x000010de&0x0000ffff", IOPCIClassMatch="0x03000000&0xff000000")
+        prog = str(LIB.parents[4] / "tools/ricerca-nvidia/pc-1660/chi_prende.py")
+        for piu, rc in ((dict(IOProviderClass="IOResources"), 0), (dict(IOProviderClass="IOPCIDevice", IOPCIMatch="0x11111234"), 0),
+                        (dict(IOProviderClass="IOPCIDevice"), 1), (dict(IOProviderClass="IOPCIDevice", IOPCIMatch="0x1234 0x67df1002&0xfff0ffff"), 1),
+                        (dict(IOProviderClass="IOPCIDevice", IOPCIClassMatch="0x04030000&0xffff0000"), 1),
+                        (dict(IOProviderClass="IOPCIDevice", IOPCIPrimaryMatch="0x00001002&0xffff"), 1),
+                        (dict(IOProviderClass="IOPCIDevice", IONameMatch=["pci1002,67df"]), 1)):
+            r = subprocess.run([sys.executable, prog, nostro, kext("altro", **piu)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r.returncode, rc, f"{piu} {r.stdout}{r.stderr}")
+        self.assertEqual(subprocess.run([sys.executable, prog, kext("altro", IOProviderClass="IOResources")], capture_output=True).returncode, 1)
+
+
+class Uscita(Mondo):
+    """HDMI o DisplayPort: nvc_60hz=1 solo nella riga di prova, mai in xargs.txt."""
+
+    def riga(self):
+        return (self.a / nv.ARGS_TRY).read_text()
+
+    def pronto(self):
+        self.firmware()
+        self.passate(1, 2)
+
+    def test_displayport_and_hdmi_from_the_card(self):
+        self.pronto()
+        for valore, piu, nome in ((0x801, "", "DisplayPort"), (0x101, " nvc_60hz=1", "HDMI")):
+            self.uscita_accesa(valore)
+            out = self.parla("3", "PREPARA", "0")
+            self.assertIn(f"Monitor: {nome}", out)
+            self.assertEqual(self.riga(), f"{ARGS} nvc_gpuclient=0{piu}")
+            self.assertEqual((self.a / "xargs.txt").read_text(), ARGS)
+            self.assertIn(nome, nv.stato(self.disco())["monitor"])
+            nv.annulla(self.disco())
+
+    def test_asks_when_not_sure(self):
+        self.pronto()
+        for risposta, piu in (("1", " nvc_60hz=1"), ("2", ""), ("3", " nvc_60hz=1"), ("", " nvc_60hz=1"), ("9", " nvc_60hz=1")):
+            out = self.parla("3", risposta, "PREPARA", "0")
+            self.assertIn("HDMI o DisplayPort?", out)
+            self.assertEqual(self.riga(), f"{ARGS} nvc_gpuclient=0{piu}", risposta)
+            self.assertEqual((self.a / "xargs.txt").read_text(), ARGS)
+            nv.annulla(self.disco())
+
+    def test_not_asked_before_the_screen_phases(self):
+        self.assertNotIn("DisplayPort", self.parla("3", "PREPARA", "0"))
+        self.assertEqual(self.riga(), ARGS + " nvc=0")
+
+    def test_in_the_summary(self):
+        self.pronto()
+        self.uscita_accesa(0x101)
+        self.parla("3", "PREPARA", "0")
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode())
+        out = self.parla("4", "s", "s", "0")
+        self.assertIn("Argomenti della fase: nvc_gpuclient=0 nvc_60hz=1", out)
+        self.assertIn("Monitor: HDMI", out)
+
+
+class DiscoInterno(Mondo):
+    """L'SSD con macOS 27 dentro il PC, accanto a Windows e all'altro macOS."""
+
+    def setUp(self):
+        super().setUp()
+        self.interno, self.guid["sdc"] = True, GPT
+
+    def test_only_with_its_name(self):
+        out = self.parla("3", "un altro nome", "3", "", "3", "disco prova SDC", "PREPARA", "0")
+        self.assertEqual(out.count("Il nome non è lo stesso"), 2)
+        self.assertIn("disco INTERNO: Disco prova sdc", out)
+        self.assertIn("altri dischi interni (2)", out)
+        self.assertIn("Pronta: fase 1", out)
+        self.assertTrue((self.a / nv.TRY).exists())
+        self.assertEqual({d for d, _ in self.montaggi}, {"/dev/sdc1"})      # Windows e l'altro macOS mai aperti
+        self.assertEqual(self.ro, set())            # tornando alla guida tutto è com'era
+
+    def test_firmware_and_undo_go_through_the_same_door(self):
+        with nv.protetti() as tutti:
+            self.assertTrue(tutti)
+            d = self.disco()
+            self.rifiuta("non è stato confermato", nv.prepara, d, 1, self.pezzi, MAN)
+            self.rifiuta("non è stato confermato", self.firmware)
+            self.assertEqual(self.volume, {})
+            self.assertTrue(nv.conferma(d, "Disco prova sdc"))
+            self.firmware()
+            self.assertTrue(nv.togli_firmware(d))
+            self.assertEqual(self.ro, {"nvme0n1", "sdb", "sdc"})            # dopo ogni scrittura si richiude
+        self.assertTrue(nv.da_confermare(d))        # la conferma vale finché si resta nella voce
+
+    def test_other_code_or_no_code_in_the_manifest(self):
+        with nv.protetti():
+            self.assertEqual(self.disco()["disco"], "/dev/sdc")
+            self.guid["sdc"] = ALTRA_GPT
+            self.montaggi.clear()
+            t = self.rifiuta("Non trovo il disco", self.disco)
+            self.assertIn("Dischi interni non aperti, perché non sono quello della prova: 3", t)
+            self.guid["sdc"] = GPT
+            self.rifiuta("Non trovo il disco", nv.disco_della_prova, {k: v for k, v in MAN.items() if k != "gpt"})
+            self.assertEqual(self.montaggi, [])
+
+    def test_a_disk_that_cannot_be_protected(self):
+        self.setro_rotto.add("nvme0n1")
+        out = self.parla("3", "0")
+        self.assertIn("solo con un disco USB", out)
+        self.assertIn("serve un disco USB", out)
+        self.assertEqual(self.montaggi, [])
+
+    def test_same_name_as_another_disk(self):
+        for altro, nome in (("sdb", "Disco prova sdc"), ("sdc", "")):
+            self.modelli = {altro: nome}
+            with nv.protetti():
+                self.rifiuta("stesso nome di un altro disco", self.disco)
+        self.assertEqual(self.montaggi, [])
+
+    def test_changed_after_the_name_was_written(self):
+        with nv.protetti():
+            d = self.disco()
+            nv.conferma(d, d["nome"])
+            self.guid["sdc"] = ALTRA_GPT
+            self.rifiuta("sono cambiati", nv.prepara, d, 1, self.pezzi, MAN)
+            self.guid["sdc"] = GPT
+            self.ro.discard("nvme0n1")
+            self.rifiuta("sono cambiati", nv.prepara, d, 1, self.pezzi, MAN)
+        self.assertFalse((self.a / nv.TRY).exists())
+        self.assertFalse(any(w for _, w in self.montaggi))
+
+    def test_another_macos_in_the_same_container(self):
+        self.sistemi = ["M27", "Macintosh HD"]
+        with nv.protetti():
+            self.rifiuta("non c'è solo il macOS 27", self.disco)
+
+    def test_the_same_disk_twice(self):
+        self.altri = ["sdd"]
+        with nv.protetti():
+            self.rifiuta("due dischi", self.disco)
+
+    def test_a_disk_already_read_only_stays_so(self):
+        self.interno, self.ro = False, {"sdb"}
+        with nv.protetti():
+            self.assertEqual(self.ro, {"sdb", "nvme0n1"})
+        self.assertEqual(self.ro, {"sdb"})
 
 
 class Registri(Mondo):
@@ -528,6 +787,30 @@ class Registri(Mondo):
         with mock.patch.object(nv, "_scrivi", side_effect=OSError(28, "pieno")):
             self.rifiuta("restano sul disco", nv.salva, self.disco(), r, "x", nv.RIUSCITA)
         self.assertTrue((self.a / "boot-try.log").exists())
+
+    def test_what_the_logs_say_about_the_card_space(self):
+        """Le righe di A48 § 4.2, com'è scritte nei sorgenti di NVClean e del caricatore."""
+        def parole(stato="", prova="", nuovo=True):
+            return "\n".join(nv._in_parole({"grezzi": {"nvclean.state": stato.encode(), "boot-try.log": prova.encode()}, "nuovo": nuovo}))
+        for riga in ("01:00.0: BAR1 has no address assigned: leaving the card", "BAR3 reads as address 0: leaving", "BAR1 0xc0000000-0xcfffffff is outside every host bridge window",
+                     "BAR3 0xf0000000-0xf1ffffff overlaps PCI configuration space (MCFG)", "BAR1: config registers say 0xc0000000, IOKit 0xd0000000: using",
+                     "BARs usable: BAR0 yes, BAR1 NO, BAR3 yes", "nvc_gpu_start: BARs not usable, refused", "Check Above 4G Decoding.",
+                     "BAR1 0xc0000000 +256 MB: the root port forwards only 64 MB of it"):
+            self.assertIn("(BAR): PROBLEMA", parole(riga), riga)
+            self.assertIn("(BAR): non si sa", parole(riga, nuovo=False), riga)
+        self.assertIn("(BAR): a posto", parole("pinned:\n BARs usable: BAR0 yes, BAR1 yes, BAR3 yes"))
+        self.assertIn("non è completo", parole("host bridge PCI0: no _CRS\nBARs usable: BAR0 yes, BAR1 yes, BAR3 yes"))
+        for riga in ("no usable boot screen (no linear", "the boot screen (0xe0000000, 32 bpp) is not in this card's BAR1: not taking it"):
+            self.assertIn("Schermata d'avvio: PROBLEMA", parole(riga))
+        for riga in ("pci64: graphics card 01:00.0 is above 4 GiB and needs 288 MiB in one piece, largest free piece below 0x1-0x2: does not fit, a -> b", "rebar: stays 8192 MiB"):
+            self.assertIn("«Above 4G» c'è ed è accesa", parole(prova=riga))
+        bene = parole(prova="pci64: no graphics card above 4 GiB, boot line left alone\nrebar 01:00.0 10de:2184: BAR1 256 MiB, small enough for macOS, left alone\n"
+                      f"framebuffer: 1920x1080 stride 1920 at {GTX:#x} (passed to kernel)\n")
+        self.assertNotIn("PROBLEMA", bene)
+        self.assertNotIn("Above", bene)
+        self.assertIn("sulla scheda NVIDIA, giusto", bene)
+        self.rx570()
+        self.assertIn("PROBLEMA, era sulla scheda AMD Radeon", parole(prova=f"framebuffer: 1x1 stride 1 at {RX:#x} (passed to kernel)"))
 
     def test_nothing_private_in_a_clean_line(self):
         for r in ("GPU-1a2b3c4d-1111-2222-3333-444455556666", "mac 00:11:22:aa:bb:cc", "at 0xffffff8012345678", "Serial Number: C02ABC",

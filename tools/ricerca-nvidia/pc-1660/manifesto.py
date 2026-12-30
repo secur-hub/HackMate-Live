@@ -2,11 +2,14 @@
 """Il manifesto dei pezzi della prova, che hmlnvidia.py pretende (manifesto()).
 
   manifesto.py collezione XKC ANATHEMA UUID       la parte che si sa quando si fa la collezione
-  manifesto.py finale COLLEZIONE.json XKC_STABILE...   più le impronte delle collezioni stabili con cui la prova può partire
+  manifesto.py finale COLLEZIONE.json GPT XKC_STABILE...   più il GUID della tabella GPT del disco della prova (dall'uscita di
+                                                     disco.sh) e le impronte delle collezioni stabili con cui la prova può partire
+Il GUID è quello che permette di usare un SSD interno: hmlnvidia.py apre solo quello che ce l'ha uguale.
 Scrive sullo standard output.
 """
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -22,7 +25,10 @@ if sys.argv[1] == "collezione":
            "collezione": {"file": Path(xkc).name, "byte": Path(xkc).stat().st_size, "sha256": sha(xkc)}}
 elif sys.argv[1] == "finale":
     doc = json.loads(Path(sys.argv[2]).read_text())
-    doc["stabili"] = sorted({sha(p) for p in sys.argv[3:]})
+    doc["gpt"] = sys.argv[3].strip().upper()
+    if not re.fullmatch(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", doc["gpt"]):
+        sys.exit("il GUID del disco non è valido")
+    doc["stabili"] = sorted({sha(p) for p in sys.argv[4:]})
     if not doc["stabili"] or doc["collezione"]["sha256"] in doc["stabili"]:
         sys.exit("le collezioni stabili mancano o sono uguali a quella di prova")
 else:

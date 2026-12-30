@@ -46,6 +46,8 @@ python3 -I /ricerca/collezione-anathema.py lista "$M/stick/xkc.bin" "$W/lista-nu
 for f in xkernel xcp.bin xcp2.bin xcp3.bin xmark.bin; do
 	[ "$(mcopy -n -i "$ORIG" ::/anathema/$f - | sha256sum)" = "$(mcopy -n -i "$M/stick/stick.img" ::/anathema/$f - | sha256sum)" ] || { echo "$f diverso da quello della copia"; exit 7; }; done
 ! grep -A200 '^UNRESOLVED' /work/kcbuild-nvidia.log | grep "net\.summyt\." || { echo "simboli aperti nei nostri kext"; exit 7; }
+# con la RX 570 ancora nello slot: nessun driver di Anathema la deve prendere
+python3 -I /pc-1660/chi_prende.py "$M/stick/xkc.bin"
 # la stessa correzione dell'attesa della grafica che riceve la collezione stabile quando si scrive il disco
 python3 -I /hml/attesa_grafica.py immagine metti "$M/stick/stick.img"
 mcopy -o -n -i "$M/stick/stick.img" ::/anathema/xkc.bin /work/nvidia/xkc-nvclean.bin
