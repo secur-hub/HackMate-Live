@@ -10,6 +10,9 @@
 #ifndef TITOLO
 #define TITOLO L"HackMate prova"
 #endif
+#ifdef FINTA
+__declspec(dllimport) int hml_finta(void);   // da hmlfinta.dll, nostra: se manca il programma non parte (prove dei componenti)
+#endif
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     if (m == WM_PAINT) { PAINTSTRUCT p; HDC c = BeginPaint(w, &p); RECT r; GetClientRect(w, &r); HBRUSH h = CreateSolidBrush(COLORE); FillRect(c, &r, h); DeleteObject(h); EndPaint(w, &p); return 0; }
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
@@ -17,6 +20,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
 }
 int WINAPI wWinMain(HINSTANCE h, HINSTANCE x, PWSTR riga, int come) {
     (void)x; (void)riga; WCHAR f[32768], d[32768]; char t[65536]; int n;
+#ifdef FINTA
+    if (hml_finta() != 42) return 4;
+#endif
     HMODULE m = LoadLibraryW(L"d3d11.dll"); HRESULT (WINAPI *crea)(void *, int, void *, UINT, void *, UINT, UINT, void **, void *, void **) = m ? (void *)GetProcAddress(m, "D3D11CreateDevice") : NULL;
     // Con DXMT basta averla caricata: creare il dispositivo sulla scheda grafica finta dei Mac di GitHub ferma il programma dentro Metal.
     void *disp = NULL; HRESULT e = crea && !GetModuleHandleW(L"winemetal.dll") ? crea(NULL, 1, NULL, 0, NULL, 0, 7, &disp, NULL, NULL) : -1;

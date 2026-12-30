@@ -23,11 +23,13 @@ codesign -s - -f "$M/lib/winbridge.dylib"
 echo "wine-11.23 unito-$(cat "$N/SHA256.txt" "$N/office.reg" "$R"/*.m "$R"/*.c | shasum -a 256 | cut -c1-10) mono-11.3.0 gecko-2.47.4" | tee "$M/versione.txt"
 
 echo "== app"; P="$Q/app"
-swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Motore,Avviatori,Attivita,Avviatore,Finestra}.swift
+swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Riconosci,Motore,Componenti,Avviatori,Attivita,Avviatore,Finestra}.swift
 $C -o "$A/MacOS/Programmi Windows" "$P/main.c" -L"$A/Frameworks" -lProgrammi -Wl,-rpath,@executable_path/../Frameworks
 $C -fobjc-arc -framework AppKit -o "$A/Resources/avvia" "$P/avvia.m"
 swiftc -o disegna "$P/icona.swift"; ./disegna "$A/Resources/icona.icns"; ./disegna --generica "$A/Resources/generica.icns"
 sed "s/@VERSIONE@/$V/" "$P/Info.plist" > "$A/Info.plist"; plutil -lint "$A/Info.plist"; cp "$S" "$A/Resources/strumento.exe"; cp "$N/office.reg" "$Q/LEGGIMI.txt" "$A/Resources/"
+# i componenti gratuiti di Microsoft: solo il catalogo e gli script che li scaricano da Microsoft sul Mac dell'utente, dopo il suo «Accetto»
+if [ -f "$Q/componenti/catalogo.json" ]; then cp -R "$Q/componenti" "$A/Resources/componenti"; rm -rf "$A/Resources/componenti/prove"; python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$A/Resources/componenti/catalogo.json"; else echo "niente catalogo dei componenti: la finestra lo dirà"; fi
 Z="$A/Resources/Licenze"; cp "$N"/licenze/* "$N/CARATTERI.txt" "$Z/"; cp "$N/PATCH.txt" "$Z/correzioni-di-Wine.txt"; mkdir "$Z/correzioni"; cp "$N"/patches/* "$Z/correzioni/"
 cp arrack/LICENSE "$Z/GPL-3.0.txt"; cp "$Q/LICENZE.txt" "$Z/00-LEGGIMI.txt"
 curl -fsSL --retry 4 -o "$Z/MPL-2.0-gecko.txt" https://www.mozilla.org/media/MPL/2.0/index.txt; echo "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  $Z/MPL-2.0-gecko.txt" | shasum -a 256 -c -
@@ -36,6 +38,7 @@ echo "librerie portate dal Wine di Gcenx:"; (cd "$M/lib" && ls *.dylib | tr '\n'
 
 echo "== controlli"
 if find "$L/Programmi Windows.app" -iname '*lsteamclient*' | grep .; then echo "::error::c'è il ponte con Steam"; exit 1; fi
+if [ -d "$A/Resources/componenti" ] && find "$A/Resources/componenti" -type f \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.msi' -o -iname '*.cab' -o -iname '*.msu' -o -iname '*.ttf' -o -iname '*.zip' \) | grep .; then echo "::error::file binari fra i componenti: devono scaricarsi da Microsoft, non stare nell'app"; exit 1; fi
 if find "$L/Programmi Windows.app" -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'segoe*' -o -iname 'consola*' -o -iname 'winword*' -o -iname 'riched20.dll.ms' \) | grep .; then echo "::error::file di Microsoft"; exit 1; fi
 for f in "$A/MacOS/Programmi Windows" "$A/Frameworks/libProgrammi.dylib" "$A/Resources/avvia" "$M/bin/wine" "$M/bin/wineserver" "$M/lib/winbridge.dylib"; do echo "$(basename "$f"): $(lipo -archs "$f"), da macOS $(otool -l "$f" | awk '/minos|LC_VERSION_MIN/{print $2; exit} /version /{print $2; exit}')"; done
 xattr -cr "$L/Programmi Windows.app"; codesign -s - -f "$A/Frameworks/libProgrammi.dylib"; codesign -s - -f "$A/Resources/avvia"; codesign -s - -f "$L/Programmi Windows.app"; codesign --verify --strict "$L/Programmi Windows.app"; echo "firma buona"

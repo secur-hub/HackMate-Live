@@ -5,7 +5,7 @@ name: prova-programmi-windows
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
 on:
   push:
-    branches: [prova/programmi-windows]
+    branches: [prova/programmi-windows, prova/f32b]
     paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: prova-programmi-windows
+  group: prova-programmi-windows-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -33,6 +33,16 @@ jobs:
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
+      - name: Riconoscimento dei componenti di Microsoft (solo nomi e messaggi, nessun file di Microsoft)
+        if: always()
+        run: |
+          swiftc -o componenti tools/programmi-windows/app/Riconosci.swift tools/programmi-windows/prove/componenti.swift && ./componenti
+          # gli script finti: senza --accetto-licenza non fanno niente
+          A=$(mktemp -d); mkdir -p "$A/drive_c/windows/system32"; F=tools/programmi-windows/prove/componenti-finti
+          set +e; bash $F/installa-componente.sh "$A" finto-vc; c=$?; set -e; rm -f $F/chiamate.txt
+          [ $c = 2 ] && [ ! -e "$A/componenti-finti" ] && [ "$(bash $F/elenco-componenti.sh "$A")" = "[]" ] || { echo "::error::lo script finto ha fatto qualcosa senza licenza"; exit 1; }
+          echo "senza --accetto-licenza: codice 2, niente scaricato"
+          if [ -f tools/programmi-windows/componenti/catalogo.json ]; then python3 -c 'import json,sys; json.load(open(sys.argv[1]))' tools/programmi-windows/componenti/catalogo.json; echo "catalogo vero leggibile"; fi
       - name: Programmi e installatori di prova
         if: always()
         run: |
@@ -62,7 +72,7 @@ jobs:
   prove:
     needs: app
     if: "!contains(github.event.head_commit.message, 'solo app')"
-    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna] } }
+    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna, componenti] } }
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
