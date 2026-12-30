@@ -30,6 +30,7 @@ trap fine EXIT
 
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
 hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$DMG" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || exit 1
+ditto -x -k "${DMG%.dmg}.zip" "$T/zip" && diff -r "$T/zip/Programmi Windows.app" "$APP" > /dev/null && codesign --verify --strict "$T/zip/Programmi Windows.app" && ok "nel file .zip c'è la stessa app" || no "file .zip"
 codesign --verify --strict "$APP" && ok "firma intera dopo la copia in Applicazioni"
 launchctl setenv HML_PROVA "$P"; mkdir -p "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents"; cp "$N"/Installa*.exe "$N"/*.msi "$HOME/Downloads/"; cp "$N/portatile.exe" "$HOME/Desktop/"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"; sleep 3
@@ -53,7 +54,7 @@ base() {
   prova "icona vera presa dal .exe" test "$(g icona "$AV/Prova Programma.app/Contents/Resources/icona.icns" | cut -d' ' -f1)" = ff00ff
   prova "niente .lnk lasciati sulla Scrivania del Mac" test -z "$(find "$HOME/Desktop" -name '*.lnk')"
   segna; rispondi "ambiente=Annulla"; open "$HOME/Downloads/Installa Prova Gioco.exe"; aspetta 60 dopo 'finito Installa Prova Gioco'; prova "la scelta è ricordata: nessuna domanda per lo stesso file" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda ambiente'"
-  comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
+  segna; comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; prova "icone e titoli al loro posto nella finestra" dopo 'disposizione giusta'; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
 
   sessione "un programma che ne installa un altro da solo"
   WINEPREFIX="$B/Giochi" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d' "$APP/Contents/Resources/motore/bin/wine" "$HOME/Downloads/Installa Prova Aggiunta.exe" > /dev/null 2>&1 < /dev/null

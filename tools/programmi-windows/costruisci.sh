@@ -41,4 +41,6 @@ for f in "$A/MacOS/Programmi Windows" "$A/Frameworks/libProgrammi.dylib" "$A/Res
 xattr -cr "$L/Programmi Windows.app"; codesign -s - -f "$A/Frameworks/libProgrammi.dylib"; codesign -s - -f "$A/Resources/avvia"; codesign -s - -f "$L/Programmi Windows.app"; codesign --verify --strict "$L/Programmi Windows.app"; echo "firma buona"
 du -sh "$L/Programmi Windows.app" "$M" "$M"/{bin,lib,share} "$M/share/wine/"{mono,gecko}
 mkdir immagine; mv "$L/Programmi Windows.app" immagine/; ln -s /Applications immagine/Applicazioni; cp "$Q/LEGGIMI.txt" immagine/
-hdiutil create -quiet -volname "Programmi Windows" -srcfolder immagine -fs HFS+ -format ULMO "$U/Programmi-Windows-$V.dmg"; ls -l "$U"; shasum -a 256 "$U"/*.dmg | tee "$U/SHA256.txt"
+# anche in .zip: nei PC con macOS 27 di Anathema le immagini .dmg non si aprono
+(cd immagine && ditto -c -k --sequesterRsrc --keepParent "Programmi Windows.app" "$U/Programmi-Windows-$V.zip")
+hdiutil create -quiet -volname "Programmi Windows" -srcfolder immagine -fs HFS+ -format ULMO "$U/Programmi-Windows-$V.dmg"; ls -l "$U"; shasum -a 256 "$U"/*.dmg "$U"/*.zip | tee "$U/SHA256.txt"

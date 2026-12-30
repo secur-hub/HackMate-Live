@@ -22,7 +22,9 @@ avviato() { [ "$(wc -l < "$1" 2>/dev/null || echo 0)" -gt "$2" ]; }
 apri() { # nome colore cartella-del-programma
   local f="$3/avvii.txt" n; n=$(wc -l < "$f" 2>/dev/null || echo 0); open "$AV/$1.app"; aspetta 240 avviato "$f" "$n"; local e=$?; sleep 6; [ $e = 0 ] && vedi "$2" "$1"; return $e; }
 
-if hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$W"/*.dmg; then echo "ok immagine aperta"; ditto "$T/dmg/Programmi Windows.app" "$APP"; hdiutil detach -quiet "$T/dmg"
+echo "immagine .dmg: $(hdiutil attach -nobrowse -mountpoint "$T/dmg" "$W"/*.dmg 2>&1 | tail -1 | cut -c1-150)"; hdiutil detach -quiet "$T/dmg" 2>/dev/null
+if ditto -x -k "$W"/*.zip /Applications; then echo "ok app aperta dal file .zip"
+elif hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$W"/*.dmg; then echo "ok immagine aperta"; ditto "$T/dmg/Programmi Windows.app" "$APP"; hdiutil detach -quiet "$T/dmg"
 else echo "NO immagine .dmg non aperta: si usa la copia dell'app"; tar xzf "$W/app.tgz" -C /Applications; fi
 prova "firma intera in Applicazioni" codesign --verify --strict "$APP"; du -sm "$APP" | cut -f1 | sed 's/^/MB dell app: /'
 mkdir -p "$HOME/Downloads" "$HOME/Documents"; cp "$W"/nostri/Installa*.exe "$W"/nostri/*.msi "$HOME/Downloads/"
@@ -33,13 +35,14 @@ vedi niente "scrivania vuota"
 
 echo "== 1 apertura"; prova "l'app si apre" app; sleep 5; prova "e mostra la sua finestra" test "$(g finestre "Programmi Windows")" -ge 1
 g elenco x | sort | uniq -c | sed 's/^/  finestra /'
-comando "foto $R/vuota.png"; sleep 6
+disposta() { segna; comando "foto $R/$1.png"; aspetta 20 dopo 'disposizione giusta'; }
+prova "finestra vuota in ordine" disposta vuota
 echo "== 2 ambienti e installazioni"
 prova "Programmi creato e .exe installato" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
 prova "Giochi creato e .exe installato" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"
 prova ".msi installato" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
 ls "$AV" | sed 's/^/  icona /'; du -sm "$B/Programmi" "$B/Giochi" | sed "s|$B/|MB |"; df -g / | tail -1
-comando "foto $R/con-programmi.png"; sleep 6
+prova "finestra con i programmi in ordine" disposta con-programmi
 echo "== 3 avviatori ad app chiusa"
 chiudi_app; spegni; prova "l'app è chiusa" test -z "$(pgrep -f 'MacOS/Programmi Windows')"
 prova "Prova Programma" apri "Prova Programma" ff00ff "$PP"; pkill -f 'Prova Programma.programma.exe'; sleep 5
@@ -57,5 +60,7 @@ prova "l'app si riapre" app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; s
 prova "Ripara riesce" eval "aspetta 900 dopo 'elenco Programmi|guaio Programmi'; dopo 'riparato Programmi'"
 prova "registro rimesso dalla copia" dopo 'registro rimesso'; prova "l'icona buttata è tornata" test -d "$AV/Prova Programma.app"
 prova "dopo Ripara si apre" apri "Prova Programma" ff00ff "$PP"
-grep -h . "$D" | tail -30 | sed 's/^/  diario /'; spctl --assess -v "$APP" 2>&1 | sed 's/^/Gatekeeper: /'
+echo "== 6 come appena scaricata"      # con il segno di macOS per i file presi da Internet. Se compare un avviso non si preme niente
+chiudi_app; spegni; xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$APP"; : > "$D"; open "$APP" 2>&1 | head -3
+if aspetta 60 grep -q 'app pronta' "$D"; then echo "si apre senza avvisi"; else echo "non si apre da sola"; fi; g elenco x | sort | uniq -c | sed 's/^/  finestra /'
 cp "$B"/Registri/*.log "$R/" 2>/dev/null; chiudi_app; spegni; launchctl unsetenv HML_PROVA; echo "== finito"

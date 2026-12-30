@@ -121,7 +121,7 @@ jobs:
         run: |
           G="-R $GITHUB_REPOSITORY"; P=/work/pacco; mkdir -p $P
           a=$GITHUB_RUN_ID; [ "${{ needs.attrezzi.result }}" = success ] || a=$ATTREZZI_DA
-          gh run download "$a" $G -n programmi-m27-attrezzi -D $P; gh run download "$APP_DA" $G -n programmi-windows -D app; cp app/*.dmg $P/
+          gh run download "$a" $G -n programmi-m27-attrezzi -D $P; gh run download "$APP_DA" $G -n programmi-windows -D app; cp app/*.dmg $P/; cp app/*.zip $P/ 2>/dev/null || true
           gh run download "$APP_DA" $G -n programmi-nostri -D $P/nostri; cp tools/programmi-windows/m27/utente.sh $P/; chmod 755 $P/guarda $P/utente.sh
           f=/work/pacco.tar.gz; tar cf - -C $P . | gzip -1 > $f; n=$(stat -c %s $f); [ "$n" -lt $((3000 * 1048576)) ]
           truncate -s 4G /work/app.raw; printf 'label: gpt\n2048,,U\n' | sfdisk -q /work/app.raw   # tipo EFI: macOS non chiede di inizializzarlo

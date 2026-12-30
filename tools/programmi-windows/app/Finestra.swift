@@ -31,7 +31,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "chiudi": a.map(Sezione.chiudi)
         case "rimuovi": p.map(Tessera.rimuovi)
         case "avvia": p.map(Centro.solo.avvia)
-        case "foto": if let v = finestra?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
+        case "foto": diario("disposizione \(finestra?.inOrdine == true ? "giusta" : "sbagliata")"); if let v = finestra?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
         default: diario("comando sconosciuto")
         }
     }
@@ -145,6 +145,7 @@ final class Finestra: NSWindow, NSWindowDelegate {
         c.cambiato = { [weak self] in self?.aggiorna() }; aggiorna(); if !setFrameUsingName("principale") { center() }
         orologio = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tempi() }
     }
+    var inOrdine: Bool { sezioni.allSatisfy(\.inOrdine) }
     func windowDidBecomeKey(_ n: Notification) { sezioni.forEach { $0.aggiorna() } }
     private func tempi() { for case let r as RigaAttivita in attivita.arrangedSubviews { r.tempo() } }
     private func aggiorna() {
@@ -191,9 +192,18 @@ final class RigaAttivita: NSStackView {
     }
 }
 
+/// Il riquadro dei programmi. Disegnato qui: in macOS 27 NSBox non segue più il suo contenuto, e le icone finivano sopra il titolo.
+final class Riquadro: NSView {
+    var acceso = false { didSet { needsDisplay = true } }
+    override func draw(_ r: NSRect) {
+        let s: CGFloat = acceso ? 2 : 1, p = NSBezierPath(roundedRect: bounds.insetBy(dx: s / 2, dy: s / 2), xRadius: 10, yRadius: 10); p.lineWidth = s
+        NSColor.controlBackgroundColor.setFill(); p.fill(); (acceso ? NSColor.controlAccentColor : .separatorColor).setStroke(); p.stroke()
+    }
+}
+
 /// Un ambiente: titolo, comandi e programmi.
 final class Sezione: NSView {
-    private let a: Ambiente; private unowned let app: App; private let stato = testo("", .systemFont(ofSize: 12), .secondaryLabelColor), griglia = Griglia(), vuoto: NSTextField, scatola = NSBox(); private var bottoni: [Bottone] = [], mostrati: [Programma]?
+    private let a: Ambiente; private unowned let app: App; private let stato = testo("", .systemFont(ofSize: 12), .secondaryLabelColor), griglia = Griglia(), vuoto: NSTextField, scatola = Riquadro(); private var bottoni: [Bottone] = [], mostrati: [Programma]?
     init(_ x: Ambiente, _ ap: App) {
         a = x; app = ap; vuoto = testo("Qui non c'è ancora niente. Trascina qui un file .exe o .msi per installarlo in «\(x.nome)».", .systemFont(ofSize: 13), .secondaryLabelColor, righe: 2)
         super.init(frame: .zero); registerForDraggedTypes([.fileURL])
@@ -201,12 +211,11 @@ final class Sezione: NSView {
         let nomi = NSStackView(views: [titolo, NSStackView(views: [sotto, stato])]); nomi.orientation = .vertical; nomi.alignment = .leading; nomi.spacing = 1; nomi.setHuggingPriority(.defaultLow, for: .horizontal)
         bottoni = [Bottone("Apri la cartella") { NSWorkspace.shared.open(Posti.dischi(x)) }, Bottone("Chiudi tutto") { Sezione.chiudi(x) }, Bottone("Ripara") { Sezione.ripara(x) }]
         let testa = NSStackView(views: [nomi, molla()] + bottoni); testa.spacing = 8; testa.alignment = .centerY
-        scatola.boxType = .custom; scatola.cornerRadius = 10; scatola.borderWidth = 1; scatola.borderColor = .separatorColor; scatola.fillColor = .controlBackgroundColor; scatola.contentViewMargins = NSSize(width: 12, height: 12)
-        let dentro = NSStackView(views: [vuoto, griglia]); dentro.orientation = .vertical; dentro.alignment = .leading; dentro.translatesAutoresizingMaskIntoConstraints = false; scatola.contentView = NSView(); scatola.contentView!.addSubview(dentro)
-        let tutto = NSStackView(views: [testa, scatola]); tutto.orientation = .vertical; tutto.alignment = .leading; tutto.spacing = 10; tutto.translatesAutoresizingMaskIntoConstraints = false; addSubview(tutto); let k = scatola.contentView!
+        let dentro = NSStackView(views: [vuoto, griglia]); dentro.orientation = .vertical; dentro.alignment = .leading; dentro.translatesAutoresizingMaskIntoConstraints = false; scatola.addSubview(dentro)
+        let tutto = NSStackView(views: [testa, scatola]); tutto.orientation = .vertical; tutto.alignment = .leading; tutto.spacing = 10; tutto.translatesAutoresizingMaskIntoConstraints = false; addSubview(tutto); let k = scatola
         NSLayoutConstraint.activate([tutto.leadingAnchor.constraint(equalTo: leadingAnchor), tutto.trailingAnchor.constraint(equalTo: trailingAnchor), tutto.topAnchor.constraint(equalTo: topAnchor), tutto.bottomAnchor.constraint(equalTo: bottomAnchor),
             testa.widthAnchor.constraint(equalTo: tutto.widthAnchor), scatola.widthAnchor.constraint(equalTo: tutto.widthAnchor), griglia.widthAnchor.constraint(equalTo: dentro.widthAnchor), vuoto.widthAnchor.constraint(equalTo: dentro.widthAnchor),
-            dentro.leadingAnchor.constraint(equalTo: k.leadingAnchor), dentro.trailingAnchor.constraint(equalTo: k.trailingAnchor), dentro.topAnchor.constraint(equalTo: k.topAnchor), dentro.bottomAnchor.constraint(equalTo: k.bottomAnchor)])
+            dentro.leadingAnchor.constraint(equalTo: k.leadingAnchor, constant: 13), dentro.trailingAnchor.constraint(equalTo: k.trailingAnchor, constant: -13), dentro.topAnchor.constraint(equalTo: k.topAnchor, constant: 13), dentro.bottomAnchor.constraint(equalTo: k.bottomAnchor, constant: -13)])
         aggiorna()
     }
     required init?(coder: NSCoder) { nil }
@@ -216,6 +225,12 @@ final class Sezione: NSView {
         bottoni.forEach { $0.isEnabled = m.esiste && !lavora }; bottoni[0].isEnabled = m.esiste
         vuoto.isHidden = !p.isEmpty; griglia.isHidden = p.isEmpty
         if mostrati != p { mostrati = p; griglia.metti(p.map { Tessera($0, app) }) }
+    }
+
+    /// Per le prove: quello che si vede sta dentro il riquadro, e il riquadro sotto il titolo?
+    var inOrdine: Bool {
+        layoutSubtreeIfNeeded(); let r = scatola.convert(scatola.bounds, to: nil), b = bottoni[0].convert(bottoni[0].bounds, to: nil)
+        return r.height > 30 && r.maxY <= b.minY && [vuoto, griglia].filter { !$0.isHidden }.allSatisfy { r.insetBy(dx: -1, dy: -1).contains($0.convert($0.bounds, to: nil)) }
     }
 
     static func chiudi(_ a: Ambiente) {
@@ -242,8 +257,8 @@ final class Sezione: NSView {
 
     // MARK: trascinare un file sulla sezione ne sceglie l'ambiente
     private func file(_ i: NSDraggingInfo) -> [URL] { ((i.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []).filter { ["exe", "msi"].contains($0.pathExtension.lowercased()) } }
-    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { guard !file(i).isEmpty else { return [] }; scatola.borderColor = .controlAccentColor; scatola.borderWidth = 2; return .copy }
-    override func draggingExited(_ i: NSDraggingInfo?) { scatola.borderColor = .separatorColor; scatola.borderWidth = 1 }
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { guard !file(i).isEmpty else { return [] }; scatola.acceso = true; return .copy }
+    override func draggingExited(_ i: NSDraggingInfo?) { scatola.acceso = false }
     override func draggingEnded(_ i: NSDraggingInfo) { draggingExited(nil) }
     override func performDragOperation(_ i: NSDraggingInfo) -> Bool { let f = file(i); DispatchQueue.main.async { f.forEach { self.app.apri($0, in: self.a) } }; return !f.isEmpty }
     override func menu(for e: NSEvent) -> NSMenu? {
