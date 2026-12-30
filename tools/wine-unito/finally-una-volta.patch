@@ -1,5 +1,6 @@
 Titolo:  finally-una-volta
 Origine: Wine di sviluppo, commit 91c8ca4b61 (msvcrt) e 5981c27087 (ntdll) del 14 dicembre 2026, https://gitlab.winehq.org/wine/wine, presi così come sono (senza le prove)
+Autore:  Jacek Caban (CodeWeavers)
 Licenza: LGPL-2.1 o successiva (come Wine)
 Che cosa fa:
   Quando un __except prende un'eccezione, __C_specific_handler srotola la stessa funzione fino al codice di quel __except. Wine 11.23

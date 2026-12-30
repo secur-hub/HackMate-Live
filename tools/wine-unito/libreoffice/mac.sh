@@ -23,7 +23,13 @@ for giro in 1 2; do
     grep -E 'err:|Unhandled|unhandled' lo-$n-$giro.txt | sed 's/^[0-9a-f]*://' | sort | uniq -c | sort -rn | head -12 | cut -c1-220
 done
 echo "== $n: avvio di Writer con la finestra (60 s)"
+[ ! -x ./finestre-aperte ] || ./finestre-aperte | sort -u > "$d/prima.txt"
 WINEDEBUG=err+all "$W" "$S" --writer --norestore > lo-$n-finestra.txt 2>&1 & p=$!
 sleep 60; if kill -0 $p 2>/dev/null; then echo "ok   Writer ancora acceso dopo 60 s"; else wait $p; echo "NO   Writer uscito ($?) prima di 60 s"; esito=1; fi
-grep -cE 'already unregistered|Unhandled' lo-$n-finestra.txt | sed 's/^/righe di caduta: /'; fine
+# acceso non basta: anche con winedbg aperto il programma sembra vivo. Ci vuole una finestra grande, che prima non c'era, e nessuna caduta.
+if [ -x ./finestre-aperte ]; then
+    v=$(./finestre-aperte | sort -u | comm -13 "$d/prima.txt" -); echo "$v" | sed 's/^/     finestra /'
+    echo "$v" | awk '$1>=600 && $2>=400{s=1} END{exit !s}' && echo "ok   la finestra di Writer si vede" || { echo "NO   nessuna finestra grande"; esito=1; }
+fi
+c=$(cat lo-$n-*.txt | grep -cE 'already unregistered|Unhandled'); echo "righe di caduta in tutti gli avvii: $c"; [ "$c" = 0 ] || { echo "NO   ci sono cadute"; esito=1; }; fine
 rm -rf "$d"; exit $esito

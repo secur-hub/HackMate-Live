@@ -28,6 +28,8 @@ Direct2D (Excel, Word): le forme con curve uguali non lo tengono più occupato p
 piccoli, invece di rifarli ogni volta. Limiti che restano: un cerchio disegnato due volte nei due versi chiede ancora qualche secondo; il
 guadagno degli shader è misurato su Mac senza scheda grafica, con una scheda vera può essere minore.
 
+I programmi C++ che rilanciano un'eccezione, come LibreOffice a 64 bit, non cadono più (finally-una-volta, presa dal Wine di sviluppo).
+
 Dentro ci sono solo pezzi di Wine e DXMT compilati da noi o presi dalle loro pubblicazioni. Nessun programma o carattere chiuso di
 Microsoft, nessuna chiave, nessun attivatore, niente ponte con Steam (si costruisce sul proprio Mac con gli attrezzi di Arrack).
 

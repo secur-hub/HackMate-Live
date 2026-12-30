@@ -23,6 +23,7 @@ env:
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52658185481"         # il motore unito di prima, con la 58, la 59 e la 60 di Direct2D ma senza finally-una-volta, per confronto
+  D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
   # i soli file del motore che possono cambiare rispetto a PRIMA_DA: con finally-una-volta, __C_specific_handler a 64 bit
   CAMBIANO: "lib/wine/x86_64-windows/ntdll.dll lib/wine/x86_64-windows/ucrtbase.dll lib/wine/x86_64-windows/msvcrt.dll lib/wine/x86_64-windows/msvcr80.dll lib/wine/x86_64-windows/msvcr90.dll lib/wine/x86_64-windows/msvcr100.dll lib/wine/x86_64-windows/msvcr110.dll lib/wine/x86_64-windows/msvcr120.dll"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
@@ -238,6 +239,7 @@ jobs:
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; cp -cR motore motore-prima
           bash unito/monta.sh motore; bash prima-pezzi/monta.sh motore-prima
+          clang -fobjc-arc -O1 -o finestre-aperte tools/wine-unito/libreoffice/finestre-aperte.m -framework Foundation -framework CoreGraphics
           for i in 1 2 3; do curl -fsSL --retry 3 -o lo.msi "$LO_URL" && break; sleep 20; done; echo "$LO_SHA  lo.msi" | shasum -a 256 -c -
       - name: Con il motore nuovo
         run: bash tools/wine-unito/libreoffice/mac.sh motore nuovo lo.msi prove/eccezioni.exe | tee lo-nuovo.txt; e=${PIPESTATUS[0]}; { echo '```'; cat lo-nuovo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
@@ -464,7 +466,7 @@ jobs:
         with: { name: programmi-prove }
       - name: Motore con monta.sh, e la d2d1 di prima e di adesso
         run: |
-          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito motore-prima
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; bash tools/wine-unito/scarica.sh "$D2D1_DA" wine-unito motore-prima
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           (cd arrack && make > make.log 2>&1 && bin/build-engine); mkdir p vecchie registri; mv arrack/engine/run p/motore; bash unito/monta.sh p/motore
           WINEPREFIX="$PWD/p/motore/template" WINEDEBUG=-all p/motore/bin/wine regedit /S unito/office.reg; WINEPREFIX="$PWD/p/motore/template" p/motore/bin/wineserver -w
