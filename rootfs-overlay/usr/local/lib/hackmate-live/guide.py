@@ -1042,8 +1042,31 @@ class AnathemaScreen(StepScreen):
         """Dopo la scrittura: macOS si allarga da solo a tutto il disco al primo avvio (o perché no)."""
         s = self.sym
         whole = hana.disk_whole()
+        side = hana.side_written()
+        lines = []
+        if side.get("tabella"):
+            table = side["tabella"].replace("/work/", str(hana.work_dir()) + "/", 1)
+            lines = ["", f"{s.badge('ok')} " + L(
+                f"[b]Accanto agli altri sistemi:[/b] macOS 27 è nella partizione {side.get('apfs', '?')} e il caricatore "
+                f"nella partizione EFI {side.get('esp', '?')} ({escape(side.get('caricatore', ''))}); le altre partizioni "
+                "sono rimaste identiche. All'accensione scegli «macOS 27 (Anathema)» dal menu di avvio del PC. La tabella "
+                f"delle partizioni di prima è salvata in {escape(table)} (e in \\anathema\\tabella-prima.gpt nella EFI): per "
+                f"rimetterla, dalla live, «sgdisk --load-backup=FILE DISCO».",
+                f"[b]Next to the other systems:[/b] macOS 27 is in partition {side.get('apfs', '?')} and the loader in "
+                f"EFI partition {side.get('esp', '?')} ({escape(side.get('caricatore', ''))}); the other partitions are "
+                "unchanged. At power-on choose «macOS 27 (Anathema)» from the PC's boot menu. The previous partition "
+                f"table is saved in {escape(table)} (and in \\anathema\\tabella-prima.gpt on the EFI): to put it back, "
+                "from the live, «sgdisk --load-backup=FILE DISK».")]
+        if whole["state"] == "ok" and side.get("tabella"):
+            return lines + ["", f"{s.badge('ok')} " + L(
+                f"[b]Lo spazio scelto per macOS:[/b] al primo avvio macOS si allarga da solo e prende anche i "
+                f"{hs.human_size(whole['free'])} che seguono la sua partizione, senza toccare le altre. Com'è andata è "
+                "scritto in /Library/Logs/HackMate/allarga-disco.log.",
+                f"[b]The chosen space for macOS:[/b] at the first start macOS grows by itself and also takes the "
+                f"{hs.human_size(whole['free'])} after its partition, without touching the others. How it went is "
+                "written in /Library/Logs/HackMate/allarga-disco.log.")]
         if whole["state"] == "ok":
-            return ["", f"{s.badge('ok')} " + L(
+            return lines + ["", f"{s.badge('ok')} " + L(
                 f"[b]Tutto il disco per macOS:[/b] al primo avvio macOS si allarga da solo e prende anche i "
                 f"{hs.human_size(whole['free'])} rimasti liberi (il sistema scritto ne occupa circa 36). Ci vuole "
                 "qualche minuto dopo l'accensione; poi in Impostazioni di Sistema → Generali → Archiviazione si vede "
@@ -1053,7 +1076,7 @@ class AnathemaScreen(StepScreen):
                 "minutes after power-on; then System Settings → General → Storage shows the whole disk. How it went "
                 "is written in /Library/Logs/HackMate/allarga-disco.log.")]
         if whole["state"] == "failed":
-            return ["", f"{s.badge('warn')} " + L(
+            return lines + ["", f"{s.badge('warn')} " + L(
                 "[b]macOS userà solo circa 36 GB del disco:[/b] l'allargamento automatico non si è potuto preparare. "
                 "macOS funziona lo stesso; per prendere il resto, in macOS apri il Terminale e scrivi "
                 "«diskutil list», poi «sudo diskutil apfs resizeContainer diskXsY 0» con la partizione «Apple_APFS» "
@@ -1062,7 +1085,7 @@ class AnathemaScreen(StepScreen):
                 "macOS works anyway; to take the rest, open Terminal in macOS and type «diskutil list», then "
                 "«sudo diskutil apfs resizeContainer diskXsY 0» with the disk's «Apple_APFS» partition (usually "
                 "disk0s2).")]
-        return []
+        return lines
 
     def _written_lines(self) -> list[str]:
         """Dopo l'installazione: che cosa è finito davvero sul disco (hana.written_drivers), anche quando non c'è niente."""
@@ -2138,8 +2161,12 @@ class AnathemaScreen(StepScreen):
         choices = [(d["dev"], label(d)) for d in usable]
         # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
         excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
-        note = L("Si può scegliere anche un disco pieno, con Windows o con macOS: viene cancellato dopo una conferma.",
-                 "A full disk, or one with Windows or macOS, can be chosen too: it is erased after a confirmation.")
+        note = L("Si può scegliere anche un disco pieno, con Windows o con macOS: su un disco GPT macOS 27 può andare "
+                 "nello spazio libero o in una partizione, lasciando le altre come sono; altrimenti il disco viene "
+                 "cancellato dopo una conferma.",
+                 "A full disk, or one with Windows or macOS, can be chosen too: on a GPT disk macOS 27 can go into free "
+                 "space or into one partition, leaving the others as they are; otherwise the disk is erased after a "
+                 "confirmation.")
         if excluded:
             note += "\n" + L("Non disponibili:", "Not available:") + "\n" + excluded
         note += "\n" + L(*self.MISSING_DISK)
@@ -2180,6 +2207,125 @@ class AnathemaScreen(StepScreen):
             go(d)
 
         def go(d: dict) -> None:
+            places = hana.install_places(d)
+            free = [f for f in places["free"] if f["ok"]]
+            parts = [p for p in places["parts"] if p["ok"]]
+            if not free and not parts:
+                whole(d, places)
+                return
+            options = [("intero", L("Tutto il disco (si cancella tutto quello che c'è)",
+                                    "The whole disk (everything on it is erased)"))]
+            options += [(f"libero:{i}", L(f"Spazio libero di {hs.human_size(f['size'])} (non si cancella niente)",
+                                          f"Free space of {hs.human_size(f['size'])} (nothing is erased)"))
+                        for i, f in enumerate(free)]
+            if parts:
+                options.append(("partizione", L("Una partizione che c'è già (si cancella solo quella)",
+                                                "An existing partition (only that one is erased)")))
+            now = "\n".join(f"   {escape(hana.place_text(p))}" for p in places["parts"])
+            info = L(f"{d['dev']} ({escape(d['model'])}, {hs.human_size(d['size'])}) ora contiene:\n{now}\n"
+                     f"macOS 27 può andare accanto agli altri sistemi: le altre partizioni restano come sono e all'avvio "
+                     f"del PC si sceglie quale sistema far partire.",
+                     f"{d['dev']} ({escape(d['model'])}, {hs.human_size(d['size'])}) now holds:\n{now}\n"
+                     f"macOS 27 can go next to the other systems: the other partitions stay as they are and you choose "
+                     f"which system to start when the PC starts.")
+            small = [f for f in places["free"] if not f["ok"]]
+            if small:
+                info += "\n" + L("Spazio libero troppo piccolo: ", "Free space too small: ") + \
+                    "; ".join(f"{hs.human_size(f['size'])} ({f['why']})" for f in small)
+
+            def where(key: str) -> None:
+                if key == "intero":
+                    whole(d, places)
+                elif key.startswith("libero:"):
+                    f = free[int(key.split(":")[1])]
+                    side(d, places, {"kind": "libero", "start": f["start"], "end": f["end"], "size": f["size"]})
+                elif key == "partizione":
+                    pick_part(d, places, parts)
+            self.app.push_screen(ChoiceModal(L(f"Dove mettere macOS 27 su {d['dev']}?",
+                                               f"Where should macOS 27 go on {d['dev']}?"), options, info), where)
+
+        def pick_part(d: dict, places: dict, parts: list[dict]) -> None:
+            note = L("Si cancella SOLO la partizione scelta; le altre restano come sono.",
+                     "ONLY the chosen partition is erased; the others stay as they are.")
+            other = [p for p in places["parts"] if not p["ok"]]
+            if other:
+                note += "\n" + L("Non si possono scegliere:", "Cannot be chosen:") + "\n" + \
+                    "\n".join(f"{escape(hana.place_text(p))}: {p['why']}" for p in other)
+
+            def picked(key: str) -> None:
+                p = next((x for x in parts if str(x["n"]) == key), None)
+                if p:
+                    side(d, places, {"kind": "partizione", "n": p["n"], "part": p, "size": p["size"]})
+            self.app.push_screen(ChoiceModal(L("Quale partizione cancellare per macOS 27?",
+                                               "Which partition should be erased for macOS 27?"),
+                                             [(str(p["n"]), hana.place_text(p)) for p in parts], note), picked)
+
+        def side(d: dict, places: dict, choice: dict) -> None:
+            """Accanto agli altri sistemi: che cosa resta, che cosa si cancella, poi l'ordine di avvio e il nome del disco."""
+            erased = choice.get("part")
+            keep = [p for p in places["parts"] if not erased or p["n"] != erased["n"]]
+            if erased:
+                gone = L(f"SI CANCELLA la partizione {escape(hana.place_text(erased))}, con tutto quello che contiene.",
+                         f"The partition {escape(hana.place_text(erased))} IS ERASED, with everything on it.")
+                where_txt = L(f"nella partizione {erased['dev']}", f"in the partition {erased['dev']}")
+            else:
+                gone = L("Non si cancella niente: si usa solo lo spazio libero.", "Nothing is erased: only free space is used.")
+                where_txt = L(f"nello spazio libero di {hs.human_size(choice['size'])}",
+                              f"in the free space of {hs.human_size(choice['size'])}")
+            text = L(f"macOS 27 va su {d['dev']} ({escape(d['model'])}), {where_txt}.\n",
+                     f"macOS 27 goes on {d['dev']} ({escape(d['model'])}), {where_txt}.\n") + gone + "\n" + \
+                L("Restano come sono:", "These stay as they are:") + "\n" + \
+                "\n".join(f"   {escape(hana.place_text(p))}" for p in keep) + "\n" + \
+                L(f"Nuovo: una partizione «macOS 27» (circa {hs.human_size(hana.CONTAINER_BYTES)}; al primo avvio macOS "
+                  f"prende da solo tutto lo spazio scelto, {hs.human_size(choice['size'])}). ",
+                  f"New: a «macOS 27» partition (about {hs.human_size(hana.CONTAINER_BYTES)}; at the first start macOS "
+                  f"takes all of the chosen space by itself, {hs.human_size(choice['size'])}). ") + \
+                escape(places["esp_why"]) + ".\n" + \
+                L("Prima di cambiare la tabella delle partizioni se ne fa una copia nell'area di lavoro, per poterla "
+                  "rimettere.", "Before the partition table is changed a copy of it is saved in the work area, so it "
+                  "can be put back.")
+            if choice["size"] < hana.ROOMY:
+                text += "\n" + L(f"Lo spazio è poco: macOS 27 parte, ma per i programmi ne consiglio almeno "
+                                 f"{hs.human_size(hana.ROOMY)}.", f"The space is small: macOS 27 starts, but at least "
+                                 f"{hs.human_size(hana.ROOMY)} are advised for programs.")
+            if places["bitlocker"]:
+                text += "\n" + L("ATTENZIONE: su questo disco c'è BitLocker. Windows potrebbe chiedere la chiave di "
+                                 "ripristino al prossimo avvio (cambia la partizione di avvio): tienila a portata di "
+                                 "mano (account Microsoft, aka.ms/myrecoverykey) prima di continuare.",
+                                 "WARNING: this disk uses BitLocker. Windows may ask for the recovery key at the next "
+                                 "start (the boot partition changes): have it at hand (Microsoft account, "
+                                 "aka.ms/myrecoverykey) before going on.")
+
+            def order(key: str) -> None:
+                if key in ("tieni", "primo"):
+                    confirm(d, places, dict(choice, first=key == "primo"), gone)
+            self.app.push_screen(ConfirmModal(L("Installare accanto agli altri sistemi?", "Install next to the other systems?"),
+                                              text, L("Continua", "Continue"), danger=bool(erased)),
+                                 lambda ok: self.app.push_screen(ChoiceModal(
+                                     L("Che cosa parte quando accendi il PC?", "What starts when you turn on the PC?"),
+                                     [("tieni", L("Quello di adesso (macOS 27 si sceglie dal menu di avvio del PC)",
+                                                  "What starts now (macOS 27 is chosen from the PC's boot menu)")),
+                                      ("primo", L("macOS 27 (gli altri si scelgono dal menu di avvio del PC)",
+                                                  "macOS 27 (the others are chosen from the PC's boot menu)"))],
+                                     L("Nel menu di avvio del PC (di solito F12, F11, F8 o Esc all'accensione) compare "
+                                       "«macOS 27 (Anathema)». L'ordine di avvio si cambia solo se lo scegli qui.",
+                                       "The PC's boot menu (usually F12, F11, F8 or Esc at power-on) shows «macOS 27 "
+                                       "(Anathema)». The boot order changes only if you choose so here.")), order)
+                                 if ok else None)
+
+        def confirm(d: dict, places: dict, choice: dict, gone: str) -> None:
+            extra_side = hana.place_extra(d, places, choice)
+            self.app.push_screen(TypeModal(
+                L(f"Scrivere su {d['dev']}?", f"Write to {d['dev']}?"),
+                gone + "\n" + L(f"Per confermare scrivi il nome del disco: {d['name']}",
+                                 f"To confirm, type the disk's name: {d['name']}"),
+                d["name"], L("Installa accanto", "Install alongside")),
+                lambda ok: self._write(d["dev"], dict(extra or {}, **extra_side)) if ok else None)
+
+        def whole(d: dict, places: dict) -> None:
+            if places.get("why") and places.get("gpt") is False and "MBR" in places["why"]:
+                self._say("warn", L("Su questo disco si può solo cancellare tutto: ", "On this disk everything can only be "
+                                    "erased: ") + places["why"] + ".")
             if d["usb"]:
                 type_name(d)
                 return

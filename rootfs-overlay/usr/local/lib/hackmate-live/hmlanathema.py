@@ -1127,6 +1127,192 @@ def release_disk(disk: dict) -> tuple[bool, str]:
 
 
 # --------------------------------------------------------------------------
+# macOS 27 accanto agli altri sistemi: nello spazio libero di un disco GPT o in una sua partizione (anathema/accanto.py)
+def _accanto():
+    """Il modulo anathema/accanto.py, lo stesso che usa lo script nella fase «scrivi»."""
+    import importlib.util
+    mod = sys.modules.get("hml_accanto")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("hml_accanto", Path(__file__).resolve().parent / "anathema/accanto.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["hml_accanto"] = mod
+    return mod
+
+
+CONTAINER_BYTES = 8_861_686 * 4096   # il contenitore APFS del disco costruito (passo 82 di Anathema: 8861686 blocchi)
+ESP_NEED = 208 * 2**20               # libero in una EFI che c'è già per il caricatore (la sua EFI è di 200 MiB)
+ESP_NEW = 300 * 2**20                # una EFI nuova (accanto.ESP_NUOVA_MIB)
+ROOMY = 60 * 10**9                   # sotto questa misura macOS parte, ma resta poco posto per i programmi
+
+
+def _part_number(name: str) -> int:
+    try:
+        return int((hs.SYS / "class/block" / name / "partition").read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _esp_room(part: str) -> tuple[int | None, str | None]:
+    """(byte liberi, boot-uuid del caricatore di Anathema che c'è già o None) di una partizione EFI, guardandola in sola
+    lettura. (None, None) se non si riesce a guardare."""
+    mnt = hs.RUN / "anathema-guarda" / Path(part).name
+    try:
+        mnt.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None, None
+    if _mounted(mnt):
+        hs.run(["umount", str(mnt)], timeout=30)
+    rc, _out = hs.run(["mount", "-t", "vfat", "-o", "ro", part, str(mnt)], timeout=30)
+    if rc != 0:
+        return None, None
+    try:
+        free = _free_bytes(mnt)
+        folder = next((p for p in mnt.iterdir() if p.name.lower() == "anathema" and p.is_dir()), None)
+        if folder is None:
+            return free, None
+        args = next((p for p in folder.iterdir() if p.name.lower() == "xargs.txt"), None)
+        m = re.search(r"boot-uuid=([0-9A-Fa-f-]{36})", args.read_text(errors="replace")) if args else None
+        return free, (m.group(1).lower() if m else "")
+    except OSError:
+        return None, None
+    finally:
+        hs.run(["umount", str(mnt)], timeout=30)
+
+
+def install_places(d: dict) -> dict:
+    """Dove si può mettere macOS 27 sul disco d (uno di install_targets): oltre a «tutto il disco», lo spazio libero e le
+    partizioni che si possono cancellare, lasciando le altre come sono. Sola lettura.
+    {'gpt': bool, 'why': perché solo tutto il disco, 'table': impronta della tabella (la ricontrolla lo script),
+     'esp': {'n', 'dev', 'free'} (la EFI che c'è già e basta per il caricatore) o None, 'esp_why',
+     'free': [{'start', 'end', 'size', 'ok', 'why'}], 'parts': [{'n', 'dev', 'size', 'what', 'label', 'ok', 'why'}],
+     'need_free': byte minimi di spazio libero, 'need_part': di una partizione, 'keep': [testi delle partizioni che restano],
+     'bitlocker': bool, 'raid': bool}"""
+    acc = _accanto()
+    out = {"gpt": False, "why": "", "table": "", "esp": None, "esp_why": "", "free": [], "parts": [], "need_free": 0,
+           "need_part": 0, "keep": [], "bitlocker": False, "raid": False}
+    try:
+        tab = acc.leggi_tabella(d["dev"], _sector(d))
+    except OSError as exc:
+        hs.log(f"anathema accanto {d['dev']}: {exc}")
+        out["why"] = L("non riesco a leggere la tabella delle partizioni", "the partition table cannot be read")
+        return out
+    if tab["tipo"] == "mbr":
+        out["why"] = L("il disco ha una tabella MBR (avvio BIOS «Legacy»): macOS 27 parte solo da un disco GPT. Si può "
+                       "solo cancellare tutto il disco, oppure convertirlo a GPT da Windows (mbr2gpt) e poi riprovare",
+                       "the disk has an MBR table (BIOS «Legacy» boot): macOS 27 starts only from a GPT disk. The whole "
+                       "disk can only be erased, or converted to GPT from Windows (mbr2gpt) before trying again")
+        return out
+    if tab["tipo"] != "gpt" or not tab["parti"]:
+        out["why"] = L("il disco è vuoto: macOS 27 prende tutto il disco", "the disk is empty: macOS 27 takes the whole disk")
+        return out
+    out["gpt"], out["table"] = True, acc.impronta(tab)
+    sector = tab["settore"]
+    names = {}
+    for p in _lsblk():
+        if p.get("type") == "part" and p.get("_disk", {}).get("name") == d["name"]:
+            names[_part_number(p.get("name") or "")] = p
+    area_dev, boot = load_state().get("dev", ""), hs.boot_disk()
+    target_uuid = hs.read(str(work_dir() / "m27/target_uuid")).strip().lower()
+    reasons = []
+    for p in tab["parti"]:
+        if p["tipo"] != acc.GPT_EFI:
+            continue
+        info = names.get(p["n"], {})
+        dev = info.get("path") or (f"/dev/{info['name']}" if info.get("name") else "")
+        free, other = _esp_room(dev) if dev and not info.get("mountpoint") else (None, None)
+        if free is None:
+            reasons.append(L(f"la partizione EFI {p['n']} non si riesce a guardare", f"EFI partition {p['n']} cannot be read"))
+        elif other is not None and (not other or other != target_uuid):
+            reasons.append(L(f"nella partizione EFI {p['n']} c'è già il caricatore di un altro macOS 27",
+                             f"EFI partition {p['n']} already holds another macOS 27's loader"))
+        elif other is None and free < ESP_NEED:
+            reasons.append(L(f"la partizione EFI {p['n']} ha solo {hs.human_size(free)} liberi (ne servono "
+                             f"{hs.human_size(ESP_NEED)})", f"EFI partition {p['n']} has only {hs.human_size(free)} free "
+                             f"({hs.human_size(ESP_NEED)} needed)"))
+        else:
+            out["esp"] = {"n": p["n"], "dev": dev, "free": free}
+            break
+    if out["esp"]:
+        out["esp_why"] = L(f"il caricatore di Anathema va nella partizione EFI che c'è già ({out['esp']['dev']}), in una "
+                           "cartella sua (\\anathema\\): quello che c'è, per esempio \\EFI\\Microsoft, non si tocca",
+                           f"Anathema's loader goes into the existing EFI partition ({out['esp']['dev']}), in its own "
+                           "folder (\\anathema\\): what is there, for example \\EFI\\Microsoft, is not touched")
+    else:
+        out["esp_why"] = ("; ".join(reasons) or L("sul disco non c'è una partizione EFI", "the disk has no EFI partition")) + \
+            L(f": se ne crea una nuova da {hs.human_size(ESP_NEW)} nello spazio scelto",
+              f": a new {hs.human_size(ESP_NEW)} one is made in the chosen space")
+    need = CONTAINER_BYTES + (0 if out["esp"] else ESP_NEW) + 2 * 2**20
+    out["need_free"] = out["need_part"] = need
+    for a, b in acc.spazi_liberi(tab):
+        size = (b - a + 1) * sector
+        if size < 2**30:
+            continue                         # i buchi di pochi MiB fra una partizione e l'altra non si mostrano
+        why = "" if size >= need else L(f"troppo piccolo (servono {hs.human_size(need)})",
+                                          f"too small ({hs.human_size(need)} needed)")
+        out["free"].append({"start": a, "end": b, "size": size, "ok": not why, "why": why})
+    for p in tab["parti"]:
+        info = names.get(p["n"], {})
+        dev = info.get("path") or (f"/dev/{info['name']}" if info.get("name") else f"{d['dev']} n.{p['n']}")
+        fs = (info.get("fstype") or "").lower()
+        out["bitlocker"] = out["bitlocker"] or fs == "bitlocker"
+        out["raid"] = out["raid"] or fs.endswith("_raid_member") or p["tipo"] == "a19d880f-05fc-4d3b-a006-743f0f84911e"
+        size = (p["fine"] - p["inizio"] + 1) * sector
+        what = FS_NAMES.get(fs) or acc.TIPI.get(p["tipo"]) or (fs.upper() if fs else L("sconosciuta", "unknown"))
+        label = info.get("label") or p["nome"] or ""
+        why = ""
+        if p["tipo"] == acc.GPT_EFI:
+            why = L("è la partizione di avvio (EFI): serve agli altri sistemi", "it is the boot (EFI) partition: other systems need it")
+        elif d["name"] == boot:
+            why = L("è il disco di HackMate-Live", "it is HackMate-Live's disk")
+        elif area_dev and dev == area_dev:
+            why = L("c'è l'area di lavoro, da cui si copia macOS 27", "the work area is there, macOS 27 is copied from it")
+        elif info.get("mountpoint"):
+            why = L(f"è aperta ({info['mountpoint']})", f"it is open ({info['mountpoint']})")
+        elif fs.endswith("_raid_member") or fs in ("lvm2_member", "zfs_member"):
+            why = L("fa parte di un RAID o di un volume di più dischi", "it is part of a RAID or multi-disk volume")
+        elif size < need:
+            why = L(f"troppo piccola (servono {hs.human_size(need)})", f"too small ({hs.human_size(need)} needed)")
+        out["parts"].append({"n": p["n"], "dev": dev, "size": size, "what": what, "label": label, "ok": not why, "why": why,
+                             "start": p["inizio"], "end": p["fine"]})
+    return out
+
+
+def _sector(d: dict) -> int:
+    try:
+        return int((hs.SYS / "block" / d["name"] / "queue/logical_block_size").read_text().strip())
+    except (OSError, ValueError, KeyError):
+        return 512
+
+
+def place_text(part: dict) -> str:
+    """Una partizione in una riga: «/dev/sda3  NTFS (Windows) «Windows» 200 GB»."""
+    return "  ".join(x for x in (part["dev"], part["what"], f"«{part['label']}»" if part["label"] else "",
+                                 hs.human_size(part["size"])) if x)
+
+
+def place_extra(d: dict, places: dict, choice: dict) -> dict:
+    """Le variabili per lo script (fase «scrivi») per una scelta della guida: {'kind': 'libero', 'start', 'end'} o
+    {'kind': 'partizione', 'n'}. Con l'impronta della tabella: lo script non scrive niente se nel frattempo è cambiata."""
+    extra = dict(disk_identity(d), HML_DOVE=choice["kind"], HML_DOVE_TABELLA=places["table"])
+    if choice["kind"] == "libero":
+        extra.update(HML_DOVE_INIZIO=str(choice["start"]), HML_DOVE_FINE=str(choice["end"]))
+    else:
+        extra["HML_DOVE_PARTE"] = str(choice["n"])
+    if choice.get("first"):
+        extra["HML_AVVIO_PRIMO"] = "1"
+    return extra
+
+
+def side_written() -> dict:
+    """Dopo «scrivi» accanto agli altri sistemi: le righe di m27/accanto.txt (dove, tabella, apfs, esp...), {} se il disco
+    è stato scritto tutto."""
+    if load_state().get("phase") != "scrivi":
+        return {}
+    return _pairs(work_dir() / "m27/accanto.txt")
+
+
+# --------------------------------------------------------------------------
 # Driver grafici Intel di Tahoe nel caricatore (sperimentale: provati solo nel simulatore)
 def intel_plan() -> dict:
     """I driver Intel adatti a questo computer, {} se non ce ne sono (o se la live non li ha).

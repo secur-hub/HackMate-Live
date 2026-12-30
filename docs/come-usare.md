@@ -541,7 +541,8 @@ Cosa serve:
   exFAT oppure Linux (ext4, XFS, Btrfs), anche su un disco esterno;
 - un **disco da almeno 40 GB** su cui installare macOS 27, che verrà cancellato
   tutto: un **SSD o un disco interno libero**, oppure una chiavetta da 64 GB o un
-  disco esterno USB;
+  disco esterno USB. Su un disco **GPT** basta anche **lo spazio libero** (almeno
+  37 GB, meglio 60 o più) o **una partizione** da cancellare: le altre restano;
 - **ore** di lavoro con il computer acceso.
 
 Come procede:
@@ -568,8 +569,43 @@ Come procede:
    interno, aggiunge la voce **«macOS 27 (Anathema)»** al menu di avvio del PC.
    Riavvia (Secure Boot disattivato) e scegli quella voce, o la voce UEFI del
    disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
-   hardware per Anathema»). Per ora il disco viene usato tutto: l'installazione
-   accanto a Windows sullo stesso disco arriverà più avanti.
+   hardware per Anathema»).
+   **Accanto agli altri sistemi (doppio avvio).** Dopo il disco la guida chiede
+   dove mettere macOS 27: «Tutto il disco» (si cancella tutto, come sopra), lo
+   **spazio libero** del disco (compare solo se ce n'è abbastanza: almeno circa
+   37 GB, 300 MB in più se serve una partizione EFI nuova) oppure **una partizione
+   che c'è già**, che si cancella da sola. Le altre partizioni (Windows, Linux, un
+   altro macOS, dati) restano identiche; non si possono scegliere la partizione
+   EFI, quelle aperte, quelle di un RAID e quelle troppo piccole. La conferma
+   elenca che cosa si cancella e che cosa resta, poi si riscrive il nome del
+   disco. Come funziona:
+   - prima di cambiare qualcosa la live salva una **copia della tabella delle
+     partizioni** nell'area di lavoro (`work/tabelle/prima-...gpt`) e anche in
+     `\anathema\tabella-prima.gpt` nella partizione EFI. Per rimetterla com'era,
+     dalla live: `sgdisk --load-backup=FILE /dev/sdX`;
+   - crea una partizione «macOS 27» all'inizio dello spazio scelto, grande
+     quanto il sistema (circa 36 GB), e ci copia solo il contenitore APFS del
+     disco costruito: gli stessi byte, quindi lo stesso volume che il caricatore
+     cerca per UUID (`boot-uuid` in `\anathema\xargs.txt`), in qualunque
+     posizione sia la partizione. Il resto dello spazio scelto resta libero
+     subito dopo, e al primo avvio macOS lo prende da solo (vedi sotto): diskutil
+     allarga solo nello spazio libero che segue la sua partizione e non tocca le
+     altre;
+   - il caricatore di Anathema va nella **partizione EFI che c'è già**, nella
+     cartella `\anathema\` (anche `BOOTX64.EFI` sta lì): `\EFI\Microsoft`,
+     `\EFI\BOOT`, `\EFI\OC`, `\EFI\ubuntu` non si toccano. Se la EFI ha meno
+     di circa 210 MB liberi (quella di Windows spesso è da 100 MB) o c'è già il
+     caricatore di un altro macOS 27, la live ne crea una nuova da 300 MB nello
+     spazio scelto;
+   - nel menu di avvio del PC (F12, F11, F8 o Esc all'accensione, secondo la
+     marca) compare **«macOS 27 (Anathema)»**. L'ordine di avvio resta com'era:
+     macOS 27 parte per primo solo se lo scegli nella guida.
+   Limiti: solo dischi **GPT** (con un disco MBR, avvio «Legacy», si può solo
+   cancellare tutto, oppure convertirlo prima da Windows con `mbr2gpt`); con
+   **BitLocker** Windows può chiedere la chiave di ripristino al primo avvio dopo
+   (tienila a portata di mano); dischi in **RAID** (anche il modo RAID/RST di
+   Intel) non si usano; Windows non va ibernato né lasciato con l'avvio rapido
+   se poi vuoi aprire la sua partizione da macOS o dalla live.
    **La password per entrare in macOS** la chiede la guida prima di scegliere il
    disco. Propone `Hackmate2026!`: premi Invio per tenerla, oppure scrivine una
    tua, da 8 a 64 caratteri senza accenti. È anche la password di
@@ -593,7 +629,8 @@ Come procede:
    la partizione di macOS e mette in macOS un piccolo servizio che parte una
    volta sola: al primo avvio, qualche minuto dopo l'accensione, fa
    `diskutil apfs resizeContainer <partizione> 0`, che allarga partizione e
-   contenitore fino alla fine del disco, e poi si toglie da solo. Se
+   contenitore fino alla fine del disco (accanto agli altri sistemi: fino alla
+   partizione che segue), e poi si toglie da solo. Se
    non riesce riprova ai due avvii dopo; poi si toglie lo stesso e macOS resta
    com'era, con circa 36 GB. Com'è andata si legge in
    `/Library/Logs/HackMate/allarga-disco.log` (in macOS, con Console o con

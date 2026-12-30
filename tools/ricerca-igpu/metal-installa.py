@@ -39,6 +39,13 @@ CA = ("CA_DISABLE_DIRTY_REGIONS", "CA_DISABLE_BACKDROP_CACHE", "CA_DISABLE_WINDO
       "CA_DISABLE_OCCLUSION_CULLING", "CA_ALWAYS_RENDER")
 
 
+def parti_m27():
+    """Le partizioni dove cercare il volume M27: quella detta dalla live (HML_M27_PARTE, macOS 27 accanto ad altri
+    sistemi: mai cercarlo nelle loro) o, di base, le prime cinque."""
+    n = os.environ.get("HML_M27_PARTE", "")
+    return [int(n)] if n.isdigit() and 1 <= int(n) <= 128 else range(1, 6)
+
+
 def ae(am, dove, *args, controlla=True):
     r = subprocess.run([am, "apfs-edit", dove, *args], capture_output=True, text=True)
     if controlla and r.returncode:
@@ -48,7 +55,7 @@ def ae(am, dove, *args, controlla=True):
 
 def trova_volume(am, img):
     """IMAGE@pN della partizione con il volume di sistema modificabile (M27)."""
-    for n in range(1, 6):
+    for n in parti_m27():
         r = ae(am, f"{img}@p{n}", controlla=False)
         print(f"  partizione {n}: " + (r.stdout.strip().replace("\n", " | ") or r.stderr.strip()[:200]))
         if r.returncode == 0 and "editable" in r.stdout and "M27" in r.stdout:
