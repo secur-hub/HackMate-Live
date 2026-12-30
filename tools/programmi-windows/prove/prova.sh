@@ -1,11 +1,11 @@
 #!/bin/bash
 # Su un Mac: prova l'app come la usa una persona, con «open» al posto del doppio clic e programmi nostri.
-#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | componenti | script
+#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | componenti | script | office (finto) | office-vero (vedi office/)
 # I registri restano in ./registri. Nessuna fotografia dello schermo resta su disco: servono a contare i colori.
 set -uo pipefail
 G=$1 DMG=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") N=$(cd "$3" && pwd); Q=$(cd "$(dirname "$0")" && pwd)
-R=$PWD/registri; P=$R/prova; mkdir -p "$P"; T=$(mktemp -d); APP="/Applications/Programmi Windows.app"; B="$HOME/Library/Application Support/Programmi Windows"; AV="$HOME/Applications/Programmi Windows"; D=$P/diario.txt; : > "$D"; : > "$R/esiti.txt"
-clang -arch x86_64 -fobjc-arc -O2 -o "$T/guarda" "$Q/guarda.m" -framework Cocoa -framework UniformTypeIdentifiers || exit 1
+R=$PWD/registri; P=$R/prova; mkdir -p "$P"; T=$(mktemp -d); APP="/Applications/Programmi Windows.app"; B="$HOME/Library/Application Support/Programmi Windows"; AVC="/Applications/Programmi Windows" AVM="$HOME/Applications/Programmi Windows"; AV=$AVC; D=$P/diario.txt; : > "$D"; : > "$R/esiti.txt"
+clang -arch x86_64 -fobjc-arc -O2 -o "$T/guarda" "$Q/guarda.m" -framework Cocoa -framework UniformTypeIdentifiers -framework Vision || exit 1
 g() { "$T/guarda" "$@"; }
 ok() { echo "ok   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; }
 no() { echo "NO   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; echo "-- diario"; tail -12 "$D"; echo "-- programmi"; ps -axo pid,etime,args | grep -iE '\.exe|wineserver|avvia|Programmi Windows' | grep -v grep | cut -c1-170 | head -20; }
@@ -30,6 +30,7 @@ trap fine EXIT
 
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
 hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$DMG" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || exit 1
+ditto -x -k "${DMG%.dmg}.zip" "$T/zip" && diff -r "$T/zip/Programmi Windows.app" "$APP" > /dev/null && codesign --verify --strict "$T/zip/Programmi Windows.app" && ok "nel file .zip c'è la stessa app" || no "file .zip"
 codesign --verify --strict "$APP" && ok "firma intera dopo la copia in Applicazioni"
 launchctl setenv HML_PROVA "$P"; mkdir -p "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents"; cp "$N"/Installa*.exe "$N"/*.msi "$HOME/Downloads/"; cp "$N/portatile.exe" "$HOME/Desktop/"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"; sleep 3
@@ -53,7 +54,7 @@ base() {
   prova "icona vera presa dal .exe" test "$(g icona "$AV/Prova Programma.app/Contents/Resources/icona.icns" | cut -d' ' -f1)" = ff00ff
   prova "niente .lnk lasciati sulla Scrivania del Mac" test -z "$(find "$HOME/Desktop" -name '*.lnk')"
   segna; rispondi "ambiente=Annulla"; open "$HOME/Downloads/Installa Prova Gioco.exe"; aspetta 60 dopo 'finito Installa Prova Gioco'; prova "la scelta è ricordata: nessuna domanda per lo stesso file" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda ambiente'"
-  comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
+  segna; comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; prova "icone e titoli al loro posto nella finestra" dopo 'disposizione giusta'; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
 
   sessione "un programma che ne installa un altro da solo"
   WINEPREFIX="$B/Giochi" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d' "$APP/Contents/Resources/motore/bin/wine" "$HOME/Downloads/Installa Prova Aggiunta.exe" > /dev/null 2>&1 < /dev/null
@@ -104,6 +105,9 @@ robusta() {
   app; prova "l'app dice che si era interrotta" aspetta 90 grep -q 'interrotta Installa Prova Lenta' "$D"; prova "il programma di prima si apre ancora" apri "Prova Programma" ff00ff; prova "rifatta, riesce" installa "Installa Prova Lenta.exe" Programmi "Prova Lenta"
   # con l'installatore lento: quelli piccoli si chiudono in meno di un secondo, e l'app guarda una volta al secondo
   prova "l'app si accorge della finestra di installazione" dopo 'finestra di Installa Prova Lenta'
+  sessione "un installatore che lascia accesi dei programmi senza finestre"
+  spegni; prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Residua.exe" Programmi "Prova Residua" 200; prova "l'app dice che cosa è rimasto acceso, senza quelli di Windows" dopo "Installa Prova Residua.exe ha lasciato acceso: vicino orologio.exe\$"
+  prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"; prova "il programma si apre" apri "Prova Residua" ff00ff; spegni
   sessione "percorsi difficili"; : > "$P/risposte.txt"
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
@@ -130,20 +134,29 @@ robusta() {
 }
 
 aggiorna() {
+  if [ -n "${VECCHIA:-}" ]; then   # l'immagine dell'app di prima, con il suo motore: l'aggiornamento è quello vero
+    sessione "si parte dall'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
+    echo "da: $(cat "$APP/Contents/Resources/motore/versione.txt")"; echo "a:  $(cat "$T/nuova.app/Contents/Resources/motore/versione.txt")"; prova "i due motori sono diversi" bash -c "! cmp -s '$APP/Contents/Resources/motore/versione.txt' '$T/nuova.app/Contents/Resources/motore/versione.txt'"
+  fi
+  [ -z "${VECCHIA:-}" ] || AV=$AVM     # l'app di prima metteva le icone in ~/Applications
   sessione "due ambienti con la versione di adesso"
   prova "Programmi" installa "Installa Prova Programma.exe" Programmi "Prova Programma"; prova "Giochi" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "avviatore prima" apri "Prova Programma" ff00ff
   chiudi_app; local s0; s0=$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")
   sessione "app nuova con un motore diverso, mentre un programma è aperto"
-  ditto "$APP" "$T/nuova.app"; local M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; plutil -replace CFBundleShortVersionString -string 1.1 "$T/nuova.app/Contents/Info.plist"; codesign -s - -f "$T/nuova.app"
+  [ -n "${VECCHIA:-}" ] || { ditto "$APP" "$T/nuova.app"; local M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; plutil -replace CFBundleShortVersionString -string 1.1 "$T/nuova.app/Contents/Info.plist"; codesign -s - -f "$T/nuova.app"; }
   mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"; pkill -f 'Contents/MacOS/avvia'; sleep 1; : > "$D"; rispondi "avviatore=Chiudi"; open "$AV/Prova Programma.app"; prova "con il programma ancora aperto chiede di chiuderlo" aspetta 40 grep -q 'Chiudi prima i programmi' "$D"; prova "il programma aperto non è stato toccato" vede ff00ff
   for a in Programmi Giochi; do WINEPREFIX="$B/$a" "$T/vecchia.app/Contents/Resources/motore/bin/wineserver" -k; done; sleep 4; : > "$D"
-  prova "l'avviatore di prima funziona con l'app nuova" apri "Prova Programma" ff00ff 300; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"; prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
+  prova "l'avviatore di prima funziona con l'app nuova" apri "Prova Programma" ff00ff 300; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"
+  for a in system32:x86_64 syswow64:i386; do for d in d2d1 kernelbase user32 ntdll ucrtbase; do prova "${a%:*}/$d.dll è quella del motore nuovo" cmp "$B/Programmi/drive_c/windows/${a%:*}/$d.dll" "$APP/Contents/Resources/motore/lib/wine/${a#*:}-windows/$d.dll"; done; done
+  prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
   prova "l'avviatore non è stato rifatto" test "$s0" = "$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")"
+  [ -z "${VECCHIA:-}" ] || passaggio
   app; prova "l'app nuova vede i programmi installati" bash -c "sleep 2; [ \$(grep -c '\"id\"' '$B/Programmi/programmi.json') = 1 ]"; prova "e ne installa altri" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
   sessione "app spostata"
   chiudi_app; spegni; mkdir -p "$HOME/Applications"; mv "$APP" "$HOME/Applications/Programmi Windows.app"; APP="$HOME/Applications/Programmi Windows.app"; prova "gli avviatori la trovano anche se è stata spostata" apri "Prova Programma" ff00ff
   sessione "app nel Cestino"
   spegni; mkdir -p "$HOME/.Trash"; mv "$APP" "$HOME/.Trash/Programmi Windows.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$HOME/.Trash/Programmi Windows.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
+  chiudi_app; spegni; mv "$APP" "/Applications/Programmi Windows.app"; APP="/Applications/Programmi Windows.app"; posti
 }
 componenti() {   # solo con il catalogo finto (prove/componenti-finti): niente di Microsoft, nessuno scaricamento
   local C="$T/componenti"; cp -R "$Q/componenti-finti" "$C"; cp "$N/hmlfinta.dll" "$C/"; : > "$C/chiamate.txt"; launchctl setenv HML_COMPONENTI "$C"
@@ -245,4 +258,33 @@ script() {   # i file .bat e .cmd: scritti qui, con CRLF e accenti nella pagina 
   WINEPREFIX="$B/Programmi" "$APP/Contents/Resources/motore/bin/wineserver" -k; prova "chiusa la console, l'app se ne accorge" aspetta 30 dopo 'script finito console.bat in Programmi: console chiusa'
   comando "uscita-script finestra"; aspetta 10 grep -q '"uscita" : "finestra"' "$B/impostazioni-script.json"
 }
+
+# Le icone fatte dall'app di prima, in ~/Applications, passano in Applicazioni. Prova Programma è aperto, Prova Gioco no
+passaggio() {
+  local s1; sessione "le icone passano da ~/Applications ad Applicazioni"
+  pkill -f 'Prova Gioco.programma.exe'; aspetta 20 test -z "$(pgrep -f 'Prova Gioco.app/Contents/MacOS/avvia')"; mv "$AVM/Prova Gioco.app" "$AVM/Il mio gioco.app"; echo mio > "$AVM/appunti.txt"; s1=$(impronte "$AVM/Il mio gioco.app")
+  defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://$(echo "$AVM/Prova Programma.app/" | sed 's/ /%20/g')</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"; killall Dock; sleep 8
+  prova "prima dell'app nuova sono ancora lì" test -d "$AVM/Il mio gioco.app" -a ! -e "$AVC"; app; sleep 2
+  prova "l'icona rinominata è passata con il suo nome, uguale" test "$(impronte "$AVC/Il mio gioco.app")" = "$s1" -a ! -e "$AVM/Il mio gioco.app"; prova "quella del programma aperto aspetta" test -d "$AVM/Prova Programma.app" -a ! -e "$AVC/Prova Programma.app"; prova "il programma resta aperto" vede ff00ff
+  chiudi_app; pkill -f 'Prova Programma.programma.exe'; sleep 6; app; sleep 2; prova "a programma chiuso passa anche lei" test -d "$AVC/Prova Programma.app" -a ! -e "$AVM/Prova Programma.app"; prova "i file dell'utente restano" test "$(cat "$AVM/appunti.txt")" = mio
+  AV=$AVC; prova "senza doppioni" test "$(find "$AVC" -maxdepth 1 -name '*.app' | wc -l)" -eq 2; prova "si apre da lì" apri "Il mio gioco" 0000ff; pkill -f 'Prova Gioco.programma.exe'
+  # un'icona messa nel Dock quando stava nella cartella di prima
+  segna; if entro 20 osascript -e 'tell application "System Events" to tell process "Dock" to click UI element "Prova Programma" of list 1'; then aspetta 60 dopo 'avviato Prova Programma' && nota "Dock: l'icona messa prima apre ancora il programma" || nota "Dock: l'icona messa prima non apre più"; else nota "Dock: clic non misurabile qui"; fi
+  killall Dock; sleep 8; echo "nel Dock: $(defaults read com.apple.dock persistent-apps | grep -o '"_CFURLString" = .*Prova.*' | tr '\n' ' ')"; segna; pkill -f 'Prova Programma.programma.exe'; sleep 5; entro 20 osascript -e 'tell application "System Events" to tell process "Dock" to click UI element "Prova Programma" of list 1'; aspetta 60 dopo 'avviato Prova Programma' && nota "Dock riavviato: apre" || nota "Dock riavviato: non apre"
+  chiudi_app; mv "$AVM/appunti.txt" "$T/"; app; sleep 2; prova "la cartella di prima, vuota, sparisce" test ! -e "$AVM"; mv "$AVC/Il mio gioco.app" "$AVC/Prova Gioco.app"; chiudi_app
+}
+# Dove vanno le icone se la cartella in Applicazioni è di un altro utente, o se in Applicazioni non si può scrivere
+posti() {
+  local s1; sessione "la cartella delle icone è di un altro utente"
+  chiudi_app; spegni; sudo mv "$AVC" "$T/mie"; sudo mkdir "$AVC"; sudo cp -R "$T/mie/Prova Programma.app" "$AVC/"; sudo chown -R root:wheel "$AVC"; s1=$(impronte "$AVC"); : > "$D"; AV=$AVM
+  prova "le nostre vanno in ~/Applications" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"; prova "tutte" test -d "$AVM/Prova Programma.app"; prova "quelle dell'altro utente non si toccano" test "$(impronte "$AVC")" = "$s1"; prova "si aprono" apri "Prova Pacchetto" ffff00
+  segna; rispondi "rimuovi=Rimuovi"; comando "rimuovi Prova Programma"; aspetta 120 dopo 'rimozione di Prova Programma: tolto'; prova "togliendo un programma sparisce solo la nostra" test ! -e "$AVM/Prova Programma.app" -a "$(impronte "$AVC")" = "$s1"
+  sessione "in Applicazioni non si può scrivere"
+  chiudi_app; spegni; sudo mv "$AVC" "$T/altrui"; sudo chmod 555 /Applications; prova "la prova vale: non si può scrivere" test ! -w /Applications; prova "le icone vanno in ~/Applications, senza chiedere password" installa "Installa Prova Programma.exe" Programmi "Prova Programma"; prova "niente in Applicazioni" test ! -e "$AVC"
+  chiudi_app; spegni; sudo chmod 775 /Applications; app; sleep 2; AV=$AVC; prova "quando si può di nuovo, passano in Applicazioni" test -d "$AVC/Prova Programma.app" -a -d "$AVC/Prova Pacchetto.app" -a ! -e "$AVM"
+  sessione "l'app e la cartella hanno lo stesso nome"
+  s1=$(impronte "$AVC"); chiudi_app; ditto "$APP" "$T/copia/Programmi Windows.app"; entro 90 osascript -e "tell application \"Finder\" to duplicate (POSIX file \"$T/copia/Programmi Windows.app\" as alias) to (POSIX file \"/Applications\" as alias) with replacing" > "$T/finder.txt" 2>&1; head -2 "$T/finder.txt"
+  prova "rimettendo l'app con il Finder la cartella delle icone resta" test "$(impronte "$AVC")" = "$s1" -a -d "$APP/Contents"; prova "e l'icona apre il programma" apri "Prova Programma" ff00ff
+}
+. "$Q/office/prova.sh"; . "$Q/office/vero.sh"
 "$G"

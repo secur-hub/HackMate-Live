@@ -8,7 +8,15 @@ let fm = FileManager.default
 
 enum Posti {
     static let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Programmi Windows")
-    static let avviatori = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Programmi Windows")
+    /// Le icone dei programmi stanno in Applicazioni, accanto all'app; se lì non si può scrivere senza password, o quella cartella è di un altro
+    /// utente del Mac, in ~/Applications. Si ricontrolla ogni volta.
+    static let applicazioni = URL(fileURLWithPath: "/Applications"), avviatoriComuni = applicazioni.appendingPathComponent("Programmi Windows")
+    static let avviatoriMiei = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Programmi Windows")
+    static var avviatori: URL {
+        var s = stat(); let c = avviatoriComuni.path
+        if lstat(c, &s) == 0 { return s.st_mode & S_IFMT == S_IFDIR && s.st_uid == getuid() && access(c, W_OK | X_OK) == 0 ? avviatoriComuni : avviatoriMiei }
+        return access(applicazioni.path, W_OK | X_OK) == 0 ? avviatoriComuni : avviatoriMiei
+    }
     static let registri = base.appendingPathComponent("Registri")
     static let preparazione = base.appendingPathComponent("In preparazione")
     static let daParte = base.appendingPathComponent("Messi da parte")
@@ -81,6 +89,7 @@ final class Motore {
         // i programmi .NET 5 e più nuovi senza il loro .NET: niente finestra di Microsoft «scarica .NET», solo il messaggio nel registro,
         // così l'app riconosce quale .NET manca e lo installa lei (dotnetRichiesto)
         v["DOTNET_DISABLE_GUI_ERRORS"] = "1"
+        if let l = risposta("libreria"), ambiente == .programmi { v["DYLD_INSERT_LIBRARIES"] = l }   // solo nelle prove: i Mac di GitHub non hanno scheda grafica
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"
@@ -163,8 +172,7 @@ final class Motore {
     }
 
     private func creaDaZero(passo: (String) -> Void, fermati: (() -> Bool)?) throws {
-        let liberi = (try? fm.homeDirectoryForCurrentUser.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? nil
-        if let liberi, liberi > 0, liberi < 3_000_000_000 { throw Guaio(titolo: "Non c'è abbastanza spazio sul disco", consiglio: "Servono almeno 3 GB liberi. Svuota il Cestino o sposta qualche file, poi riprova.") }
+        if let liberi = spazioLibero(), liberi < 3_000_000_000 { throw Guaio(titolo: "Non c'è abbastanza spazio sul disco", consiglio: "Servono almeno 3 GB liberi. Svuota il Cestino o sposta qualche file, poi riprova.") }
         // Si costruisce in una cartella a parte e si mette al suo posto solo quando è finito: se il Mac si spegne non resta niente a metà
         let r = nuovoRegistro("Creazione di \(ambiente.nome)"), qui = Posti.preparazione.appendingPathComponent("\(ambiente.rawValue)-\(UUID().uuidString)")
         do {
@@ -295,14 +303,27 @@ final class Motore {
         return e
     }
     /// Office tiene alcune sue librerie nella cartella del servizio Click-to-Run e le aggiunge da sé solo su Windows: qui si copiano accanto ai programmi.
+    /// Si rifà quando Office si aggiorna: le librerie vecchie accanto ai programmi nuovi non andrebbero d'accordo.
     func sistemaOffice() {
         let o = prefisso.appendingPathComponent("drive_c/Program Files/Microsoft Office/root/Office16"), t = prefisso.appendingPathComponent("drive_c/Program Files/Common Files/microsoft shared/ClickToRun")
         guard fm.fileExists(atPath: o.path) else { return }
+        func data(_ u: URL) -> Date? { (try? fm.attributesOfItem(atPath: u.path)[.modificationDate]) as? Date }
         for f in (try? fm.contentsOfDirectory(at: t, includingPropertiesForKeys: nil)) ?? [] {
             let n = f.lastPathComponent, l = n.lowercased(), d = o.appendingPathComponent(n)
-            if (l.hasPrefix("appv") && l.hasSuffix("64.dll")) || l == "c2r64.dll", !fm.fileExists(atPath: d.path) { try? fm.copyItem(at: f, to: d) }
+            guard (l.hasPrefix("appv") && l.hasSuffix("64.dll")) || l == "c2r64.dll" else { continue }
+            if let q = data(d) { guard let s = data(f), s > q, !fm.contentsEqual(atPath: f.path, andPath: d.path) else { continue } }
+            let x = o.appendingPathComponent(".\(n)-\(getpid())")   // prima a parte, poi al suo posto in un colpo: un programma aperto tiene la sua
+            guard (try? fm.copyItem(at: f, to: x)) != nil else { continue }
+            if rename(x.path, d.path) == 0 { diario("libreria di Office: \(n)") } else { try? fm.removeItem(at: x) }
         }
     }
+}
+
+/// Lo spazio che macOS può dare, contando quello che sa liberare da solo. Niente se non lo dice.
+func spazioLibero() -> Int64? {
+    if let p = risposta("liberi").flatMap(Int64.init) { return p }
+    let l = (try? fm.homeDirectoryForCurrentUser.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? nil
+    return l.flatMap { $0 > 0 ? $0 : nil }
 }
 
 /// Le variabili con cui è partito un processo dell'utente.
@@ -321,6 +342,36 @@ func processi(_ giusto: ([String: String]) -> Bool) -> Set<pid_t> {
     return e
 }
 func processi(segno: String) -> Set<pid_t> { processi { $0["HML_ATTIVITA"] == segno } }
+
+/// Il programma di Windows che gira in quel processo, solo il nome e in minuscolo.
+func programmaDi(_ pid: pid_t) -> String? {
+    var m = [CTL_KERN, KERN_PROCARGS2, pid], n = 0
+    guard sysctl(&m, 3, nil, &n, nil, 0) == 0, n > 8 else { return nil }
+    var b = [UInt8](repeating: 0, count: n)
+    guard sysctl(&m, 3, &b, &n, nil, 0) == 0, n > 8 else { return nil }
+    return nomeProgramma(b[4..<n].split(separator: 0).prefix(4).map { String(decoding: $0, as: UTF8.self) })
+}
+/// Quelli di un'installazione ancora in corso: senza i programmi di Windows, che restano accesi per conto loro anche se li ha fatti partire lei.
+func alLavoro(segno: String) -> Set<pid_t> { processi(segno: segno).filter { p in programmaDi(p).map { !diWindows.contains($0) } ?? true } }
+
+/// Chi resta acceso dopo che l'installatore è uscito, senza finestre: lavora ancora, o aspetta e basta?
+final class Resti {
+    private var prima: [pid_t: (cpu: Double, scritti: Double)] = [:], da = Date()
+    // l'unità del tempo di processore cambia da Mac a Mac: si ricava da noi stessi
+    private let unita: Double = { var r = rusage(); getrusage(RUSAGE_SELF, &r); let s = Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6; return max(1, (Resti.conta(getpid())?.cpu ?? 0) / max(s, 0.001)) }()
+    private static func conta(_ p: pid_t) -> (cpu: Double, scritti: Double)? {
+        var u = rusage_info_v2()
+        let e = withUnsafeMutablePointer(to: &u) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(p, RUSAGE_INFO_V2, $0) } }
+        return e == 0 ? (Double(u.ri_user_time) + Double(u.ri_system_time), Double(u.ri_diskio_byteswritten)) : nil
+    }
+    /// Si chiede una volta al secondo. Vero dopo un minuto in cui sono sempre gli stessi e insieme hanno usato meno dell'1% di processore e scritto meno di 1 MB.
+    func fermi(_ vivi: Set<pid_t>, occupati: Bool) -> Bool {
+        var ora: [pid_t: (cpu: Double, scritti: Double)] = [:]; for p in vivi { ora[p] = Self.conta(p) ?? (0, 0) }
+        let cpu = ora.reduce(0) { $0 + $1.value.cpu - (prima[$1.key]?.cpu ?? 0) } / unita, scritti = ora.reduce(0) { $0 + $1.value.scritti - (prima[$1.key]?.scritti ?? 0) }
+        if occupati || vivi.isEmpty || Set(prima.keys) != vivi || cpu > 0.6 || scritti > 1_000_000 { prima = ora; da = Date(); return false }
+        return Date().timeIntervalSince(da) >= 60
+    }
+}
 
 /// Le finestre sullo schermo di quei processi. macOS le conta senza chiedere permessi.
 func finestre(di p: Set<pid_t>) -> [(pid: pid_t, numero: Int)] {

@@ -32,6 +32,9 @@ sed "s/@VERSIONE@/$V/" "$P/Info.plist" > "$A/Info.plist"; plutil -lint "$A/Info.
 mkdir "$A/Resources/componenti"; cp "$Q/componenti/"{catalogo.json,piano.js,installa-componente.sh,elenco-componenti.sh} "$A/Resources/componenti/"; chmod +x "$A/Resources/componenti/"*.sh
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$A/Resources/componenti/catalogo.json"
 Z="$A/Resources/Licenze"; cp "$N"/licenze/* "$N/CARATTERI.txt" "$Z/"; cp "$N/PATCH.txt" "$Z/correzioni-di-Wine.txt"; mkdir "$Z/correzioni"; cp "$N"/patches/* "$Z/correzioni/"
+# ogni correzione del motore deve stare nelle licenze, con la sua provenienza
+echo "correzioni di Wine nelle licenze: $(ls "$Z/correzioni" | wc -l | tr -d ' '), righe nell'elenco: $(wc -l < "$Z/correzioni-di-Wine.txt" | tr -d ' ')"
+for f in 58-d2d1-shader-condivisi 59-d2d1-curve-coincidenti 60-d2d1-shader-piccoli finally-una-volta; do find "$Z/correzioni" -name "*-$f.patch" | grep . || { echo "::error::manca $f"; exit 1; }; grep -q "$f" "$Z/correzioni-di-Wine.txt" || { echo "::error::$f non è nell'elenco"; exit 1; }; done
 cp arrack/LICENSE "$Z/GPL-3.0.txt"; cp "$Q/LICENZE.txt" "$Z/00-LEGGIMI.txt"
 curl -fsSL --retry 4 -o "$Z/MPL-2.0-gecko.txt" https://www.mozilla.org/media/MPL/2.0/index.txt; echo "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  $Z/MPL-2.0-gecko.txt" | shasum -a 256 -c -
 curl -fsSL --retry 4 -o "$Z/mono.txt" https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/COPYING; echo "0265443ffc97c9450dbcf402c2430bf9fe87d7a6c92d5d7684fcecfe749bf75d  $Z/mono.txt" | shasum -a 256 -c -
@@ -45,4 +48,6 @@ for f in "$A/MacOS/Programmi Windows" "$A/Frameworks/libProgrammi.dylib" "$A/Res
 xattr -cr "$L/Programmi Windows.app"; codesign -s - -f "$A/Frameworks/libProgrammi.dylib"; codesign -s - -f "$A/Resources/avvia"; codesign -s - -f "$L/Programmi Windows.app"; codesign --verify --strict "$L/Programmi Windows.app"; echo "firma buona"
 du -sh "$L/Programmi Windows.app" "$M" "$M"/{bin,lib,share} "$M/share/wine/"{mono,gecko}
 mkdir immagine; mv "$L/Programmi Windows.app" immagine/; ln -s /Applications immagine/Applicazioni; cp "$Q/LEGGIMI.txt" immagine/
-hdiutil create -quiet -volname "Programmi Windows" -srcfolder immagine -fs HFS+ -format ULMO "$U/Programmi-Windows-$V.dmg"; ls -l "$U"; shasum -a 256 "$U"/*.dmg | tee "$U/SHA256.txt"
+# anche in .zip: nei PC con macOS 27 di Anathema le immagini .dmg non si aprono
+(cd immagine && ditto -c -k --sequesterRsrc --keepParent "Programmi Windows.app" "$U/Programmi-Windows-$V.zip")
+hdiutil create -quiet -volname "Programmi Windows" -srcfolder immagine -fs HFS+ -format ULMO "$U/Programmi-Windows-$V.dmg"; ls -l "$U"; shasum -a 256 "$U"/*.dmg "$U"/*.zip | tee "$U/SHA256.txt"

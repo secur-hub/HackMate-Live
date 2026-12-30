@@ -99,6 +99,28 @@ func impronta(_ d: some Sequence<UInt8>) -> String {
 
 let tipiEsclusi: Set = ["exe", "com", "bat", "cmd", "msi", "msp", "lnk", "scr", "pif", "url", "reg", "dll", "sys", "cpl", "inf", "ini", "vbs", "js", "wsf", "ps1", "appref-ms", "html", "htm", "xml", "txt", "rtf", "pdf", "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "ico", "zip"]
 
+/// I programmi di Office, con i documenti che aprono se Windows non lo dice.
+let programmiOffice: [String: (nome: String, tipi: [String])] = [
+    "winword.exe": ("Word", ["doc", "docm", "docx", "dot", "dotm", "dotx"]), "excel.exe": ("Excel", ["xls", "xlsb", "xlsm", "xlsx", "xlt", "xltm", "xltx"]),
+    "powerpnt.exe": ("PowerPoint", ["pot", "potm", "potx", "pps", "ppsm", "ppsx", "ppt", "pptm", "pptx"]), "outlook.exe": ("Outlook", ["msg"]), "onenote.exe": ("OneNote", ["one"]),
+    "msaccess.exe": ("Access", ["accdb", "mdb"]), "mspub.exe": ("Publisher", ["pub"])]
+/// I programmi di Windows che partono da soli e restano accesi: non dicono niente su un'installazione.
+let diWindows: Set<String> = ["wineserver", "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "explorer.exe", "lsass.exe", "conhost.exe", "tabtip.exe"]
+/// Dagli argomenti di un processo di Wine (il primo è il file che gira nel Mac) al nome del programma di Windows.
+func nomeProgramma(_ a: [String]) -> String? {
+    for x in a { if let r = x.range(of: ".exe", options: .caseInsensitive) { return x[..<r.upperBound].split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map { $0.lowercased() } } }
+    return a.first?.hasSuffix("/wineserver") == true ? "wineserver" : nil
+}
+/// Quanto spazio libero serve per installare Office. Misurato il 30/12/2026, ambiente compreso: al massimo 5,9 GB se scarica da solo, 6,3 con anche Outlook.
+let spazioOffice: Int64 = 8_000_000_000
+/// È l'installatore di Office? Lo dicono il nome, la cartella dei suoi file accanto, o la descrizione scritta dentro il programma.
+func installaOffice(_ f: URL, _ d: Data) -> Bool {
+    let n = f.lastPathComponent.lowercased(); guard f.pathExtension.lowercased() == "exe" else { return false }
+    if n.hasPrefix("officesetup") || n.hasPrefix("officedeploymenttool") { return true }
+    if n.hasPrefix("setup"), FileManager.default.fileExists(atPath: f.deletingLastPathComponent().appendingPathComponent("Office/Data").path) { return true }
+    return ["Microsoft Office Click-to-Run", "Microsoft 365 and Office"].contains { d.range(of: $0.data(using: .utf16LittleEndian)!) != nil }
+}
+
 /// Dall'elenco ai programmi da mostrare. «prima»: le voci che c'erano già quando è cominciata l'installazione.
 func programmi(da e: Elenco, ambiente: Ambiente, prima: Set<String> = []) -> [Programma] {
     var visti = Set<String>(), esito: [Programma] = []
@@ -108,7 +130,8 @@ func programmi(da e: Elenco, ambiente: Ambiente, prima: Set<String> = []) -> [Pr
         let stesso = c.programma.lowercased() + "\u{1}" + c.argomenti
         guard visti.insert(stesso).inserted else { return }
         let v = voce(per: c, fra: e.voci, nuove: nuove)
-        let t = e.tipi.filter { $0.programma.lowercased() == c.programma.lowercased() }.map { String($0.est.dropFirst()) }.filter { !tipiEsclusi.contains($0) && !$0.isEmpty }
+        var t = e.tipi.filter { $0.programma.lowercased() == c.programma.lowercased() }.map { String($0.est.dropFirst()) }.filter { !tipiEsclusi.contains($0) && !$0.isEmpty }
+        if t.isEmpty, c.programma.lowercased().contains("\\microsoft office\\"), let o = programmiOffice[ultimo(c.programma).lowercased()] { t = o.tipi }
         let ico = c.icona.isEmpty ? c.programma : c.icona
         esito.append(Programma(id: impronta((ambiente.rawValue + "\u{1}" + stesso).utf8), nome: c.nome, ambiente: ambiente, programma: c.programma,
             file: String(c.nelMac[c.nelMac.index(after: r.lowerBound)...]), argomenti: c.argomenti, cartella: c.cartella, icona: ico, numeroIcona: c.icona.isEmpty ? 0 : c.numero,
@@ -117,10 +140,9 @@ func programmi(da e: Elenco, ambiente: Ambiente, prima: Set<String> = []) -> [Pr
     // prima il menu Start: il doppione sulla Scrivania si salta
     e.collegamenti.filter { $0.dove == "menu" }.forEach(aggiungi); e.collegamenti.filter { $0.dove != "menu" }.forEach(aggiungi)
     // Office senza collegamenti (succede se l'installazione viene chiusa alla fine): i suoi programmi si riconoscono dal nome
-    let office = ["winword.exe": "Word", "excel.exe": "Excel", "powerpnt.exe": "PowerPoint", "outlook.exe": "Outlook", "onenote.exe": "OneNote", "msaccess.exe": "Access", "mspub.exe": "Publisher"]
     for p in e.percorsi {
         let f = ultimo(p.programma).lowercased()
-        if let n = office[f], !esito.contains(where: { ultimo($0.programma).lowercased() == f }) {
+        if let n = programmiOffice[f]?.nome, !esito.contains(where: { ultimo($0.programma).lowercased() == f }) {
             aggiungi(Collegamento(lnk: "", nome: n, programma: p.programma, nelMac: p.nelMac, argomenti: "", cartella: "", icona: "", numero: 0, prodotto: "", lnkNelMac: "", dove: "menu"))
         }
     }

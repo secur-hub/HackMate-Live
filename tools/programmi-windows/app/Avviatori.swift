@@ -1,4 +1,4 @@
-// Le piccole app in ~/Applications/Programmi Windows: una per programma, con la sua icona. Dentro c'è solo un avviatore di poche righe
+// Le piccole app in Applicazioni › Programmi Windows (vedi Posti.avviatori): una per programma, con la sua icona. Dentro c'è solo un avviatore di poche righe
 // che cerca Programmi Windows e gli passa la mano: così un aggiornamento dell'app non le rompe e non vanno rifatte.
 import AppKit
 import ImageIO
@@ -74,19 +74,40 @@ final class Raccolta {
     func dimentica(_ p: Programma) throws { var t = archivio.leggi(); t.removeAll { $0.id == p.id }; try archivio.scrivi(t); togliAvviatore(p) }
 
     // MARK: avviatori
-    /// Quelli che ci sono, dovunque l'utente li abbia rinominati dentro la cartella.
+    /// Quelli di questo utente, in tutte e due le cartelle, anche se li ha rinominati: vince la cartella di adesso.
     static func presenti() -> [String: URL] {
+        let altra = Posti.avviatori == Posti.avviatoriMiei ? Posti.avviatoriComuni : Posti.avviatoriMiei
+        return nella(altra).merging(nella(Posti.avviatori)) { $1 }
+    }
+    /// Quelli di un altro utente del Mac non si contano e non si toccano.
+    private static func nella(_ c: URL) -> [String: URL] {
         var e: [String: URL] = [:]
-        for a in (try? fm.contentsOfDirectory(at: Posti.avviatori, includingPropertiesForKeys: nil)) ?? [] where a.pathExtension == "app" {
+        for a in (try? fm.contentsOfDirectory(at: c, includingPropertiesForKeys: nil)) ?? [] where a.pathExtension == "app" {
+            var s = stat(); guard lstat(a.path, &s) == 0, s.st_uid == getuid() else { continue }
             if let d = NSDictionary(contentsOf: a.appendingPathComponent("Contents/Info.plist")), let i = d["HMLProgramma"] as? String { e[i] = a }
         }
         return e
     }
+    /// Le icone fatte dalle versioni di prima, in ~/Applications, passano in Applicazioni così come sono. Quelle dei programmi aperti aspettano la volta dopo.
+    static func sposta() {
+        let da = Posti.avviatoriMiei, a = Posti.avviatori; guard a != da, fm.fileExists(atPath: da.path) else { return }
+        let vecchi = nella(da), aperte = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path }); var nuovi = nella(a)
+        if !vecchi.isEmpty { try? fm.createDirectory(at: a, withIntermediateDirectories: true) }
+        for (i, v) in vecchi where !aperte.contains(v.resolvingSymlinksInPath().path) {
+            if nuovi[i] != nil { try? fm.removeItem(at: v); diario("doppione tolto: \(v.lastPathComponent)"); continue }
+            let nome = v.deletingPathExtension().lastPathComponent; var d = a.appendingPathComponent(v.lastPathComponent), n = 2
+            while fm.fileExists(atPath: d.path) { d = a.appendingPathComponent("\(nome) \(n).app"); n += 1 }
+            do { try fm.moveItem(at: v, to: d); nuovi[i] = d; LSRegisterURL(d as CFURL, true); diario("spostato avviatore \(d.lastPathComponent)") } catch { diario("avviatore non spostato: \(error.localizedDescription)") }
+        }
+        // la cartella di prima si toglie solo se è vuota: il file nascosto del Finder non conta
+        if let r = try? fm.contentsOfDirectory(atPath: da.path), r.allSatisfy({ $0 == ".DS_Store" }) { try? fm.removeItem(at: da.appendingPathComponent(".DS_Store")); rmdir(da.path) }
+    }
     private func togliAvviatore(_ p: Programma) { if let a = Self.presenti()[p.id] { try? fm.removeItem(at: a); diario("tolto avviatore \(a.lastPathComponent)") } }
 
     func creaAvviatori(_ l: [Programma], registro r: URL) throws {
-        var presenti = Self.presenti(), usati = Set(presenti.values.map { $0.lastPathComponent.lowercased() })
-        try? fm.createDirectory(at: Posti.avviatori, withIntermediateDirectories: true)
+        Self.sposta()
+        let qui = Posti.avviatori; var presenti = Self.presenti(), usati = Set(presenti.values.map { $0.lastPathComponent.lowercased() })
+        try? fm.createDirectory(at: qui, withIntermediateDirectories: true)
         let t = Posti.base.appendingPathComponent(".avviatori-\(UUID().uuidString)"); try fm.createDirectory(at: t, withIntermediateDirectories: true); defer { try? fm.removeItem(at: t) }
         var lavori: [(p: Programma, app: URL)] = []
         for p in l {
@@ -110,10 +131,10 @@ final class Raccolta {
         icone(lavori, in: t, registro: r)
         for (p, a) in lavori {
             firma(a)
-            var d = presenti[p.id] ?? Posti.avviatori.appendingPathComponent(nomeDiFile(p.nome) + ".app")
+            var d = presenti[p.id] ?? qui.appendingPathComponent(nomeDiFile(p.nome) + ".app")
             if presenti[p.id] == nil {   // stesso nome nell'altro ambiente, o due programmi con lo stesso nome
-                var n = 2; if usati.contains(d.lastPathComponent.lowercased()) || fm.fileExists(atPath: d.path) { d = Posti.avviatori.appendingPathComponent("\(nomeDiFile(p.nome)) (\(ambiente.nome)).app") }
-                while usati.contains(d.lastPathComponent.lowercased()) || fm.fileExists(atPath: d.path) { d = Posti.avviatori.appendingPathComponent("\(nomeDiFile(p.nome)) \(n).app"); n += 1 }
+                var n = 2; if usati.contains(d.lastPathComponent.lowercased()) || fm.fileExists(atPath: d.path) { d = qui.appendingPathComponent("\(nomeDiFile(p.nome)) (\(ambiente.nome)).app") }
+                while usati.contains(d.lastPathComponent.lowercased()) || fm.fileExists(atPath: d.path) { d = qui.appendingPathComponent("\(nomeDiFile(p.nome)) \(n).app"); n += 1 }
             } else { try? fm.removeItem(at: d) }
             try fm.moveItem(at: a, to: d); usati.insert(d.lastPathComponent.lowercased()); presenti[p.id] = d
             LSRegisterURL(d as CFURL, true); diario("avviatore \(d.lastPathComponent)")

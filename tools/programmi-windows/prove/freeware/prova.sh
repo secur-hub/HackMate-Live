@@ -15,7 +15,10 @@ Q=$(cd "$(dirname "$0")" && pwd); C=$(cd "$Q/../componenti" && pwd)
 case $G in senza) ;; con) [ "${HML_LICENZE_MICROSOFT:-}" = AGREE ] || { echo "Il giro «con» vuole HML_LICENZE_MICROSOFT=AGREE."; exit 2; } ;; *) echo "giro: senza | con"; exit 2 ;; esac
 R=$PWD/registri; P=$R/prova; mkdir -p "$P" foto; D=$P/diario.txt; : > "$D"; E=$R/esiti.txt; : > "$E"; RIS=$R/risultati.tsv; T=$(mktemp -d)
 APP="/Applications/Programmi Windows.app"; MO="$APP/Contents/Resources/motore"; WINE=$MO/bin/wine
-B="$HOME/Library/Application Support/Programmi Windows"; AV="$HOME/Applications/Programmi Windows"; PFX=$B/Programmi
+B="$HOME/Library/Application Support/Programmi Windows"; PFX=$B/Programmi
+AV="/Applications/Programmi Windows"   # dove l'app mette le icone: come Posti.avviatori
+if [ -e "$AV" ] || [ -L "$AV" ]; then [ -d "$AV" ] && [ ! -L "$AV" ] && [ -O "$AV" ] && [ -w "$AV" ] && [ -x "$AV" ] || AV="$HOME/Applications/Programmi Windows"
+elif ! { [ -w /Applications ] && [ -x /Applications ]; }; then AV="$HOME/Applications/Programmi Windows"; fi
 CACHE=$T/cache-componenti; mkdir -p "$CACHE" "$T/scaricati" "$HOME/Downloads" "$HOME/Desktop/portatili" "$HOME/Documents"
 ok() { echo "ok   $1" | tee -a "$E"; }
 no() { echo "NO   $1" | tee -a "$E"; }

@@ -133,12 +133,18 @@ static void percorsi(HKEY radice, REGSAM vista) {
     }
     RegCloseKey(k);
 }
+// Office installato ma non registrato in «App Paths»: i suoi programmi stanno sempre lì
+static void office(int dove) {
+    static const WCHAR *n[] = { L"WINWORD", L"EXCEL", L"POWERPNT", L"OUTLOOK", L"ONENOTE", L"MSACCESS", L"MSPUB" }; WCHAR p[MAX_PATH], f[MAX_PATH + 64];
+    if (SHGetFolderPathW(NULL, dove, NULL, 0, p) != S_OK) return;
+    for (int i = 0; i < 7; i++) { _snwprintf(f, MAX_PATH + 64, L"%ls\\Microsoft Office\\root\\Office16\\%ls.EXE", p, n[i]); if (GetFileAttributesW(f) != INVALID_FILE_ATTRIBUTES) RIGA(L"P", f, nel_mac(f)); }
+}
 static int elenco(const WCHAR *file) {
     static const struct { int id; const WCHAR *dove; } posti[] = { { CSIDL_COMMON_STARTMENU, L"menu" }, { CSIDL_STARTMENU, L"menu" }, { CSIDL_COMMON_DESKTOPDIRECTORY, L"scrivania" }, { CSIDL_DESKTOPDIRECTORY, L"scrivania" } };
     WCHAR p[MAX_PATH]; if (!(uscita = _wfopen(file, L"wb"))) return 2;
     for (int i = 0; i < 4; i++) if (SHGetFolderPathW(NULL, posti[i].id, NULL, 0, p) == S_OK) { RIGA(L"D", posti[i].dove, p, nel_mac(p)); cerca(p, posti[i].dove, 0); }
     installati(HKEY_LOCAL_MACHINE, L"HKLM64", KEY_WOW64_64KEY); installati(HKEY_LOCAL_MACHINE, L"HKLM32", KEY_WOW64_32KEY); installati(HKEY_CURRENT_USER, L"HKCU", 0);
-    percorsi(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY); percorsi(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY); percorsi(HKEY_CURRENT_USER, 0);
+    percorsi(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY); percorsi(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY); percorsi(HKEY_CURRENT_USER, 0); office(CSIDL_PROGRAM_FILES); office(CSIDL_PROGRAM_FILESX86);
     tipi(); RIGA(L"FINE"); int e = ferror(uscita); return fclose(uscita) || e ? 3 : 0;   // senza la riga FINE l'elenco è interrotto
 }
 

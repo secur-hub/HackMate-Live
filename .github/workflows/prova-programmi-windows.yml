@@ -2,11 +2,12 @@ name: prova-programmi-windows
 
 # L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
-# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
+# Office di Microsoft si prova a parte, con prova-programmi-office.yml.
+# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office.
 on:
   push:
     branches: [prova/programmi-windows, prova/f32b, prova/f32f, prova/f38, prova/f39]
-    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
+    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**", "!tools/programmi-windows/prove/office/vero.sh", "!tools/programmi-windows/prove/office/prova.xml"]
 
 permissions:
   contents: read
@@ -19,8 +20,11 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52749995713"         # wine-unito, commit 4146096, con finally-una-volta (LibreOffice)
+  UNITO_DA: "52749995713"         # wine-unito, commit 4146096: in più __finally una volta sola (LibreOffice)
   UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+
+  APP_DI_PRIMA: "52632321086"     # commit 2ba714d, motore 52528201098
+  APP_DI_PRIMA_SHA: "6826b0eb129a9db2bd2a67fdb0e990f983c6b007719d4a998597568dc8781dbc"
 
 jobs:
   controlli:        # tutto quello che si può controllare senza un Mac
@@ -29,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Script
-        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; for f in tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; do bash -n "$f"; done
+        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC1090,SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
@@ -73,7 +77,7 @@ jobs:
   prove:
     needs: app
     if: "!contains(github.event.head_commit.message, 'solo app')"
-    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna, componenti, script] } }
+    strategy: { fail-fast: false, matrix: { gruppo: "${{ fromJSON(contains(github.event.head_commit.message, 'solo office') && '[\"office\"]' || '[\"base\",\"robusta\",\"aggiorna\",\"componenti\",\"script\",\"office\"]') }}" } }
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
@@ -83,7 +87,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: programmi-windows, path: app }
       - name: Prove
-        run: bash tools/programmi-windows/prove/prova.sh "${{ matrix.gruppo }}" app/*.dmg nostri
+        run: |
+          if [ "${{ matrix.gruppo }}" = aggiorna ]; then   # si parte dall'app vera di prima, con il motore di prima
+            gh run download "$APP_DI_PRIMA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima; VECCHIA=$(ls "$PWD"/prima/*.dmg); echo "$APP_DI_PRIMA_SHA  $VECCHIA" | shasum -a 256 -c -; export VECCHIA
+          fi
+          bash tools/programmi-windows/prove/prova.sh "${{ matrix.gruppo }}" app/*.dmg nostri
       - name: Le foto della nostra finestra, cifrate
         if: always()
         run: |

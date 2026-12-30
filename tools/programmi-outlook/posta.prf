@@ -1,0 +1,53 @@
+; Profilo di prova: una casella inventata sul server che gira nello stesso Mac. Formato di Microsoft, «Customize Outlook profiles by using a PRF file».
+; La password non c'è e non si può mettere qui: la chiede Outlook.
+[General]
+Custom=1
+ProfileName=Posta di prova
+DefaultProfile=Yes
+OverwriteProfile=Yes
+ModifyDefaultProfileIfPresent=FALSE
+[Service List]
+[Internet Account List]
+Account1=IMAP_I_Mail
+[Account1]
+UniqueService=No
+AccountName=Posta di prova
+DisplayName=Prova HackMate
+EmailAddress=prova@hackmate.test
+IMAPServer=localhost
+IMAPUserName=prova
+IMAPUseSPA=0
+IMAPPort=3993
+IMAPUseSSL=1
+SMTPServer=localhost
+SMTPUseAuth=1
+SMTPAuthMethod=0
+SMTPUseSPA=0
+ConnectionType=0
+SMTPPort=3465
+SMTPUseSSL=1
+SMTPSecureConnection=1
+ServerTimeOut=60
+[IMAP_I_Mail]
+AccountType=IMAP
+AccountName=PT_UNICODE,0x0002
+DisplayName=PT_UNICODE,0x000B
+EmailAddress=PT_UNICODE,0x000C
+IMAPServer=PT_UNICODE,0x0100
+IMAPUserName=PT_UNICODE,0x0101
+IMAPUseSPA=PT_LONG,0x0108
+Organization=PT_UNICODE,0x0107
+ReplyEmailAddress=PT_UNICODE,0x0103
+IMAPPort=PT_LONG,0x0104
+IMAPUseSSL=PT_LONG,0x0105
+SMTPServer=PT_UNICODE,0x0200
+SMTPUseAuth=PT_LONG,0x0203
+SMTPAuthMethod=PT_LONG,0x0208
+SMTPUserName=PT_UNICODE,0x0204
+SMTPUseSPA=PT_LONG,0x0207
+ConnectionType=PT_LONG,0x000F
+ConnectionOID=PT_UNICODE,0x0010
+SMTPPort=PT_LONG,0x0201
+SMTPUseSSL=PT_LONG,0x0202
+SMTPSecureConnection=PT_LONG,0x020A
+ServerTimeOut=PT_LONG,0x0209

@@ -1,0 +1,65 @@
+name: prova-programmi-outlook
+
+# Outlook classico dentro l'app «Programmi Windows»: da solo, con un profilo senza posta, e con una casella inventata su un server che gira nello
+# stesso Mac. Nessun account vero, nessun segreto. Sì del proprietario alla licenza d'uso di Office il 30/12/2026, solo per queste prove.
+# Le funzioni comuni sono in tools/programmi-windows/prove/office/vero.sh. Escono solo esiti, il diario dell'app e foto cifrate. «solo controlli» nel messaggio del commit: soltanto compilazione e server, senza Mac.
+on:
+  push:
+    branches: [prova/programmi-windows]
+    paths: [".github/workflows/prova-programmi-outlook.yml", "tools/programmi-outlook/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-programmi-outlook
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  APP_DA: "52750852776"
+
+jobs:
+  attrezzi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -s bash -S warning -e SC2034,SC2154 tools/programmi-outlook/*.sh
+      - name: Attrezzi, e il server da solo
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 > /dev/null; mkdir a
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -s -o a/posta.exe tools/programmi-outlook/posta.c -lcrypt32 -lwinhttp -luser32
+          command -v shasum lsof nc; bash tools/programmi-outlook/server.sh "$RUNNER_TEMP/posta"
+      - uses: actions/upload-artifact@v4
+        with: { name: posta-attrezzi, path: a, retention-days: 7 }
+
+  outlook:
+    name: office outlook
+    needs: attrezzi
+    if: "!contains(github.event.head_commit.message, 'solo controlli')"
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env: { OFFICE_VERSIONE: 16.0.20729.20116 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: posta-attrezzi, path: attrezzi }
+      - name: App, programmi di prova, disegno senza scheda grafica, e Office dal sito di Microsoft
+        run: |
+          gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-nostri -D nostri
+          gh run download 52528201098 -R "$GITHUB_REPOSITORY" -n programmi-prove -D "$RUNNER_TEMP/prove"; tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
+          echo "LIBRERIA=$(find "$RUNNER_TEMP/prove" -name opengl-processore.dylib | head -1)" >> "$GITHUB_ENV"
+          bash tools/programmi-windows/prove/office/scarica.sh "$RUNNER_TEMP/office"
+      - name: Prova
+        run: |
+          export OFFICE_SORGENTE="$RUNNER_TEMP/office" OFFICE_XML="$PWD/tools/programmi-outlook/prova.xml" ALTRE_PROVE="$PWD/tools/programmi-outlook/posta.sh" POSTA_EXE="$PWD/attrezzi/posta.exe"
+          bash tools/programmi-windows/prove/prova.sh outlook app/*.dmg nostri
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4      # solo esiti, diario dell'app e foto cifrate: niente di Office
+        if: always()
+        with: { name: registri-outlook, path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 7, if-no-files-found: ignore }

@@ -14,7 +14,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         togliQuarantena(qui)
         try? fm.createDirectory(at: Posti.base, withIntermediateDirectories: true)
         try? qui.write(to: Posti.base.appendingPathComponent("app.txt"), atomically: true, encoding: .utf8)   // gli avviatori ci trovano da qui, anche se l'app cambia posto
-        finestra = Finestra(self); finestra!.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); pronta = true
+        Raccolta.sposta(); finestra = Finestra(self); finestra!.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); pronta = true
         diario("app pronta, motore \(Motore.versione)"); Centro.solo.riprendi()
         let f = inAttesa; inAttesa = []; f.forEach(apri)
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in Centro.solo.sorveglia() }
@@ -39,7 +39,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let x = c[1].split(separator: "|", maxSplits: 1).map(String.init); Script.apri(URL(fileURLWithPath: x[0]), argomenti: x.count > 1 ? x[1] : "")
         case "ferma-script": FinestraScript.aperte.last?.fermati()
         case "ambiente-script", "uscita-script": FinestraImpostazioni.mostra(); FinestraImpostazioni.sola?.scegli(c[0], c[1])
-        case "foto": if let v = (NSApp.keyWindow ?? finestra)?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
+        case "foto": diario("disposizione \(finestra?.inOrdine == true ? "giusta" : "sbagliata")"); if let v = (NSApp.keyWindow ?? finestra)?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
         default: diario("comando sconosciuto")
         }
     }
@@ -66,6 +66,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let msi = try Centro.controlla(f), c = Centro.solo
             var essenziali = false
             guard let a = scelto ?? c.ambienteNoto(f) ?? domandaAmbiente(f, &essenziali) else { return }
+            if !msi, let l = spazioLibero(), l < spazioOffice, installaOffice(f, (try? Data(contentsOf: f, options: .mappedIfSafe)) ?? Data()),
+               chiedi("spazio", "Per Office c'è poco spazio", "Servono circa \(spazioOffice / 1_000_000_000) GB liberi: una parte serve solo durante l'installazione. Adesso ce ne sono \(l / 1_000_000_000). Svuota il Cestino o sposta qualche file grande, poi riprova.", ["Annulla", "Continua lo stesso"]) != 1 { return }
             var e: [Componente] = []
             if essenziali {   // la casella della domanda: i componenti essenziali di Microsoft, solo con la licenza accettata
                 let x = Componenti.catalogo().filter(\.essenziale)
@@ -164,6 +166,7 @@ final class Finestra: NSWindow, NSWindowDelegate {
         c.cambiato = { [weak self] in self?.aggiorna() }; aggiorna(); if !setFrameUsingName("principale") { center() }
         orologio = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tempi() }
     }
+    var inOrdine: Bool { sezioni.allSatisfy(\.inOrdine) }
     func windowDidBecomeKey(_ n: Notification) { sezioni.forEach { $0.aggiorna() } }
     private func tempi() { for case let r as RigaAttivita in attivita.arrangedSubviews { r.tempo() } }
     private func aggiorna() {
@@ -210,9 +213,18 @@ final class RigaAttivita: NSStackView {
     }
 }
 
+/// Il riquadro dei programmi. Disegnato qui: in macOS 27 NSBox non segue più il suo contenuto, e le icone finivano sopra il titolo.
+final class Riquadro: NSView {
+    var acceso = false { didSet { needsDisplay = true } }
+    override func draw(_ r: NSRect) {
+        let s: CGFloat = acceso ? 2 : 1, p = NSBezierPath(roundedRect: bounds.insetBy(dx: s / 2, dy: s / 2), xRadius: 10, yRadius: 10); p.lineWidth = s
+        NSColor.controlBackgroundColor.setFill(); p.fill(); (acceso ? NSColor.controlAccentColor : .separatorColor).setStroke(); p.stroke()
+    }
+}
+
 /// Un ambiente: titolo, comandi e programmi.
 final class Sezione: NSView {
-    private let a: Ambiente; private unowned let app: App; private let stato = testo("", .systemFont(ofSize: 12), .secondaryLabelColor), griglia = Griglia(), vuoto: NSTextField, scatola = NSBox(); private var bottoni: [Bottone] = [], mostrati: [Programma]?
+    private let a: Ambiente; private unowned let app: App; private let stato = testo("", .systemFont(ofSize: 12), .secondaryLabelColor), griglia = Griglia(), vuoto: NSTextField, scatola = Riquadro(); private var bottoni: [Bottone] = [], mostrati: [Programma]?
     init(_ x: Ambiente, _ ap: App) {
         a = x; app = ap; vuoto = testo("Qui non c'è ancora niente. Trascina qui un file .exe o .msi per installarlo in «\(x.nome)».", .systemFont(ofSize: 13), .secondaryLabelColor, righe: 2)
         super.init(frame: .zero); registerForDraggedTypes([.fileURL])
@@ -220,12 +232,11 @@ final class Sezione: NSView {
         let nomi = NSStackView(views: [titolo, NSStackView(views: [sotto, stato])]); nomi.orientation = .vertical; nomi.alignment = .leading; nomi.spacing = 1; nomi.setHuggingPriority(.defaultLow, for: .horizontal)
         bottoni = [Bottone("Apri la cartella") { NSWorkspace.shared.open(Posti.dischi(x)) }, Bottone("Chiudi tutto") { Sezione.chiudi(x) }, Bottone("Ripara") { Sezione.ripara(x) }, Bottone("Componenti di Windows…") { FinestraComponenti.mostra(x) }]
         let testa = NSStackView(views: [nomi, molla()] + bottoni); testa.spacing = 8; testa.alignment = .centerY
-        scatola.boxType = .custom; scatola.cornerRadius = 10; scatola.borderWidth = 1; scatola.borderColor = .separatorColor; scatola.fillColor = .controlBackgroundColor; scatola.contentViewMargins = NSSize(width: 12, height: 12)
-        let dentro = NSStackView(views: [vuoto, griglia]); dentro.orientation = .vertical; dentro.alignment = .leading; dentro.translatesAutoresizingMaskIntoConstraints = false; scatola.contentView = NSView(); scatola.contentView!.addSubview(dentro)
-        let tutto = NSStackView(views: [testa, scatola]); tutto.orientation = .vertical; tutto.alignment = .leading; tutto.spacing = 10; tutto.translatesAutoresizingMaskIntoConstraints = false; addSubview(tutto); let k = scatola.contentView!
+        let dentro = NSStackView(views: [vuoto, griglia]); dentro.orientation = .vertical; dentro.alignment = .leading; dentro.translatesAutoresizingMaskIntoConstraints = false; scatola.addSubview(dentro)
+        let tutto = NSStackView(views: [testa, scatola]); tutto.orientation = .vertical; tutto.alignment = .leading; tutto.spacing = 10; tutto.translatesAutoresizingMaskIntoConstraints = false; addSubview(tutto); let k = scatola
         NSLayoutConstraint.activate([tutto.leadingAnchor.constraint(equalTo: leadingAnchor), tutto.trailingAnchor.constraint(equalTo: trailingAnchor), tutto.topAnchor.constraint(equalTo: topAnchor), tutto.bottomAnchor.constraint(equalTo: bottomAnchor),
             testa.widthAnchor.constraint(equalTo: tutto.widthAnchor), scatola.widthAnchor.constraint(equalTo: tutto.widthAnchor), griglia.widthAnchor.constraint(equalTo: dentro.widthAnchor), vuoto.widthAnchor.constraint(equalTo: dentro.widthAnchor),
-            dentro.leadingAnchor.constraint(equalTo: k.leadingAnchor), dentro.trailingAnchor.constraint(equalTo: k.trailingAnchor), dentro.topAnchor.constraint(equalTo: k.topAnchor), dentro.bottomAnchor.constraint(equalTo: k.bottomAnchor)])
+            dentro.leadingAnchor.constraint(equalTo: k.leadingAnchor, constant: 13), dentro.trailingAnchor.constraint(equalTo: k.trailingAnchor, constant: -13), dentro.topAnchor.constraint(equalTo: k.topAnchor, constant: 13), dentro.bottomAnchor.constraint(equalTo: k.bottomAnchor, constant: -13)])
         aggiorna()
     }
     required init?(coder: NSCoder) { nil }
@@ -235,6 +246,12 @@ final class Sezione: NSView {
         bottoni.forEach { $0.isEnabled = m.esiste && !lavora }; bottoni[0].isEnabled = m.esiste; bottoni[3].isEnabled = m.esiste
         vuoto.isHidden = !p.isEmpty; griglia.isHidden = p.isEmpty
         if mostrati != p { mostrati = p; griglia.metti(p.map { Tessera($0, app) }) }
+    }
+
+    /// Per le prove: quello che si vede sta dentro il riquadro, e il riquadro sotto il titolo?
+    var inOrdine: Bool {
+        layoutSubtreeIfNeeded(); let r = scatola.convert(scatola.bounds, to: nil), b = bottoni[0].convert(bottoni[0].bounds, to: nil)
+        return r.height > 30 && r.maxY <= b.minY && [vuoto, griglia].filter { !$0.isHidden }.allSatisfy { r.insetBy(dx: -1, dy: -1).contains($0.convert($0.bounds, to: nil)) }
     }
 
     static func chiudi(_ a: Ambiente) {
@@ -261,8 +278,8 @@ final class Sezione: NSView {
 
     // MARK: trascinare un file sulla sezione ne sceglie l'ambiente
     private func file(_ i: NSDraggingInfo) -> [URL] { ((i.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []).filter { ["exe", "msi", "bat", "cmd"].contains($0.pathExtension.lowercased()) } }
-    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { guard !file(i).isEmpty else { return [] }; scatola.borderColor = .controlAccentColor; scatola.borderWidth = 2; return .copy }
-    override func draggingExited(_ i: NSDraggingInfo?) { scatola.borderColor = .separatorColor; scatola.borderWidth = 1 }
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { guard !file(i).isEmpty else { return [] }; scatola.acceso = true; return .copy }
+    override func draggingExited(_ i: NSDraggingInfo?) { scatola.acceso = false }
     override func draggingEnded(_ i: NSDraggingInfo) { draggingExited(nil) }
     override func performDragOperation(_ i: NSDraggingInfo) -> Bool { let f = file(i); DispatchQueue.main.async { f.forEach { self.app.apri($0, in: self.a) } }; return !f.isEmpty }
     override func menu(for e: NSEvent) -> NSMenu? {
@@ -307,6 +324,11 @@ final class Tessera: NSView {
     static func rimuovi(_ p: Programma) {
         if p.disinstalla.isEmpty {
             if chiedi("togli", "Tolgo l'icona di «\(p.nome)»?", "Questo programma non ha un disinstallatore: sparisce l'icona, i suoi file restano nella cartella di «\(p.ambiente.nome)».", ["Togli l'icona", "Annulla"]) == 0 { Centro.solo.togliIcona(p) }
-        } else if chiedi("rimuovi", "Rimuovo «\(p.nome)»?", "Si apre il suo disinstallatore. I tuoi documenti restano dove sono.", ["Rimuovi", "Annulla"]) == 0 { Centro.solo.rimuovi(p) }
+            return
+        }
+        // Office e altri gruppi di programmi hanno un disinstallatore solo: va detto prima
+        let insieme = p.chiave.isEmpty ? [] : (Centro.solo.raccolte[p.ambiente]?.programmi() ?? []).filter { $0.chiave == p.chiave && $0.id != p.id }.map(\.nome)
+        let anche = insieme.isEmpty ? "" : "Insieme se ne vanno anche \(insieme.joined(separator: ", ")): hanno lo stesso disinstallatore. "
+        if chiedi("rimuovi", "Rimuovo «\(p.nome)»?", anche + "Si apre il disinstallatore. I tuoi documenti restano dove sono.", ["Rimuovi", "Annulla"]) == 0 { Centro.solo.rimuovi(p) }
     }
 }
