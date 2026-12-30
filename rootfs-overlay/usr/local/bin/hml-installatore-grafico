@@ -31,6 +31,11 @@ case " $(cat /proc/cmdline 2>/dev/null) " in
 		;;
 esac
 
+# hml.pilota=terminale: il pilota automatico prova solo Strumenti → Terminale di root (F36d), invece del giro completo
+case " $(cat /proc/cmdline 2>/dev/null) " in
+	*" hml.pilota=terminale "*) [ -n "$HML_INSTALLATORE_AUTO" ] && export HML_INSTALLATORE_PILOTA=terminale ;;
+esac
+
 # hml.prova_pc=nuc8: nella modalità di prova, una grafica Intel finta (installatore_prova.PROVA_PC), per la macchina virtuale
 case " $(cat /proc/cmdline 2>/dev/null) " in
 	*" hml.prova_pc=nuc8 "*) [ -n "$HML_INSTALLATORE_PROVA" ] && export HML_INSTALLATORE_PROVA_PC=nuc8 ;;

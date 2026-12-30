@@ -170,6 +170,56 @@
     segna("installazione semplice partita");
   }
 
-  const giro = /semplice\.html$/.test(location.pathname) ? giroSemplice : giroCompleto;
+  // hml.pilota=terminale (F36d): solo Strumenti → Terminale di root, con i tasti mandati alla finestra del terminale
+  // come li manda la tastiera (keydown), il disco di macOS e una seconda scheda; poi chiude tutto
+  async function batti(testo) {
+    const ta = await aspetta(() => { const b = $(".term-box:not([hidden]) .term-tastiera"); return b; }, 15000);
+    if (!ta) { segna("terminale: nessuna tastiera"); return; }
+    ta.focus();
+    for (const c of testo) {
+      const key = c === "\n" ? "Enter" : c;
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      await dorme(c === "\n" ? 600 : 70);
+    }
+  }
+  async function ctrl(lettera) {
+    const ta = $(".term-box:not([hidden]) .term-tastiera");
+    if (ta) ta.dispatchEvent(new KeyboardEvent("keydown", { key: lettera, ctrlKey: true, bubbles: true, cancelable: true }));
+    await dorme(1000);
+  }
+  const schermo = () => (($(".term-box:not([hidden]) .term") || {}).innerText || "");
+  async function giroTerminale() {
+    await dorme(PAUSA);
+    if ($("[data-lingua-pag]")) { await clic('[data-lingua-pag="it"]', 2000); await avanti(); }
+    await dorme(PAUSA);
+    if (!(await clic('[data-servizio="strumenti"]', PAUSA))) return;
+    if (!(await clic('[data-strumento="terminale"]', PAUSA))) return;
+    segna("terminale aperto");
+    await batti("uname -a\n");
+    await batti("lsblk -o NAME,SIZE,TYPE,FSTYPE,PARTTYPENAME\n");
+    await dorme(PAUSA);
+    await batti("id; echo $TERM $(tput cols)x$(tput lines); command -v bash apfs-fuse fusermount3\n");
+    await batti("printf '\\e[31mrosso \\e[32mverde \\e[34mblu\\e[0m \\e[1mgrassetto\\e[0m\\n'\n");
+    await batti("sleep 300\n");
+    await ctrl("c");
+    await batti("echo dopo-ctrl-c\n");
+    segna("terminale: " + (schermo().includes("dopo-ctrl-c\n") ? "Ctrl+C ok" : "Ctrl+C ?"));
+    await dorme(PAUSA);
+    await clic('[data-term="macos"]', PAUSA * 2);
+    await aspetta(() => /macOS/.test(schermo().split("macos-disco.txt").pop()), 60000);
+    segna("disco di macOS: " + schermo().split("macos-disco.txt").pop().trim().split("\n").slice(0, 3).join(" | "));
+    await dorme(PAUSA);
+    await batti("ls -la /mnt/macos 2>&1 | head; grep -c fuse /proc/mounts\n");
+    await dorme(PAUSA);
+    await clic('[data-term="nuovo"]', 3000);
+    await batti("echo secondo terminale; tty\n");
+    await dorme(PAUSA);
+    await clic('[data-term="chiudi"]', 1500);
+    await dialogo(1500);
+    segna("terminale chiuso: " + ($("#term-velo") && $("#term-velo").hidden ? "sì" : "no"));
+    await dorme(PAUSA);
+  }
+
+  const giro = /semplice\.html$/.test(location.pathname) ? giroSemplice : window.HML_PILOTA === "terminale" ? giroTerminale : giroCompleto;
   if (document.readyState === "complete") giro(); else window.addEventListener("load", giro);
 })();

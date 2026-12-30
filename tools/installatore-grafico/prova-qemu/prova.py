@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Avvia la ISO in QEMU con l'installatore grafico in modalità di prova e fotografa lo schermo.
 
-    prova.py FILE.iso CARTELLA_DISCHI CARTELLA_ESITO [LARGHEZZAxALTEZZA] [--breve]
+    prova.py FILE.iso CARTELLA_DISCHI CARTELLA_ESITO [LARGHEZZAxALTEZZA] [--breve] [--terminale]
 
 Il kernel e l'initramfs si prendono dalla ISO e si avviano con «-kernel», con le opzioni della voce «Installa macOS 27
 (grafico)» del menu più hml.installatore=auto: scrittura finta (installatore_prova.py) e la pagina che avanza da sola
 (installatore_autopilota.js). Dischi finti: dischi-finti.sh. Le immagini (qemu-NN-SECONDI.png) cambiano solo quando cambia
 lo schermo. In più, a metà, mouse e tastiera veri (QMP) per vedere che arrivano alla pagina.
+Con --terminale (F36d) il pilota prova solo Strumenti → Terminale di root (hml.pilota=terminale), e se c'è mac.img fra i
+dischi finti (una partizione di tipo APFS, senza niente di Apple) la si collega come secondo disco NVMe.
 Solo libreria standard di Python, più QEMU, OVMF e sudo per aprire la ISO.
 """
 
@@ -94,6 +96,7 @@ class QMP:
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     short = "--breve" in sys.argv
+    terminal = "--terminale" in sys.argv
     iso, disks, out = args[0], Path(args[1]), Path(args[2])
     w, h = (int(x) for x in (args[3] if len(args) > 3 else "1280x800").split("x"))
     out.mkdir(parents=True, exist_ok=True)
@@ -103,6 +106,8 @@ def main() -> int:
     # hml.prova_pc=nuc8: la macchina virtuale non ha una grafica Intel; la modalità di prova fa finta di quella di un NUC8
     # (installatore_prova.PROVA_PC) perché il percorso automatico arrivi fino a «Impostazioni installazione»
     append = f"{base} log_buf_len=4M quiet loglevel=3 nomodeset hml.installatore=auto hml.prova_pc=nuc8 hml.lang=it"
+    if terminal:
+        append += " hml.pilota=terminale"
     cmd = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "6144", "-smp", "4",
            "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf()}",
            "-vga", "none", "-device", f"bochs-display,xres={w},yres={h}",
@@ -116,13 +121,15 @@ def main() -> int:
            "-device", "usb-storage,drive=us,removable=on",
            "-drive", f"file={disks / 'piccola.img'},format=raw,if=none,id=pi",
            "-device", "usb-storage,drive=pi,removable=on",
+           *(["-drive", f"file={disks / 'mac.img'},format=raw,if=none,id=mac", "-device", "nvme,drive=mac,serial=FINTOMAC1"]
+             if terminal and (disks / "mac.img").exists() else []),
            "-netdev", "user,id=n0", "-device", "e1000e,netdev=n0",
            "-qmp", f"unix:{qmp_path},server=on,wait=off", "-display", "none",
            "-serial", f"file:{out / 'seriale.txt'}"]
     print(" ".join(cmd))
     vm = subprocess.Popen(cmd)
     q = QMP(qmp_path)
-    total = 300 if short else 720
+    total = 300 if short or terminal else 720
     start, last, n = time.time(), "", 0
     tmp = work / "s.png"
     did_input = False
@@ -138,7 +145,7 @@ def main() -> int:
                 t = int(time.time() - start)
                 shutil.copy(tmp, out / f"qemu-{n:02d}-{t:04d}s.png")
             # mouse e tastiera veri: il puntatore si muove sopra la pagina, e Tab sposta l'attenzione
-            if not did_input and time.time() - start > (100 if short else 150):
+            if not did_input and not terminal and time.time() - start > (100 if short else 150):
                 did_input = True
                 for i in range(10):
                     q.mouse(w // 4 + i * w // 20, h // 3 + i * h // 40, w, h)

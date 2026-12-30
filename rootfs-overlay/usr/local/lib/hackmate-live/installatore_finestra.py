@@ -112,8 +112,10 @@ def main() -> int:
     auto = LIB / "installatore_autopilota.js"
     if os.environ.get("HML_INSTALLATORE_AUTO") == "1" and auto.is_file():
         # solo nelle prove in macchina virtuale (hml.installatore=auto): la pagina avanza da sola
+        pilota = os.environ.get("HML_INSTALLATORE_PILOTA", "")
+        prima = f'window.HML_PILOTA = "{pilota}";\n' if pilota in ("terminale",) else ""
         view.get_user_content_manager().add_script(WebKit2.UserScript.new(
-            auto.read_text(encoding="utf-8"), WebKit2.UserContentInjectedFrames.TOP_FRAME,
+            prima + auto.read_text(encoding="utf-8"), WebKit2.UserContentInjectedFrames.TOP_FRAME,
             WebKit2.UserScriptInjectionTime.END, None, None))
         log("pilota automatico acceso (prova)")
     st = view.get_settings()

@@ -32,5 +32,16 @@ L=$(parte usb.img 1)
 mkfs.exfat -L DATI "$L" >/dev/null
 losetup -d "$L"
 mkfs.vfat -F 32 -n VECCHIA piccola.img >/dev/null
+# mac.img (solo per la prova del terminale, F36d): 8 GB, GPT con una EFI e una partizione di tipo APFS. Se c'è mkapfs
+# (apfsprogs, libero) dentro c'è un contenitore APFS vuoto, fatto da noi: nessun file di Apple. Il terminale lo trova,
+# apfs-fuse lo apre, e siccome non ha né System né Users dice che non è un macOS.
+rm -f mac.img
+truncate -s 8G mac.img
+sgdisk -n1:1M:+200M -t1:EF00 -c1:EFI -n2:0:0 -t2:AF0A -c2:Prova mac.img >/dev/null
+if command -v mkapfs >/dev/null 2>&1; then
+	L=$(parte mac.img 2)
+	mkapfs -L Prova "$L" >/dev/null && echo "mac.img: contenitore APFS vuoto (mkapfs)" || echo "mac.img: mkapfs non riuscito"
+	losetup -d "$L"
+fi
 chmod 666 ./*.img
 ls -ls

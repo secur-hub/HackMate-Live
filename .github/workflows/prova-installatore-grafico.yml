@@ -5,7 +5,7 @@ name: prova-installatore-grafico
 on:
   # dal ramo: si avvia cambiando tools/installatore-grafico/prova-qemu/avvia.txt (il file del workflow non è su main)
   push:
-    branches: [prova/f35b, prova/f36c]
+    branches: [prova/f35b, prova/f36c, prova/f36d]
     paths: ["tools/installatore-grafico/prova-qemu/avvia.txt"]
   workflow_dispatch:
     inputs:
@@ -31,7 +31,8 @@ jobs:
       - name: Test del servizio
         run: |
           pip install -q "textual>=8,<9"
-          python3 -m unittest tests.test_installatore_web -v 2>&1 | tail -5
+          python3 -m unittest tests.test_installatore_web tests.test_installatore_terminale -v 2>&1 | tail -5
+          sudo timeout 120 apt-get install -yq apfsprogs >/dev/null 2>&1 || echo "apfsprogs non c'è: mac.img senza contenitore APFS"
       - name: Build della ISO
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -44,10 +45,12 @@ jobs:
         run: |
           sudo chmod 666 /dev/kvm
           iso=$(ls iso/*.iso | head -1)
-          python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito "${{ inputs.risoluzione || '1280x800' }}"
+          # l'ultima riga di avvia.txt con «terminale»: solo la prova del terminale di root (F36d)
+          pil=; tail -n 1 tools/installatore-grafico/prova-qemu/avvia.txt | grep -q terminale && pil=--terminale
+          python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito "${{ inputs.risoluzione || '1280x800' }}" $pil
           alta="${{ github.event_name == 'push' && '1920x1080' || inputs.ingrandimento }}"
           if [ -n "$alta" ]; then
-            python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito-alta "$alta" --breve
+            python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito-alta "$alta" --breve $pil
           fi
       - name: Immagini nel registro
         # gli artifact a volte non si possono scaricare da dove si guarda la prova: le immagini (ridotte a 64 colori) vanno
