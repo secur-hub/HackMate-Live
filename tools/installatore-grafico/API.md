@@ -618,6 +618,47 @@ si cancella niente, i dischi con macOS non si toccano. Nella modalità di prova 
 → `{"ok": true, "vai": "vai-computer"}`: se la richiesta era un passo accettato, `vai` dice alla pagina dove andare
 (per `hackmate`, `stambha` e `riavvia` il servizio chiude l'installatore come `POST /api/esci`).
 
+### Terminale di root e disco di macOS (F36d)
+
+Strumenti → «Terminale di root» apre una finestra sopra la pagina (fuori da `#corpo`, che si ridisegna) con l'emulatore
+nostro `web/terminale.js` (niente librerie, niente Internet): colori ANSI 16/256/veri, schermo alternativo (vi, nano,
+htop, less), copia e incolla (Ctrl+Maiusc+C/V, Maiusc+Ins, pulsanti), Ctrl+C, misura che segue la finestra, tema chiaro
+o scuro della pagina, fino a 4 schede. Dietro c'è `hmlterminale.py`: `bash -l` (o `sh -l` se manca bash) come root in uno
+pseudo-terminale, avviato con `setsid -c` (sessione nuova, il pty come terminale di controllo). Ogni chiamata vuole il
+token, anche le letture; Origin, Host e Sec-Fetch-Site si controllano come per le POST; queste chiamate non passano da
+`API_LOCK`, così una lettura lunga non ferma le altre. I tasti non vanno nel registro.
+
+#### POST /api/terminale/apri `{"righe": 30, "colonne": 120}` → `{"ok": true, "id": "…", "righe", "colonne"}`
+Al massimo 4 insieme (429 `troppi`).
+
+#### GET /api/terminale/leggi?id=…&da=N[&attesa=S] → `{"da", "fino", "dati", "perso", "chiuso", "codice"}`
+Lettura lunga: aspetta fino a 20 s che arrivi uscita dopo la posizione `da`. `dati` in base64 (byte del pty), `fino` è
+la posizione da chiedere dopo. Il servizio tiene l'ultimo MB per terminale: se `da` è più indietro, `perso` è vero.
+`chiuso` con `codice` quando la shell è finita. 404 `terminale` per un id che non c'è (più).
+
+#### POST /api/terminale/scrivi `{"id", "dati": "testo"}`, /misura `{"id", "righe", "colonne"}`, /chiudi `{"id"}`
+`dati` sono i tasti già tradotti in sequenze (UTF-8, al più 64 KB). `chiudi`: SIGHUP al gruppo, SIGKILL dopo 1 s,
+processo raccolto. Quando il servizio esce (anche con SIGTERM dalla finestra) si chiudono tutti e il disco di macOS si
+smonta.
+
+#### POST /api/macos/apri `{"id": "terminale"}` → `{"ok", "trovato", "volumi": [...], "cartella", "messaggio", "problemi", "spiegazione"}`
+`hmlmacosdisco.py`: cerca le partizioni APFS (e HFS+) dei dischi, tranne quello della live, e le apre IN SOLA LETTURA in
+`/mnt/macos/PARTIZIONE/Sistema` e `/Dati` (macOS 27 di HackMate: un volume solo, «Sistema», con dentro gli Utenti):
+APFS con `apfs-fuse -o ro,allow_other` (pacchetto di Alpine), HFS+ con il kernel. I volumi senza `System` né `Users`
+(Preboot, Recovery, VM) non si aprono; un volume cifrato (FileVault) è detto in `problemi` con il comando per aprirlo
+con la password. Con `id` il servizio scrive nel terminale ` cd -- 'CARTELLA' && cat /run/hml/macos-disco.txt && ls`
+(dove sono Sistema, Dati e Utenti; i programmi di macOS non si eseguono da Linux, niente chroot). Nessuna partizione:
+`ok` falso e «Nessun macOS trovato sui dischi».
+
+#### POST /api/macos/scrittura `{"conferma": "SCRIVI", "id"}`, POST /api/macos/chiudi `{"id"}`, GET /api/macos
+Linux non scrive APFS in modo sicuro: la scrittura non rimonta il disco, accende il comando `hml-macos-scrivi`
+(`copia FILE DEST`, `cartella DEST`, `togli DEST`, `permessi 644 DEST`), che cambia un file alla volta con
+`anathema-media apfs-edit` (serve la chiavetta completa o l'area di Anathema), una transazione per comando, solo nei
+volumi che apfs-edit dà come `editable` (non cifrati, non sigillati, senza istantanee); prima chiude la vista in sola
+lettura di quel volume e dopo la riapre. Senza la parola `SCRIVI` o nella modalità di prova: `ok` falso. `chiudi` porta
+la shell in `/root` e smonta. Nel menu F9 della guida testuale c'è «Apri il disco di macOS in sola lettura (poi la
+shell di root)».
+
 ### Richieste di F36a
 
 (F36a scrive qui le chiamate che le servono; F36b le aggiunge.)

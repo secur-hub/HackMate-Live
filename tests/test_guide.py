@@ -112,6 +112,46 @@ class GuideFlow(unittest.TestCase):
     def _run(self, coro):
         return asyncio.run(coro)
 
+    def test_f9_disco_di_macos(self):
+        """F9 → «Apri il disco di macOS»: apre in sola lettura (hmlmacosdisco, qui finto) e propone la shell di root."""
+        guide = self.guide
+        import hmlmacosdisco
+        risposte = [{"ok": False, "trovato": False, "volumi": [], "cartella": "", "problemi": [],
+                     "messaggio": "Nessun macOS trovato sui dischi (nessuna partizione APFS o HFS+)."},
+                    {"ok": True, "trovato": True, "cartella": "/mnt/macos/nvme0n1p2", "problemi": [], "messaggio": "Aperto.",
+                     "volumi": [{"tipo": "dati", "dove": "/mnt/macos/nvme0n1p2/Dati", "versione": "", "utenti": ["anathema"]}]}]
+
+        class Finto:
+            def apri(self):
+                return risposte.pop(0)
+        vero = hmlmacosdisco.Disco
+        hmlmacosdisco.Disco = Finto
+        visti = []
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                for _ in range(2):
+                    await pilot.press("f9")
+                    await pilot.pause(0.3)
+                    lst = app.screen.query_one("#choices")
+                    lst.highlighted = [lst.get_option_at_index(i).id for i in range(lst.option_count)].index("macos-disco")
+                    await pilot.press("enter")
+                    await pilot.pause(0.8)
+                    scelte = app.screen.query_one("#choices")
+                    voci = [str(scelte.get_option_at_index(i).prompt) for i in range(scelte.option_count)]
+                    visti.append(" ".join((self._texts(app.screen) + " " + " ".join(voci)).split()))
+                    await pilot.press("escape")
+                    await pilot.pause(0.3)
+        try:
+            self._run(go())
+        finally:
+            hmlmacosdisco.Disco = vero
+        self.assertIn("Nessun macOS trovato", visti[0])
+        self.assertIn("cd /mnt/macos/nvme0n1p2", visti[1])
+        self.assertIn("Apri la shell di root", visti[1])
+
     def test_full_path_starts_hackmate(self):
         guide, hs = self.guide, self.hs
 

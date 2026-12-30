@@ -90,3 +90,8 @@ py3-gobject3
 # --- Emergenza -------------------------------------------------------------
 nano
 htop
+# Terminale di root dell'installatore grafico (Strumenti → Terminale): bash, e il disco di macOS installato aperto in
+# sola lettura (apfs-fuse per APFS, circa 0,6 MB; fuse3 per fusermount3). HFS+ lo legge già il kernel.
+bash
+apfs-fuse
+fuse3

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""hml-macos-scrivi: cambia un file nel disco di macOS aperto dal terminale di root (hmlmacosdisco).
+
+Funziona solo dopo «Apri il disco di macOS» e «Permetti la scrittura» (con la conferma), e solo nei volumi che
+anathema-media apfs-edit accetta (non cifrati, non sigillati, senza istantanee, chiusi bene da macOS).
+
+    hml-macos-scrivi copia FILE_DELLA_LIVE /mnt/macos/PARTIZIONE/VOLUME/percorso   mette (o sostituisce) un file
+    hml-macos-scrivi cartella /mnt/macos/PARTIZIONE/VOLUME/percorso               fa una cartella
+    hml-macos-scrivi togli /mnt/macos/PARTIZIONE/VOLUME/percorso                  toglie un file o una cartella vuota
+    hml-macos-scrivi permessi 644 /mnt/macos/PARTIZIONE/VOLUME/percorso           cambia i permessi
+
+Ogni comando è una transazione di apfs-edit: se si interrompe, il volume resta com'era prima. Dopo, il volume si
+richiude e si riapre in sola lettura: rifai «cd .» per vedere le modifiche.
+"""
+import os
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/hackmate-live")
+import hmlmacosdisco  # noqa: E402
+
+
+def main(argv: list[str]) -> int:
+    ops = {"copia": 2, "cartella": 1, "togli": 1, "permessi": 2}
+    if not argv or argv[0] not in ops or len(argv) != ops[argv[0]] + 1:
+        print(__doc__.strip())
+        return 2
+    d = hmlmacosdisco.Disco()
+    st = d.stato()
+    if not st["volumi"]:
+        print("Il disco di macOS non è aperto: usa «Apri il disco di macOS» nel terminale dell'installatore grafico.")
+        return 1
+    if not st["scrittura"]:
+        print("La scrittura non è permessa: usa «Permetti la scrittura» (chiede una conferma).")
+        return 1
+    v, dentro = d.volume_di(argv[-1])
+    if not v:
+        print(f"{argv[-1]} non è dentro un volume di macOS aperto ({', '.join(x['dove'] for x in st['volumi'])}).")
+        return 1
+    if not v.get("scrivibile") or not v.get("nome_volume"):
+        print(f"{v['dove']}: questo volume non si può cambiare da Linux (cifrato, sigillato o con istantanee).")
+        return 1
+    if dentro == "/":
+        print("Non si cambia la radice del volume.")
+        return 1
+    root, am = d.anathema_media()
+    if not root:
+        print(am)
+        return 1
+    op = argv[0]
+    passaggio = Path(root) / "work/.hml-macos-scrivi"
+    try:
+        if op == "copia":
+            sorgente = Path(argv[1])
+            if not sorgente.is_file():
+                print(f"{sorgente}: non è un file.")
+                return 1
+            passaggio.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(sorgente, passaggio / "file")
+            os.chmod(passaggio / "file", 0o600)
+            args = ["put", dentro, "--from", "/work/.hml-macos-scrivi/file"]
+            esiste = os.path.lexists(argv[-1])
+            if not esiste:      # file nuovo: i permessi del file di partenza, il proprietario della cartella che lo contiene
+                try:
+                    padre = os.stat(os.path.dirname(os.path.abspath(argv[-1])))
+                    args += ["--mode", oct(sorgente.stat().st_mode & 0o777)[2:], "--owner", f"{padre.st_uid}:{padre.st_gid}"]
+                except OSError:
+                    args += ["--mode", "644"]
+        elif op == "cartella":
+            args = ["mkdir", dentro, "--mode", "755"]
+            try:
+                padre = os.stat(os.path.dirname(os.path.abspath(argv[-1])))
+                args += ["--owner", f"{padre.st_uid}:{padre.st_gid}"]
+            except OSError:
+                pass
+        elif op == "togli":
+            args = ["rm", dentro]
+        else:
+            if not all(c in "01234567" for c in argv[1]) or not 1 <= len(argv[1]) <= 4:
+                print(f"{argv[1]}: permessi in ottale, per esempio 644 o 755.")
+                return 2
+            args = ["chmod", argv[1], dentro]
+        # apfs-edit legge il disco direttamente: prima si chiude la vista in sola lettura di quel volume
+        d._smonta(Path(v["dove"]))
+        rc, out = d.apfs_edit(root, am, v["dev"], "--volume", v["nome_volume"], *args)
+        print(out.strip())
+        ok, perche = d.riapri(v)
+        if not ok:
+            print(f"Attenzione: {v['dove']} non si è riaperto: {perche.strip()[-200:]}")
+        print("Fatto." if rc == 0 else "Non riuscito: il volume è rimasto com'era.",
+              "Rifai «cd .» per vedere il disco com'è adesso." if ok else "")
+        return 0 if rc == 0 else 1
+    finally:
+        shutil.rmtree(passaggio, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

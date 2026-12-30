@@ -5484,6 +5484,8 @@ class Guide(App):
             ("poweroff", L("Spegni il computer", "Power off the computer")),
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
+            ("macos-disco", L("Apri il disco di macOS in sola lettura (poi la shell di root)",
+                              "Open the macOS disk read-only (then the root shell)")),
         ]
         if graphic_installer_available():
             choices.insert(1, ("grafica", L("Grafica completa: tutta la guida nell'installatore grafico",
@@ -5513,6 +5515,9 @@ class Guide(App):
             elif key == "un-processore":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.cpu_rescue()
+            elif key == "macos-disco":
+                self.notify(L("Cerco macOS sui dischi…", "Looking for macOS on the disks…"), timeout=5)
+                self.macos_disk()
             elif key == "pause":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.wait_choice()
@@ -5562,6 +5567,28 @@ class Guide(App):
     def _assist_mac_copy(self, part: str, fstype: str) -> None:
         ok, msg = hana.copy_assist(part, fstype)
         self.call_from_thread(self.notify, msg, timeout=15, severity="information" if ok else "error")
+
+    # -- il disco di macOS installato, in sola lettura (come «Apri il disco di macOS» nel terminale della grafica) --
+
+    @work(thread=True, exclusive=True, group="macos-disco")
+    def macos_disk(self) -> None:
+        import hmlmacosdisco
+        r = hmlmacosdisco.Disco().apri()
+        self.call_from_thread(self._macos_disk_say, r, hmlmacosdisco.spiegazione(r))
+
+    def _macos_disk_say(self, r: dict, text: str) -> None:
+        title = L("Il disco di macOS", "The macOS disk")
+        if not r.get("ok"):
+            self.push_screen(ChoiceModal(title, [("ok", L("Ho capito", "OK"))], escape(text)))
+            return
+        text += "\n\n" + L(f"Per entrarci: «Apri la shell di root», poi  cd {r['cartella']}\nResta aperto fino al riavvio.",
+                            f"To go in: «Open the root shell», then  cd {r['cartella']}\nIt stays open until the reboot.")
+
+        def chosen(key: str | None) -> None:
+            if key == "shell":
+                self.finish(EXIT_SHELL)
+        self.push_screen(ChoiceModal(title, [("shell", L("Apri la shell di root", "Open the root shell")),
+                                             ("ok", L("Torna alla guida", "Back to the guide"))], escape(text)), chosen)
 
     # -- macOS 27 non parte? torna a un processore -------------------------------
 

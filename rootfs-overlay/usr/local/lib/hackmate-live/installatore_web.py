@@ -12,7 +12,10 @@ Sicurezza:
 - a ogni avvio un token casuale: la pagina lo trova in <meta name="hml-token"> e lo rimanda in X-HML-Token. Ogni POST
   senza quel token, con un Origin diverso dal nostro o con Sec-Fetch-Site «cross-site» viene rifiutato. Nessuna
   intestazione CORS: un altro sito non può leggere le risposte;
-- password e chiavi del Wi-Fi non finiscono mai nel registro (lo stesso della guida, /var/log/hml-guide.log).
+- password e chiavi del Wi-Fi non finiscono mai nel registro (lo stesso della guida, /var/log/hml-guide.log);
+- il terminale di root (Strumenti → Terminale, hmlterminale) vuole il token anche per leggere, con Origin e
+  Sec-Fetch-Site controllati come le POST; i tasti non vanno nel registro. Il disco di macOS (hmlmacosdisco) si apre in
+  sola lettura; la scrittura vuole la conferma «SCRIVI» e non c'è nella modalità di prova.
 
 Avvio: python3 installatore_web.py [--porta N] [--web CARTELLA] [--info FILE]
 --info scrive {"porta", "url"} (permessi 0600) quando il server è pronto: lo legge chi apre la finestra.
@@ -21,11 +24,13 @@ Avvio: python3 installatore_web.py [--porta N] [--web CARTELLA] [--info FILE]
 from __future__ import annotations
 
 import argparse
+import base64
 import hmac
 import json
 import os
 import re
 import secrets
+import signal
 import sys
 import threading
 import time
@@ -38,6 +43,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hmlanathema as hana  # noqa: E402
 import hmlsys as hs  # noqa: E402
 import hmli18n  # noqa: E402
+import hmlmacosdisco  # noqa: E402
+import hmlterminale  # noqa: E402
 from hmli18n import L, get_lang  # noqa: E402
 
 HOST = "127.0.0.1"
@@ -158,6 +165,112 @@ class Service:
         self._job: dict = {}                   # l'installazione chiesta da questa pagina: passi previsti, riepilogo
         self._prep: dict = {}                  # la preparazione dei driver chiesta da questa pagina (POST /api/driver/prepara)
         self._stopped = False
+        self._terminali = None                 # i terminali di root (Strumenti → Terminale), aperti solo se la pagina li chiede
+        self._disco = None                     # il disco di macOS aperto dal terminale (hmlmacosdisco)
+
+    @property
+    def terminali(self) -> hmlterminale.Terminali:
+        if self._terminali is None:
+            self._terminali = hmlterminale.Terminali()
+        return self._terminali
+
+    @property
+    def disco(self) -> hmlmacosdisco.Disco:
+        if self._disco is None:
+            self._disco = hmlmacosdisco.Disco()
+        return self._disco
+
+    def chiudi_tutto(self) -> None:
+        """Quando il servizio esce: i terminali si chiudono (processi compresi) e il disco di macOS si smonta."""
+        if self._terminali is not None:
+            self._terminali.chiudi_tutti()
+        if self._disco is not None and self._disco.stato()["volumi"]:
+            self._disco.chiudi()
+
+    # -- terminale di root e disco di macOS (Strumenti → Terminale) --------------------------------
+    def _terminale(self, body: dict) -> hmlterminale.Terminale:
+        t = self.terminali.prendi(str(body.get("id") or ""))
+        if t is None:
+            raise Refused(404, L("Terminale non trovato: aprine uno nuovo.", "Terminal not found: open a new one."), "terminale")
+        return t
+
+    def terminale_apri(self, body: dict) -> dict:
+        try:
+            t = self.terminali.apri(int(body.get("righe") or 24), int(body.get("colonne") or 80))
+        except OverflowError:
+            raise Refused(429, L(f"Al massimo {hmlterminale.MAX_TERMINALI} terminali insieme.",
+                                 f"At most {hmlterminale.MAX_TERMINALI} terminals at once."), "troppi") from None
+        except (TypeError, ValueError):
+            raise Refused(400, "righe/colonne", "misura") from None
+        hs.log(f"installatore: terminale di root aperto ({t.id})")
+        return {"ok": True, "id": t.id, "righe": t.righe, "colonne": t.colonne}
+
+    def terminale_scrivi(self, body: dict) -> dict:
+        dati = body.get("dati")
+        if not isinstance(dati, str) or len(dati) > hmlterminale.MAX_SCRITTURA:
+            raise Refused(400, "dati", "dati")
+        self._terminale(body).scrivi(dati.encode("utf-8", "surrogateescape"))
+        return {"ok": True}
+
+    def terminale_misura(self, body: dict) -> dict:
+        try:
+            self._terminale(body).misura(int(body.get("righe")), int(body.get("colonne")))
+        except (TypeError, ValueError):
+            raise Refused(400, "righe/colonne", "misura") from None
+        return {"ok": True}
+
+    def terminale_chiudi(self, body: dict) -> dict:
+        chiuso = self.terminali.chiudi(str(body.get("id") or ""))
+        if chiuso:
+            hs.log("installatore: terminale di root chiuso")
+        return {"ok": True, "chiuso": chiuso}
+
+    def terminale_leggi(self, query: dict) -> dict:
+        t = self._terminale(query)
+        try:
+            da = max(0, int(query.get("da") or 0))
+            attesa = min(float(query.get("attesa") or hmlterminale.ATTESA), hmlterminale.ATTESA)
+        except ValueError:
+            raise Refused(400, "da", "da") from None
+        r = t.leggi(da, attesa)
+        r["dati"] = base64.b64encode(r["dati"]).decode()
+        return r
+
+    def _al_terminale(self, body: dict, testo: str) -> None:
+        """Un comando scritto nel terminale aperto dalla pagina (se c'è), come se la persona lo battesse."""
+        t = self.terminali.prendi(str(body.get("id") or "")) if body.get("id") else None
+        if t is not None:
+            t.scrivi(testo.encode())
+
+    def macos(self) -> dict:
+        st = self.disco.stato()
+        return {"aperto": bool(st["volumi"]), "scrittura": bool(st["scrittura"]), "volumi": st["volumi"],
+                "prova": self.disco.prova}
+
+    def macos_apri(self, body: dict) -> dict:
+        r = self.disco.apri()
+        testo = hmlmacosdisco.spiegazione(r)
+        r["spiegazione"] = testo
+        hs.log(f"installatore: disco di macOS: {r.get('messaggio')}")
+        info = hs.RUN / "macos-disco.txt"
+        hs.write(info, testo + "\n")
+        if r.get("ok"):
+            self._al_terminale(body, f" cd -- '{r['cartella']}' && cat {info} && ls\n")
+        else:
+            self._al_terminale(body, f" cat {info}\n")
+        return r
+
+    def macos_scrittura(self, body: dict) -> dict:
+        r = self.disco.permetti_scrittura(str(body.get("conferma") or ""))
+        info = hs.RUN / "macos-disco.txt"
+        hs.write(info, "\n".join([r.get("messaggio", ""), *r.get("righe", [])]) + "\n")
+        self._al_terminale(body, f" cat {info}\n")
+        return r
+
+    def macos_chiudi(self, body: dict) -> dict:
+        self._al_terminale(body, " cd /root\n")
+        time.sleep(0.3 if body.get("id") else 0)          # la shell esce dalla cartella prima di smontare
+        return self.disco.chiudi()
 
     @property
     def assist_mod(self):
@@ -1248,7 +1361,7 @@ GET_ROUTES = {"/api/stato": "stato", "/api/hardware": "hardware", "/api/dischi":
               "/api/strade": "strade", "/api/chiavette": "chiavette", "/api/anathema": "anathema",
               "/api/accesso": "accesso", "/api/dopo": "dopo", "/api/processori/dischi": "processori_dischi",
               "/api/pause/dischi": "pause_dischi", "/api/soloefi": "soloefi", "/api/assistenza": "assistenza",
-              "/api/impostazioni": "impostazioni", "/api/pezzi": "pezzi"}
+              "/api/impostazioni": "impostazioni", "/api/pezzi": "pezzi", "/api/macos": "macos"}
 POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/riavvia": "riavvia", "/api/esci": None,
                "/api/lingua": "lingua", "/api/tastiera": "tastiera", "/api/modo": "modo",
                "/api/wifi/collega": "wifi_collega", "/api/controlli/rifai": "controlli_rifai",
@@ -1258,12 +1371,18 @@ POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/ria
                "/api/driver/togli": "driver_togli", "/api/accesso/controlla": "accesso_controlla",
                "/api/processori": "processori", "/api/pause": "pause", "/api/soloefi/controlla": "soloefi_controlla",
                "/api/assistenza": "assistenza_azione", "/api/assistenza/rispondi": "assistenza_rispondi",
-               "/api/impostazioni": "impostazioni_cambia", "/api/assistenza/copia": "assistenza_copia"}
+               "/api/impostazioni": "impostazioni_cambia", "/api/assistenza/copia": "assistenza_copia",
+               # terminale di root e disco di macOS (F36d)
+               "/api/macos/apri": "macos_apri", "/api/macos/scrittura": "macos_scrittura", "/api/macos/chiudi": "macos_chiudi"}
+# il terminale: fuori da API_LOCK (una lettura lunga aspetta fino a 20 secondi e non deve fermare le altre chiamate)
+TERM_POST = {"/api/terminale/apri": "terminale_apri", "/api/terminale/scrivi": "terminale_scrivi",
+             "/api/terminale/misura": "terminale_misura", "/api/terminale/chiudi": "terminale_chiudi"}
+TERM_GET = {"/api/terminale/leggi": "terminale_leggi"}
 QUERY_GETS = {"rete", "wifi_reti", "chiavette", "anathema", "soloefi"}     # leggono anche i parametri dell'indirizzo
 # le letture nuove che montano partizioni in sola lettura, accendono il Wi-Fi, rifanno la rilevazione o mostrano il codice
 # dell'assistenza: anche per loro serve il token (o il biscotto), come per le POST
 TOKEN_GETS = {"/api/" + p for p in ("piano", "impostazioni", "pezzi", "rete", "wifi/reti", "controlli", "strade", "chiavette", "anathema", "dopo",
-                                    "processori/dischi", "pause/dischi", "soloefi", "assistenza")}
+                                    "processori/dischi", "pause/dischi", "soloefi", "assistenza", "macos", "terminale/leggi")}
 API_LOCK = threading.Lock()      # la lingua di ogni richiesta (?lingua=) vale per tutto il processo: una richiesta alla volta
 COOKIE = "hml_token"
 
@@ -1375,7 +1494,12 @@ class Handler(BaseHTTPRequestHandler):
                                    or (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none")):
             self._error(403, L("Richiesta rifiutata.", "Request refused."), "token")
             return
-        if path in GET_ROUTES:
+        if path in TERM_GET:
+            if not self._origin_ok():
+                self._error(403, L("Richiesta rifiutata.", "Request refused."), "origine")
+                return
+            self._term_call(TERM_GET[path], {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}, "GET")
+        elif path in GET_ROUTES:
             self._call(GET_ROUTES[path], None, method="GET")
         elif path.startswith("/api/"):
             self._error(404, "non trovato", "non_trovato")
@@ -1394,7 +1518,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(403, L("Richiesta rifiutata.", "Request refused."), why)
             return
         path = urlsplit(self.path).path
-        if path not in POST_ROUTES:
+        if path not in POST_ROUTES and path not in TERM_POST:
             self._error(404, "non trovato", "non_trovato")
             return
         try:
@@ -1411,6 +1535,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not isinstance(body, dict):
             self._error(400, "JSON", "json")
+            return
+        if path in TERM_POST:
+            self._term_call(TERM_POST[path], body, "POST")
             return
         if path == "/api/esci":
             if body:            # con «verso»: dove andare dopo (API.md, POST /api/esci); senza, si torna alla guida
@@ -1431,6 +1558,24 @@ class Handler(BaseHTTPRequestHandler):
         self._error(405, "metodo", "metodo")
 
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS
+
+    def _origin_ok(self) -> bool:
+        origin = self.headers.get("Origin")
+        return origin is None or origin in self._origins()
+
+    def _term_call(self, name: str, body: dict, method: str) -> None:
+        """Le chiamate del terminale: come _call, ma senza API_LOCK e senza cambiare la lingua del processo."""
+        try:
+            data = getattr(self.service, name)(body)
+        except Refused as exc:
+            self._error(exc.status, exc.message, exc.code)
+            return
+        except Exception as exc:  # noqa: BLE001
+            hs.log(f"installatore: {name}: {type(exc).__name__}: {exc}")
+            self._error(500, L("Errore interno: i dettagli sono nel registro della guida.",
+                               "Internal error: the details are in the guide's log."), "interno")
+            return
+        self._json(200, data)
 
     def _call(self, name: str, body: dict | None, method: str = "GET") -> None:
         qs = parse_qs(urlsplit(self.path).query)
@@ -1501,6 +1646,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.prova or os.environ.get("HML_INSTALLATORE_PROVA") == "1":
         import installatore_prova
         service = Service(installatore_prova.ProvaHana(pc=os.environ.get("HML_INSTALLATORE_PROVA_PC", "")))
+        service._disco = hmlmacosdisco.Disco(prova=True)       # il disco di macOS si apre, ma resta in sola lettura
         hs.log("installatore: MODALITÀ DI PROVA, nessuna scrittura sui dischi")
     srv = make_server(a.porta, Path(a.web), service, on_exit=lambda: srv.shutdown())
     port = srv.server_address[1]
@@ -1512,11 +1658,20 @@ def main(argv: list[str] | None = None) -> int:
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
             json.dump({"porta": port, "url": f"http://{HOST}:{port}/", "pid": os.getpid(), "avvio": time.time()}, f)
         os.replace(tmp, info)
+    def fine(*_a):          # la finestra chiude il servizio con SIGTERM: anche così terminali e disco di macOS si chiudono
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, fine)
+    signal.signal(signal.SIGHUP, fine)
+    # i segnali ignorati passano ai programmi avviati: la shell del terminale deve ricevere Ctrl+C (SIGINT) e Ctrl+\
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGQUIT, signal.SIG_DFL)
     try:
         srv.serve_forever(poll_interval=0.5)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        service.chiudi_tutto()
         srv.server_close()
         hs.log("installatore: servizio chiuso")
     return 0
