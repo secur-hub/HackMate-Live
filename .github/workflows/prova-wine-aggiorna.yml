@@ -9,7 +9,8 @@ permissions: { contents: read, actions: read }
 concurrency: { group: prova-wine-aggiorna, cancel-in-progress: true }
 env:
   ARRACK_REV: cdfc9b1
-  UNITO_DA: "52658185481"       # il motore da provare
+  NUOVO_DA: "52749995713"       # il motore da provare
+  UNITO_DA: "52658185481"       # il motore usato adesso: una delle basi da aggiornare
   GUASTO_DA: "52448554238"      # il motore con la 77 sbagliata: la prova del servizio deve accorgersene
   PRIMA_DA: "52528201098"       # il motore unito di prima
   M27_DA: "52201334017"         # wine-m27, la base delle prove con Office vero
@@ -23,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -q; sudo apt-get install -qy flex bison > /dev/null
-          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito
+          bash tools/wine-unito/scarica.sh "$NUOVO_DA" wine-unito unito
           curl -fsSL --retry 3 -O https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz; echo "b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f  wine-11.23.tar.xz" | sha256sum -c -
           curl -fsSL --retry 3 -o m.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
           mkdir mingw prove; tar xf m.tar.xz -C mingw --strip-components=1; export PATH="$PWD/mingw/bin:$PATH"
@@ -58,7 +59,7 @@ jobs:
             mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32 -lole32 -luuid
             mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32
           done
-          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$M27_DA" wine-m27 m27; tar xzf m27/wine-m27.tar.gz -C x; mv x/run motore; bash unito/monta.sh motore
+          bash tools/wine-unito/scarica.sh "$NUOVO_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$M27_DA" wine-m27 m27; tar xzf m27/wine-m27.tar.gz -C x; mv x/run motore; bash unito/monta.sh motore
           cp -cR motore motore-cartelle
       - name: Con il wineboot sbagliato, deve guastarsi
         if: matrix.prova == 'vecchio'
@@ -78,7 +79,7 @@ jobs:
     if: "!contains(github.event.head_commit.message, 'solo servizio')"
     strategy:
       fail-fast: false
-      matrix: { base: [m27, gcenx, arrack, prima] }
+      matrix: { base: [m27, gcenx, arrack, prima, adesso] }
     name: "sopra ${{ matrix.base }}"
     runs-on: macos-15-intel
     timeout-minutes: 60
@@ -87,14 +88,15 @@ jobs:
       - name: La base e i programmi di prova
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
-          case ${{ matrix.base }} in arrack|prima) (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run base;; esac
+          case ${{ matrix.base }} in arrack|prima|adesso) (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run base;; esac
           (cd arrack && bin/fetch-components); mkdir -p mingw o prove; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1; tar xf arrack/downloads/wine-devel-*.tar.xz -C o
           mv "o/Wine Devel.app/Contents/Resources/wine" gcenx
           for a in x86_64:64 i686:32; do mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32 -lole32 -luuid; done
-          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito
+          bash tools/wine-unito/scarica.sh "$NUOVO_DA" wine-unito unito
           case ${{ matrix.base }} in
             gcenx) cp -cR gcenx base;;
             prima) bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima; bash prima/monta.sh base;;
+            adesso) bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito prima; bash prima/monta.sh base;;
             m27) bash tools/wine-unito/scarica.sh "$M27_DA" wine-m27 m27; mkdir x; tar xzf m27/wine-m27.tar.gz -C x; ls x; mv x/run base;;
           esac
       - name: Di che cosa della base si fida il motore nuovo
