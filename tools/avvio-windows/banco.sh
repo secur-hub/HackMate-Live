@@ -155,7 +155,7 @@ scomponi() { # ID PREFISSO
   scrivi "$S" "$(cat "$T/loaddll.json")" tipo=programma campione=@@"$R/registri/$id/campione.txt" programma="$id" system_reg_kb="$(( $(stat -f%z "$p/system.reg" 2>/dev/null || echo 0) / 1024 ))" \
     user_reg_kb="$(( $(stat -f%z "$p/user.reg" 2>/dev/null || echo 0) / 1024 ))" prefisso_mb="$(du -sm "$p" | cut -f1)" \
     cmd_freddo_ms="$(printf '%s\n' "${c1[@]}" | sort -n | sed -n 2p)" cmd_caldo_ms="$(printf '%s\n' "${c2[@]}" | sort -n | sed -n 2p)"
-  tail -1 "$S" | cut -c1-400
+  "${AN[@]}" racconta "$S"
 }
 
 # ---------------------------------------------------------------- ciao finestra: prefisso nuovo, ambiente dell'app, scenari

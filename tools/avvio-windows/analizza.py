@@ -278,6 +278,16 @@ if __name__ == "__main__":
         meta(a)
     elif c == "loaddll":
         print(json.dumps(loaddll(a[0]), sort_keys=True))
+    elif c == "racconta":   # l'ultima riga di scomposizione.jsonl, da leggere nel registro della run
+        d = json.loads(Path(a[0]).read_text().splitlines()[-1])
+        print(f"  registro {d.get('system_reg_kb')}/{d.get('user_reg_kb')} KB, prefisso {d.get('prefisso_mb')} MB, cmd /c exit freddo {d.get('cmd_freddo_ms')} ms, caldo {d.get('cmd_caldo_ms')} ms")
+        print(f"  DLL {d.get('dll')} {d.get('dll_per_tipo')}, principale {d.get('principale')}")
+        print("  processi: " + ", ".join(f"{p['nome'] or p['pid']} a {p['inizio_ms']} ms ({p['dll']} DLL)" for p in d.get("processi", [])))
+        print("  DLL importanti (ms): " + ", ".join(f"{k} {v}" for k, v in sorted((d.get("dll_note_ms") or {}).items(), key=lambda x: x[1])))
+        for b in (d.get("buchi_piu_lunghi") or [])[:6]:
+            print(f"  buco di {b['ms']} ms a {b['t_ms']} ms (processo {b['pid']}): dopo {b['dopo']}, prima di {b['prima_di']}")
+        for n, f in (d.get("campione") or [])[:10]:
+            print(f"  sample {n:6} {f}")
     elif c == "campione":
         for n, f in campione(a[0], 25):
             print(f"{n:6} {f}")
