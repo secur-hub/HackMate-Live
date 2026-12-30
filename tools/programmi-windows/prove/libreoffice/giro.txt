@@ -1,0 +1,5 @@
+# Che cosa prova il giro (lo legge prova-libreoffice-f37.yml a ogni push di prova/f37a).
+# Giro 4: la regola nel registro (come la metterebbe l'app) con l'aggiornamento automatico di LibreOffice spento.
+versioni: 25.8 26.8.4
+msi: ISCHECKFORPRODUCTUPDATES=0
+varianti: base regola finestra nativo nativo-2
