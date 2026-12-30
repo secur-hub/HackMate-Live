@@ -468,10 +468,115 @@ def main(argv):
     print("(colonne: +byte dall'inizio della funzione, offset nell'immagine come nei rapporti d'arresto, istruzione, nomi)")
     for o in argv[5:]:
         try:
-            analizza(cache, sim, md, img, int(o, 16))
+            if o.startswith("scrive:"):
+                chi_scrive(cache, sim, md, img, int(o.split(":")[1], 16))
+            elif o.startswith("casella:"):
+                _, d, imm = o.split(":", 2)
+                if imm == "*":      # tutta la cache: solo le tabelle con 0
+                    caselle(cache, sim, int(d, 16), [q for _, q in cache.image_list if q != img.path], solo_zero=True)
+                else:
+                    caselle(cache, sim, int(d, 16), [img.path] + [x for x in imm.split(",") if x])
+            elif o.startswith("simile:"):
+                _, a, b = o.split(":")
+                for r in simili(cache, sim, img, int(a, 16), int(b, 16)):
+                    analizza(cache, sim, md, img, r)
+            elif o.startswith("funzione:"):
+                mostra_funzione(cache, sim, md, img, int(o.split(":")[1], 16))
+            else:
+                analizza(cache, sim, md, img, int(o, 16))
         except Exception as e:  # noqa: BLE001
             print(f"\n==== {o}: errore {type(e).__name__}: {e}")
     return 0
+
+
+def funzioni(sim, img, text):
+    tab, _ = sim.di(img)
+    inizi = sorted(a for a, n in tab if text.vmaddr <= a < text.end)
+    return [(a, inizi[i + 1] if i + 1 < len(inizi) else min(a + 4096, text.end)) for i, a in enumerate(inizi)]
+
+
+def simili(cache, sim, img, campo, casella):
+    """I punti dell'immagine con una chiamata [registro+CASELLA] preceduta (entro 12 istruzioni) da una lettura di [registro+CAMPO]:
+    per ritrovare la stessa chiamata in un'altra copia dove gli offset cambiano. Restituisce gli offset di ritorno."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    veloce = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    c1, c2, out = f" + {campo:#x}]", f"qword ptr [r", []
+    for f0, f1 in funzioni(sim, img, text):
+        if f1 - f0 > 200000:
+            continue
+        ultime = collections.deque(maxlen=12)
+        for a, n, m, o in veloce.disasm_lite(cache.read(f0, f1 - f0), f0):
+            if m == "call" and o.startswith(c2) and o.endswith(f" + {casella:#x}]") and any(c1 in x for x in ultime):
+                out.append(a + n - text.vmaddr)
+            ultime.append(o)
+    print(f"\n==== chiamate [registro+{casella:#x}] dopo una lettura di [registro+{campo:#x}]: " + ", ".join(f"ritorno {x:#x} (f_{sim.limiti(text.vmaddr + x)[0] - text.vmaddr:x})" for x in out))
+    return out[:4]
+
+
+def chi_scrive(cache, sim, md, img, disp):
+    """Chi scrive un puntatore a [registro+DISP] nell'immagine, con le istruzioni prima (per vedere quale oggetto ci va)."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    print(f"\n==== chi scrive [registro+{disp:#x}] in {img.path.rsplit('/', 1)[-1]} (mov a 64 bit da registro)")
+    veloce = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    cerca = f" + {disp:#x}], r"
+    trovati = 0
+    for f0, f1 in funzioni(sim, img, text):
+        if f1 - f0 > 200000:
+            continue
+        codice = cache.read(f0, f1 - f0)
+        colpi = [a for a, n, m, o in veloce.disasm_lite(codice, f0) if m == "mov" and o.startswith("qword ptr [") and cerca in o and "rip" not in o]
+        if not colpi:
+            continue
+        lista = list(md.disasm(codice, f0))
+        for c in colpi:
+            trovati += 1
+            if trovati > 25:
+                continue
+            k = next(i for i, ins in enumerate(lista) if ins.address == c)
+            print(f"  -- in f_{f0 - text.vmaddr:x} (+{c - f0}):")
+            for ins in lista[max(0, k - 9):k + 1]:
+                print(riga(cache, sim, md, ins, f0))
+    print(f"  ({trovati} scritture trovate, mostrate al massimo 25)")
+
+
+def mostra_funzione(cache, sim, md, img, off):
+    """Le prime istruzioni di una funzione piccola (per esempio un metodo virtuale che restituisce un campo)."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    a = text.vmaddr + off if off < 0x10000000 else off
+    f0, fn, fine = sim.limiti(a)
+    print(f"\n==== funzione {sim.nome(a)} ({fine - f0} byte), prime istruzioni:")
+    for ins in list(md.disasm(cache.read(f0, min(fine - f0, 120)), f0))[:16]:
+        print(riga(cache, sim, md, ins, f0))
+
+
+def caselle(cache, sim, disp, percorsi, solo_zero=False):
+    """Le tabelle virtuali di alcune immagini alla casella +DISP: tutte quelle abbastanza lunghe, con 0 in evidenza."""
+    print(f"\n==== tabelle virtuali con la casella +{disp:#x} (posto {disp // 8})")
+    for p in percorsi:
+        try:
+            img = cache.image(p)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {p}: {e}")
+            continue
+        tab, chiavi = sim.di(img)
+        corto = p.rsplit("/", 1)[-1]
+        n = z = 0
+        for idx, (a, nome) in enumerate(tab):
+            if not nome.startswith("__ZTV"):
+                continue
+            fine_vt = chiavi[idx + 1] if idx + 1 < len(chiavi) else a + 0x2000
+            casella = a + 16 + disp
+            if casella + 8 > fine_vt or not cache.mapped(casella, 8):
+                continue
+            n += 1
+            pv = cache.pointer(casella)
+            if not pv:
+                z += 1
+            if (n <= 60 and not solo_zero) or not pv:
+                print(f"  {corto} {nome[:100]}: {hex(pv) if pv else '0  <== ZERO'} {sim.nome(pv) if pv else ''}"[:260])
+        if n and (z or not solo_zero):
+            print(f"  {corto}: {n} tabelle con quella casella, {z} con 0")
+        sim.per_immagine.pop(p, None)
 
 
 if __name__ == "__main__":

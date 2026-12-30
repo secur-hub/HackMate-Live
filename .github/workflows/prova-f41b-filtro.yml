@@ -16,9 +16,9 @@ on:
         type: string
         default: "015 d7a1104"
       offset:
-        description: "Offset (esadecimali) di QuartzCore da guardare, come nei rapporti d'arresto della copia 0.1.5"
+        description: "Cosa guardare: offset esadecimali (ritorni), scrive:DISP, casella:DISP:IMMAGINI|*, funzione:OFFSET"
         type: string
-        default: "1d130e 1d0a7d a417e"
+        default: "simile:280:3f0 1d130e scrive:280 casella:3f0:/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay,/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight,/System/Library/Frameworks/Metal.framework/Versions/A/Metal,/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage casella:10:/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay 1d0a7d a417e casella:3f0:*"
       immagine:
         description: "Immagine della cache"
         type: string
@@ -106,7 +106,7 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$f" | zstd -dq |
             tar -xf - -C /work --wildcards '*deb/pipe273.target.qcow2'
           rm -rf /work/copia-*
-          q=$(find /work -name pipe273.target.qcow2 | head -1); qemu-img convert -O raw "$q" /work/m27.raw && rm -f "$q"
+          q=$(ls /work/deb/pipe273.target.qcow2 /work/./deb/pipe273.target.qcow2 2>/dev/null | head -1 || true); [ -n "$q" ] || { echo "::error::nella copia manca deb/pipe273.target.qcow2"; exit 1; }; qemu-img convert -O raw "$q" /work/m27.raw && rm -f "$q"
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti/bin/anathema-media apfs-edit "$@"; }
           for p in "" @p1 @p2 @p3 @p4 @p5; do
             v=$(am "/work/m27.raw$p" 2>&1 || true)
@@ -122,13 +122,13 @@ jobs:
           rm -f /work/m27.raw
 
       - name: Analisi (solo testo)
-        env: { OFFSET: "${{ inputs.offset || '1d130e 1d0a7d a417e' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
+        env: { OFFSET: "${{ inputs.offset || 'simile:280:3f0 1d130e scrive:280 casella:3f0:/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay,/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight,/System/Library/Frameworks/Metal.framework/Versions/A/Metal,/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage casella:10:/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay 1d0a7d a417e casella:3f0:*' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
         run: |
           set -o pipefail
           [[ "$IMMAGINE" =~ ^/System/[A-Za-z0-9./_-]+$ ]] || { echo "::error::immagine non valida"; exit 1; }
-          [[ "$OFFSET" =~ ^[0-9a-fA-F\ ]+$ ]] || { echo "::error::offset non validi"; exit 1; }
+          [[ "$OFFSET" =~ ^[0-9a-zA-Z:,/._*\ -]+$ ]] || { echo "::error::offset non validi"; exit 1; }
           mkdir -p /work/rapporto
-          /work/v/bin/python -I tools/ricerca-igpu/f41b/filtro-origine.py /work/dsc.py /work/dsc x86_64 "$IMMAGINE" $OFFSET 2>&1 |
+          /work/v/bin/python -I tools/ricerca-igpu/f41b/filtro-origine.py /work/dsc.py /work/dsc x86_64 "$IMMAGINE" $(set -f; echo $OFFSET) 2>&1 |
             c++filt -_ | tee "/work/rapporto/filtro-origine-$COPIA.txt"
 
       - name: Rapporto (solo testo)
