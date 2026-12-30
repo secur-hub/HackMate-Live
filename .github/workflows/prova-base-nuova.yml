@@ -42,7 +42,8 @@
 #            ALC233 e codec HDMI, IOAudioHDA, Metal, attesa corretta, 4 processori): si aprono Monitor, Sfondo, Salvaschermo e Suono e si
 #            conta se WindowServer cade; in più, nell'ordine: -nometal, -senzaattesa, -iahdaoff (IOAudioHDA spento) o -noaudio
 #            (caricatore senza audio e senza Wi-Fi), -dp (monitor DisplayPort sull'uscita C), -1600 (monitor
-#            finto a 1600x900, come quello del NUC vero), -30bit (EDID con 10 bit per colore e Deep Color HDMI), -hotplug (il monitor si stacca
+#            finto a 1600x900, come quello del NUC vero), -30bit (EDID con 10 bit per colore e Deep Color HDMI), -dormi (lo schermo si spegne e si riaccende 20 volte, ogni volta Suono), -modo (cambio
+#            di risoluzione avanti e indietro 20 volte, ogni volta Suono), -hotplug (il monitor si stacca
 #            per 5 s ogni 45 s dal settimo minuto, mentre si riapre Suono per una ventina di minuti), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
 #            dopo suono (HD 530 come il PC fisso con la 1.12, al posto del NUC8). Rapporti d'arresto solo in testo
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
@@ -83,8 +84,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-hotplug][-vecchio]
-          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-hotplug)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-hotplug|-dormi|-modo][-vecchio]
+          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-hotplug|-dormi|-modo)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -475,7 +476,8 @@ jobs:
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
           p="Displays Wallpaper ScreenSaver Sound"; [[ $PARTE != *-hotplug* ]] || p="$p Sound Wallpaper Sound Displays Sound Sound Sound Sound"      # -hotplug: una ventina di minuti col monitor che si stacca
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
-          sudo cp $B/arresto.js $B/metal-caps.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
+          case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac | sudo tee "$H/stress" >/dev/null
+          sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -490,7 +492,7 @@ jobs:
               put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/parola --from $H/parola --mode 600 --owner 0:0 put /usr/local/hml-b85/utente --from $H/utente --mode 600 --owner 0:0 \
               put /usr/local/hml-b85/attese --from $H/attese --mode 644 --owner 0:0 \
-              put /usr/local/hml-b85/arresto.js --from $H/arresto.js --mode 644 --owner 0:0 put /usr/local/hml-b85/metal-caps.js --from $H/metal-caps.js --mode 644 --owner 0:0 put /usr/local/hml-b85/pannelli --from $H/pannelli --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/arresto.js --from $H/arresto.js --mode 644 --owner 0:0 put /usr/local/hml-b85/metal-caps.js --from $H/metal-caps.js --mode 644 --owner 0:0 put /usr/local/hml-b85/modo-schermo.js --from $H/modo-schermo.js --mode 644 --owner 0:0 put /usr/local/hml-b85/stress --from $H/stress --mode 644 --owner 0:0 put /usr/local/hml-b85/pannelli --from $H/pannelli --mode 644 --owner 0:0 \
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
             rm -rf $H' "$D" "$QUALE"
           printf '%s' "$PW" > /work/parola
@@ -678,7 +680,7 @@ jobs:
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
             for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
-            grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
+            grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== dispositivo Metal, schermi e registro unificato"; grep -a 'HMLBN \(metal-caps\|schermi\|registro\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-220 | head -90
             echo "== WindowServer: rapporti d'arresto (testo)"; grep -a 'HMLBN \(rapporto\|ws-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -200
             [ -z "${male:-}" ] ;;

@@ -168,6 +168,24 @@ suono)
   /bin/ls -la /private/var/db/diagnostics 2>&1 | head -12 | p registro; /usr/bin/du -sh /private/var/db/diagnostics /private/var/db/uuidtext 2>&1 | p registro
   fermo 30 /usr/bin/log config --status 2>&1 | head -5 | p registro
   /bin/launchctl print system/com.apple.logd 2>&1 | grep -E 'state|pid|last exit' | head -5 | p registro
+  # F41e: strade che ricreano il display di CA senza effetti visibili, ognuna seguita da Suono (vibrancy nella barra laterale)
+  st=$(cat $Q/stress 2>/dev/null)
+  if [ -n "$st" ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do riapri
+      u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+      [ "$u" != root ] && [ -n "$n" ] || { echo "HMLBN ESITO stress $st giro $i: nessuno alla scrivania"; break; }
+      c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer)
+      case $st in
+      dormi) /usr/bin/pmset displaysleepnow 2>&1 | p dormi; sleep 10; /usr/bin/caffeinate -u -t 3 >/dev/null 2>&1; sleep 6 ;;
+      modo) fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript $Q/modo-schermo.js 1 2>&1 | p modo ;;
+      esac
+      fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "x-apple.systempreferences:com.apple.Sound-Settings.extension" 2>&1 | p stress
+      sleep 25; /usr/bin/pkill -x 'System Settings'; sleep 5
+      if [ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ]; then echo "HMLBN ESITO stress $st giro $i: WindowServer caduto SI"; break; fi
+      echo "HMLBN stress $st giro $i: WindowServer acceso"
+    done
+    echo "HMLBN ESITO stress $st: rapporti di WindowServer $(ws_rapporti)"
+  fi
   # basta aprire un'uscita Core Audio? afplay e say come l'utente, prima dei pannelli (anche Telegram è caduto sul NUC vero)
   for x in "afplay /System/Library/Sounds/Ping.aiff" "say prova" "afplay /System/Library/Sounds/Glass.aiff"; do riapri
     c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); k=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')
