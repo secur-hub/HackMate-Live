@@ -72,6 +72,11 @@ jobs:
           for c in $(awk '!/^#/ && NF {print $1}' tools/programmi-windows/prove/componenti/attese.txt | sort -u); do
             if grep -q "\"$c\"" $C/catalogo.json; then echo "ok   $c nel catalogo"; else echo "::warning::$c non e' nel catalogo"; fi
           done
+      - name: L'app legge il catalogo vero e riconosce le DLL che mancano
+        run: |
+          [ -f tools/programmi-windows/app/Riconosci.swift ] && [ -f tools/programmi-windows/componenti/catalogo.json ] || exit 0
+          swiftc -o catalogo-vero tools/programmi-windows/app/Riconosci.swift tools/programmi-windows/prove/componenti/catalogo-vero.swift
+          ./catalogo-vero tools/programmi-windows/componenti/catalogo.json
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: "8.0.x" }
       - name: Programmi di prova (mingw-w64 e SDK .NET)
