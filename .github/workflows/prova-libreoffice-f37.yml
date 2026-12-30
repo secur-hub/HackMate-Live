@@ -1,0 +1,66 @@
+name: prova-libreoffice-f37
+
+# Perché LibreOffice per Windows cade nel nostro Wine e che cosa lo fa partire senza cambiare il motore.
+# L'app «Programmi Windows» (con il motore wine-unito) è quella già costruita nel giro APP_DA; il Wine originale è quello di Gcenx.
+# Gli MSI di LibreOffice si scaricano dal sito ufficiale solo dentro la prova e si cancellano dopo l'installazione:
+# negli artifact e nei registri solo testo, nessun file di Microsoft o di LibreOffice.
+# Versioni e varianti: tools/programmi-windows/prove/libreoffice/giro.txt
+on:
+  push:
+    branches: ["prova/f37a"]
+    paths: [".github/workflows/prova-libreoffice-f37.yml", "tools/programmi-windows/prove/libreoffice/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-libreoffice-f37-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  APP_DA: "52648823584"
+  GCENX_URL: "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz"
+  GCENX_SHA: "65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40"
+  L: tools/programmi-windows/prove/libreoffice
+
+jobs:
+  versioni:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrice: ${{ steps.v.outputs.matrice }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=$(sed -n 's/^versioni: //p' $L/giro.txt)
+          m=$(bash $L/versioni.sh "$v"); echo "$m"; echo "matrice=$m" >> "$GITHUB_OUTPUT"
+
+  giro:
+    needs: versioni
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versioni.outputs.matrice) }}
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il motore
+        run: |
+          if [ "${{ matrix.motore }}" = unito ]; then
+            for i in 1 2 3 4; do gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app && break; rm -rf app; sleep $((i * 20)); done
+            hdiutil attach -quiet -nobrowse -mountpoint /tmp/dmg app/*.dmg && ditto "/tmp/dmg/Programmi Windows.app" "/Applications/Programmi Windows.app" && hdiutil detach -quiet /tmp/dmg
+            cat "/Applications/Programmi Windows.app/Contents/Resources/motore/versione.txt" || true
+          else
+            curl -fsSL --retry 4 -o wine.tar.xz "$GCENX_URL"; echo "$GCENX_SHA  wine.tar.xz" | shasum -a 256 -c -
+            mkdir o; tar xf wine.tar.xz -C o; mv "o/Wine Devel.app/Contents/Resources/wine" gcenx; rm -rf o wine.tar.xz
+          fi
+          for i in 1 2 3 4; do gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n freeware-nostri -D nostri && break; rm -rf nostri; sleep $((i * 20)); done
+      - name: LibreOffice ${{ matrix.versione }} con il motore ${{ matrix.motore }}
+        run: |
+          bash $L/prova.sh "${{ matrix.motore }}" "${{ matrix.versione }}" "${{ matrix.url }}" nostri $(sed -n 's/^varianti: //p' $L/giro.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-libreoffice-${{ matrix.motore }}-${{ matrix.versione }}", path: registri, retention-days: 14, if-no-files-found: ignore }
