@@ -15,6 +15,7 @@ case $M in
 esac
 WINE=$MO/bin/wine; export WINEPREFIX=$T/pfx WINEDEBUG=fixme-all WINEMSYNC=1
 [ -z "$PRIMO" ] || export WINEDLLPATH_FIRST=$PRIMO
+UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 entro() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
 win() { echo "Z:$1" | tr / '\\'; }
 spegni() { "$MO/bin/wineserver" -k 2>/dev/null; sleep 2; }
@@ -33,8 +34,8 @@ python3 -I "$Q/documenti.py" "$T/doc"; mkdir -p "$T/uscite"
 
 echo "== LibreOffice $VER: scarico e installo"
 f=$T/$(basename "$URL")
-curl -fsSL --retry 4 -o "$f" "$URL" || { echo "NO scaricamento"; exit 1; }
-mio=$(shasum -a 256 "$f" | cut -c1-64); uff=$(curl -fsSL "$URL.sha256" 2>/dev/null | grep -oE '^[0-9a-f]{64}' || true)
+curl -fsSL --retry 4 -A "$UA" -o "$f" "$URL" || { echo "NO scaricamento"; exit 1; }
+mio=$(shasum -a 256 "$f" | cut -c1-64); uff=$(curl -fsSL -A "$UA" "$URL.sha256" 2>/dev/null | grep -oE '^[0-9a-f]{64}' || true)
 echo "sha256 $mio (sito: ${uff:-non pubblicata}), $(du -m "$f" | cut -f1) MB"
 [ -z "$uff" ] || [ "$uff" = "$mio" ] || { echo "NO impronta diversa da quella del sito"; rm -f "$f"; exit 1; }
 t=$(date +%s); WINEDLLOVERRIDES="winemenubuilder.exe=d" entro 1500 "$WINE" msiexec /i "$(win "$f")" /qn /l*v "$(win "$R/msi.txt")" > "$R/msiexec.txt" 2>&1; c=$?; spegni; rm -f "$f"
