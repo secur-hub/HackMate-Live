@@ -180,6 +180,9 @@ jobs:
       - name: Attrezzi (Homebrew) e numpy
         run: |
           brew install -q lld llvm glslang spirv-tools cmake ninja coreutils gnu-sed gnu-tar xz >/dev/null 2>&1 || brew install lld llvm glslang spirv-tools cmake ninja coreutils gnu-sed gnu-tar xz
+          # bash 5 di Homebrew: build-macos.sh usa «wait -n», che il bash 3.2 di macOS non ha (prima run: «wait: -n: invalid option»)
+          brew install -q bash >/dev/null 2>&1 || brew install bash
+          echo "$(brew --prefix)/bin" >>"$GITHUB_PATH"
           for p in coreutils gnu-sed gnu-tar; do echo "$(brew --prefix $p)/libexec/gnubin" >>"$GITHUB_PATH"; done
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install numpy && echo "$RUNNER_TEMP/py/bin" >>"$GITHUB_PATH"
           echo "LLVMBIN=$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin" >>"$GITHUB_ENV"
@@ -187,7 +190,7 @@ jobs:
       - name: ld64.lld con l'SDK di Xcode
         run: |
           export PATH=$PATH:$LLVMBIN
-          ld64.lld --version; clang --version | head -1
+          bash --version | head -1; ld64.lld --version; clang --version | head -1
           printf 'int main(void){return 0;}\n' >"$RUNNER_TEMP/t.c"
           clang -target x86_64-apple-macos15 -isysroot "$SDK" -c "$RUNNER_TEMP/t.c" -o "$RUNNER_TEMP/t.o"
           if ld64.lld -arch x86_64 -platform_version macos 15.0 27.2 -syslibroot "$SDK" -adhoc_codesign -o "$RUNNER_TEMP/t" "$RUNNER_TEMP/t.o" -lSystem 2>"$RUNNER_TEMP/ld.err"; then
