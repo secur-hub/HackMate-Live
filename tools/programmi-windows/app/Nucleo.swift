@@ -285,3 +285,32 @@ func primeRighe(_ d: Data, _ n: Int, pagina: Int) -> [String] {
     if b.starts(with: [0xef, 0xbb, 0xbf]) { b.removeFirst(3) }
     return Array(righeComplete(&b, pagina: pagina).prefix(n)).map { String($0.prefix(200)) }
 }
+
+// MARK: avvio più veloce (F40b). Tutte e tre si spengono nelle Impostazioni; i valori di base vengono dalle misure.
+/// serverAcceso: per quanti secondi Wine resta pronto dopo che l'ultimo programma di un ambiente si è chiuso (0 = come Wine, 3 secondi).
+/// Così un programma riaperto entro quel tempo non rifà la partenza di Wine (wineserver, registro, servizi, scrivania).
+/// preavvio: quando si apre l'app, Wine si prepara negli ambienti che ci sono già, e il primo programma lo trova pronto.
+/// modello: un ambiente nuovo è una copia istantanea (APFS) di uno appena creato con lo stesso motore, invece di rifarlo da zero.
+struct ImpostazioniAvvio: Codable, Equatable {
+    static let scelteServer = [0, 60, 300, 900]
+    var serverAcceso = 300, preavvio = true, modello = true
+    init(serverAcceso: Int = 300, preavvio: Bool = true, modello: Bool = true) { self.serverAcceso = serverAcceso; self.preavvio = preavvio; self.modello = modello }
+    // un file scritto da una versione con meno voci non deve far perdere le altre
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self), b = ImpostazioniAvvio()
+        serverAcceso = max(0, min(3600, (try? c.decodeIfPresent(Int.self, forKey: .serverAcceso)) ?? b.serverAcceso))
+        preavvio = (try? c.decodeIfPresent(Bool.self, forKey: .preavvio)) ?? b.preavvio
+        modello = (try? c.decodeIfPresent(Bool.self, forKey: .modello)) ?? b.modello
+    }
+}
+
+/// I processi che Wine accende da sé in ogni ambiente (servizi, scrivania, il server): non sono programmi dell'utente.
+/// Si riconoscono dagli argomenti con cui sono partiti; la scrivania è explorer.exe con /desktop (explorer da solo è la finestra dei file).
+func processoDiWine(_ argomenti: [String]) -> Bool {
+    func nome(_ s: String) -> String { String(s.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? "").lowercased() }
+    if argomenti.contains(where: { nome($0) == "wineserver" }) && !argomenti.contains(where: { $0.lowercased().hasSuffix(".exe") }) { return true }
+    guard let i = argomenti.firstIndex(where: { $0.lowercased().hasSuffix(".exe") }) else { return false }
+    let n = nome(argomenti[i])
+    if n == "explorer.exe" { return argomenti[(i + 1)...].contains { $0.lowercased().hasPrefix("/desktop") } }
+    return ["services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "wineboot.exe", "winemenubuilder.exe"].contains(n)
+}

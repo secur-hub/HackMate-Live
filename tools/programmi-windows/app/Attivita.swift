@@ -151,11 +151,16 @@ final class Centro {
     }
 
     /// Ogni tanto: un programma ne ha installato un altro da solo, o un servizio ha finito dopo l'installatore? Allora si fanno le icone.
-    private var ultimiVisti: [Ambiente: Set<String>] = [:], tentati: [Ambiente: Set<String>] = [:], guardando = false
+    private var ultimiVisti: [Ambiente: Set<String>] = [:], tentati: [Ambiente: Set<String>] = [:], guardando = false, soloServer: [Ambiente: Int] = [:]
     func sorveglia() {
         guard !guardando else { return }; guardando = true
         let liberi = Ambiente.allCases.filter { a in !attivita.contains { $0.ambiente == a && ($0.stato == .lavora || $0.stato == .aperto) } }
         DispatchQueue.global(qos: .utility).async {
+            // un server di Wine rimasto senza nessuno (né programmi né servizi) per mezzo minuto: chi l'ha acceso non è mai partito, si spegne
+            for a in Ambiente.allCases {
+                let m = self.motori[a]!; self.soloServer[a] = m.soloIlServer() ? (self.soloServer[a] ?? 0) + 1 : 0
+                if self.soloServer[a]! >= 6 { m.server("-k"); self.soloServer[a] = 0; diario("server di \(a.rawValue) spento: era rimasto senza nessuno") }
+            }
             var cambiati: [Ambiente] = [], ora: [Ambiente: Set<String>] = [:]
             for a in liberi where self.motori[a]!.sano { ora[a] = Raccolta.senzaScrivania(self.raccolte[a]!.collegamenti()) }
             for (a, s) in ora where s != Raccolta.senzaScrivania(self.raccolte[a]!.visti()) && s == self.ultimiVisti[a] { cambiati.append(a) }   // cambiati, e fermi da un giro

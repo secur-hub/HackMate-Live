@@ -1,0 +1,53 @@
+name: prova-avvio-pronto
+
+# F40b: quanto ci mette un programma di Windows ad aprirsi con l'app di prima e con quella nuova (Wine tenuto pronto,
+# preparazione all'apertura dell'app, ambienti nuovi copiati da un modello). Stesso Mac, stesso ambiente, stessi programmi.
+# Programmi: Prova Programma (nostro), 7-Zip, Notepad++, LibreOffice, scaricati dal sito ufficiale con l'impronta fissata in
+# tools/programmi-windows/prove/freeware/elenco.tsv, solo dentro la prova. Nessun componente di Microsoft, nessun file di Apple.
+on:
+  workflow_dispatch:
+    inputs:
+      app_dopo:
+        description: "id del giro di prova-programmi-windows con l'app nuova (artifact programmi-windows e programmi-nostri)"
+        required: true
+      app_prima:
+        description: "id del giro con l'app di prima (di base F39, 52757840043)"
+        required: false
+        default: "52757840043"
+      macchina:
+        description: "macos-15-intel oppure macos-15 (Apple Silicon, l'app gira con Rosetta)"
+        required: false
+        default: "macos-15-intel"
+      ripetizioni:
+        description: "quante volte ogni misura"
+        required: false
+        default: "3"
+      programmi:
+        description: "fra prova 7zip notepadpp libreoffice (vuoto = tutti)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+
+jobs:
+  misura:
+    runs-on: ${{ inputs.macchina }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Le due app e i programmi nostri
+        run: |
+          for i in 1 2 3 4; do gh run download "${{ inputs.app_prima }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
+          for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
+          for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-nostri -D nostri && break; rm -rf nostri; sleep $((i * 20)); done
+          ls -l prima dopo nostri
+      - name: Misure
+        run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni }}" "${{ inputs.programmi }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "tempi-avvio-${{ inputs.macchina }}", path: registri, retention-days: 30, if-no-files-found: ignore }
