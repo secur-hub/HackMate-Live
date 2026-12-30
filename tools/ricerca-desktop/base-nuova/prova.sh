@@ -158,6 +158,7 @@ suono)
   /usr/sbin/system_profiler SPAudioDataType 2>/dev/null | grep -vE 'Serial|UUID' | sed 's/^ *//' | grep -v '^$' | head -40 | p audio
   for c in IOAudioHDAController IOAudioHDAHDMI IOAudioEngine AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IODisplayConnect AppleHDAController; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
   /usr/sbin/sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | grep -E '^-iahda|^cpus=|^-v$' | tr '\n' ' ' | p argomenti; echo
+  [ ! -x $Q/HMLProvaTexture ] || . $Q/texture.sh      # F41d (parti -tex): le texture che il driver Metal Intel rifiuta
   # basta aprire un'uscita Core Audio? afplay e say come l'utente, prima dei pannelli (anche Telegram è caduto sul NUC vero)
   for x in "afplay /System/Library/Sounds/Ping.aiff" "say prova" "afplay /System/Library/Sounds/Glass.aiff"; do riapri
     c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); k=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')

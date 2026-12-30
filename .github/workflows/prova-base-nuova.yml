@@ -38,6 +38,10 @@
 #   riserva, riserva-anawifi   chiavetta completa NUOVA (chiavetta_da): macOS parte con i caricatori che hanno 1 MB per l'elenco dei driver
 #   riserva-vecchio, riserva-anawifi-vecchio   lo stesso con la chiavetta 1.12
 #   filtro   F41: solo il disco come per suono, poi la cache di dyld della copia letta in testo (filtro-chiamata.py), senza avviare macOS
+#   texture  F41d: solo il disco come per suono, poi in testo che cosa controllano GetMTLTexture di CoreDisplay, validateWithDevice: di
+#            Metal (cache della copia) e validateTextureDescriptor del driver Intel (nel disco), con texture-analisi.py
+#   suono-...-tex[-ripiego]   F41d: -tex subito dopo suono o suono-skl: nel disco HMLProvaTexture (texture.sh, prima dei pannelli) e
+#            l'adattatore di questo ramo con il registro delle texture acceso anche in WindowServer; -ripiego anche il ripiego
 #   suono    F41, chiavetta completa NUOVA (chiavetta_da): il NUC8 BE (UHD 620 3EA9 con la VBT del NUC8, HDMI via LSPCON, HDA del NUC8 con
 #            ALC233 e codec HDMI, IOAudioHDA, Metal, attesa corretta, 4 processori): si aprono Monitor, Sfondo, Salvaschermo e Suono e si
 #            conta se WindowServer cade; in più, nell'ordine: -nometal, -senzaattesa, -iahdaoff (IOAudioHDA spento) o -noaudio
@@ -83,7 +87,7 @@ jobs:
           import json, os
           parti = os.environ["PARTI"].split()
           import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-vecchio]
-          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -324,7 +328,7 @@ jobs:
         run: |
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
           grep -q GenuineIntel /proc/cpuinfo && exit 0
-          case $PARTE in porte-corrente*|attesa-letta|filtro) exit 0 ;; esac      # macOS non parte: basta il caricatore
+          case $PARTE in porte-corrente*|attesa-letta|filtro|texture) exit 0 ;; esac      # macOS non parte: basta il caricatore
           if [ "$TENTATIVO" -lt 20 ]; then
             gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f base_nuova="$PARTE" \
               -f copia_nuova="$COPIA_NUOVA" -f chiavetta_da="$CHIAVETTA_DA" -f tentativo=$((TENTATIVO + 1))
@@ -337,7 +341,7 @@ jobs:
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case $PARTE in *vecchio|attesa-letta) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
-          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*|attesa-f9|suono*|filtro) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*|attesa-f9|suono*|filtro|texture) V=$CHIAVETTA_DA ;; *) V= ;; esac
           { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
@@ -428,7 +432,7 @@ jobs:
             case $PARTE in attesa-*) c=correggi; [[ $PARTE != *senza* ]] || c=togli
               sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$A/work/m27/stick/stick.img" ;; esac ;;
           f9) NEL=prova ;;
-          suono*|filtro)      # F41: come la guida della 1.13 per il NUC8 BE (3ea9): cfl, Wi-Fi di Anathema, IOAudioHDA, Metal, tutti i processori
+          suono*|filtro|texture)      # F41: come la guida della 1.13 per il NUC8 BE (3ea9): cfl, Wi-Fi di Anathema, IOAudioHDA, Metal, tutti i processori
             m=1; [[ $PARTE != *-nometal* ]] || m=0; r=anawifi a=ioaudiohda; [[ $PARTE != *-noaudio* ]] || { r=1 a=; }
             if [[ $PARTE = suono-skl* ]]; then      # -skl: il PC fisso con HD 530 (come il PC dell'amico con la 1.12), stessa voce del corredo
               [[ $PARTE != *-noaudio* ]] || a=; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=$m HML_AUDIO=$a bash /hml/costruisci-in-alpine.sh intel
@@ -448,7 +452,7 @@ jobs:
             v=corretta; [[ $PARTE != *senza* ]] || { v=originale; sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine togli "$D@@20480"; }
             s=$(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true); echo "ESITO attesa sul disco: $s, processori $CPU" | tee -a /work/prova.txt; [ "$s" = $v ]
           fi
-          if [[ $PARTE = suono* || $PARTE = filtro ]]; then      # F41: l'attesa come la scrive la 1.13 (corretta) o con i byte di Apple; -iahdaoff negli argomenti
+          if [[ $PARTE = suono* || $PARTE = filtro || $PARTE = texture ]]; then      # F41: l'attesa come la scrive la 1.13 (corretta) o con i byte di Apple; -iahdaoff negli argomenti
             c=correggi; [[ $PARTE != *-senzaattesa* ]] || c=togli      # -vecchio: la live 1.12 non correggeva, la si corregge come fa la 1.13
             sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$D@@20480" || true
             echo "ESITO attesa sul disco: $(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true)" | tee -a /work/prova.txt
@@ -491,6 +495,22 @@ jobs:
               put /usr/local/hml-b85/arresto.js --from $H/arresto.js --mode 644 --owner 0:0 put /usr/local/hml-b85/pannelli --from $H/pannelli --mode 644 --owner 0:0 \
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
             rm -rf $H' "$D" "$QUALE"
+          if [[ $PARTE = suono*-tex* ]]; then      # F41d: il programma delle texture e l'adattatore di questo ramo, con il registro (e il ripiego)
+            sudo apt-get install -y -qq clang lld >/dev/null; X=$A/work/f41d; sudo mkdir -p "$X"; sudo chmod 777 "$X"
+            sh tools/ricerca-igpu/HMLProvaTexture/build.sh "$X"; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
+            m=registro; [[ $PARTE != *-ripiego* ]] || m=registro,ripiego; printf '%s\n' "$m" > "$X/metal-texture"; cp $B/texture.sh "$X/"
+            sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+              set -e; AM="/work/metal/anathema-media apfs-edit"; X=/work/f41d; dove=
+              for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+              [ -n "$dove" ]; ops=(); $AM "$dove" --volume M27 stat /usr/local/hackmate >/dev/null 2>&1 || ops+=(mkdir /usr/local/hackmate --mode 755 --owner 0:0)
+              $AM "$dove" --volume M27 stat /usr/lib/HMLMetalAdattatore.dylib | head -3
+              $AM "$dove" --volume M27 "${ops[@]}" put /usr/local/hml-b85/HMLProvaTexture --from $X/HMLProvaTexture --mode 755 --owner 0:0 \
+                put /usr/local/hml-b85/texture.sh --from $X/texture.sh --mode 644 --owner 0:0 \
+                put /usr/lib/HMLMetalAdattatore.dylib --from $X/HMLMetalAdattatore.dylib --mode 755 --owner 0:0 \
+                put /usr/local/hackmate/metal-texture --from $X/metal-texture --mode 644 --owner 0:0 | tail -3
+              rm -rf $X' "$D"
+            echo "ESITO texture: programma e adattatore nel disco, «$m»" | tee -a /work/prova.txt
+          fi
           printf '%s' "$PW" > /work/parola
           [[ $PARTE != calda* ]] || sudo cat "$A/work/m27/credentials/password" | tr -d '\n' > /work/parola      # per sbloccare lo schermo: quella della copia, mai nei registri
           sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"
@@ -504,7 +524,7 @@ jobs:
           mkdir -p /work/car; sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -v /work/car:/work -v $H:/hml:ro alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh caricatore' > /tmp/car.txt 2>&1 || { tail -40 /tmp/car.txt; exit 1; }
           sudo cp /work/car/strumenti/bin/BOOTX64.EFI /work/caricatore.efi; sudo rm -rf /work/car; echo "ESITO caricatore $(sha256sum < /work/caricatore.efi | cut -c1-64)" | tee -a /work/prova.txt
       - name: macOS 27 nel simulatore
-        if: matrix.parte != 'attesa-letta' && matrix.parte != 'filtro'
+        if: matrix.parte != 'attesa-letta' && matrix.parte != 'filtro' && matrix.parte != 'texture'
         run: |
           export MTOOLS_SKIP_CHECK=1; G=$GITHUB_WORKSPACE; LIVE=$G/rootfs-overlay/usr/local/lib/hackmate-live; cd /work
           sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -741,6 +761,26 @@ jobs:
           # le cornici 1, 2 e 3 dei rapporti del NUC vero (copia 0.1.5): prepare_one_filter+2040, prepare_filters+155, prepare_layer_image+9271
           /tmp/v/bin/python -I $GITHUB_WORKSPACE/$B/filtro-chiamata.py /tmp/dsc.py /work/dsc x86_64 /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore 1d130e 1d0a7d a417e 2>&1 | c++filt -_ | tee /work/rapporto/filtro-chiamata.txt || true
           sudo rm -rf /work/dsc
+      - name: "F41d: che cosa controllano GetMTLTexture, validateWithDevice: e il driver Intel prima di fermarsi (solo testo)"
+        if: ${{ always() && (matrix.parte == 'texture' || contains(matrix.parte, '-tex')) }}
+        run: |
+          cd /work; [ -f mac.raw ] && [ -x /work/strumenti-015/bin/anathema-media ] || exit 0; mkdir -p /work/rapporto
+          am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
+          if [ -s HMLMetal.log ]; then echo "== righe delle texture dell'adattatore in WindowServer"; grep -a 'texture' HMLMetal.log | cut -c1-300 | head -150 | tee /work/rapporto/texture-windowserver.txt; fi
+          [ $PARTE = texture ] || exit 0      # l'analisi si fa una volta, nella parte texture
+          mkdir -p /work/dsc /work/drv; am ls /System/Library/dyld > /work/dsc.txt 2>&1 || true
+          for f in $(grep -o 'dyld_shared_cache_x86_64[A-Za-z0-9._]*' /work/dsc.txt | sort -u); do am get "/System/Library/dyld/$f" --out "/work/dsc/$f" >/dev/null || echo "non letto: $f"; done
+          D=AppleIntelKBLGraphicsMTLDriver; am get /System/Library/Extensions/$D.bundle/Contents/MacOS/$D --out /work/drv/$D >/dev/null || echo "driver non letto"
+          sudo chmod -R a+rX /work/dsc /work/drv; ls -l /work/dsc /work/drv
+          eval "$(grep -E '^HAO_(REV|SHA_DSC)=' $GITHUB_WORKSPACE/tools/ricerca-igpu/metal-pezzi.sh)"; git init -q /tmp/hao; git -C /tmp/hao fetch -q --depth 1 https://github.com/lythka/hao "$HAO_REV"
+          git -C /tmp/hao show FETCH_HEAD:release/host-tools/cache-dylib/dsc.py > /tmp/dsc.py; echo "$HAO_SHA_DSC  /tmp/dsc.py" | sha256sum -c -
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q capstone
+          F=/System/Library/Frameworks
+          /tmp/v/bin/python -I $GITHUB_WORKSPACE/$B/texture-analisi.py /tmp/dsc.py /work/dsc x86_64 \
+            --immagine $F/CoreDisplay.framework/Versions/A/CoreDisplay GetMTLTexture@1605 SurfaceColorFill=nomi DisplaySurface=elenco \
+            --immagine $F/Metal.framework/Versions/A/Metal "MTLTextureDescriptorInternal validateWithDevice:]=nomi" "validateWithDevice:]=elenco" "MTLTextureDescriptorInternal=elenco" \
+            --file /work/drv/$D validateTextureDescriptor@81 Texture=elenco 2>&1 | c++filt -_ | tee /work/rapporto/texture-analisi.txt || true
+          sudo rm -rf /work/dsc /work/drv
       - name: Registri (solo testo)
         if: always()
         run: |
