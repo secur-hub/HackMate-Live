@@ -269,7 +269,8 @@ jobs:
         run: |
           cd /work; [ -f impronte-servizio.txt ] || exit 0
           sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi A B C D E F > impronte-fine.txt
-          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta impronte-servizio.txt impronte-fine.txt "$DISCO" | grep -v '^ok' | tee confronto-fine.txt
+          M=$(python3 -c 'import json; print("p" + str((json.load(open("esito.json")).get("accanto") or {}).get("apfs", "")))')
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta impronte-servizio.txt impronte-fine.txt "$DISCO" "$M" | tee confronto-fine.txt
       - name: Registri (solo testo)
         if: always()
         run: |

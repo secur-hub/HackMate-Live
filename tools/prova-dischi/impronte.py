@@ -1,7 +1,8 @@
 """Impronte dei dischi finti della prova del doppio avvio (F33c), prima e dopo l'installazione di macOS 27.
 
   impronte.py prima|dopo CARTELLA LETTERE...      stampa le impronte (una riga per tabella, partizione e file delle EFI)
-  impronte.py confronta PRIMA DOPO BERSAGLIO      esce con 1 se è cambiato qualcosa che non andava toccato
+  impronte.py confronta PRIMA DOPO BERSAGLIO [pN] esce con 1 se è cambiato qualcosa che non andava toccato
+                                                 (pN: la partizione di macOS sul BERSAGLIO, che può cambiare: si allarga)
 
 Ogni disco è CARTELLA/<lettera>.raw. Per ogni partizione: tipo, inizio, misura e sha256 di tutti i byte. Per le partizioni
 FAT anche ogni file (sha256), perché il firmware di QEMU (OVMF) può scriverci il suo file NvVars: lì si confrontano i
@@ -104,7 +105,7 @@ def leggi(path):
     raise SystemExit(f"{path}: niente JSON")
 
 
-def confronta(prima, dopo, bersaglio):
+def confronta(prima, dopo, bersaglio, mac=""):
     a, b, errori, note = leggi(prima), leggi(dopo), [], []
     for x, d in a.items():
         e = b.get(x)
@@ -117,6 +118,12 @@ def confronta(prima, dopo, bersaglio):
             if k == "tabella":
                 continue
             w = e.get(k)
+            if x == bersaglio and k == mac and w is not None:
+                note.append(f"{x} {k}: la partizione di macOS 27, da {v['settori'] * 512 >> 20} a {w['settori'] * 512 >> 20} MiB"
+                            f" (stesso inizio: {v['inizio'] == w['inizio']})")
+                if v["inizio"] != w["inizio"]:
+                    errori.append(f"{x} {k}: la partizione di macOS 27 non comincia più dove cominciava")
+                continue
             if w is None:
                 errori.append(f"{x} {k}: la partizione non c'è più")
                 continue
@@ -151,6 +158,6 @@ if __name__ == "__main__":
     if sys.argv[1] in ("prima", "dopo"):
         stampa(sys.argv[2], sys.argv[3:])
     elif sys.argv[1] == "confronta":
-        sys.exit(confronta(*sys.argv[2:5]))
+        sys.exit(confronta(*sys.argv[2:6]))
     else:
         raise SystemExit(__doc__)
