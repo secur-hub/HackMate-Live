@@ -480,6 +480,93 @@ const FINTO = (() => {
   }
   const no = (lingua, it, en, codice = "") => ({ ok: false, codice, errore: L(lingua, it, en) });
 
+  // ------------------------------------------------------------------ terminale finto (Strumenti → Terminale)
+  // Una shell finta che capisce pochi comandi (uname, lsblk, ls, cd, pwd, echo, clear, exit), con i colori di bash:
+  // basta per vedere la finestra e per le prove; nella live c'è la shell vera (hmlterminale.py).
+  const terminali = {};
+  let nTerm = 0;
+  const T_ROSSO = "\x1b[1;31m", T_BLU = "\x1b[1;34m", T_VERDE = "\x1b[32m", T_CIANO = "\x1b[36m", T_FINE = "\x1b[0m";
+  const disco = { aperto: false, scrittura: false };
+  const macosC = qs.get("macos") !== "0";
+  function tPrompt(x) { return `${T_ROSSO}root@hackmate-live${T_FINE}:${T_BLU}${x.cwd === "/root" ? "~" : x.cwd}${T_FINE}# `; }
+  function tUscita(x, s) { x.uscita += s; const w = x.attesa; x.attesa = null; if (w) w(); }
+  const LSBLK = (cosa) => [
+    "NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS",
+    "sr0          11:0    1 663,2M  0 rom  /media/cdrom",
+    "nvme0n1     259:0    0   128G  0 disk ",
+    ...(macosC ? ["├─nvme0n1p1 259:1    0   300M  0 part ", `└─nvme0n1p2 259:2    0 127,7G  0 part ${cosa || ""}`] : []),
+    "sda           8:0    0    64G  0 disk ",
+    "├─sda1        8:1    0   100M  0 part ",
+    "├─sda2        8:2    0    16M  0 part ",
+    "└─sda3        8:3    0  63,9G  0 part "];
+  function tComando(x, riga) {
+    const [cmd, ...arg] = riga.trim().split(/\s+/);
+    const out = [];
+    if (!cmd) { /* niente */ }
+    else if (cmd === "uname") out.push(arg.includes("-a") ? "Linux hackmate-live 6.18.4-0-lts #1-Alpine SMP PREEMPT_DYNAMIC 2026-12-20 x86_64 Linux" : "Linux");
+    else if (cmd === "lsblk") out.push(...LSBLK(disco.aperto ? "/mnt/macos/nvme0n1p2/Sistema" : ""));
+    else if (cmd === "pwd") out.push(x.cwd);
+    else if (cmd === "echo") out.push(arg.join(" "));
+    else if (cmd === "whoami") out.push("root");
+    else if (cmd === "clear") { tUscita(x, "\x1b[H\x1b[2J\x1b[3J"); }
+    else if (cmd === "cd") x.cwd = arg[0] && arg[0] !== "~" ? (arg[0].startsWith("/") ? arg[0] : `${x.cwd}/${arg[0]}`).replace(/\/+$/, "") || "/" : "/root";
+    else if (cmd === "ls") {
+      const c = x.cwd;
+      const voci = c === "/mnt/macos/nvme0n1p2" ? [[T_BLU, "Dati"], [T_BLU, "Sistema"]]
+        : c.endsWith("/Sistema") ? [[T_BLU, "Applications"], [T_BLU, "Library"], [T_BLU, "System"], [T_BLU, "Users"], [T_BLU, "bin"], [T_BLU, "private"], [T_BLU, "usr"]]
+        : c.endsWith("/Dati") ? [[T_BLU, "Library"], [T_BLU, "Users"], [T_BLU, "private"]]
+        : c === "/root" ? [[T_VERDE, "prova.sh"], ["", "note.txt"], [T_CIANO, "live"]]
+        : [[T_BLU, "bin"], [T_BLU, "etc"], [T_BLU, "mnt"], [T_BLU, "root"], [T_BLU, "usr"]];
+      out.push(voci.map(([col, n]) => (col ? `${col}${n}${T_FINE}` : n)).join("  "));
+    } else if (cmd === "exit") { tUscita(x, "logout\r\n"); x.chiuso = true; x.codice = 0; return; }
+    else out.push(`bash: ${cmd}: command not found`);
+    if (out.length) tUscita(x, out.join("\r\n") + "\r\n");
+  }
+  function tScrivi(x, dati) {
+    for (const ch of dati) {
+      if (ch === "\r") { tUscita(x, "\r\n"); tComando(x, x.riga); x.riga = ""; if (!x.chiuso) tUscita(x, tPrompt(x)); }
+      else if (ch === "\x7f") { if (x.riga) { x.riga = x.riga.slice(0, -1); tUscita(x, "\b \b"); } }
+      else if (ch === "\x03") { x.riga = ""; tUscita(x, "^C\r\n" + tPrompt(x)); }
+      else if (ch === "\x0c") tUscita(x, "\x1b[H\x1b[2J" + tPrompt(x) + x.riga);
+      else if (ch >= " " && ch !== "\x1b") { x.riga += ch; tUscita(x, ch); }
+    }
+  }
+  function tMacos(lingua, c) {
+    const x = terminali[c.id];
+    if (!macosC) {
+      const r = { ok: false, trovato: false, volumi: [], cartella: "", problemi: [], messaggio: L(lingua, "Nessun macOS trovato sui dischi (nessuna partizione APFS o HFS+).", "No macOS found on the disks (no APFS or HFS+ partition).") };
+      if (x) { tUscita(x, " cat /run/hml/macos-disco.txt\r\n" + r.messaggio + "\r\n" + tPrompt(x)); }
+      return r;
+    }
+    disco.aperto = true;
+    const volumi = [
+      { dev: "/dev/nvme0n1p2", fs: "apfs", indice: 0, tipo: "sistema", versione: "macOS 27.3", dove: "/mnt/macos/nvme0n1p2/Sistema", utenti: [] },
+      { dev: "/dev/nvme0n1p2", fs: "apfs", indice: 1, tipo: "dati", versione: "", dove: "/mnt/macos/nvme0n1p2/Dati", utenti: ["anathema"] }];
+    const r = { ok: true, trovato: true, volumi, cartella: "/mnt/macos/nvme0n1p2", problemi: [],
+                messaggio: L(lingua, "Disco di macOS aperto in sola lettura in /mnt/macos/nvme0n1p2.", "macOS disk opened read-only in /mnt/macos/nvme0n1p2.") };
+    if (x) {
+      x.cwd = r.cartella;
+      tUscita(x, ` cd -- '${r.cartella}' && cat /run/hml/macos-disco.txt && ls\r\n` + [r.messaggio,
+        `  ${L(lingua, "Sistema", "System").padEnd(16)} /mnt/macos/nvme0n1p2/Sistema   (macOS 27.3)`,
+        `  ${L(lingua, "Dati", "Data").padEnd(16)} /mnt/macos/nvme0n1p2/Dati`,
+        `  ${L(lingua, "Utenti", "Users").padEnd(16)} /mnt/macos/nvme0n1p2/Dati/Users: anathema`,
+        L(lingua, "Sola lettura. I programmi di macOS non si eseguono da Linux: qui si leggono (e, se permesso, si cambiano) solo file.",
+          "Read-only. macOS programs cannot run from Linux: here you can only read (and, if allowed, change) files."),
+        `${T_BLU}Dati${T_FINE}  ${T_BLU}Sistema${T_FINE}`].join("\r\n") + "\r\n" + tPrompt(x));
+    }
+    return r;
+  }
+  async function tLeggi(args) {
+    const x = terminali[args.get("id")];
+    if (!x) throw new Error("/api/terminale/leggi: HTTP 404");
+    if (!x.uscita && !x.chiuso) await new Promise((ok) => { x.attesa = ok; setTimeout(ok, veloce ? 400 : 2000); });
+    const da = Number(args.get("da")) || 0;
+    const byte = new TextEncoder().encode(x.uscita);
+    x.uscita = "";
+    let bin = ""; byte.forEach((b) => { bin += String.fromCharCode(b); });
+    return { da, fino: da + byte.length, dati: btoa(bin), perso: false, chiuso: !!x.chiuso, codice: x.codice ?? null };
+  }
+
   async function api(percorso, corpo) {
     await new Promise((r) => setTimeout(r, veloce ? 10 : 120));
     const [via, q] = percorso.split("?");
@@ -615,6 +702,32 @@ const FINTO = (() => {
       case "/api/assistenza/copia":
         return { ok: true, messaggio: L(lingua, "HackMate Assistenza è sulla chiavetta. Da macOS 27 Golden Gate (Anatema) trascinalo in Applicazioni.", "HackMate Assistance is on the stick. From macOS 27 Golden Gate (Anatema) drag it into Applications.") };
       case "/api/riavvia": return { ok: true };
+      case "/api/terminale/apri": {
+        if (Object.values(terminali).filter((x) => !x.chiuso).length >= 4) return no(lingua, "Al massimo 4 terminali insieme.", "At most 4 terminals at once.", "troppi");
+        const id = "finto" + (++nTerm);
+        terminali[id] = { id, cwd: "/root", riga: "", uscita: "", chiuso: false };
+        tUscita(terminali[id], tPrompt(terminali[id]));
+        return { ok: true, id, righe: c.righe, colonne: c.colonne };
+      }
+      case "/api/terminale/leggi": return tLeggi(args);
+      case "/api/terminale/scrivi": if (terminali[c.id]) tScrivi(terminali[c.id], c.dati || ""); return { ok: true };
+      case "/api/terminale/misura": return { ok: true };
+      case "/api/terminale/chiudi": if (terminali[c.id]) { terminali[c.id].chiuso = true; delete terminali[c.id]; } return { ok: true, chiuso: true };
+      case "/api/macos": return { aperto: disco.aperto, scrittura: disco.scrittura, volumi: [], prova: true };
+      case "/api/macos/apri": return tMacos(lingua, c);
+      case "/api/macos/scrittura": {
+        const x = terminali[c.id];
+        const r = c.conferma !== "SCRIVI" ? no(lingua, "Per permettere la scrittura serve la conferma.", "Confirmation is needed to allow writing.")
+          : { ok: false, messaggio: L(lingua, "Modalità di prova: il disco di macOS resta in sola lettura.", "Test mode: the macOS disk stays read-only.") };
+        if (x) tUscita(x, " cat /run/hml/macos-disco.txt\r\n" + (r.messaggio || r.errore) + "\r\n" + tPrompt(x));
+        return r;
+      }
+      case "/api/macos/chiudi": {
+        disco.aperto = false; disco.scrittura = false;
+        const x = terminali[c.id];
+        if (x) { x.cwd = "/root"; tUscita(x, " cd /root\r\n" + tPrompt(x)); }
+        return { ok: true, messaggio: L(lingua, "Disco di macOS chiuso.", "macOS disk closed.") };
+      }
       default:
         throw new Error("percorso sconosciuto: " + via);
     }

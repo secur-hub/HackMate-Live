@@ -661,3 +661,64 @@ button:disabled { cursor: default; }
 .sistema-nome { font-size: 1.5rem; line-height: 1.15; }
 .sistema-tag { align-self: flex-start; margin-left: 0; }
 .percorso-testa .sistema-nome + .radio { margin-left: auto; }
+
+/* ---------------------------------------------------------------- terminale di root (Strumenti → Terminale, terminale.js)
+   Una finestra sopra la pagina, senza sfocature (con il disegno via software della live costano troppo). I colori ANSI
+   seguono il tema: chiaro su sfondo chiaro, scuro su sfondo scuro. */
+.term-velo { position: fixed; inset: 0; z-index: 8; background: rgba(10, 12, 24, .32); display: grid; place-items: center; }
+.term-velo[hidden] { display: none; }
+.term-finestra { width: calc(100vw - 48px); height: calc(100vh - 48px); max-width: 1500px; display: flex; flex-direction: column;
+  background: var(--term-bg); color: var(--term-fg); border: 1px solid var(--linea-forte); border-radius: 18px; box-shadow: var(--ombra); overflow: hidden; }
+.term-barra { display: flex; align-items: center; gap: .5rem; padding: .55rem .7rem; background: var(--term-barra); border-bottom: 1px solid var(--linea); color: var(--testo); }
+.term-segno { width: 1.3rem; height: 1.3rem; color: var(--accento); display: inline-flex; }
+.term-segno svg { width: 100%; height: 100%; }
+.term-barra strong { font-weight: 600; margin-right: .4rem; white-space: nowrap; }
+.term-schede { display: flex; gap: .3rem; overflow-x: auto; min-width: 0; }
+.term-scheda { display: inline-flex; align-items: center; border-radius: 9px; background: var(--grigio-tenue); }
+.term-scheda.attiva { background: var(--accento-tenue); color: var(--accento); }
+.term-scheda button { border: 0; background: none; padding: .28rem .55rem; border-radius: 9px; white-space: nowrap; font-size: .88rem; }
+.term-scheda .term-x { padding: .28rem .45rem .28rem .1rem; color: var(--testo-3); }
+.term-scheda .term-x:hover { color: var(--rosso); }
+.term-spazio { flex: 1; }
+.term-b { border: 1px solid var(--linea-forte); background: var(--superficie); border-radius: 9px; padding: .3rem .7rem; font-size: .88rem; white-space: nowrap; color: var(--testo); }
+.term-b:hover:not(:disabled) { border-color: var(--accento); }
+.term-b:disabled { opacity: .45; }
+.term-b[hidden] { display: none; }
+.term-b.pericolo { color: var(--rosso); }
+.term-b.chiudi { font-weight: 600; }
+.term-avviso { display: flex; align-items: center; gap: .55rem; padding: .4rem .8rem; background: var(--rosso-tenue); color: var(--testo); font-size: .88rem; border-bottom: 1px solid var(--linea); }
+.term-avviso .icona { width: 1.1rem; height: 1.1rem; color: var(--rosso); display: inline-flex; flex: none; }
+.term-avviso .icona svg { width: 100%; height: 100%; }
+.term-avviso strong { color: var(--rosso); font-weight: 600; }
+.term-tasti { margin-left: auto; color: var(--testo-2); }
+.term-disco { display: flex; align-items: center; gap: .5rem; padding: .4rem .7rem; border-bottom: 1px solid var(--linea); background: var(--term-barra); color: var(--testo); }
+.term-disco-stato { color: var(--testo-2); font-size: .88rem; font-family: ui-monospace, "DejaVu Sans Mono", monospace; }
+.term-corpo { flex: 1; min-height: 0; position: relative; }
+.term-box { position: absolute; inset: 0; }
+.term-box[hidden] { display: none; }
+.term { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 8px; cursor: text;
+  font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 14.5px; line-height: 1.25; white-space: pre;
+  font-variant-ligatures: none; font-feature-settings: normal; -webkit-font-smoothing: auto; }
+.term.alternativo .term-sopra { display: none; }
+.term-riga { height: 1.25em; overflow: hidden; }
+.term-tastiera { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; resize: none; }
+.term-prova { position: absolute; visibility: hidden; left: 0; top: 0; white-space: pre; }
+.term-cursore { outline: 1px solid var(--term-cursore); outline-offset: -1px; }
+.term.attivo .term-cursore { background: var(--term-cursore); color: var(--term-bg); outline: 0; }
+.term ::selection { background: var(--term-sel); }
+.term .tb { font-weight: 700; } .term .td { opacity: .65; } .term .ti { font-style: italic; } .term .tu { text-decoration: underline; }
+.term .f-inv { color: var(--term-bg); } .term .b-inv { background: var(--term-fg); }
+.term .f0 { color: var(--a0); } .term .f1 { color: var(--a1); } .term .f2 { color: var(--a2); } .term .f3 { color: var(--a3); }
+.term .f4 { color: var(--a4); } .term .f5 { color: var(--a5); } .term .f6 { color: var(--a6); } .term .f7 { color: var(--a7); }
+.term .f8 { color: var(--a8); } .term .f9 { color: var(--a9); } .term .f10 { color: var(--a10); } .term .f11 { color: var(--a11); }
+.term .f12 { color: var(--a12); } .term .f13 { color: var(--a13); } .term .f14 { color: var(--a14); } .term .f15 { color: var(--a15); }
+.term .b0 { background: var(--a0); } .term .b1 { background: var(--a1); } .term .b2 { background: var(--a2); } .term .b3 { background: var(--a3); }
+.term .b4 { background: var(--a4); } .term .b5 { background: var(--a5); } .term .b6 { background: var(--a6); } .term .b7 { background: var(--a7); }
+.term .b8 { background: var(--a8); } .term .b9 { background: var(--a9); } .term .b10 { background: var(--a10); } .term .b11 { background: var(--a11); }
+.term .b12 { background: var(--a12); } .term .b13 { background: var(--a13); } .term .b14 { background: var(--a14); } .term .b15 { background: var(--a15); }
+:root { --term-bg: #fbfbfd; --term-fg: #1b1d26; --term-barra: #f1f2f7; --term-cursore: #4f5fe8; --term-sel: rgba(79, 95, 232, .25);
+  --a0: #1b1d26; --a1: #c62f2f; --a2: #1d8a4c; --a3: #9a6a00; --a4: #3949c9; --a5: #a03ab5; --a6: #11807a; --a7: #8a8fa0;
+  --a8: #555a6b; --a9: #e04848; --a10: #24a85c; --a11: #b98300; --a12: #5565ee; --a13: #c255d6; --a14: #149c94; --a15: #3b3f4d; }
+[data-tema="scuro"] { --term-bg: #15171f; --term-fg: #e6e8f0; --term-barra: #1e2029; --term-cursore: #7381ff; --term-sel: rgba(115, 129, 255, .35);
+  --a0: #2a2d38; --a1: #ff6b6b; --a2: #4cd28a; --a3: #f3bb4c; --a4: #7381ff; --a5: #d08cf0; --a6: #2cc5b5; --a7: #c9ccd8;
+  --a8: #6b7080; --a9: #ff8f8f; --a10: #6fe3a3; --a11: #ffd27a; --a12: #98a3ff; --a13: #e3adf7; --a14: #5fe0d2; --a15: #ffffff; }

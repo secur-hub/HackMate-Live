@@ -1105,6 +1105,8 @@
       ["processori", "processore", t("st_processori"), t("st_processori_testo")],
       ["pause", "tempo", t("st_pause"), t("st_pause_testo")],
       ["assistenza-mac", "assistenza", t("st_assist_mac"), t("st_assist_mac_testo")],
+      ["terminale", "terminale", t("st_terminale"), t("st_terminale_testo")],
+      ["macos-disco", "disco", t("st_macos"), t("st_macos_testo")],
       ["semplice", "installa", t("st_semplice"), t("st_semplice_testo")],
       ["ricomincia", "aggiorna", t("st_ricomincia"), t("st_ricomincia_testo")],
       ["guida", "terminale", t("st_guida"), t("st_guida_testo")],
@@ -1661,6 +1663,8 @@
       return vai("home");
     }
     if (k === "guida") return esci("guida");
+    if (k === "terminale") return TERM.apri();
+    if (k === "macos-disco") return TERM.apri().then(() => TERM.macos());
     if (k === "semplice") return apriSemplice();
     if (k === "riavvia" || k === "spegni") return energia(k);
     if (k === "assistenza-mac") {
@@ -1726,6 +1730,7 @@
   }
   async function cambiaLingua(l) {
     S.lingua = l; localStorage.setItem("hml-lingua", l);
+    TERM.testi();
     api("/api/lingua", { lingua: l }).catch(() => {});
     IN_LINGUA.forEach((k) => { if (D[k] !== undefined && D[k] !== null) delete D[k]; });
     disegna();
@@ -1855,6 +1860,10 @@
       return;
     }
     const el = ev.target;
+    if (el.closest && el.closest(".term-velo")) {          // nella finestra del terminale i tasti sono suoi
+      if (ev.key === "Escape" && el.tagName === "BUTTON") { ev.preventDefault(); const s = TERM.attiva(); if (s) s.schermo.fuoco(); }
+      return;
+    }
     if (ev.key === "Enter") {
       if (el.closest && el.closest("[data-nav]")) return;                    // i bottoni in basso fanno il loro
       if (el.tagName === "BUTTON" && !el.closest("[role=radiogroup]") && el.getAttribute("role") !== "switch") return;
@@ -1885,8 +1894,184 @@
     }
   });
 
+  // ------------------------------------------------------------------ terminale di root (Strumenti → Terminale)
+  // Una finestra sopra la pagina, fuori da #corpo (che si ridisegna spesso): schede con un HMLSchermo ciascuna
+  // (terminale.js), collegate ai terminali del servizio (/api/terminale/*, API.md) con letture lunghe.
+  const TERM = (() => {
+    const schede = [];
+    let attivaId = "", n = 0, velo = null, discoAperto = null;
+    const da64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const attiva = () => schede.find((x) => x.id === attivaId) || null;
+    function finestra() {
+      if (velo) return velo;
+      velo = document.createElement("div");
+      velo.className = "term-velo";
+      velo.id = "term-velo";
+      velo.innerHTML = `<div class="term-finestra" role="dialog" aria-modal="true" aria-labelledby="term-titolo">
+        <div class="term-barra"><span class="term-segno">${ICONE.terminale}</span><strong id="term-titolo"></strong>
+          <div class="term-schede" role="tablist"></div>
+          <button class="term-b" data-term="nuovo"></button>
+          <span class="term-spazio"></span>
+          <button class="term-b" data-term="copia"></button><button class="term-b" data-term="incolla"></button>
+          <button class="term-b chiudi" data-term="chiudi"></button></div>
+        <div class="term-avviso" role="note"><span class="icona">${ICONE.attenzione}</span><strong class="term-avviso-t"></strong><span class="term-tasti"></span></div>
+        <div class="term-disco"><button class="term-b" data-term="macos"></button><button class="term-b pericolo" data-term="scrittura"></button>
+          <button class="term-b" data-term="macos-chiudi"></button><span class="term-disco-stato" role="status"></span></div>
+        <div class="term-corpo"></div></div>`;
+      document.body.append(velo);
+      velo.addEventListener("click", (ev) => {
+        const b = ev.target.closest("button");
+        if (!b || S.dialogo) return;
+        const k = b.dataset.term, sc = b.dataset.scheda;
+        if (sc) { if (b.dataset.chiudi) chiudiScheda(sc); else mostra(sc); return; }
+        if (k === "nuovo") nuova();
+        if (k === "copia" && attiva()) attiva().schermo.copia();
+        if (k === "incolla" && attiva()) attiva().schermo.incollaAppunti();
+        if (k === "macos") macos();
+        if (k === "scrittura") scrittura();
+        if (k === "macos-chiudi") macosChiudi();
+        if (k === "chiudi") chiudi();
+      });
+      return velo;
+    }
+    function testi() {
+      if (!velo) return;
+      $("#term-titolo", velo).textContent = t("tm_titolo");
+      $(".term-avviso-t", velo).textContent = t("tm_avviso");
+      $(".term-tasti", velo).textContent = t("tm_tasti");
+      for (const [k, chiave] of [["nuovo", "tm_nuovo"], ["copia", "tm_copia"], ["incolla", "tm_incolla"], ["macos", "tm_macos"],
+                                 ["scrittura", "tm_scrittura"], ["macos-chiudi", "tm_macos_chiudi"], ["chiudi", "tm_chiudi"]]) {
+        const b = $(`[data-term="${k}"]`, velo);
+        b.textContent = k === "nuovo" ? "+" : t(chiave);
+        if (k === "nuovo") { b.title = t(chiave); b.setAttribute("aria-label", t(chiave)); }
+      }
+      $('[data-term="nuovo"]', velo).disabled = schede.length >= 4;
+      $('[data-term="scrittura"]', velo).hidden = !discoAperto || discoAperto.scrittura;
+      $('[data-term="macos-chiudi"]', velo).hidden = !discoAperto;
+      $(".term-disco-stato", velo).textContent = discoAperto ? `${discoAperto.cartella} · ${t(discoAperto.scrittura ? "tm_scrittura_on" : "tm_sola_lettura")}` : "";
+      $(".term-schede", velo).innerHTML = schede.map((x) => `<span class="term-scheda ${x.id === attivaId ? "attiva" : ""}">
+        <button role="tab" aria-selected="${x.id === attivaId}" data-scheda="${x.id}">${h(t("tm_scheda", { n: x.n }))}${x.chiuso ? " ·" : ""}</button>
+        <button class="term-x" data-scheda="${x.id}" data-chiudi="1" title="${h(t("tm_chiudi_scheda"))}" aria-label="${h(t("tm_chiudi_scheda"))}">×</button></span>`).join("");
+    }
+    function mostra(id) {
+      attivaId = id;
+      for (const x of schede) x.box.hidden = x.id !== id;
+      testi();
+      const a = attiva();
+      if (a) { a.schermo.adatta(); a.schermo.fuoco(); }
+    }
+    async function nuova() {
+      finestra();
+      if (schede.length >= 4) return ok(t("tm_titolo"), t("tm_troppi"));
+      const box = document.createElement("div");
+      box.className = "term-box";
+      $(".term-corpo", velo).append(box);
+      const x = { id: "", n: ++n, box, da: 0, fuori: "", inViaggio: false, chiuso: false, fermo: false };
+      x.schermo = new HMLSchermo(box, { etichetta: t("tm_titolo"), dati: (s) => manda(x, s),
+                                        misura: (c, r) => { x.misura = [c, r]; clearTimeout(x.mt); x.mt = setTimeout(() => misura(x), 120); } });
+      const [colonne, righe] = [x.schermo.colonne, x.schermo.righe];
+      const r = await api("/api/terminale/apri", { colonne, righe }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+      if (!r.ok) { x.schermo.chiudi(); box.remove(); return ok(t("tm_titolo"), errore(r)); }
+      x.id = r.id;
+      schede.push(x);
+      mostra(x.id);
+      leggi(x);
+      return x;
+    }
+    async function leggi(x) {
+      let sbagli = 0;
+      while (!x.fermo) {
+        let r;
+        try { r = await api(`/api/terminale/leggi?id=${x.id}&da=${x.da}`); sbagli = 0; } catch (e) {
+          if (/HTTP 404/.test(e.message) || ++sbagli > 20) { x.chiuso = true; testi(); return; }
+          await new Promise((ok_) => setTimeout(ok_, 1000));
+          continue;
+        }
+        if (r.dati) x.schermo.scriviByte(da64(r.dati));
+        x.da = r.fino;
+        if (r.chiuso) {
+          x.chiuso = true;
+          x.schermo.scrivi(`\r\n\x1b[2m${t("tm_finito", { codice: r.codice ?? "?" })}\x1b[0m\r\n`);
+          testi();
+          return;
+        }
+      }
+    }
+    async function manda(x, s) {
+      if (x.chiuso || !x.id) return;
+      x.fuori += s;
+      if (x.inViaggio) return;
+      x.inViaggio = true;
+      while (x.fuori) {
+        const pezzo = x.fuori.slice(0, 16000);
+        x.fuori = x.fuori.slice(pezzo.length);
+        await api("/api/terminale/scrivi", { id: x.id, dati: pezzo }).catch(() => {});
+      }
+      x.inViaggio = false;
+    }
+    function misura(x) { if (x.id && x.misura && !x.chiuso) api("/api/terminale/misura", { id: x.id, colonne: x.misura[0], righe: x.misura[1] }).catch(() => {}); }
+    async function chiudiScheda(id) {
+      const i = schede.findIndex((x) => x.id === id);
+      if (i < 0) return;
+      const [x] = schede.splice(i, 1);
+      x.fermo = true;
+      api("/api/terminale/chiudi", { id }).catch(() => {});
+      x.schermo.chiudi(); x.box.remove();
+      if (!schede.length) return chiudi(true);
+      mostra(schede[Math.min(i, schede.length - 1)].id);
+    }
+    async function apri() {
+      finestra();
+      velo.hidden = false;
+      testi();
+      if (!schede.length) await nuova(); else mostra(attivaId || schede[0].id);
+    }
+    async function macos() {
+      if (!attiva()) await apri();
+      const x = attiva();
+      if (!x) return;
+      $(".term-disco-stato", velo).textContent = t("tm_cerco");
+      const r = await api("/api/macos/apri", { id: x.id }).catch((e) => ({ ok: false, messaggio: String(e.message || e) }));
+      discoAperto = r.ok ? { cartella: r.cartella, scrittura: false } : null;
+      testi();
+      x.schermo.fuoco();
+    }
+    async function scrittura() {
+      const x = attiva();
+      const v = await dialogo({ titolo: t("tm_scrittura_t"), testo: t("tm_scrittura_testo"), campo: { etichetta: t("tm_scrittura_campo") },
+                                si: t("tm_scrittura_si"), no: t("annulla"), pericolo: true });
+      if (v === null) { if (x) x.schermo.fuoco(); return; }
+      if (v.trim() !== "SCRIVI") { await ok(t("tm_scrittura_t"), t("tm_scrittura_campo")); if (x) x.schermo.fuoco(); return; }
+      const r = await api("/api/macos/scrittura", { conferma: "SCRIVI", id: x ? x.id : "" }).catch((e) => ({ ok: false, messaggio: String(e.message || e) }));
+      if (discoAperto && r.ok) discoAperto.scrittura = true;
+      testi();
+      if (x) x.schermo.fuoco();
+    }
+    async function macosChiudi() {
+      const x = attiva();
+      await api("/api/macos/chiudi", { id: x ? x.id : "" }).catch(() => {});
+      discoAperto = null;
+      testi();
+      if (x) x.schermo.fuoco();
+    }
+    async function chiudi(senzaDomanda) {
+      if (!senzaDomanda && schede.some((x) => !x.chiuso) &&
+          !await dialogo({ titolo: t("tm_chiudi_t"), testo: t("tm_chiudi_testo"), si: t("tm_chiudi"), no: t("annulla") })) {
+        if (attiva()) attiva().schermo.fuoco();
+        return;
+      }
+      for (const x of schede.splice(0)) { x.fermo = true; api("/api/terminale/chiudi", { id: x.id }).catch(() => {}); x.schermo.chiudi(); x.box.remove(); }
+      if (discoAperto) { await api("/api/macos/chiudi", {}).catch(() => {}); discoAperto = null; }
+      attivaId = "";
+      if (velo) velo.hidden = true;
+      const b = document.querySelector('[data-strumento="terminale"]');
+      if (b) b.focus();
+    }
+    return { apri, macos, chiudi, attiva, testi, schede };
+  })();
+
   // per le prove e le immagini dello schermo
-  window.HML = { S, D, disegna, avanti, indietro, vai, passi, entra };
+  window.HML = { S, D, disegna, avanti, indietro, vai, passi, entra, TERM };
 
   async function avvio() {
     disegna();

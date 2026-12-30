@@ -34,6 +34,7 @@ function servi() {
 //   ["vista", id]  aspetta la pagina   ["foto", nome]  immagine   ["tasto", k]   ["clic", sel]   ["scrivi", sel, testo]
 //   ["js", codice]   ["attesa", ms]   ["indietro-fino", id]  Esc finché si arriva a quella pagina
 //   ["c'è", sel] / ["manca", sel] / ["testo", frase]  controlli: se non tornano, è un errore del giro
+//   ["batti", testo]  tasti uno dopo l'altro (nel terminale)   ["nel-terminale", frase]  controllo sul testo del terminale attivo
 const GIRI = {
   automatica: { profilo: "nuc8", passi: [
     ["vista", "lingua"], ["clic", '[data-lingua-pag="__LINGUA__"]'], ["foto", "01-lingua"], ["tasto", "Enter"],
@@ -120,6 +121,28 @@ const GIRI = {
     ["vista", "chiavetta"], ["indietro-fino", "home"],
   ] },
   // l'installatore semplice di macOS 27 (F35a), invariato, nella sua pagina
+  // Strumenti → Terminale di root (F36d): comandi, colori, Ctrl+C, disco di macOS (finto), scrittura con conferma, due schede
+  terminale: { profilo: "nuc8", passi: [
+    ["vista", "home"], ["clic", '[data-servizio="strumenti"]'], ["vista", "strumenti"], ["c'è", '[data-strumento="terminale"]'],
+    ["c'è", '[data-strumento="macos-disco"]'], ["foto", "50-strumenti-terminale"],
+    ["clic", '[data-strumento="terminale"]'], ["attesa", 500], ["c'è", ".term-velo:not([hidden]) .term-avviso"],
+    ["batti", "uname -a\n"], ["attesa", 300], ["batti", "lsblk\n"], ["attesa", 300], ["nel-terminale", "Linux hackmate-live"],
+    ["nel-terminale", "nvme0n1p2"], ["foto", "51-terminale-comandi"],
+    ["batti", "sleep 30"], ["tasto", "Control+c"], ["attesa", 200], ["nel-terminale", "^C"],
+    ["clic", '[data-term="macos"]'], ["attesa", 600], ["nel-terminale", "/mnt/macos/nvme0n1p2/Dati/Users"],
+    ["c'è", '[data-term="scrittura"]:not([hidden])'], ["foto", "52-terminale-disco-macos"],
+    ["clic", '[data-term="scrittura"]'], ["attesa", 200], ["scrivi", "#dlg-campo", "SCRIVI"], ["foto", "53-terminale-permetti-scrittura"],
+    ["clic", '#velo [data-r="si"]'], ["attesa", 500],
+    ["clic", '[data-term="nuovo"]'], ["attesa", 500], ["c'è", ".term-scheda:nth-child(2)"], ["batti", "echo seconda-scheda\n"], ["attesa", 300],
+    ["nel-terminale", "seconda-scheda\nseconda-scheda"], ["foto", "54-terminale-due-schede"],
+    ["clic", '[data-term="chiudi"]'], ["attesa", 200], ["clic", '#velo [data-r="si"]'], ["attesa", 300],
+    ["c'è", ".term-velo[hidden]"], ["vista", "strumenti"],
+  ] },
+  terminalevuoto: { profilo: "nuc8", query: "&macos=0", passi: [
+    ["vista", "home"], ["clic", '[data-servizio="strumenti"]'], ["vista", "strumenti"],
+    ["clic", '[data-strumento="macos-disco"]'], ["attesa", 900], ["nel-terminale", "macOS"], ["manca", '[data-term="scrittura"]:not([hidden])'],
+    ["foto", "55-terminale-nessun-macos"], ["clic", '[data-term="chiudi"]'], ["attesa", 200], ["clic", '#velo [data-r="si"]'], ["vista", "strumenti"],
+  ] },
   semplice: { profilo: "fisso530", pagina: "semplice.html", passi: [
     ["vista", "benvenuto"], ["attesa", 300], ["foto", "45-semplice-benvenuto"], ["tasto", "Enter"], ["vista", "computer"], ["tasto", "Enter"],
     ["vista", "disco"], ["attesa", 200], ["tasto", "Enter"], ["vista", "opzioni"], ["tasto", "Enter"], ["vista", "riepilogo"],
@@ -156,6 +179,15 @@ async function giro(browser, base, nome, { tema, lingua, larghezza, altezza, sca
       else if (azione === "clic") await page.click(a.replace("__LINGUA__", lingua));
       else if (azione === "scrivi") await page.fill(a, b);
       else if (azione === "js") await page.evaluate(a);
+      else if (azione === "batti") await page.keyboard.type(a, { delay: 4 });
+      else if (azione === "nel-terminale") {
+        let t = "";
+        for (let i = 0; i < 20 && !t.includes(a); i++) {
+          t = await page.$eval(".term-box:not([hidden]) .term", (e) => e.innerText).catch(() => "");
+          if (!t.includes(a)) await page.waitForTimeout(150);
+        }
+        if (!t.includes(a)) errori.push(`nel terminale manca «${a}»`);
+      }
       else if (azione === "attesa") await page.waitForTimeout(a);
       else if (azione === "c'è" && !(await page.$(a))) errori.push(`in «${await vista()}» manca ${a}`);
       else if (azione === "manca" && (await page.$(a))) errori.push(`in «${await vista()}» c'è ${a}, che non dovrebbe esserci`);
@@ -192,6 +224,7 @@ async function giro(browser, base, nome, { tema, lingua, larghezza, altezza, sca
                                              ...(n === "automatica" || n === "esperti" ? [{ nome: n, tema: "scuro", lingua: "en", larghezza: 1024, altezza: 768, scala: 1 }] : [])])
       : [
         ...Object.keys(GIRI).filter((n) => n !== "stambha").map((nome) => ({ nome, tema: "chiaro", lingua: "it", ...grande })),
+        { nome: "terminale", tema: "scuro", lingua: "it", ...grande, solo: ["51-terminale-comandi", "52-terminale-disco-macos", "54-terminale-due-schede"] },
         ...["automatica", "esperti", "tahoe", "servizi"].map((nome) => ({ nome, tema: "scuro", lingua: "it", ...grande,
           solo: ["02-home-scelta", "03-auto-computer", "04-auto-sistema", "05-auto-disco", "07-auto-impostazioni", "09-auto-impostazioni-conferma", "10-installazione",
                  "11-fine", "19-esperti-sistema", "22-esperti-grafica", "26-tahoe-computer", "33-tahoe-dopo", "35-rapporto", "38-assistenza-codice", "41-strumenti"] })),
