@@ -1,4 +1,5 @@
 ; Installatore di prova: finestra con la barra, nessuna domanda. Argomenti: NOME, EXE, USCITA, TIPO (estensione del documento), LENTO (millisecondi, facoltativo),
+; APRE (facoltativo): alla fine apre il programma, come «Avvia adesso»
 ; RESTA (facoltativo): un programma senza finestre che si lascia acceso due volte, con un nome suo e con quello di un programma di Windows
 Unicode true
 Name "${NOME}"
@@ -39,6 +40,9 @@ Section
   CreateShortCut "$SMPROGRAMS\${NOME}\Leggimi.lnk" "$INSTDIR\leggimi.txt"
   SetShellVarContext current
   CreateShortCut "$DESKTOP\${NOME}.lnk" "$INSTDIR\programma.exe" "/avviato da qui"
+!ifdef APRE
+  Exec '"$INSTDIR\programma.exe"'
+!endif
 SectionEnd
 Section un.
   SetAutoClose true

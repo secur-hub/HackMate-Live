@@ -107,6 +107,8 @@ final class Centro {
         while true {
             sleep(1)
             var vivi = alLavoro(segno: t.id); let primo = p?.isRunning == true; if primo { vivi.insert(p!.processIdentifier) }
+            // l'installatore è uscito e ha lasciato aperto il programma appena installato (come fa Steam): da qui in poi è un programma aperto, non un'installazione
+            else if !vivi.isEmpty { let gia = racc.programmi(); vivi = vivi.filter { x in !(rigaDi(x).flatMap(percorsoProgramma).map { diInstallati($0, gia) } ?? false) } }
             if vivi.isEmpty { vuoti += 1; if vuoti >= 3 { break } } else { vuoti = 0 }   // alcuni installatori si passano la mano fra due processi
             let mostra = !finestre(di: vivi).isEmpty; if mostra, !finestra { finestra = true; diario("finestra di \(nome)") }
             // l'installatore è uscito e chi ha lasciato acceso (un servizio, un programma vicino all'orologio) non mostra e non fa niente: è finita
