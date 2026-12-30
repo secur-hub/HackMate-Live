@@ -570,6 +570,23 @@ Come procede:
    disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
    hardware per Anathema»). Per ora il disco viene usato tutto: l'installazione
    accanto a Windows sullo stesso disco arriverà più avanti.
+   **La password per entrare in macOS** la chiede la guida prima di scegliere il
+   disco. Propone `Hackmate2026!`: premi Invio per tenerla, oppure scrivine una
+   tua, da 8 a 64 caratteri senza accenti. È anche la password di
+   amministratore. Quella proposta è scritta qui, in un progetto pubblico, e la
+   conoscono tutti: se nel Mac metti dati veri cambiala, nella guida o dopo in
+   Impostazioni di Sistema › Utenti e gruppi, e non usarla altrove. Se un segno
+   può cambiare tasto nella schermata di accesso, la guida avvisa. Alla
+   fine la guida mostra nome utente e password di quel disco: se non è riuscita
+   a mettere quella scelta, vale quella casuale della copia, e lo dice.
+   **macOS parte in italiano**, se nella guida non scegli l'inglese: lingua, paese e ora
+   italiani, e tastiera italiana se è quella scelta nella guida (F2). La
+   tastiera americana (ABC) resta di riserva: si cambia dal menu della tastiera,
+   anche nella schermata di accesso. Con la guida in inglese macOS resta in
+   inglese, con la tastiera americana. Un disco installato con una versione
+   precedente alla 1.13 usa la tastiera americana finché non aggiungi quella
+   italiana in Impostazioni di Sistema › Tastiera: lì lettere, cifre e
+   `! $ % , .` si scrivono uguali, gli altri segni no.
    **macOS prende tutto il disco.** Il sistema che Anathema prepara occupa circa
    36 GB, e Linux non sa allargare un contenitore APFS. Quando il disco scelto è
    più grande (almeno 2 GB in più), la live lascia lo spazio libero subito dopo
@@ -619,6 +636,7 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 | Grafica | Computer | Prova |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
+| UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | un PC vero (scrivania, Metal, rete col cavo, audio) e il simulatore |
 | HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
 | HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
@@ -636,24 +654,47 @@ più grandi e accende il più alto che il monitor offre fra quelli che ci stanno
 Il 4K (3840x2160), a 30 o a 60 Hz, si ha solo con 64 MB riservati, se il BIOS lo
 permette.
 
+**Portatili Kaby Lake (prova).** Con la HD 620 dei portatili (piattaforma
+`59160000`, come il Latitude 5285) la live aggiunge da sola, insieme ai driver
+Intel, i driver da portatile di Anathema (`M27_LAPTOP`: tastiera e touchpad,
+batteria, alimentatore, coperchio) e l'audio Realtek ALC225 con IOAudioHDA
+corretto. Se il portatile non ha una presa di rete supportata la guida propone
+la rete «Wi-Fi» (itlwm e adattatori USB, vedi sotto). Tutto provato solo nel
+simulatore, mai su un portatile vero.
+
 Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
 HDMI dei PC da fisso la live le ricava dal BIOS. Se c'è una scheda Ethernet Intel
 adatta (I217, I218, I219, I210 e simili) si può aggiungere anche la **rete via
-cavo** di Anathema, anch'essa sperimentale. Con «Togli i driver Intel» torna il
+cavo** di Anathema, anch'essa sperimentale. Con una scheda Wi-Fi Intel fra la
+7260 e la 8265 si può aggiungere il **Wi-Fi** con
+[itlwm](https://github.com/OpenIntelWireless/itlwm): la guida chiede nome e
+password della rete (WPA o WPA2) prima di installare e li scrive, in chiaro, solo
+sul disco di macOS 27. La stessa scelta fa funzionare gli adattatori da USB a
+Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179). Su macOS 27 non è
+mai stato provato con una scheda vera. Con una Wi-Fi Intel 9260, 9560 (quella dei
+NUC8), AX200, AX201, AX210 o AX211 la guida usa invece il driver Wi-Fi di
+Anathema, insieme alla rete via cavo Intel: anche qui nome e password si
+scelgono prima di installare (solo reti WPA2 o aperte; vanno negli argomenti di
+avvio del disco); fino al riavvio si cambiano anche dal Terminale con
+`sudo sysctl -w net.anxwifi.ssid="NOME" net.anxwifi.psk="PASSWORD"`. Provato solo
+nel simulatore con una scheda finta; gli adattatori USB con questa scelta non
+funzionano. Con «Togli i driver Intel» torna il
 caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 
 **Metal, l'accelerazione grafica (prova).** Nel pulsante «Driver Intel» la live
 propone per prima la scelta «con Metal»: prende da macOS 26 il driver Metal
 della grafica trovata, lo adatta e lo mette nel disco quando si preme «Installa
 su un disco». Servono altri 10 GB liberi e circa 1,6 GB di download in più, e un
-processore con AVX2. **Su un computer vero è stato provato una volta sola**: un
-PC fisso con HD 530, dove macOS 27 dichiara «Metal 3»; che la scrivania sia
+processore con AVX2. **Su computer veri è stato provato due volte**: su un
+NUC8 BE con UHD 620 (`3EA9`), dove va, e su un PC fisso con HD 530, dove macOS 27
+dichiara «Metal 3»; che lì la scrivania sia
 composta davvero con Metal è ancora da confermare.
 
 | Grafica | Metal nel simulatore |
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
+| UHD 620 dei NUC8 (`3EA9`) | macOS lo usa per la scrivania, 40 minuti senza errori |
 | HD 530 (`1912`) | macOS lo usa per la scrivania, 40 minuti senza errori |
 | HD 620 (`5916`) | macOS lo usa per la scrivania, anche con 32 MB riservati |
 | tutte le altre della tabella (anche la UHD 630) | mai provato |
@@ -695,6 +736,24 @@ preparata con `driver_intel`, ha già i driver Intel e Metal per tutte le schede
 della tabella: la guida propone da sola quello del PC, senza scaricare niente.
 La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
+
+## Rimettere la partizione di avvio com'era
+
+Quando F9 → «macOS 27 non parte? Torna a un processore» trova la partizione di
+avvio (EFI) rovinata, prima di scrivere ne salva una copia sulla chiavetta
+completa, nella cartella `copie-efi`. La copia resta lì anche a computer spento.
+Per annullare la riparazione: avvia da quella chiavetta con il disco collegato,
+menu **F9** → «Apri una shell di root», e scrivi
+
+```sh
+hml-rimetti-efi              # elenca le copie
+hml-rimetti-efi NOME         # rimette quella, dopo una conferma
+```
+
+Scrive solo sulla partizione da cui viene la copia, dopo avere controllato che la
+copia sia intatta, e alla fine rilegge. La partizione torna rovinata com'era:
+serve a chi vuole provare un'altra strada. Non dare quelle copie ad altri:
+possono contenere la password del Wi-Fi e file di Apple.
 
 ## Comandi per le prove (dalla shell di root)
 
@@ -769,12 +828,86 @@ i tuoi documenti; cancellazioni, password e licenze restano alla tua tastiera.
 Con quello chi ti assiste può eseguire **qualsiasi comando** come amministratore:
 copiare i tuoi file, cambiare impostazioni, cancellare dischi. Accettalo solo se ti
 fidi di quella persona e hai una copia dei tuoi dati. Un riquadro ti mostra ogni
-comando con la risposta; per quelli riconosciuti come pericolosi la guida chiede
-ancora. Si spegne con «Togli il controllo completo», con F10, a fine collegamento e
-quando si apre un altro passo.
+comando con la risposta; per quelli lunghi o riconosciuti come pericolosi la guida
+chiede ancora. Si spegne con «Togli il controllo completo», con F10, a fine
+collegamento e quando si apre un altro passo. Un comando eseguito come amministratore
+può però resistere: **da quando hai acceso il controllo completo, l'unica
+interruzione sicura è spegnere il computer o staccare la rete.**
 
 Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti dai testi
-prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe subito; allo spegnimento non resta nulla.
+prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe il collegamento; allo spegnimento non resta nulla.
+
+### HackMate Assistenza: aiuto a distanza da macOS 27
+
+È la stessa assistenza, ma dentro il macOS 27 installato con Anathema: serve a capire
+perché mancano grafica, audio o rete, o perché qualcosa si è chiuso, senza riavviare
+dalla chiavetta.
+
+**È spenta finché non la apri.** Non parte da sola, non lascia programmi accesi e non
+apre porte verso l'esterno. Chiudendo la finestra finisce tutto.
+
+1. Apri **Applicazioni** e fai doppio clic su **HackMate Assistenza**.
+2. Premi «Collega» e detta il **codice** a chi ti aiuta. È nuovo ogni volta. Se la
+   finestra chiede un indirizzo, te lo dà chi ti aiuta.
+3. Quando la persona chiede di entrare, premi «Fai entrare» solo se la conosci e la
+   stavi aspettando.
+
+**Se il mouse non va**, basta la tastiera: Comando-Spazio, scrivi `HackMate Assistenza` e
+premi Invio per aprirla. Nella finestra **Tab** passa da un pulsante all'altro e **Spazio**
+lo preme. Pagina giù scorre un testo lungo. Per dire sì serve sempre Spazio: Invio non
+accetta mai niente. **Con VoiceOver** vale la stessa strada: «Fai entrare» e «Accetta» si
+premono solo con il mouse o con Tab e Spazio, non con il comando «premi» di VoiceOver; gli
+altri pulsanti sì. Con VoiceOver acceso non è stato ancora provato.
+
+**Che cosa vede chi ti aiuta.** Solo controlli in lettura da un elenco fisso: versione
+di macOS, processori, driver caricati, grafica e Metal, audio, rete, USB, spazio,
+programmi che si sono chiusi male e registri di sistema. Appena entra riceve un rapporto con
+queste informazioni. Numeri di serie, indirizzi di rete, nomi delle reti e nome utente
+vengono tolti prima. Non vede lo schermo né i tuoi documenti.
+
+**Il controllo completo** è a parte, e si accende solo se scrivi «ACCETTO». È come dare le
+chiavi del Mac: chi ti aiuta può vedere, cambiare e cancellare i tuoi file. Accetta solo
+se ti fidi davvero.
+
+- Partono senza chiedere solo i comandi di un elenco che legge e basta. Per ogni altro
+  comando, e per ogni copia di file, devi dire sì. I comandi compaiono nella finestra.
+- Questi avvisi aiutano contro gli sbagli, ma non fermano chi vuole fare danni.
+- **Non scrivere mai la password in una finestra che compare da sola.** Scrivila solo se hai
+  appena letto nella finestra dell'assistenza un comando che comincia con `sudo` e sei
+  d'accordo.
+- Non si accende finché per entrare in macOS usi la password proposta dalla guida, che è
+  pubblica e uguale per tutti: cambiala in Impostazioni di Sistema, Utenti e gruppi. Il
+  programma prova solo quella. Controlli e rapporto restano.
+- Si spegne se chiudi, copri o riduci la finestra, se lo schermo si blocca, o con «Togli il
+  controllo».
+
+**Una chiavetta non compare?** Con Anathema macOS 27 non avvisa se non riesce a leggerla. Il
+controllo «USB», che è anche nel rapporto, dice se è stata vista ma ha un formato che non si
+legge, e quale; se è stata vista ma macOS non l'ha aperta; oppure se non è stata vista
+affatto. Se macOS ti propone di inizializzarla,
+non farlo: cancella tutto.
+
+**Senza Internet** premi «Salva un rapporto»: il file finisce in
+`/Utenti/Condivisa/HackMate` (in inglese `/Users/Shared/HackMate`) e puoi copiarlo su
+una chiavetta.
+
+**Se macOS 27 è già installato**, l'app si aggiunge senza reinstallare. Basta che stia
+in Applicazioni:
+
+- **Con Internet.** In macOS 27 apri Terminale e incolla questa riga, che la prende da
+  questo progetto:
+
+  ```sh
+  cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+  ```
+
+- **Con la chiavetta di HackMate-Live.** Inseriscila con macOS 27 acceso. Se si apre il disco
+  `HACKMATE_LIVE`, trascina **HackMate Assistenza** in Applicazioni. Su qualche computer
+  potrebbe non comparire: usa uno degli altri due modi.
+- **Con un'altra chiavetta.** Avvia HackMate-Live, inserisci una seconda chiavetta FAT32 o
+  exFAT, premi **F9** → «Assistenza per un macOS 27 già installato: copiala su una
+  chiavetta». Poi, da macOS 27, apri la cartella `HackMate-macOS` e trascina
+  **HackMate Assistenza** in Applicazioni.
 
 ## Tasti utili
 
@@ -784,7 +917,7 @@ prima di spedire; i file copiati con il controllo completo partono invece come s
 | Invio | confermare |
 | **F2** | cambiare tastiera |
 | **F10** | interrompe la modalità assistita |
-| **F9** | menu: modalità assistita, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
+| **F9** | menu: modalità assistita, copia dell'assistenza per macOS 27, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va
@@ -796,6 +929,15 @@ prima di spedire; i file copiati con il controllo completo partono invece come s
 - **La chiavetta non compare nell'elenco** → prova un'altra porta USB
   (meglio una porta posteriore/USB 2.0). Le schede SD nei lettori interni
   non sono utilizzabili.
+- **macOS 27 (Anathema) non mostra una chiavetta o un disco USB** → con lo schermo
+  bloccato macOS rifiuta le chiavette nuove: sbloccalo prima di infilarle. Se l'avevi già
+  infilata, toglila e rimettila. macOS non avvisa nemmeno quando un disco non è leggibile. Apri Utility Disco → Vista → «Mostra tutti i
+  dispositivi»: se c'è, è il formato che non va. Usa FAT32 o exFAT; NTFS, dischi Mac
+  cifrati di vecchio tipo e partizioni Linux (anche quella di questa chiavetta) non si
+  aprono. **Non premere mai «Inizializza»**: cancella tutto. Se non c'è nemmeno lì,
+  prova un'altra porta, senza hub, oppure accendi il computer con la chiavetta già
+  inserita in quella presa: dalla 1.13 il caricatore se la ricorda. [I
+  dettagli](limitazioni.md).
 - **HackMate si chiude con un errore** → la guida ricompare e propone di
   riprovare o di tornare alla versione di HackMate inclusa nella ISO.
 - **Stambha non si scarica o non parte** → compare un menu: riprova

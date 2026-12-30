@@ -77,6 +77,19 @@ if [ -d "$T/usr/share/hackmate-live/kext-extra" ]; then
 	log "kext extra sulla chiavetta: $(find "$ISO/kext-extra" -name '*.zip' | wc -l) file"
 fi
 
+# HackMate Assistenza anche fuori dalla live: macOS 27 apre la partizione HFS+ della ISO, e da lì si trascina in Applicazioni.
+assist="$T/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+if [ -d "$assist" ]; then
+	rm -rf "$ISO/HackMate Assistenza.app"
+	cp -R "$assist" "$ISO/"
+	chmod 755 "$ISO/HackMate Assistenza.app/Contents/MacOS/avvia.sh"
+	# solo un indirizzo https fatto di caratteri che non escono dalle virgolette: senza, lo chiede la finestra
+	grep -xE "HML_ASSIST_URL='https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?'" "$T/etc/hackmate-live/assistenza.conf" \
+		>"$ISO/HackMate Assistenza.app/Contents/Resources/assistenza.conf" 2>/dev/null \
+		|| rm -f "$ISO/HackMate Assistenza.app/Contents/Resources/assistenza.conf"
+	log "HackMate Assistenza per macOS 27 sulla chiavetta"
+fi
+
 # --- ISO --------------------------------------------------------------------
 log "Creo la ISO (UEFI + Legacy BIOS)"
 rm -f "/out/$ISO_NAME" "/out/$ISO_NAME.sha256"

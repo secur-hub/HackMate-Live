@@ -253,14 +253,14 @@ def segnato(voci, cdhash):
 
 # --- giudizio ---------------------------------------------------------------------------------------------------------
 
-def esito_nostro(f, voci):
+def esito_nostro(f, voci, rifiutate=("solo-piattaforma",)):
     if segnato(voci, f["cdhash"]):
         return "in lista", ""
     if not f["blocchi"]:
         return "nessun diritto", ""
     if f["errore"]:
         return "RIFIUTATO ALL'AVVIO", f["errore"]
-    sp = [k for k in f["chiavi"] if classe(k) == "solo-piattaforma"]
+    sp = [k for c in rifiutate for k in f["chiavi"] if classe(k) == c]
     if sp:
         return "RIFIUTATO ALL'AVVIO", sp[0]
     return "diritti ammessi", ""
@@ -303,7 +303,10 @@ def main():
     ap.add_argument("--tutti", action="store_true")
     ap.add_argument("--voci")
     ap.add_argument("--severo", action="store_true")
+    ap.add_argument("--riservati", action="store_true", help="la regola di Anathema da installer-v0.1.3 in poi")
     A = ap.parse_args()
+    # da installer-v0.1.3 AnathemaAMFI rifiuta fuori lista ogni diritto riservato, non solo quelli della piattaforma
+    rifiutate = ("solo-piattaforma", "riservato", "esente") if A.riservati else ("solo-piattaforma",)
     if A.giudice:
         A.giudice = os.path.abspath(A.giudice)
     uuid, voci = None, {}
@@ -319,7 +322,8 @@ def main():
         lista_antc.close()
     if A.lista:
         print(f"lista di fiducia: {len(voci)} voci, UUID {uuid.hex().upper()}")
-    print(f"regola: AnathemaAMFI b473d35b (diritti solo per la piattaforma fuori lista = avvio rifiutato); "
+    print(f"regola: AnathemaAMFI {'0.1.3 o più nuova (diritti riservati' if A.riservati else 'b473d35b (diritti solo per la piattaforma'} "
+          f"fuori lista = avvio rifiutato); "
           f"giudice: {'codice vero di AnathemaAMFI' if A.giudice else 'riassunto in Python'}")
     rifiutati, nuovi, discordi, conta, righe_voci = [], {}, [], 0, []
     for p, nome in file_macho(A.percorsi):
@@ -338,12 +342,12 @@ def main():
                 continue
             tipo = ("CMS di Apple, piattaforma" if f["piattaforma_apple"] else "CMS") if f["cms"] else \
                 ("ad hoc" if f["adhoc"] else "senza CMS")
-            esito, chiave = esito_nostro(f, voci)
+            esito, chiave = esito_nostro(f, voci, rifiutate)
             if A.giudice:
                 e2, k2 = esito_giudice(A.giudice, f, lista_antc.name if lista_antc else None)
                 # con più diritti riservati il giudice nomina il primo nell'ordine del blocco, il riassunto il primo
                 # in ordine alfabetico: basta che sia uno di quelli
-                sp = {k for k in f["chiavi"] if classe(k) == "solo-piattaforma"}
+                sp = {k for k in f["chiavi"] if classe(k) in rifiutate}
                 if e2 != esito or (esito.startswith("RIFIUTATO") and not f["errore"] and k2 not in sp):
                     discordi.append(f"{etichetta}: giudice «{e2} {k2}», riassunto «{esito} {chiave}»")
                 esito, chiave = e2, k2 or chiave

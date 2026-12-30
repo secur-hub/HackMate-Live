@@ -12,10 +12,14 @@ Sono due pezzi:
 Che cosa può fare chi assiste:
 
 * i CONTROLLI (rapporto hardware, rete, dischi, registri...) partono subito: leggono e basta;
-* i PASSI aprono una schermata o uno strumento e aspettano ogni volta il sì di chi sta davanti al computer;
+* i PASSI aprono una schermata o uno strumento e aspettano ogni volta il sì di chi sta davanti al computer. Il sì vale per
+  una richiesta sola, quella che era sullo schermo: l'agente le dà un numero a caso ('rid') e nella risposta vuole
+  l'impronta di quello che la guida ha mostrato (impronta());
 * il CONTROLLO COMPLETO (hmlcomandi.py) esegue comandi come root e scarica file. È spento finché chi è davanti al
   computer non lo accetta a parte, vale solo mentre il riquadro dei comandi è sul suo schermo, chiede ancora per i
-  comandi che riconosce come pericolosi e si spegne con F10, a fine collegamento o quando si apre un altro passo.
+  comandi che riconosce come pericolosi o lunghi e si spegne con F10, a fine collegamento o quando si apre un altro
+  passo. Un comando però gira come root e può cambiare anche questi file: da quando è stato acceso, l'unica interruzione
+  sicura è spegnere il computer o staccare la rete, e la guida lo dice.
 
 Senza il controllo completo non si può eseguire altro, scrivere su un disco o inserire password e licenze. Prima che la persona sia accettata non parte
 nessun dato, e da ogni testo mandato si tolgono numeri di serie, indirizzi e password (pulisci()).
@@ -30,6 +34,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -57,8 +62,12 @@ PAUSA = 3.0                 # secondi tra una lettura e l'altra del portalino
 PAUSA_ATTESA = 6.0          # quando non è ancora collegato nessuno
 SCADENZA_PASSO = 600        # dopo dieci minuti senza risposta una richiesta decade
 VISTA_VALE = 6.0            # secondi senza vedere il riquadro dei comandi: il controllo completo si spegne
-STRUTTURA = ("t", "stato", "cid", "id", "passo", "b64", "sha256")    # parti fisse dei messaggi: non sono testo di questo computer
+# Parti fisse dei messaggi: non sono testo di questo computer. «controlli» e «passi» sono gli elenchi di qui sotto: la
+# console rimanda indietro i loro identificativi, che devono restare uguali anche se una parola è tra i valori privati
+# (visto con «anathema»: «Stato di Anathema» rispondeva «Richiesta sconosciuta»).
+STRUTTURA = ("t", "stato", "cid", "id", "passo", "b64", "sha256", "controlli", "passi")
 MAX_RIGHE = 150             # righe di un registro in un solo invio
+PAROLE = ("ACCETTO", "ACCEPT")      # quella da scrivere per il controllo completo: la ricontrolla l'agente
 
 
 def versione() -> str:
@@ -77,6 +86,7 @@ def controlli() -> list[tuple[str, str]]:
         ("chiavetta", L("Controllo della chiavetta preparata", "Check of the prepared stick")),
         ("avvio", L("Registri di avvio di OpenCore e macOS", "OpenCore and macOS boot logs")),
         ("anathema", L("Stato di Anathema (macOS 27)", "Anathema status (macOS 27)")),
+        ("macos", L("Registri del macOS installato (spento)", "Logs of the installed macOS (off)")),
         ("kernel", L("Errori del kernel", "Kernel errors")),
         ("registri", L("Ultime righe di tutti i registri", "Last lines of every log")),
     ]
@@ -115,6 +125,7 @@ _REGOLE = [
     (re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), "[email]"),
     (re.compile(r"(?i)\b((?:system|board|disk|chassis)?[ _-]?serial(?:[ _-]?(?:number|no|num))?|s/n|mlb|smuuid|systemuuid|"
                 r"ssid|psk|passphrase|password|passwd)(\"?\s*[:=]\s*)(\"[^\"\n]*\"|\S+)"), r"\1\2[...]"),
+    (re.compile(r"(/(?:Users|home)/)(?!Shared\b)[^/\s\"':,;)\]]+"), r"\1[utente]"),
 ]
 # Quattro numeri con i punti: un indirizzo, a meno che la riga non parli di versioni (1.0.0.8 di un kext).
 _IPV4 = re.compile(r"(?<![\w.-])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w-]|\.\d)")
@@ -256,8 +267,15 @@ def avvia() -> tuple[bool, str]:
                     "Assisted mode closed at once: see /var/log/hml-assistenza.log.")
 
 
+def impronta(rid: str, *mostrato: str) -> str:
+    """Lega una risposta alla richiesta e a quello che si leggeva sullo schermo: la guida la calcola da quello che ha
+    mostrato, l'agente da quello che sta per fare. Se non è uguale non si fa niente."""
+    return hashlib.sha256(json.dumps([str(rid), *map(str, mostrato)]).encode()).hexdigest()
+
+
 def rispondi(**campi) -> None:
-    """Risposta della guida all'agente: tipo='accesso' (ok, cid), 'passo' (ok, id, motivo) o 'fine'."""
+    """Risposta della guida all'agente: tipo='accesso' (ok, rid, impronta), 'passo' (ok, rid, impronta, motivo, parola per
+    il controllo completo), 'comandi-fine' o 'fine'."""
     try:
         with open(RISPOSTE, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(campi, ensure_ascii=False) + "\n")
@@ -267,7 +285,7 @@ def rispondi(**campi) -> None:
 
 def mostra() -> None:
     """La guida: il riquadro dei comandi è sullo schermo adesso."""
-    hs.write(VISTA, f"{time.monotonic():.1f}\n")
+    hs.write_whole(VISTA, f"{time.monotonic():.1f}\n")
 
 
 def _in_vista() -> bool:
@@ -444,6 +462,105 @@ def controllo_anathema() -> tuple[str, str, str]:
     return "avviso", L("Non ancora costruito", "Not built yet"), testo
 
 
+# Il macOS installato, spento: perché la grafica è caduta lo dicono launchd.log (chi è uscito male, e quando) e
+# HMLMetal.log (visto sul NUC del 28/12). macOS non deve ripartire e il suo disco non si monta: anathema-media legge
+# l'APFS da solo, aprendo la partizione in sola lettura. Gli stessi file li guarda anche HackMate Assistenza da macOS
+# (anathema/nel-disco/assistenza), con lo stesso riassunto: usciti_male() va cambiata nei due posti.
+MACOS_LAUNCHD = "/private/var/log/com.apple.xpc.launchd/launchd.log"
+MACOS_METAL = "/private/var/tmp/HMLMetal.log"
+MACOS_RAPPORTI = "/Users/Shared/HackMate"
+APFS = "7c3457ef-0000-11aa-aa11-00306543ecac"
+MACOS_BYTE = 15_000_000         # di ogni registro si guarda la fine: launchd.log cresce di circa 3 MB l'ora
+
+
+def usciti_male(righe: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """(riassunto, righe, avvii) dalle righe di launchd.log: i processi usciti per un errore, con l'ora dell'ultima volta."""
+    conta: collections.Counter = collections.Counter()
+    ultimo, viste, avvii = {}, [], []
+    for r in righe:
+        m = re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", r)
+        ora = m.group(0) if m else "?"
+        if "BOOT_TIME" in r:
+            avvii.append(ora)
+        m = re.match(r"(.*?)\bexited (?:due to|with|abnormally:?)\s+([^|,]+)", r)
+        if not m:
+            continue
+        prima, motivo = m.group(1), m.group(2).rstrip()
+        if re.search(r"\ASIG(?:TERM|KILL)\b|\bexit\(0\)|\bcode:? ?0\Z", motivo):
+            continue
+        nomi = re.findall(r"([A-Za-z][\w.-]*\w) ?\[\d+\]", prima) or re.findall(r"\((?:[^()]*/)?([\w.-]+)\)", prima)[:1]
+        chi = f"{nomi[-1] if nomi else '?'}: {motivo}"
+        conta[chi] += 1
+        ultimo[chi] = ora
+        viste.append(r)
+    return [f"{n}x  {chi}  ({L('ultima', 'last')} {ultimo[chi]})" for chi, n in sorted(conta.items(), key=lambda v: (-v[1], v[0]))], \
+        viste, avvii
+
+
+def _partizioni_apfs() -> list[str]:
+    rc, out = hs.run(["lsblk", "-J", "-o", "PATH,TYPE,FSTYPE,PARTTYPE"], timeout=15)
+    try:
+        coda_ = list(json.loads(out)["blockdevices"]) if rc == 0 else []
+    except (ValueError, KeyError, TypeError):
+        return []
+    trovate = []
+    while coda_:
+        d = coda_.pop(0)
+        coda_ += d.get("children") or []
+        percorso = str(d.get("path") or "")
+        if d.get("type") == "part" and re.fullmatch(r"/dev/\w+", percorso) and \
+                (d.get("fstype") == "apfs" or str(d.get("parttype") or "").lower() == APFS):
+            trovate.append(percorso)
+    return trovate
+
+
+def controllo_macos() -> tuple[str, str, str]:
+    import hmlanathema as hana
+    if not (hana.chroot_dir() / "etc/alpine-release").exists() and hana.stick_copy_part():
+        hana.open_stick_copy()                      # la chiavetta completa: apre la sua partizione, non i dischi del PC
+    am = next((p for p in ("/work/metal/anathema-media", "/work/kci/src/target/release/anathema-media",
+                           "/work/src/target/release/anathema-media") if (hana.chroot_dir() / p[1:]).is_file()), "")
+    if not am:
+        return "avviso", L("Prima apri la chiavetta completa o l'area di Anathema: serve anathema-media",
+                           "First open the full stick or the Anathema area: anathema-media is needed"), ""
+    temporaneo = "/work/.assistenza-macos"
+    qui = hana.chroot_dir() / temporaneo[1:]
+
+    def prendi(dev: str, percorso: str) -> list[str] | None:
+        try:
+            rc, out = hana.in_chroot(f"{am} extract {dev} {percorso} --out {temporaneo}", timeout=180)
+            if rc != 0:
+                hs.log(f"assistenza, {dev} {percorso}: {out.strip()[-300:]}")
+                return None
+            return coda(qui, 200_000, MACOS_BYTE)
+        finally:
+            qui.unlink(missing_ok=True)
+
+    parti, quanti, grave = [], 0, False
+    for dev in _partizioni_apfs():
+        launchd, metal = prendi(dev, MACOS_LAUNCHD), prendi(dev, MACOS_METAL)
+        if launchd is None and metal is None:
+            continue
+        quanti += 1
+        riassunto, righe, avvii = usciti_male(launchd or [])
+        grave = grave or any(re.search("WindowServer|loginwindow|coreaudiod|configd", r) for r in riassunto)
+        finestre = [r[:300] for r in launchd or [] if re.search(r"com\.apple\.(?:WindowServer|loginwindow)\b", r)]
+        parti += [f"######## {dev}", "== " + L("Avvii nel registro", "Boots in the log"), *avvii,
+                  "== " + L("Processi di sistema usciti male", "System processes that exited badly"), *riassunto[:80],
+                  "== " + L("Le righe, con l'ora", "The lines, with the time"), *[r[:400] for r in righe[-150:]],
+                  "== WindowServer, loginwindow", *finestre[-60:],
+                  "== HMLMetal.log", *([L("(non c'è)", "(missing)")] if metal is None else metal[:40] + ["[...]"] * (len(metal) > 340)
+                                       + metal[40:][-300:])]
+        rc, out = hana.in_chroot(f"{am} fsls {dev} {MACOS_RAPPORTI}", timeout=60)
+        rapporti = sorted(re.findall(r"rapporto-mac-[\d-]+\.txt", out)) if rc == 0 else []
+        if rapporti:                                # salvato da HackMate Assistenza prima che macOS si fermasse
+            parti += [f"== {rapporti[-1]}", *(prendi(dev, f"{MACOS_RAPPORTI}/{rapporti[-1]}") or [])]
+    if not quanti:
+        return "avviso", L("Nessun macOS installato leggibile sui dischi", "No readable installed macOS on the disks"), ""
+    return ("errore" if grave else "ok"), L("Registri letti dal disco di macOS, senza montarlo", "Logs read from the macOS disk, not mounted") \
+        + (L(": sono caduti processi principali", ": main processes crashed") if grave else ""), "\n".join(parti)
+
+
 def controllo_kernel() -> tuple[str, str, str]:
     rc, out = hs.run(["dmesg"], timeout=10)
     if rc != 0:
@@ -481,7 +598,7 @@ def controllo_registri() -> tuple[str, str, str]:
 
 
 CONTROLLI = {"hardware": controllo_hardware, "internet": controllo_internet, "dischi": controllo_dischi,
-             "chiavetta": controllo_chiavetta, "avvio": controllo_avvio, "anathema": controllo_anathema,
+             "chiavetta": controllo_chiavetta, "avvio": controllo_avvio, "anathema": controllo_anathema, "macos": controllo_macos,
              "kernel": controllo_kernel, "registri": controllo_registri}
 
 
@@ -648,8 +765,8 @@ class Agente:
         self.cifra = Cifra(self.codice)
         self.rete = Portalino(url, self.cifra.sessione)
         self.fase, self.chi, self.cid, self.errore = "attesa", "", "", ""
-        self.ospite: dict = {}                      # chi chiede di entrare: {'cid', 'nome'}
-        self.richiesta: dict = {}                   # il passo che aspetta un sì: {'id', 'passo', 'nome', 'scade'}
+        self.ospite: dict = {}                      # chi chiede di entrare: {'cid', 'nome', 'rid'}
+        self.richiesta: dict = {}                   # il passo che aspetta un sì: {'id', 'passo', 'nome', 'rid', 'scade'}; id è della console
         self.messaggi: list[dict] = []              # testo scritto da chi assiste, per lo schermo: {'n', 'testo'}
         self.fatti: list[str] = []                  # che cosa ha chiesto, per lo schermo
         self.vivo = True
@@ -665,6 +782,7 @@ class Agente:
         self._scritto = ""
         self.osservatore: Osservatore | None = None
         self.comandi = False                        # il controllo completo, acceso solo da chi è davanti al computer
+        self.gruppo = True                          # i comandi nascono in un cgroup: si vede quando si accende
         self.voci: list[dict] = []                  # comandi e risposte, per lo schermo: {'n', 'ora', 'testo', 'uscita', 'esito'}
         self._acceso = 0.0
         self._in_corso = False
@@ -717,8 +835,8 @@ class Agente:
                 if self.fase == "collegato" and cid == self.cid:
                     self._presentati()
                 elif not self.ospite:
-                    nome = " ".join(_CONTROLLO.sub("", str(m.get("nome") or "")).split())[:40]
-                    self.ospite = {"cid": cid, "nome": nome or "?"}
+                    nome = " ".join("".join(c for c in str(m.get("nome") or "") if hc.ammesso(c)).split())[:40]
+                    self.ospite = {"cid": cid, "nome": nome or "?", "rid": secrets.token_hex(16)}
                     self.manda({"t": "stato", "stato": "chiede", "cid": cid})
                 return
             if self.fase != "collegato" or cid != self.cid:
@@ -733,7 +851,7 @@ class Agente:
             elif tipo == "comando":
                 self._comando(str(m.get("id") or "")[:40], m.get("testo"))
             elif tipo == "prendi":
-                self._prendi(str(m.get("id") or "")[:40], str(m.get("percorso") or "")[:500])
+                self._prendi(str(m.get("id") or "")[:40], str(m.get("percorso") or ""))
             elif tipo == "ferma-comando":
                 self._fermo = L("Fermato da chi assiste", "Stopped by the helper")
             elif tipo == "fine-comandi":
@@ -768,8 +886,23 @@ class Agente:
             self._esito(r, "errore", L(f"Ora è aperto {strumento}: la guida torna quando si chiude",
                                        f"{strumento} is open now: the guide comes back when it closes"))
             return
-        self.richiesta = dict(r, scade=time.time() + SCADENZA_PASSO)
+        self._chiedi(r)
         self._esito(r, "attesa", L("Aspetto il sì sul computer", "Waiting for the yes on the computer"))
+
+    def _chiedi(self, r: dict) -> None:
+        """Una sola richiesta alla volta (chi chiama ha già guardato), con un numero suo che la console non sceglie."""
+        self.richiesta = dict(r, rid=secrets.token_hex(16), scade=time.monotonic() + SCADENZA_PASSO)
+
+    def _controlla_scadenza(self) -> None:
+        with self._lucchetto:
+            if self.richiesta and time.monotonic() > self.richiesta["scade"]:
+                scaduta, self.richiesta = self.richiesta, {}
+                self._esito(scaduta, "errore", L("Nessuna risposta sul computer", "No answer on the computer"))
+
+    @staticmethod
+    def _si(r: dict, rid: str, *mostrato: str) -> bool:
+        """È un sì, ed è per quello che si vedeva sullo schermo. Tutto il resto è un no."""
+        return r.get("ok") is True and r.get("impronta") == impronta(rid, *mostrato)
 
     def _presentati(self) -> None:
         self.manda({"t": "stato", "stato": "collegato", "cid": self.cid, "versione": versione(), "controlli": controlli(), "passi": passi()})
@@ -785,6 +918,10 @@ class Agente:
         self.comandi, self._acceso, self.voci = True, time.monotonic(), []
         VISTA.unlink(missing_ok=True)
         self._registra(L("controllo completo acceso", "full control on"))
+        self.gruppo = hc.prepara_gruppo()
+        if not self.gruppo:
+            self._registra(L("cgroup non disponibile: allo spegnimento un comando può lasciare in funzione qualche processo",
+                             "cgroup not available: when it goes off, a command may leave some process running"))
         self._stato_comandi()
 
     def spegni_comandi(self, motivo: str) -> None:
@@ -821,7 +958,7 @@ class Agente:
                          "The command panel is not on the screen yet: try again")
         elif self._in_corso:
             problema = L("Un altro comando è ancora in corso", "Another command is still running")
-        elif self.richiesta:
+        elif self.richiesta or self.ospite:         # una domanda copre il riquadro: niente parte finché non si risponde
             problema = L("C'è già una richiesta che aspetta risposta", "Another request is still waiting")
         else:
             return False
@@ -834,12 +971,18 @@ class Agente:
         if self._non_si_puo(r):
             return
         if not buono:
-            self._esito(r, "errore", L(f"Comando vuoto, oltre {hc.MAX_TESTO} caratteri o con caratteri invisibili",
-                                       f"Empty command, over {hc.MAX_TESTO} characters or with invisible characters"))
-        elif hc.pericoloso(buono):
-            self.richiesta = dict(r, testo=buono, scade=time.time() + SCADENZA_PASSO)
+            self._esito(r, "errore", L(
+                f"Comando vuoto, oltre {hc.MAX_TESTO} caratteri, con più righe vuote di fila, più di {hc.MAX_SPAZI} spazi di "
+                "fila o caratteri che non si vedrebbero bene sullo schermo",
+                f"Empty command, over {hc.MAX_TESTO} characters, with several empty lines in a row, more than {hc.MAX_SPAZI} "
+                "spaces in a row or characters that would not show well on the screen"))
+        elif hc.pericoloso(buono) or hc.lungo(buono):
+            self._chiedi(dict(r, testo=buono))
             self._esito(r, "attesa", L("Può toccare dischi o dati: aspetto il sì sul computer",
-                                       "It may touch disks or data: waiting for the yes on the computer"))
+                                       "It may touch disks or data: waiting for the yes on the computer")
+                        if hc.pericoloso(buono) else
+                        L("È lungo: aspetto che lo leggano e dicano di sì sul computer",
+                          "It is long: waiting for them to read it and say yes on the computer"))
         else:
             self._avvia_comando(r, buono)
 
@@ -873,11 +1016,18 @@ class Agente:
 
     def _prendi(self, id_: str, percorso: str) -> None:
         """Un file intero verso la console, o il .tar.gz dei rapporti con percorso 'rapporto'."""
-        r = {"id": id_, "passo": "file", "nome": L("File: ", "File: ") + percorso}
+        r = {"id": id_, "passo": "file", "nome": L("File: ", "File: ") + percorso[:500]}
         if self._non_si_puo(r):
             return
+        if percorso != "rapporto":
+            try:                    # sullo schermo va il file vero, non il nome di un collegamento
+                percorso = hc.percorso_vero(percorso)
+            except (OSError, ValueError):
+                self._esito(r, "errore", L("Il percorso non va bene: deve essere intero e senza caratteri che non si vedono",
+                                           "The path is not valid: it must be complete and without invisible characters"))
+                return
         self._in_corso, self._fermo = True, ""
-        voce = self._voce(L("[copia di un file] ", "[file copy] ") + _per_schermo(percorso))
+        voce = self._voce(L("[copia di un file] ", "[file copy] ") + percorso)
         self._registra("file " + percorso)
         self._esito(r, "corso", L("In corso...", "Working..."))
         threading.Thread(target=self._giro_file, args=(r, percorso, voce), daemon=True).start()
@@ -930,9 +1080,9 @@ class Agente:
                 self.vivo = False
             elif r.get("tipo") == "comandi-fine":
                 self.spegni_comandi(L("Tolto sul computer", "Withdrawn on the computer"))
-            elif r.get("tipo") == "accesso" and self.ospite and r.get("cid") == self.ospite["cid"]:
+            elif r.get("tipo") == "accesso" and self.ospite and r.get("rid") == self.ospite["rid"]:
                 ospite, self.ospite = self.ospite, {}
-                if not r.get("ok"):
+                if not self._si(r, ospite["rid"], ospite["cid"], ospite["nome"]):
                     self.manda({"t": "stato", "stato": "rifiutato", "cid": ospite["cid"]})
                     return
                 self.spegni_comandi(L("Si è collegata un'altra console", "Another console connected"))
@@ -941,15 +1091,24 @@ class Agente:
                 self._privati = valori_privati()
                 self.osservatore = Osservatore(self.manda)
                 self._presentati()
-            elif r.get("tipo") == "passo" and self.richiesta and r.get("id") == self.richiesta["id"]:
+            elif r.get("tipo") == "passo":
+                self._controlla_scadenza()
+                if not self.richiesta or r.get("rid") != self.richiesta["rid"]:
+                    self._registra(L("risposta a una richiesta che non c'è più: non faccio niente",
+                                     "answer to a request that is gone: I do nothing"))
+                    return
                 fatta, self.richiesta = self.richiesta, {}
-                if r.get("ok") and fatta["passo"] == "comandi":
+                si = self._si(r, fatta["rid"], fatta["passo"], fatta.get("testo", "")) \
+                    and (fatta["passo"] != "comandi" or r.get("parola") in PAROLE)
+                if si and fatta["passo"] == "comandi":
                     self._esito(fatta, "ok", L("Controllo completo acceso", "Full control is on"))
                     self._accendi_comandi()
-                elif r.get("ok") and fatta["passo"] == "comando":
-                    if self.comandi:
+                elif si and fatta["passo"] == "comando":
+                    if self.comandi and not self._in_corso:
                         self._avvia_comando(fatta, fatta["testo"])
-                elif r.get("ok"):
+                    else:
+                        self._esito(fatta, "errore", L("Il controllo completo è spento", "Full control is off"))
+                elif si:
                     self._esito(fatta, "ok", L("Accettato e avviato", "Accepted and started"))
                     self.spegni_comandi(L("È stato aperto un altro passo: se serve, chiedilo di nuovo",
                                           "Another step was opened: ask again if you need it"))
@@ -1023,12 +1182,10 @@ class Agente:
             doc = {"pid": os.getpid(), "fase": "chiede" if self.ospite else self.fase, "codice": self.codice,
                    "portalino": self.rete.url.rsplit("/", 1)[0] + "/", "chi": self.chi, "ospite": self.ospite,
                    "errore": self.errore, "richiesta": self.richiesta, "messaggi": self.messaggi, "fatti": self.fatti,
-                   "comandi": {"attivo": self.comandi, "voci": self.voci if self.comandi else []}}
+                   "comandi": {"attivo": self.comandi, "voci": self.voci if self.comandi else [], "gruppo": self.gruppo}}
         testo = json.dumps(doc, ensure_ascii=False)
         if testo != self._scritto:
-            nuovo = STATO.with_suffix(".nuovo")
-            if hs.write(nuovo, testo):
-                os.replace(nuovo, STATO)
+            if hs.write_whole(STATO, testo):
                 self._scritto = testo
 
     def gira(self) -> None:
@@ -1041,10 +1198,7 @@ class Agente:
         while self.vivo:
             self._dalla_guida()
             self._controlla_vista()
-            with self._lucchetto:
-                if self.richiesta and time.time() > self.richiesta["scade"]:
-                    scaduta, self.richiesta = self.richiesta, {}
-                    self._esito(scaduta, "errore", L("Nessuna risposta sul computer", "No answer on the computer"))
+            self._controlla_scadenza()
             if self.fase == "collegato" and time.time() >= privati:
                 self._privati = valori_privati()                # un disco o una rete nuovi hanno valori nuovi
                 privati = time.time() + 30

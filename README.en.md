@@ -42,6 +42,96 @@ install, no login and no commands.
 > were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
+## What's new in 1.13
+
+As for 1.12, everything belongs to the experimental route with Anathema and is
+a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
+
+- **All the processors from the first start.** When you install macOS 27 the
+  guide proposes starting it with all the processors, tells you when that was
+  never tried on that model and warns you that it may hang. It proposes only one where a
+  hang was already seen, or where the processor's time counter is not constant.
+- **"macOS 27 does not start? Go back to one processor".** New entry in the F9
+  menu: it sets the disk back to a single processor without reinstalling and
+  without Internet. If the hang damaged that disk's boot partition (EFI), it tells
+  you, saves a copy of it on the stick and repairs it; if it is not certain how it
+  was, it stops and explains. It works on disks installed with 1.12 too.
+- **BE-series NUC8 with the UHD 620 (`3EA9`): tried on a real PC.** Desktop, Metal,
+  wired network, sound and all the processors work, for over 15 minutes of use.
+  Not tried yet: Wi-Fi, HDMI sound, sleep and OpenGL. A USB stick in Mac OS
+  Extended format, with the Anathema version of 1.12, could not be read: the cause is not
+  known yet.
+- **Anathema 0.1.5.** macOS 27 is built with the version that has just come out,
+  which fixes several security problems: apps in their sandbox, checked downloads,
+  Wi-Fi. Not tried on a real PC yet. If you already installed macOS 27 you can go on
+  using it; to move to the new version you reinstall.
+- **USB sticks, USB sockets and `.dmg` files in macOS 27: only in the simulator so
+  far.** FAT32, exFAT and Mac OS Extended sticks open by themselves and `.dmg` files
+  open. A USB socket that does not work can be remembered: power on once with the device
+  already plugged in there. Still to be tried on a real PC:
+  [the limits](docs/limitations.md).
+- **Desktop PCs without Intel graphics** (with an AMD card, for example). The
+  guide adds networking and sound without turning on the Intel graphics drivers.
+  The desktop works, but without acceleration: no Metal.
+- **Realtek network.** Fixed driver (AnathemaRE 1.0.1): so far tried only with
+  the automatic tests.
+- **Drivers never forgotten in silence.** Before installing, the guide always
+  says what will be missing (Metal, networking, sound) and at the end what is
+  really on the disk. If the stick was prepared for another computer, it says so.
+- **Why the drivers cannot be added.** Too little memory reserved for the
+  graphics by the BIOS, or too little space to prepare them: the guide explains it
+  before asking you to accept the licenses, and says what to change.
+- **Safer disks.** Before erasing a disk the guide warns if Windows (with
+  BitLocker too) or OpenCore starts from it, and right before writing it checks
+  again that it is still the disk you chose.
+- **HackMate Assistenza: remote help from macOS 27 too.** If something is wrong
+  after the installation, your helper can look for the cause without you starting
+  from the stick again. The guide puts it in Applications: it is **off until you
+  open it**, gives a new code every time and at first only allows reading. It can
+  also be added to a macOS 27 that is already installed:
+  [how to use it](docs/how-to-use.md#hackmate-assistenza-remote-help-from-macos-27).
+- **Complete sticks to be made again.** The ready loaders of a stick made with
+  1.12 are no longer valid: the complete stick must be made again with this
+  version.
+
+## What's new in 1.12
+
+As for 1.11, everything belongs to the experimental route with Anathema and is
+a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
+
+- **Kaby Lake laptops (like the Latitude 5285).** The live system prepares the
+  Intel drivers for laptops with the HD 620 (`5916`) too, with Metal and with the
+  32 MB reserved-memory fix; the Latitude loader is also on the complete stick and
+  is added without Internet.
+- **Laptop sound.** The Realtek ALC225 (Dell calls it ALC3253) works with
+  IOAudioHDA, fixed like the NUC8's ALC235: it plays from the internal speakers.
+- **Intel Wi-Fi (experimental).** With an Intel Wi-Fi card between the 7260 and
+  the 8265 the guide can add [itlwm](https://github.com/OpenIntelWireless/itlwm):
+  it asks for the network name and password before installing and
+  writes them, in plain text, only to the macOS 27 disk.
+- **USB network adapters.** The same choice covers USB (USB-C too) to Ethernet
+  adapters with Realtek RTL8153 or RTL8156 or ASIX AX88179 chips: useful on
+  laptops without a network socket.
+- **Laptop drivers.** On Kaby Lake laptops the live system turns on Anathema's
+  laptop drivers by itself (`M27_LAPTOP`): keyboard and touchpad, battery, power
+  adapter and lid.
+- **NUC8 with the UHD 620 (`3EA9`).** BE-series NUC8s with the UHD 620 use the
+  same Intel drivers as the NUC8 with the Iris Plus 655: the card shows up as a
+  UHD 630 (`3E9B`). Metal tried in the simulator: it composes the desktop. The
+  loader is already on the complete stick.
+- **Intel Wi-Fi 9560 with Anathema's driver (experimental).** With an Intel
+  9260, 9560 (the NUC8's), AX200, AX201, AX210 or AX211 Wi-Fi card the guide adds
+  Anathema's Wi-Fi driver together with the Intel wired network; name and
+  password are chosen before installing. In the simulator it joins a WPA2 network
+  and browses. This loader (NUC8 with Wi-Fi) is on the complete stick too.
+- **ALC233 sound.** The IOAudioHDA fix for the ALC235 also covers the ALC233
+  (Linux calls the ALC235 "ALC233" as well).
+- **Known problem (still there from 1.11).** With one processor WindowServer
+  sometimes stops shortly after startup; the way out is "Processors" → "Try with
+  all the processors".
+- **Tried only in the simulator.** All this was tried only in our simulator, not
+  on a real Latitude nor on a real BE-series NUC8: see the limitations.
+
 ## What's new in 1.11
 
 Everything new for macOS 27 belongs to the experimental route with Anathema
@@ -457,6 +547,9 @@ Completion criteria of the specification:
 The scripts and files in this repository are distributed under the MIT
 license (see [LICENSE](LICENSE)). The ISO contains third-party software
 under its own licenses: Alpine Linux, the Linux kernel, firmware, HackMate
-(MIT), SSDTTime. Stambha (GPL-2.0) is **not** in the ISO: it is downloaded
+(MIT), SSDTTime. [Anathema](https://github.com/summythq/anathema) and its
+[drivers](https://github.com/summythq/anathema-drivers) (MIT, with parts by other
+authors under their own licenses) are downloaded when macOS 27 is built: the ISO
+only has our fixes. Stambha (GPL-2.0) is **not** in the ISO: it is downloaded
 from its own repository when you use it, unmodified. macOS is Apple software: installing it on non-Apple
 hardware may violate its license.

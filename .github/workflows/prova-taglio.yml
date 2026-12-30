@@ -1,0 +1,45 @@
+# Il controllo della partizione EFI dopo un taglio di corrente (tools/ricerca-desktop/base-nuova/taglio.sh), su un disco finto:
+# dura un minuto e sta da solo, così non rilancia i test del caricatore. Niente da Apple, niente macOS.
+name: prova-taglio
+
+on:
+  push:
+    branches: ["prova/nuc-porte-sim"]
+    paths: ["tools/ricerca-desktop/base-nuova/taglio.sh", "tools/ricerca-desktop/base-nuova/passi.py", ".github/workflows/prova-taglio.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  controllo:      # il controllo della partizione EFI dopo un taglio di corrente, su un disco finto
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk >/dev/null; export MTOOLS_SKIP_CHECK=1
+          truncate -s 300M d.raw; sgdisk -a 1 -n 1:40:+200M -t 1:EF00 d.raw >/dev/null; sgdisk -i 1 d.raw | grep '^First sector: 40 '; mformat -i d.raw@@20480 -F -T 409600 ::; mmd -i d.raw@@20480 ::/anathema ::/EFI
+          head -c 9000000 /dev/urandom > k; echo a > a; mcopy -i d.raw@@20480 k ::/anathema/xkernel; mcopy -i d.raw@@20480 a ::/anathema/xargs.txt
+          T="sudo bash tools/ricerca-desktop/base-nuova/taglio.sh"; $T base d.raw t; $T attrezzo d.raw t
+          printf 'riga 3,4\n' > s; $T controlla d.raw t vuoto; mcopy -i d.raw@@20480 s ::/anathema/usbseen.txt; $T controlla d.raw t scritto
+          mcopy -o -i d.raw@@20480 a ::/anathema/xkernel; if $T controlla d.raw t rovinato; then echo "::error::un file cambiato non si vede"; exit 1; fi; $T rimetti d.raw t; $T controlla d.raw t rimesso; cat t/stati
+      - name: Le scritture una alla volta (passi.py), con un registro fatto da QEMU e uno rovinato apposta
+        run: |
+          sudo apt-get install -y -qq qemu-utils >/dev/null; export MTOOLS_SKIP_CHECK=1; T="sudo bash tools/ricerca-desktop/base-nuova/taglio.sh"
+          mcopy -o -i d.raw@@20480 k ::/anathema/xkernel; mdel -i d.raw@@20480 ::/anathema/usbseen.txt || true; $T base d.raw t; sudo chmod -R a+rwX t
+          cat > fai.py <<'P'      # i settori diversi tra due partizioni, scritti con qemu-io attraverso blklogwrites
+          import subprocess, sys
+          a, b = (open(x, "rb").read() for x in ("t/base.raw", sys.argv[1]))
+          diversi = [i for i in range(len(a) // 512) if a[i * 512:i * 512 + 512] != b[i * 512:i * 512 + 512]]
+          diversi.sort(reverse=True)      # prima i dati, poi la cartella, poi le FAT
+          open("w.log", "wb").close(); subprocess.run(["cp", "d.raw", "copia.raw"], check=True); comandi = []
+          for i in diversi:
+              open(f"s{i}", "wb").write(b[i * 512:i * 512 + 512]); comandi += ["-c", f"write -s s{i} {20480 + i * 512} 512"]
+          subprocess.run(["qemu-io", "--image-opts", "driver=blklogwrites,file.driver=file,file.filename=copia.raw,log.driver=file,log.filename=w.log", *comandi], check=True, stdout=subprocess.DEVNULL)
+          P
+          printf '00:02.0 1b36:000d 1af4:1100 26 3,4\n' > s; cp t/base.raw buona.raw; mcopy -i buona.raw s ::/anathema/usbseen.txt; python3 fai.py buona.raw
+          sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" | tee p1; dd if=/dev/zero of=w.log bs=512 count=1 conv=notrunc status=none      # come dopo uno spegnimento di colpo
+          sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" | cmp - p1; ! grep '^ESITO.*NO$' p1 || exit 1; [ "$(grep -c '^ESITO.*SI$' p1)" = 3 ]; ls t/guasti
+          echo x > x; cp t/base.raw cattiva.raw; mcopy -i cattiva.raw s ::/anathema/usbseen.txt; mcopy -o -i cattiva.raw x ::/anathema/xargs.txt; python3 fai.py cattiva.raw
+          if sudo python3 -I tools/ricerca-desktop/base-nuova/passi.py w.log t 40 "26 3,4" > p2; then cat p2; echo "::error::un altro file cambiato non si vede"; exit 1; fi; cat p2; grep -q 'pezzi in comune NO' p2

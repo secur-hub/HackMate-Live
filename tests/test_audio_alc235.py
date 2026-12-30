@@ -49,12 +49,16 @@ def hunks_ok(patch: str) -> list[str]:
 
 
 class DriverFixes(unittest.TestCase):
-    def test_ioaudiohda_only_alc235(self):
+    def test_ioaudiohda_only_alc235_alc225_alc233(self):
         patch = read(RIC / "ioaudiohda-realtek-coef.patch")
         self.assertEqual(hunks_ok(patch), [])
         added = "\n".join(x[1:] for x in patch.split("\n") if x.startswith("+") and not x.startswith("+++"))
-        self.assertEqual(re.findall(r"\{ (0x10ec[0-9a-f]{4}), ", added), ["0x10ec0235"])
+        # F24: anche l'ALC225 del Latitude 5285, con lo stesso coefficiente e lo stesso bit (Linux alc_fill_eapd_coef)
+        self.assertEqual(re.findall(r"\{ (0x10ec[0-9a-f]{4}), ", added), ["0x10ec0235", "0x10ec0225", "0x10ec0233"])
+        self.assertIn("{ 0x10ec0225, 0x10, 0x0200, \"ALC225\" }", added)
         self.assertIn("{ 0x10ec0235, 0x10, 0x0200, \"ALC235\" }", added)
+        # F28b: l'ALC233 (0x10ec0233) sta nello stesso caso dell'ALC235 in alc_fill_eapd_coef
+        self.assertIn("{ 0x10ec0233, 0x10, 0x0200, \"ALC233\" }", added)
         self.assertIn("sendVerb16(codec->address, 0x20, 0x5, k.index)", added, "indice del coefficiente")
         self.assertIn("sendVerb(codec->address, 0x20, 0xC00, 0, &v)", added, "lettura del coefficiente")
         self.assertIn("EAPD given back to the pins", added)

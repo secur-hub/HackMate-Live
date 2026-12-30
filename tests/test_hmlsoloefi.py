@@ -408,7 +408,14 @@ class CheckExisting(Base):
         mounts = self.mount_cmds()
         self.assertEqual(len(mounts), 1)
         self.assertTrue(mounts[0][4].startswith("ro,"), mounts)
-        self.assertFalse(any("rw" in c for cmd in self.cmds for c in cmd))
+        # nessuna scrittura chiesta: né «rw»/«-w»/«--rw» come argomento intero né «rw» o «remount» fra le opzioni di
+        # mount (il valore di -o, diviso alle virgole). Le parti dei percorsi temporanei, casuali, possono contenere «rw».
+        for cmd in self.cmds:
+            self.assertFalse({"rw", "-w", "--rw", "--read-write"} & set(cmd), cmd)
+        for cmd in mounts:
+            opts = [o for i, a in enumerate(cmd[:-1]) if a == "-o" for o in cmd[i + 1].split(",")]
+            self.assertIn("ro", opts, cmd)
+            self.assertFalse({"rw", "remount"} & set(opts), cmd)
         self.assertNotIn(["sync"], self.cmds)
         self.assertEqual(self.cmds[-1], ["umount", str(mnt)])
         self.assertEqual(res["kexts"], ["AppleALC", "Lilu"])

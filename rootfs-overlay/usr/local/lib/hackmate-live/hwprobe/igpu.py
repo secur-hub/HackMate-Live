@@ -244,6 +244,10 @@ LAPTOP_CHASSIS = {8, 9, 10, 11, 14, 30, 31, 32}
 KBL_LAPTOP = {"5916": "HD 620", "1916": "HD 520", "191b": "HD 530", "191e": "HD 515", "1926": "Iris 540",
               "1927": "Iris 550"}
 KBL_DESKTOP = {"1912": "HD 530", "5912": "HD 630"}
+# Coffee Lake dei NUC8 della serie BE (stessa scheda madre, HDMI 2.0 con il convertitore LSPCON): la Iris Plus 655 (3EA5,
+# GT3) c'è nell'elenco del driver di Tahoe; alla UHD 620 (3EA9, GT2, 24 EU) HMLGraficaIntel dà l'identità della UHD 630
+# GT2 dei Mac mini 2018 (3E9B, gli stessi 24 EU), come fanno WhateverGreen e Dortania per le UHD 620 dei Coffee Lake-U.
+CFL_NUC = {"3ea5": "Iris Plus 655", "3ea9": "UHD 620"}
 # Memoria riservata dal BIOS che vuole ogni piattaforma dei driver di Tahoe, in MB («TOTAL STOLEN» di WhateverGreen,
 # FAQ.IntelHD): se è meno, il driver dello schermo si ferma con un panic appena parte (visto nel simulatore, 0x59160000).
 PLATFORM_MB = {"": 58, "59120000": 39, "59160000": 35}
@@ -255,9 +259,10 @@ LESS_MEMORY_MB = 29
 # versione di Anathema fissata nella live (hmlanathema.ANATHEMA_REV).
 # Metal (tools/ricerca-igpu/metal-pezzi.sh): tutte queste schede usano lo stesso driver Metal di Tahoe, quello Kaby Lake.
 # Fin dove è arrivato nel simulatore: «desktop» compone la scrivania (run 51424006639 per la 3ea5, 51638919697 e
-# 51651022935 per la 1912, 52042621690 e 52042632778 per la 5916 con 32 MB riservati e il driver corretto),
-# «shaders» il dispositivo nasce e compila (run 51217972424); per le altre «never».
-METAL_TESTED = {"3ea5": "desktop", "1912": "desktop", "5916": "desktop"}
+# 51651022935 per la 1912, 52042621690 e 52042632778 per la 5916 con 32 MB riservati e il driver corretto,
+# 52192661248 e 52192686715 per la 3ea9 presentata come 3e9b, con la copia d7a1104), «shaders» il dispositivo nasce e
+# compila (run 51217972424); per le altre «never».
+METAL_TESTED = {"3ea5": "desktop", "3ea9": "desktop", "1912": "desktop", "5916": "desktop"}
 ETHERNET_EM = frozenset("""
     1533 1534 1535 157b 1539 1521 10c9 10e8 1526 150a 100e 10d3 10f6 10ea 10eb 10ef 10f0 1502 1503 153a 153b
     155a 1559 15a0 15a1 15a2 15a3 156f 1570 15b7 15b8 15b9 15d7 15d8 15e3 15d6 0d53 0d55 15bd 15be 15bb 15bc
@@ -277,6 +282,18 @@ ETHERNET_RE = frozenset("""
 ETHERNET_ALC = frozenset("1969:1091 1969:1090 1969:10a1 1969:10a0 1969:e091 1969:e0a1 1969:e0b1".split())
 # HML_RETE di chiavetta-intel.sh per ogni driver: "1" = M27_NET=1 (Intel), "re" e "alc" anche l'interruttore in più
 NETWORK_RETE = {"em": "1", "re": "re", "alc": "alc"}
+# Le Wi-Fi Intel che Anathema non guida e itlwm 2.3.0 sì (itlwm/hal_iwm/mac80211.cpp): 7260, 3160, 7265, 3165, 8260, 4165,
+# 3168, 8265. Su macOS 27 nessuna è mai stata provata con la scheda vera.
+WIFI_ITLWM = frozenset("08b1 08b2 08b3 08b4 095a 095b 3165 3166 24f3 24f4 24f5 24f6 24fb 24fd".split())
+# Le Wi-Fi Intel che guida il driver Wi-Fi di Anathema (AnathemaWiFi, HML_RETE=anawifi): gli ID Intel dell'IOPCIMatch di
+# tools/m27/kext/AnathemaWiFi/Info.plist alla versione fissata (installer-v0.1.5). Wireless-AC 9260 (2526 271b 271c), 9560/9462/
+# 9461 integrate (9df0 Cannon Point, quella dei NUC8; a370 Cannon Lake; 30dc 31dc Gemini Lake), AX200 (2723), AX201/
+# AX101/AX203 integrate (02f0 06f0 34f0 3df0 4df0 43f0 a0f0), AX210 (2725) e AX211 (51f0 51f1 54f0 7a70 7af0 7f70 7e40
+# 2729). Gli autori le hanno provate solo su schede finte in QEMU, tranne un'AX201 vera passata a una macchina virtuale.
+WIFI_ANATHEMA = frozenset("""
+    2526 271b 271c 9df0 a370 30dc 31dc 2723 02f0 06f0 34f0 3df0 4df0 43f0 a0f0 2725 51f0 51f1 54f0 7a70 7af0 7f70
+    7e40 2729
+""".split())
 
 
 def _sysfs(root: str, *parts: str) -> str:
@@ -302,8 +319,8 @@ def is_laptop(root: str = "/") -> bool:
     return any(s.startswith("BAT") for s in supplies)
 
 
-def ethernet_em(root: str = "/") -> str:
-    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+def _intel_pci(root: str, known: frozenset, kind: str) -> str:
+    """L'identificativo PCI della prima scheda Intel di known con la classe che comincia per kind, "" se non c'è."""
     try:
         names = sorted(os.listdir(os.path.join(root, "sys/bus/pci/devices")))
     except OSError:
@@ -311,10 +328,25 @@ def ethernet_em(root: str = "/") -> str:
     for dev in names:
         base = ("bus/pci/devices", dev)
         device = _sysfs(root, *base, "device").lower().removeprefix("0x")
-        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in ETHERNET_EM
-                and _sysfs(root, *base, "class").lower().startswith("0x0200")):
+        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in known
+                and _sysfs(root, *base, "class").lower().startswith(kind)):
             return device
     return ""
+
+
+def ethernet_em(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+    return _intel_pci(root, ETHERNET_EM, "0x0200")
+
+
+def wifi_itlwm(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Wi-Fi Intel che su macOS 27 può guidare solo itlwm, "" se non c'è."""
+    return _intel_pci(root, WIFI_ITLWM, "0x0280")
+
+
+def wifi_anathema(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Wi-Fi Intel che guida il driver Wi-Fi di Anathema, "" se non c'è."""
+    return _intel_pci(root, WIFI_ANATHEMA, "0x0280")
 
 
 def ethernet_anathema(root: str = "/") -> dict:
@@ -362,8 +394,8 @@ def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD", stolen_mb: int | 
     driver_memory(). Nessuna su un PC vero."""
     dev = (device or "").lower().removeprefix("0x")
     metal = METAL_TESTED.get(dev, "never")
-    if dev == "3ea5" and not laptop:             # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
-        return {"model": "cfl", "platform": "", "hdmi": "no", "name": "Iris Plus 655", "laptop": False,
+    if dev in CFL_NUC and not laptop:            # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
+        return {"model": "cfl", "platform": "", "hdmi": "no", "name": CFL_NUC[dev], "laptop": False,
                 "simulated": True, "metal": metal, **driver_memory("", stolen_mb)}
     if dev in KBL_DESKTOP and not laptop:
         return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],
@@ -382,7 +414,7 @@ def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     if not gpu:
         return {}
     doc: dict = {"gpu": gpu, "errors": []}
-    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | {"3ea5": ""}:
+    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | CFL_NUC:
         cfg = read_config(root, gpu["bdf"])
         doc.update(stolen_memory(cfg))
         doc["registers"] = panel_registers(root, gpu["bdf"], cfg)
@@ -484,5 +516,5 @@ def write_files(doc: dict, out_dir: str) -> list[str]:
     return files
 
 
-__all__ = ["collect", "driver_memory", "edid_without_serial", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
-           "vbt_from_opregion", "write_files"]
+__all__ = ["collect", "driver_memory", "edid_without_serial", "ethernet_anathema", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
+           "vbt_from_opregion", "wifi_anathema", "wifi_itlwm", "write_files"]

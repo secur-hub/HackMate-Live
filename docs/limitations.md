@@ -86,7 +86,8 @@ Verified in a virtual machine:
   boot stick must stay plugged in (a second stick is needed as the target).
   Below 2 GB the macOS download (700 MB, kept in RAM) may not fit.
 - **No persistence**: everything lives in RAM. At power-off everything is
-  lost except what was written to the target stick. This is a choice: no
+  lost except what was written to the target stick (and the copies of the EFI
+  partition on the complete stick). This is a choice: no
   state to corrupt, no data left behind.
 - **Secure Boot**: the ISO is not signed. It must be turned off in the BIOS
   (for macOS it has to be off anyway).
@@ -285,24 +286,124 @@ it neither replaces nor modifies it.
   `Cargo.lock` (left behind after their update #80) and chunked reading of
   Apple's image (without it, extraction runs out of memory even with 15 GB).
   They are in the `anathema/` folder and explained there.
-- **Intel graphics drivers: one real PC so far** (see Metal below). NUC8 and
-  laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
+- **Intel graphics drivers: two real PCs so far** (see Metal below). The NUC8 with
+  the Iris Plus 655 and laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
   too; desktop HD 630 and Skylake laptops not even there, and the screen may stay
   black. On laptops the external HDMI outputs are not adapted.
   Metal (graphics acceleration) is a trial: in the simulator it composes the
   desktop on the Iris Plus 655, the HD 530 and the HD 620 (with 32 MB too), on
-  the other cards it was never tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
+  the other cards it was never tried. On a real BE-series NUC8
+  with the UHD 620 (`3EA9`) the desktop and Metal work. On a real desktop PC (HD 530, Z270) macOS 27 starts with the Intel
   driver, recognises the monitor and reports Metal 3; whether the desktop is
   really composed with Metal is still to be confirmed.
-- **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
-  one processor (how macOS 27 starts by default) WindowServer sometimes stops
+- **Kaby Lake laptops (Latitude 5285): simulator only.** HD 620 with Metal,
+  ALC225 sound, Intel Wi-Fi with itlwm, USB network adapters and the laptop
+  drivers (`M27_LAPTOP`) were tried only in our simulator, which imitates the
+  Latitude: the real Latitude is missing. Not tried yet: the internal panel
+  (eDP), battery and lid (QEMU has neither), I2C keyboard and touchpad, a real
+  Wi-Fi 8265 card (in the simulator itlwm loads with no card) and a real USB-C
+  port with its adapter. The microphone of the combo jack is not declared by the
+  BIOS and is not there.
+- **BE-series NUC8 with the UHD 620 (`3EA9`): tried on a real PC, one only.**
+  Desktop, Metal (the card shows up as a UHD 630, `3E9B`), wired network (I219-V),
+  sound (ALC233/235 with IOAudioHDA) and all the processors work, for over 15
+  minutes of use. Not tried: Wi-Fi (the 9560 with Anathema's driver only in the
+  simulator, with an emulated card), HDMI sound, sleep, OpenGL, 4K monitors. A USB
+  stick in Mac OS Extended format could not be read: the cause is not known
+  yet (see "USB sticks and disks" below). Anathema's Wi-Fi driver runs at 54 Mb/s, only with WPA2 or open
+  networks, no Bluetooth, and does **not** make USB network adapters work (those
+  only work with the itlwm choice). The memory reserved by the BIOS (DVMT) must
+  be at least 64 MB.
+- **One processor: WindowServer sometimes stops.** With the Anathema
+  version used up to 1.12 (`d7a1104`) and one processor WindowServer sometimes stops
   shortly after startup and the screen freezes: about one time in two in the
-  simulator. The way out is the "Processors" button → "Try with all the
+  simulator. From 1.13 the guide proposes installing with all the processors; on
+  a disk already installed there is the "Processors" button → "Try with all the
   processors" (one start only; if it goes well, make it permanent).
+- **All the processors: tried on few computers.** On a real PC, so far, on a
+  desktop with an i5-6600 and on a NUC8 with an i7-8560U (over 15 minutes of use).
+  Anathema's authors get there on other Intel PCs and on a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
+  or restart: go back to one processor with F9 → "macOS 27 does not start? Go
+  back to one processor". If the problem was something else, that is not enough.
+- **With more than one processor and Intel graphics the screen can stop.** The picture
+  stays still while the computer keeps working. We have seen it several times in our
+  simulator, under load or while opening the first programs, with and without our
+  fix for the 10-second pauses; the cause is not known, and on a real PC we have not
+  confirmed it. Wait a minute; if it does not recover, switch off by holding the power
+  button: anything not saved is lost. If it happens again, start from the stick and use
+  F9 → "macOS 27 does not start? Go back to one processor": in the simulator, with one
+  processor, the screen never stopped in an hour of load, but the computer gets slower,
+  and on one real PC it was not enough (see "One processor" below). After that you can try F9 →
+  "macOS 27: does the screen stop? Remove or put back the fix for the pauses": it may
+  not be enough, and the 10-second pauses return.
+- **Safari with Intel graphics.** In the simulator the computer restarted by itself once
+  while Safari was being used (an error in the graphics driver). Also in the simulator, 3D
+  graphics in web pages (WebGL) runs but is not proven right: one colour read back was wrong.
+- **One processor is for getting macOS to start, not for using it at length.** On
+  that NUC8, with a single processor, the desktop was very slow and the screen went
+  down after about 10 minutes.
+- **Damaged boot partition (EFI): repaired only if it is certain how it was.** The
+  copy of the state before goes on the complete stick (`copie-efi` folder):
+  without that stick connected, or without room, nothing is repaired. With little
+  room the copy holds only boot sectors, FATs and root folder. [How to put it
+  back](how-to-use.md#putting-the-boot-partition-back-as-it-was).
+- **USB sticks and disks in macOS 27.** To exchange files use **FAT32 or exFAT**.
+  Tried so far:
+  - **in the simulator, with the Anathema version of 1.13**: FAT32, exFAT and plain Mac
+    OS Extended (HFS+) open by themselves and can be read and written. A FAT32 stick
+    already plugged in at power-on, though, did not open 2 times out of 50: it shows up
+    in Disk Utility but not in the Finder, and the cause is not known. Better to plug it
+    in with macOS running and the screen unlocked; if it was already in, restart. Do not
+    press "Initialize": it erases everything;
+  - **on a real PC**: not yet with 1.13. With the previous version a stick was seen but
+    did not open by itself (by hand it did), and an HFS+ one could not be read. The
+    causes were not found, so it may still happen;
+  - **they do not open** (the driver is missing): Windows' NTFS, old-style encrypted
+    Mac disks (CoreStorage) and Linux partitions, including the one on the
+    HackMate-Live stick, which is why it does not show up on the Desktop. In the
+    simulator an NTFS stick blocks nothing and macOS does not modify it.
+- **USB sockets that do not work in macOS 27.** macOS uses at most 15 ports for each USB
+  controller, and the computer often does not say which ones lead to a socket. From 1.13
+  the loader remembers the sockets that were used: if one does not work, power off, plug
+  the device in there and power on with it already plugged in. Once is enough. If more
+  than 15 sockets are used on the same controller, the last ones learned take the place of
+  others. On computers with an Intel 7 or 8 series chipset the ports that the BIOS leaves
+  to the old USB 2.0 controller (EHCI) are not learned. Tried in the simulator, never on a
+  real PC.
+- **`.dmg` files: they open in the simulator, not yet tried on a real PC.** This holds
+  for a macOS 27 installed with 1.13: one installed earlier needs a new installation.
+- **macOS 27 does not tell you when a disk is not readable.** Anathema turns that
+  message off: the stick seems not to be there. Look in Disk Utility → View → "Show
+  All Devices". **Never press "Initialize"**: it erases everything. Copy the data from
+  another computer.
+- **Trash in macOS 27.** With Anathema the Finder offers to delete files at once, without
+  the Trash. A macOS 27 installed with 1.13 already has the fix: in the simulator the
+  Desktop, Documents, Downloads, Applications and the home folder use the Trash from the
+  first start, with two accounts too. **Not tried on a real PC yet.** The top folder of the
+  disk is left out: a file there is deleted at once, without the Trash. After a restart
+  "Put Back" does not return what was already in the Trash, not even if it came from a
+  stick: the file is still there, drag it out (seen in the simulator, cause not known).
+- **Spotlight on the first start of macOS 27.** In the simulator a file just created is not
+  found in the first minutes; later it is, sometimes only on a following start.
+- **While the screen is locked macOS 27 refuses new sticks**: it ejects them a second
+  after seeing them. It is an Apple rule, not a fault (seen in the simulator). Unlock the
+  screen before plugging them in. If yours was already in, unplug it and plug it in again.
+- **Disks in a BIOS RAID (Intel RST and the like): unplug them before starting
+  macOS 27.** macOS sees each disk on its own and may write to it, so the two halves of
+  a RAID are no longer the same. Anathema's own installer has a driver that prevents
+  this (AnathemaDriveGuard); the copy made by HackMate-Live does not have it.
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
-  Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
+  the Anathema version of 1.13. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the
   drawing is right will only show on a real PC.
+- **New Anathema (0.1.5) in 1.13: still to be tried on a real PC.** The trials on real
+  computers described here were made with the version before (`d7a1104`). Apps now run
+  in their sandbox, and programs signed by nobody that ask for reserved macOS
+  permissions do not start: it is safer, but some program that used to start may not.
+- **Updating a macOS 27 already installed: not yet.** To move to the new version you
+  reinstall, and the disk is erased: save your files first. 1.13 writes a record on the
+  disk (`anathema/hackmate-installato.json`, no passwords or personal data) that future
+  updates will use.
 - **Fixed version.** The live system always builds the version of the code
   the CI tried; a new version comes with an update of HackMate-Live.
 - **Tried:** on GitHub (Alpine in a container, 4 CPUs, 15 GB) the tools, the
@@ -333,8 +434,9 @@ it neither replaces nor modifies it.
 
 ## Limits of assisted mode
 
-- **It works only while the live system is running.** When the computer restarts
-  into macOS or its installer the connection drops. Boot the live system again and
+- **The live system's assisted mode works only while the live system is running.** When the
+  computer restarts into macOS or its installer the connection drops; from the macOS 27
+  installed with Anathema use HackMate Assistenza, which must be opened by hand. Boot the live system again and
   the "boot logs" check looks in the EFI partitions for those left by OpenCore, if
   "OC file logging" was on in HackMate.
 - **Inside HackMate and Stambha the "assisted mode on" notice is not shown**, and F10
@@ -346,7 +448,9 @@ it neither replaces nor modifies it.
 - **Full control gives administrator powers.** The safeguards (a panel that is always
   visible, a second question for dangerous commands, F10) help against mistakes, but do
   not stop someone who wants to do harm: a command can be written so that it is not
-  recognised, and a program can escape being stopped. It works only inside the guide:
+  recognised, and a program can escape being stopped or change what the guide shows. Once
+  it was turned on, the only safe way to stop is to power off the computer or unplug the
+  network. It works only inside the guide:
   not in the BIOS, not in HackMate or Stambha, not in macOS.
 - **The portal cannot read the messages**, which are encrypted end to end, but whoever
   runs it sees the Internet addresses and times of the connections.

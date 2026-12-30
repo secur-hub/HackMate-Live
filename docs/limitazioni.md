@@ -89,7 +89,8 @@ Verificato in macchina virtuale:
   chiavetta come destinazione). Sotto i 2 GB il download di macOS (700 MB,
   tenuto in RAM) può non starci.
 - **Nessuna persistenza**: tutto vive in RAM. Allo spegnimento si perde
-  ogni cosa tranne ciò che è stato scritto sulla chiavetta di destinazione.
+  ogni cosa tranne ciò che è stato scritto sulla chiavetta di destinazione (e
+  le copie della partizione EFI sulla chiavetta completa).
   È una scelta: nessuno stato da corrompere, nessun dato lasciato in giro.
 - **Secure Boot**: la ISO non è firmata. Va disattivato nel BIOS (per
   macOS va disattivato comunque).
@@ -294,24 +295,125 @@ non lo sostituisce e non lo modifica.
   il `Cargo.lock` di m27src (rimasto indietro dopo il loro aggiornamento #80)
   e la lettura a pezzi dell'immagine Apple (senza, l'estrazione esaurisce la
   memoria anche con 15 GB). Sono nella cartella `anathema/` e spiegate lì.
-- **Driver grafici Intel: un solo PC vero.** Su un PC fisso con HD 530 (Z270)
+- **Driver grafici Intel: due PC veri.** Su un NUC8 BE con UHD 620 (`3EA9`)
+  scrivania e Metal vanno. Su un PC fisso con HD 530 (Z270)
   macOS 27 parte con il driver Intel, riconosce il monitor e dichiara Metal 3;
-  che la scrivania sia davvero composta con Metal è ancora da confermare. NUC8 e
-  HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
+  che la scrivania sia davvero composta con Metal è ancora da confermare. NUC8
+  con Iris Plus 655 e HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
   memoria riservata; HD 630 da fisso e portatili Skylake nemmeno lì, e lo schermo
   può restare nero. Sui portatili le uscite HDMI esterne non sono adattate.
   Metal (accelerazione grafica) è una prova: nel simulatore compone la
   scrivania sull'Iris Plus 655, sulla HD 530 e sulla HD 620 (anche con 32 MB),
   sulle altre schede mai provato.
-- **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
-  e un solo processore (come parte macOS 27 di base) WindowServer a volte si
+- **Portatili Kaby Lake (Latitude 5285): solo nel simulatore.** HD 620 con
+  Metal, audio ALC225, Wi-Fi Intel con itlwm, adattatori di rete USB e driver da
+  portatile (`M27_LAPTOP`) sono stati provati solo nel nostro simulatore, che
+  imita il Latitude: manca il Latitude vero. Non sono ancora provati il pannello
+  interno (eDP), batteria e coperchio (QEMU non li ha), tastiera e touchpad I2C,
+  la scheda Wi-Fi 8265 vera (nel simulatore itlwm si carica senza scheda) e una
+  porta USB-C vera con il suo adattatore. Il microfono della presa combinata non
+  è dichiarato dal BIOS e non c'è.
+- **NUC8 della serie BE con UHD 620 (`3EA9`): provato su un PC vero, uno solo.**
+  Vanno scrivania, Metal (la scheda si presenta come UHD 630, `3E9B`), rete col
+  cavo (I219-V), audio (ALC233/235 con IOAudioHDA) e tutti i processori, per oltre
+  15 minuti di uso. Non provati: Wi-Fi (la 9560 con il driver di Anathema solo nel
+  simulatore, con una scheda finta), audio HDMI, sospensione, OpenGL, monitor 4K.
+  Una chiavetta in formato Mac OS Esteso non si è letta: la causa non è ancora
+  nota (vedi «Chiavette e dischi USB» qui sotto). Il driver Wi-Fi di Anathema va a
+  54 Mb/s, solo con reti WPA2 o aperte, senza Bluetooth, e **non** fa funzionare
+  gli adattatori di rete USB (quelli vanno solo con la scelta itlwm). La memoria
+  riservata dal BIOS (DVMT) deve essere di almeno 64 MB.
+- **Un solo processore: WindowServer a volte si ferma.** Con la versione
+  di Anathema usata fino alla 1.12 (`d7a1104`) e un solo processore WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una
-  volta su due. La via d'uscita è il pulsante «Processori» → «Prova con tutti i
-  processori» (una sola partenza; se va bene la si rende fissa).
+  volta su due. Dalla 1.13 la guida propone di installare con tutti i
+  processori; su un disco già installato c'è il pulsante «Processori» → «Prova
+  con tutti i processori» (una sola partenza; se va bene la si rende fissa).
+- **Tutti i processori: provati su pochi computer.** Su un PC vero, finora, su
+  un fisso con un i5-6600 e su un NUC8 con un i7-8560U (oltre 15 minuti di uso).
+  Gli autori di Anathema ci arrivano su altri Intel e su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
+  schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
+  parte? Torna a un processore». Se il problema era un altro, non basta.
+- **Con più processori e la grafica Intel lo schermo può fermarsi.** L'immagine resta
+  ferma mentre il computer continua a lavorare. L'abbiamo visto più volte nel nostro
+  simulatore, sotto carico o già aprendo i primi programmi, con e senza la nostra
+  correzione delle pause di 10 secondi; la causa non è nota e su un PC vero non
+  l'abbiamo confermato. Aspetta un minuto; se non si riprende, spegni tenendo premuto il
+  pulsante di accensione: quello che non era salvato si perde. Se capita ancora, avvia
+  dalla chiavetta e usa F9 → «macOS 27 non parte? Torna a un processore»: nel simulatore,
+  con un processore, lo schermo non si è mai fermato in un'ora di carico, ma il computer
+  diventa più lento e su un PC vero non è bastato (vedi «Un solo processore» qui sotto). Dopo si può
+  provare F9 → «macOS 27: lo schermo si ferma? Togli o rimetti la correzione delle pause»:
+  non è detto che basti, e le pause di 10 secondi tornano.
+- **Safari con la grafica Intel.** Nel simulatore il computer si è riavviato da solo una
+  volta mentre si usava Safari (errore nel driver grafico). Sempre nel simulatore la
+  grafica 3D delle pagine (WebGL) va, ma non è provata giusta: un colore riletto era sbagliato.
+- **Un solo processore serve per far partire macOS, non per usarlo a lungo.** Su
+  quel NUC8, con un processore solo, la scrivania era molto lenta e lo schermo è
+  caduto dopo circa 10 minuti.
+- **Partizione di avvio (EFI) rovinata: si ripara solo se è certo com'era.** La
+  copia di prima va sulla chiavetta completa (cartella `copie-efi`): senza quella
+  chiavetta collegata, o senza posto, non si ripara. Se il posto è poco la copia
+  tiene solo settori di avvio, FAT e cartella principale. [Come si
+  rimette](come-usare.md#rimettere-la-partizione-di-avvio-comera).
+- **Chiavette e dischi USB in macOS 27.** Per scambiare file usa **FAT32 o exFAT**.
+  Provati finora:
+  - **nel simulatore, con la versione di Anathema della 1.13**: FAT32, exFAT e Mac OS
+    Esteso (HFS+) semplice si aprono da soli, si leggono e si scrivono. Una chiavetta
+    FAT32 già inserita all'accensione però non si è aperta 2 volte su 50: si vede in
+    Utility Disco ma non nel Finder, e la causa non è nota. Meglio infilarla a macOS
+    acceso, con lo schermo sbloccato; se era già inserita, riavvia. Non premere
+    «Inizializza»: cancella tutto;
+  - **su un PC vero**: non ancora con la 1.13. Con la versione prima una chiavetta era
+    vista ma non si apriva da sola (a mano sì), e una in HFS+ non si è letta. Le cause
+    non sono state trovate, quindi può succedere ancora;
+  - **non si aprono** (il driver manca): NTFS di Windows, i dischi Mac cifrati di
+    vecchio tipo (CoreStorage) e le partizioni Linux, compresa quella della chiavetta di
+    HackMate-Live, che quindi non compare sulla Scrivania. Nel simulatore una chiavetta
+    NTFS non blocca niente e macOS non la modifica.
+- **Prese USB che non vanno in macOS 27.** macOS usa al massimo 15 porte per ogni
+  controller USB, e il computer spesso non dice quali arrivano a una presa. Dalla 1.13 il
+  caricatore ricorda le prese usate: se una non va, spegni, inserisci lì il dispositivo e
+  accendi con quello già inserito. Basta una volta. Se le prese usate sono più di 15 sullo
+  stesso controller, le ultime imparate prendono il posto di altre. Sui computer con
+  chipset Intel serie 7 e 8 le porte che il BIOS lascia al vecchio controller USB 2.0
+  (EHCI) non si imparano. Provato nel simulatore, mai su un PC vero.
+- **File `.dmg`: si aprono nel simulatore, non ancora provati su un PC vero.** Vale per
+  un macOS 27 installato con la 1.13: su uno installato prima serve una nuova
+  installazione.
+- **macOS 27 non avvisa se un disco non è leggibile.** Anathema spegne quell'avviso:
+  la chiavetta sembra non esserci. Guarda in Utility Disco → Vista → «Mostra tutti i
+  dispositivi». **Non premere mai «Inizializza»**: cancella tutto. I dati si copiano
+  da un altro computer.
+- **Cestino di macOS 27.** Con Anathema il Finder propone di eliminare subito i file, senza
+  passare dal Cestino. Un macOS 27 installato con la 1.13 ha già il rimedio: nel simulatore
+  Scrivania, Documenti, Download, Applicazioni e cartella Inizio usano il Cestino dal primo
+  avvio, anche con due account. **Su un PC vero non è ancora provato.** Resta fuori la cartella
+  principale del disco: da lì un file si elimina subito, senza Cestino. Dopo un riavvio
+  «Ripristina» non rimette a posto quello che era già nel Cestino, nemmeno se veniva da una
+  chiavetta: il file c'è ancora, trascinalo fuori (visto nel simulatore, causa non nota).
+- **Spotlight al primo avvio di macOS 27.** Nel simulatore nei primi minuti un file appena
+  creato non si trova; dopo sì, a volte solo in un avvio successivo.
+- **Con lo schermo bloccato macOS 27 rifiuta le chiavette nuove**: le espelle un secondo
+  dopo averle viste. È una regola di Apple, non un guasto (visto nel simulatore). Sblocca
+  lo schermo prima di infilarle. Se l'avevi già infilata, toglila e rimettila.
+- **Dischi in un RAID del BIOS (Intel RST e simili): scollegali prima di avviare
+  macOS 27.** macOS vede ogni disco per conto suo e può scriverci, così le due metà di
+  un RAID non sono più uguali. Il programma di installazione di Anathema ha un driver
+  che lo evita (AnathemaDriveGuard); nella copia fatta da HackMate-Live non c'è.
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
-  Anathema `d7a1104`. Il driver OpenGL di Tahoe
+  la versione di Anathema della 1.13. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
   il disegno è giusto si vedrà solo su un PC vero.
+- **Anathema nuovo (0.1.5) nella 1.13: da provare su un PC vero.** Le prove su
+  computer veri scritte qui sono state fatte con la versione di prima (`d7a1104`).
+  Le app ora girano nel loro recinto (sandbox) e i programmi non firmati che chiedono
+  permessi riservati di macOS non partono: è più sicuro, ma qualche programma che prima
+  partiva può non partire più.
+- **Aggiornare un macOS 27 già installato: non ancora.** Per passare alla versione
+  nuova si reinstalla, e il disco si cancella: prima salva i tuoi file. La 1.13 scrive
+  sul disco una scheda (`anathema/hackmate-installato.json`, senza password né dati
+  personali) che servirà agli aggiornamenti futuri.
 - **Versione fissata.** La live costruisce sempre la versione del codice
   provata dalla CI; una versione nuova arriva con un aggiornamento di
   HackMate-Live.
@@ -346,8 +448,9 @@ non lo sostituisce e non lo modifica.
 
 ## Limiti della modalità assistita
 
-- **Funziona solo mentre è accesa la live.** Quando il computer riparte in macOS o
-  nel suo installatore il collegamento cade. Riavviando la live, il controllo
+- **La modalità assistita della live funziona solo mentre è accesa la live.** Quando il
+  computer riparte in macOS o nel suo installatore il collegamento cade; dal macOS 27
+  installato con Anathema si usa HackMate Assistenza, che va aperta a mano. Riavviando la live, il controllo
   «Registri di avvio» cerca nelle partizioni EFI quelli lasciati da OpenCore, se
   in HackMate era attivo «OC file logging».
 - **Dentro HackMate e Stambha l'avviso «assistenza attiva» non si vede**, e F10 non
@@ -359,7 +462,9 @@ non lo sostituisce e non lo modifica.
 - **Il controllo completo dà i poteri di amministratore.** Le protezioni (riquadro
   sempre visibile, seconda domanda per i comandi pericolosi, F10) aiutano contro gli
   errori, ma non fermano chi vuole fare danni: un comando può essere scritto in modo da
-  non essere riconosciuto, e un programma può sottrarsi all'interruzione. Funziona solo
+  non essere riconosciuto, e un programma può sottrarsi all'interruzione o cambiare quello
+  che la guida mostra. Dopo averlo acceso, l'unica interruzione sicura è spegnere il
+  computer o staccare la rete. Funziona solo
   dentro la guida: non nel BIOS, non in HackMate o Stambha, non in macOS.
 - **Il portalino non legge i messaggi**, che sono cifrati fra i due capi, ma chi lo
   gestisce vede gli indirizzi Internet e gli orari dei collegamenti.

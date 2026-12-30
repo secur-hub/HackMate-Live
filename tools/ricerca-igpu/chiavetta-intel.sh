@@ -20,6 +20,21 @@
 #   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto.
 #   gfxhda              solo prove: AppleGFXHDA di Tahoe (audio HDMI/DP dei Mac), con IOAudioFamily di macOS 27.
 # HML_AUDIO_ANALISI=1 (solo prove): prima l'analisi a tavolino dei driver di Tahoe sull'audio (audio-hdmi.py, nomi e numeri).
+#
+# HML_PORTATILE: i driver da portatile di Anathema, M27_LAPTOP=1 del passo 70 (AnathemaPlatform: batteria, alimentatore,
+# coperchio, retroilluminazione ed EC, con anacpi_events=1 negli argomenti; AnathemaCPPC, che sugli Intel non parte).
+# Tastiera e touchpad PS/2 e I2C (AnathemaPS2, AnathemaI2CHID): dal main d7a1104 il passo 70 li mette già in ogni
+# chiavetta fatta dai sorgenti (M27_INPUT=1 di base); nelle versioni di prima (beta1, installer 0.1.0) solo con
+# M27_LAPTOP=1. Vuoto = da solo: acceso con la piattaforma 59160000, che la guida sceglie solo sui
+# portatili (hwprobe/igpu.py tahoe_driver); 1 acceso, 0 spento.
+#
+# HML_RETE=anawifi: la rete Ethernet di Anathema (M27_NET=1) più il loro driver Wi-Fi AnathemaWiFi (M27_WIFI=intel del
+# passo 70) per le Intel Wireless-AC 9260, 9560 (quella dei NUC8, CNVi 8086:9df0), 9462, 9461, AX200, AX201, AX101,
+# AX203, AX210 e AX211 (hwprobe/igpu.py WIFI_ANATHEMA). Il firmware Intel lo scarica il passo 70 da linux-firmware al
+# momento della costruzione (drivers/wifi/fetch_firmware.py, impronte fissate da Anathema) e finisce dentro il driver:
+# mai nel repository. La licenza di Intel va nella chiavetta, \anathema\LICENCE.iwlwifi_firmware. Per macOS è una
+# scheda Ethernet: la rete si mette dopo, sul disco scritto, negli argomenti di avvio (wifi-anathema.py disco). Strada
+# separata da HML_RETE=wifi (itlwm, schede più vecchie): le due non si mescolano.
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
@@ -28,7 +43,8 @@ RICERCA=${HML_RICERCA:-/ricerca}
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
 # il driver audio, controllato subito: due driver per lo stesso controller non vanno
 AUDIO=
-for a in ${HML_AUDIO//,/ }; do
+AUDIO_CHIESTO=${HML_AUDIO:-}     # la live non lo passa quando non c'è audio: con set -u serve il valore vuoto
+for a in ${AUDIO_CHIESTO//,/ }; do
 	case $a in
 		0|no) ;;
 		ioaudiohda|gfxhda) AUDIO="$AUDIO $a" ;;
@@ -44,7 +60,12 @@ case $AUDIO in
 	       exit 3 ;;
 esac
 unset M27_HDA
-case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re o alc)"; exit 3 ;; esac
+case ${HML_RETE:-0} in 0|1|re|alc|wifi|anawifi) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re, alc, wifi o anawifi)"; exit 3 ;; esac
+case ${HML_PORTATILE:-} in
+	'') PORTATILE=0; [ "${HML_IGPU:-}" != 59160000 ] || PORTATILE=1 ;;
+	0|1) PORTATILE=$HML_PORTATILE ;;
+	*) echo "HML_PORTATILE sconosciuto: $HML_PORTATILE (vuoto, 0 o 1)"; exit 3 ;;
+esac
 mkdir -p "$W"
 
 log "pacchetti"
@@ -58,6 +79,7 @@ if [ ! -d "$W/src/.git" ]; then
 fi
 git -C "$W/src" fetch -q --depth 1 origin "$REV"
 git -C "$W/src" -c advice.detachedHead=false checkout -q -f FETCH_HEAD
+[ ! -f /hml/sottomodulo.sh ] || sh /hml/sottomodulo.sh "$W/src" pulito     # i driver di Anathema (da installer-v0.1.3 un sottomodulo)
 for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
@@ -242,6 +264,19 @@ print("0x3EA50004: uscita 1 (busid 5) ora HDMI (0x800)")
 PYEND
 fi
 
+# HML_RETE=wifi: anche il Wi-Fi Intel dalla 7260 alla 8265, che Anathema non guida, con itlwm (OpenIntelWireless, GPL-2.0;
+# per macOS è una scheda Ethernet). La rete a cui collegarsi si mette dopo, sul disco scritto (wifi-rete.py disco).
+if [ "${HML_RETE:-0}" = wifi ]; then
+	log "Wi-Fi Intel (itlwm 2.3.0)"
+	IT=$W/itlwm-2.3.0.zip; IT_SHA=31ed2e5b4bca92645bfab0a397a1f50212c72a04ea15591c061fe74233e4f82b
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null 2>&1 || curl -fsSL --retry 3 --max-time 300 -o "$IT" \
+		https://github.com/OpenIntelWireless/itlwm/releases/download/v2.3.0/itlwm_v2.3.0_stable.kext.zip
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null || { echo "itlwm scaricato non è quello atteso"; rm -f "$IT"; exit 5; }
+	python3 -I -m zipfile -e "$IT" "$W/intel/"
+	python3 -I /hml/wifi-rete.py prepara "$W/intel/itlwm.kext"
+	ROOTS="$ROOTS com.zxystd.itlwm"
+fi
+
 log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
@@ -263,6 +298,28 @@ sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --
 	"$P/70-stick-portable.sh"
 grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
+# Portatili e Wi-Fi (HML_PORTATILE=1, HML_RETE=wifi o anawifi): con i driver Intel, l'audio, gli adattatori USB, itlwm e i driver
+# da portatile l'elenco dei driver nella collezione (il plist del prelink) supera i 512 KB che kcbuild.py gli riserva
+# («plist larger than the reserved 0x80000 bytes», prova 52045601756 di F24). Si porta la riserva a 1 MB: il caricatore
+# trova elenco e pagine di riserva dall'intestazione della collezione (plist_off, plist_len, blob_len) e kcbuild mette il
+# sostituto di AMFI alla stessa distanza dalla fine, quindi lo spazio in più è solo zeri. Per gli altri non cambia niente.
+if [ "$PORTATILE" = 1 ] || [ "${HML_RETE:-0}" = wifi ] || [ "${HML_RETE:-0}" = anawifi ]; then
+	grep -qx '    PLIST_RESERVE = 0x80000' tools/kcbuild.py \
+		&& grep -qx '    STUB_VA\[0\] = cur + PLIST_RESERVE + 0x1000 + 0x800' tools/kcbuild.py \
+		|| { echo "kcbuild.py di questa versione non ha la riserva dell'elenco attesa"; exit 4; }
+	sed -i 's/^    PLIST_RESERVE = 0x80000$/    PLIST_RESERVE = 0x100000/' tools/kcbuild.py
+	log "riserva per l'elenco dei driver portata a 1 MB (kcbuild.py)"
+fi
+# fw_pins.py: da installer-v0.1.5 la costruzione di AnathemaWiFi ne ha bisogno, e cerca firmware.json quattro cartelle sopra
+# di sé. Il passo 70 però compila in una copia (kext_build: $WORK/stick/shared), dove lì sopra non c'è: la costruzione si
+# ferma con FileNotFoundError (chiavetta 52465445570). Si scrive il percorso intero.
+PINS=tools/m27/kext/shared/fw_pins.py
+if [ "${HML_RETE:-0}" = anawifi ] && [ -f "$PINS" ]; then
+	sed -i "s|\"../../../../crates/anathema-core/data/firmware.json\"|\"$PWD/crates/anathema-core/data/firmware.json\"|" "$PINS"
+	grep -qF "\"$PWD/crates/anathema-core/data/firmware.json\"" "$PINS" && [ -f crates/anathema-core/data/firmware.json ] \
+		|| { echo "fw_pins.py di questa versione non cerca firmware.json dove atteso"; exit 4; }
+	log "elenco del firmware (firmware.json) trovato anche dalla copia in cui si compila il Wi-Fi"
+fi
 # HML_AUDIO=ioaudiohda (o gfxhda): IOAudioHDA e IOAudioFamily (anche fra le radici: IOAudioHDA la aspetta in memoria)
 # con IOAudioFamily corretta per l'entitlement, come chiavetta-e4.sh. HML_AUDIO=anathemahda: M27_HDA=1, lo fa il passo 70.
 case $AUDIO in
@@ -286,13 +343,27 @@ esac
 # HML_RETE: la rete Ethernet di Anathema, sperimentale e spenta in partenza. 1 = M27_NET=1 (IONetworkingFamily e
 # AnathemaEM, che guida le Intel I217, I218, I219, 82574L...); re = in più AnathemaRE (M27_NET_RE=1: Realtek
 # RTL8111/8168, 8136...); alc = in più AnathemaALC (M27_NET_ALC=1: Killer E2200/E2400/E2500, Atheros AR816x/817x).
-# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema).
+# wifi = M27_NET=1 più gli adattatori Ethernet USB (M27_NET_URE=1: Realtek RTL8153/8156 con i driver di Apple;
+# M27_NET_AXEN=1: ASIX AX88179 con AnathemaAXEN, sperimentale) e il Wi-Fi Intel con itlwm (sopra); per i portatili.
+# anawifi = M27_NET=1 (anche AnathemaEM, la Ethernet Intel dei NUC8) e M27_WIFI=intel: il Wi-Fi Intel con il driver di
+# Anathema (in cima). La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema, wifi_itlwm,
+# wifi_anathema).
+unset M27_WIFI
 case ${HML_RETE:-0} in
 	0) ;;
 	1) export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)" ;;
 	re) export M27_NET=1 M27_NET_RE=1; log "rete Ethernet Realtek accesa (M27_NET=1 M27_NET_RE=1)" ;;
 	alc) export M27_NET=1 M27_NET_ALC=1; log "rete Ethernet Killer/Atheros accesa (M27_NET=1 M27_NET_ALC=1)" ;;
+	wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1; log "rete accesa: Ethernet, adattatori USB e Wi-Fi Intel" ;;
+	anawifi) export M27_NET=1 M27_WIFI=intel; unset IWL_FW
+		log "rete accesa: Ethernet e Wi-Fi Intel con il driver di Anathema (M27_NET=1 M27_WIFI=intel)" ;;
+	*) echo "HML_RETE sconosciuto: $HML_RETE"; exit 3 ;;
 esac
+if [ "$PORTATILE" = 1 ]; then
+	export M27_LAPTOP=1; log "driver da portatile accesi (M27_LAPTOP=1: batteria, alimentatore, coperchio, EC)"
+else
+	unset M27_LAPTOP
+fi
 # HML_CPUS: quanti processori usa macOS. Vuoto o 1 = come sempre (il passo 70 mette cpus=1: un solo thread); 0 o tutti
 # = niente cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori).
 # Gli stessi valori di costruisci-in-alpine.sh (cpu_valore). Il kernel prende la prima occorrenza di cpus=, quindi non
@@ -349,9 +420,17 @@ fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_EFI; fi
-(cd "$P" && ./70-stick-portable.sh)
+# il passo 70 di un driver non riuscito stampa solo le righe con «error»: qui il suo registro, com'è
+passo70=0; : >"$W/prima70"; (cd "$P" && ./70-stick-portable.sh) || passo70=$?
+if [ $passo70 != 0 ]; then
+	reg=$(find "$M/stick" -maxdepth 1 \( -name '*_build.log' -o -name kcbuild.log \) -newer "$W/prima70" -exec ls -t {} + | head -n 1) || true
+	[ -z "$reg" ] || { echo "--- ultime 80 righe di $(basename "$reg")"; tail -n 80 "$reg"; echo "---"; }
+	echo "passo 70 non riuscito ($passo70)"; exit $passo70
+fi
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
+python3 -I -c 'import struct, sys; h = struct.unpack("<8Q", open(sys.argv[1], "rb").read(64))
+print(f"collezione: {h[7] >> 20} MB, elenco dei driver {h[4] >> 10} KB")' "$M/stick/xkc.bin" || true
 if [ -n "$AUDIO" ]; then
 	grep -i -E 'audio|hda' "$M/stick/xkc_raw.bin.map" | awk '{print "audio nella collezione: " $1, $2, $3}' | sort -u | head -20 || true
 	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -qiE 'IOAudioHDA|AnathemaHDA|AppleGFXHDA'; then
@@ -378,6 +457,24 @@ if [ $NUOVA = 1 ]; then
 		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
 	fi
 fi
+if [ "${HML_RETE:-0}" = wifi ]; then
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q itlwm; then echo "simboli non risolti in itlwm"; exit 5; fi
+	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
+fi
+# anawifi: il driver e il firmware della 9560 nella collezione, niente simboli non risolti, e la licenza di Intel nella
+# chiavetta (il passo 70 la mette solo accanto all'immagine, $M/stick)
+if [ "${HML_RETE:-0}" = anawifi ]; then
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AnathemaWiFi; then echo "simboli non risolti in AnathemaWiFi"; exit 5; fi
+	python3 -I /hml/wifi-anathema.py controlla "$M/stick/xkc.bin"
+	[ -s "$M/stick/LICENCE.iwlwifi_firmware" ] || { echo "manca la licenza del firmware Intel"; exit 5; }
+	mcopy -o -i "$M/stick/stick.img" "$M/stick/LICENCE.iwlwifi_firmware" ::/anathema/LICENCE.iwlwifi_firmware
+	echo "licenza del firmware Intel nella chiavetta: \\anathema\\LICENCE.iwlwifi_firmware"
+fi
+if [ "$PORTATILE" = 1 ]; then
+	mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt - | grep -qw 'anacpi_events=1' \
+		|| { echo "M27_LAPTOP=1 non è arrivato al passo 70 (manca anacpi_events=1 negli argomenti)"; exit 5; }
+	echo "driver da portatile nella collezione (anacpi_events=1)"
+fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then
 	cur=$(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)
@@ -395,6 +492,22 @@ if [ -n "${HML_IGPU:-}" ]; then
 	printf '%s' "$HML_IGPU" > "$W/xigpu"
 	mcopy -o -i "$M/stick/stick.img" "$W/xigpu" ::/anathema/xigpu
 	echo "xigpu: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xigpu -)"
+fi
+# L'attesa di 10 s di IOAcceleratorFamily2, che ferma lo schermo quando si apre un programma (attesa_grafica.py). È l'ultima
+# cosa e si rilegge dalla chiavetta: ogni collezione con la grafica Intel passa di qui, anche quelle per aggiornare un disco.
+# Se il punto non è quello di macOS 27.3 (26C62) la collezione resta com'era e lo si dice: sul PC l'installazione prosegue;
+# con HML_ATTESA_OBBLIGATORIA=1 (chiavetta completa e prove) ci si ferma. L'interruttore è ACCESA in attesa_grafica.py.
+if [ "$(python3 -I /hml/attesa_grafica.py voluta)" = originale ]; then
+	log "attesa della grafica: lasciata a 10 secondi (correzione spenta)"
+else
+	S27=$(sed -n 's/^M27_BUILD=//p' tools/m27/r273/pipeline/builds.conf 2>/dev/null) || true      # il sistema; il KDK è 26C60, stesso kernel
+	rc=4; [ "$S27" != 26C62 ] || { rc=0; python3 -I /hml/attesa_grafica.py immagine correggi "$M/stick/stick.img" || rc=$?; }
+	case $rc in
+		0) log "attesa della grafica: corretta nella collezione finale" ;;
+		4) log "ATTENZIONE: attesa della grafica NON corretta (macOS ${S27:-?}): aprendo un programma lo schermo può fermarsi 10 secondi"
+			[ "${HML_ATTESA_OBBLIGATORIA:-0}" != 1 ] || { echo "qui la correzione è obbligatoria: ci si ferma"; exit 8; } ;;
+		*) echo "collezione non riscritta nella chiavetta"; exit 5 ;;
+	esac
 fi
 # copia e poi cambio di nome: se ci si ferma qui a metà, non resta mai una chiavetta incompleta
 if [ ! -f /work/m27/stick/stick.img.originale ]; then

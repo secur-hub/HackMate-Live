@@ -212,6 +212,19 @@ class Collect(Fixture):
         self.assertIn("PP_STATUS 0xC7200 = 0x00000000", text)
         self.assertIn("BEGIN EDID", text)
 
+    def test_reserved_memory_of_the_nuc8_uhd620(self):
+        """8086:3EA9: the memory reserved by the BIOS is read as for the 3EA5 (IGD Minimum Memory 64 MB)."""
+        mem = self.machine(opregion(vbt(NUC8)))
+        dev = self.root / "sys/bus/pci/devices/0000:00:02.0"
+        (dev / "device").write_text("0x3ea9\n")
+        cfg = bytearray((dev / "config").read_bytes())
+        cfg[0x51] = 2
+        (dev / "config").write_bytes(bytes(cfg))
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual((doc["gpu"]["device"], doc["stolen_mb"]), ("0x3ea9", 64))
+        self.assertEqual(igpu.tahoe_driver(doc["gpu"]["device"], False, doc["hdmi_outputs"], doc["stolen_mb"])["model"],
+                         "cfl")
+
     def test_mailbox4(self):
         mem = self.machine(opregion(vbt(NUC8), major=2, minor=0))
         doc = igpu.collect(str(self.root), mem)
@@ -279,8 +292,19 @@ class TahoeDriver(unittest.TestCase):
                          ("skl", "59120000", "D", True))
         self.assertEqual(igpu.tahoe_driver("1912", False, "")["hdmi"], "BCD", "unreadable table: every output")
 
+    def test_nuc8_with_uhd620_uses_the_nuc8_variant(self):
+        """NUC8 of the BE series with the UHD 620 (8086:3EA9, mini PC): the same variant (and the same ready-made loader
+        of the kit) as the Iris Plus 655, with the same reserved memory."""
+        uhd, iris = igpu.tahoe_driver("0x3ea9", False, "BCD", 64), igpu.tahoe_driver("3ea5", False, "BCD", 64)
+        self.assertEqual((uhd["model"], uhd["platform"], uhd["hdmi"], uhd["memory"], uhd["needs_mb"], uhd["name"]),
+                         ("cfl", "", "no", "", 0, "UHD 620"))
+        self.assertEqual({k: v for k, v in uhd.items() if k != "name"}, {k: v for k, v in iris.items() if k != "name"})
+        self.assertEqual(igpu.tahoe_driver("3ea9", False, "B", 32)["needs_mb"], 58, "the BIOS minimum must be 64 MB")
+        self.assertEqual(igpu.tahoe_driver("3ea9", True, "B"), {}, "not on laptops: no eDP panel in this variant")
+
     def test_metal_says_how_far_it_was_tested(self):
         self.assertEqual(igpu.tahoe_driver("3ea5", False)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("3ea9", False)["metal"], "desktop", "UHD 620 of the NUC8 as 3E9B")
         self.assertEqual(igpu.tahoe_driver("1912", False)["metal"], "desktop")
         self.assertEqual(igpu.tahoe_driver("5916", True)["metal"], "desktop")
         self.assertEqual(igpu.tahoe_driver("5916", True, "no", 32)["metal"], "desktop", "32 MB: driver corrected")
@@ -322,6 +346,20 @@ class TahoeDriver(unittest.TestCase):
             self.assertIn(f"tools/ricerca-igpu/{name}\"", copied)
             self.assertTrue((top / "tools/ricerca-igpu" / name).exists(), name)
 
+    def test_the_script_runs_without_audio(self):
+        """The live does not pass HML_AUDIO when there is no audio: the script must not stop on an unset variable
+        (set -u). HML_RETE wrong on purpose: it stops at the check right after the audio one, before touching /work."""
+        import os
+        import subprocess
+        top = Path(__file__).resolve().parent.parent
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HML_", "M27_"))}
+        env.update(ANATHEMA_REV="0" * 40, LICENZE_APPLE="AGREE", HML_RETE="prova")
+        out = subprocess.run(["bash", str(top / "tools/ricerca-igpu/chiavetta-intel.sh")], env=env,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn("HML_RETE sconosciuto", out.stdout)
+        self.assertNotIn("unbound", out.stderr)
+
     def test_nothing_for_the_others(self):
         # Coffee Lake da fisso, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620, 3EA5 portatile)
         for dev, laptop in (("3e92", False), ("9a49", True), ("0412", False), ("5916", False), ("3ea5", True),
@@ -333,7 +371,18 @@ class TahoeDriver(unittest.TestCase):
         plist = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/HMLGraficaIntel/Info.plist"
         kext = {p["IOPCIMatch"][2:6].lower() for p in plistlib.loads(plist.read_bytes())["IOKitPersonalities"].values()}
         native = {"5916", "5912"}                                      # già nell'elenco del driver di Tahoe
-        self.assertEqual(kext, ({"3ea5"} | set(igpu.KBL_LAPTOP) | set(igpu.KBL_DESKTOP)) - native)
+        self.assertEqual(kext, (set(igpu.CFL_NUC) | set(igpu.KBL_LAPTOP) | set(igpu.KBL_DESKTOP)) - native)
+
+    def test_nuc8_uhd620_is_presented_as_a_mac_mini_gt2(self):
+        """3EA9 (UHD 620, GT2, 24 EU) becomes 3E9B (UHD 630 GT2 of the Mac mini 2018), never 3EA5 (GT3), and its HDMI
+        goes through the same LSPCON as the other NUC8 of the BE series."""
+        import plistlib
+        plist = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/HMLGraficaIntel/Info.plist"
+        pers = {p["IOPCIMatch"]: p for p in plistlib.loads(plist.read_bytes())["IOKitPersonalities"].values()}
+        uhd = pers["0x3EA98086"]
+        self.assertEqual((uhd["hml-device-id"], uhd["hml-lspcon-pcon"]), (0x3E9B, 1))
+        self.assertNotIn("hml-ig-platform-id", uhd, "the driver's default platform, as for the 3EA5")
+        self.assertNotIn("hml-device-id", pers["0x3EA58086"], "3EA5 is in Tahoe's list")
 
     def test_laptop_from_the_chassis_or_the_battery(self):
         self.assertFalse(igpu.is_laptop(str(self.root)))
@@ -356,6 +405,24 @@ class TahoeDriver(unittest.TestCase):
         self.assertEqual(igpu.ethernet_em(str(self.root)), "")
         card("d", "0x8086", "0x15b8", "0x020000")                       # I219-V
         self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "", "AX200: Anathema's own driver, not itlwm")
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "2723")
+        card("e", "0x8086", "0x24fd", "0x028000")                       # 8265, quella del Latitude 5285
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "24fd")
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "2723", "the 8265 is itlwm's, not Anathema's")
+
+    def test_wifi_for_anathemas_driver(self):
+        def card(name, vendor, device, klass):
+            for k, v in (("vendor", vendor), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "")
+        card("00:14.3", "0x8086", "0x9df0", "0x040300")                 # the right ID with the wrong class
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "")
+        card("00:14.3", "0x8086", "0x9df0", "0x028000")                 # 9560 CNVi, the NUC8's
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "9df0")
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "")
+        self.assertFalse(igpu.WIFI_ANATHEMA & igpu.WIFI_ITLWM, "one card, one road")
+        self.assertTrue({"9df0", "a370", "2526", "2723", "2725", "06f0", "51f0"} <= igpu.WIFI_ANATHEMA)
 
 
     def test_ethernet_driver_chosen_from_the_pci_ids(self):

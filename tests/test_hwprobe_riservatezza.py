@@ -11,7 +11,7 @@ import unittest
 import hwprobe_fixtures as fx
 
 import hwprobe
-from hwprobe import acpi, anathema, dmi, pci
+from hwprobe import acpi, anathema, dmi, pci, report
 from hwprobe.util import clean_label
 
 SERIAL = "8SSC20X12345L1HF00000AB"          # 8S, codice del pezzo, numero di serie (forma dei codici Lenovo)
@@ -113,6 +113,26 @@ class Riservatezza(unittest.TestCase):
         everything = b"".join(read(p) for p in written)
         self.assertNotIn(SERIAL.encode(), everything)
         self.assertNotIn("L1HF00000AB", anathema.inventory_text(facts))
+
+    def test_usb_ports_say_what_the_firmware_says_and_nothing_of_the_device(self):
+        root, m = self.machine()
+        lenovo_camera(m)
+        hub = f"{m.pci_dir('00:14.0')}/usb1"
+        for port, kind in ((10, "not used"), (8, "hardwired"), (1, "hotplug"), (2, "")):
+            m.file(f"{hub}/1-0:1.0/usb1-port{port}/connect_type", kind)
+        facts = hwprobe.collect(root)
+        ports = next(h for h in facts["usb"]["root_hubs"] if h["bus_port"] == "usb1")["port_list"]
+        self.assertEqual([(p["port"], p["type"], p["in_use"]) for p in ports if p["port"] != 2],
+                         [(1, "hotplug", False), (8, "hardwired", True), (10, "not used", False)])
+        self.assertEqual(ports[1]["type"], "unknown")
+        self.assertEqual({tuple(p) for p in ports}, {("port", "type", "in_use")})
+        text = report.render_text(facts)
+        row = next(line for line in text.splitlines() if line.startswith("  xHCI 0000:00:14.0"))
+        self.assertIn("1 hotplug, 2", row)
+        self.assertIn("8+ hardwired, 10 not used", row)
+        self.assertRegex(row, "xHCI 0000:00:14.0 8086:[0-9a-f]{4} ")
+        self.assertNotIn("Camera", row)
+        self.assertIn("Porte USB (scheda madre: ", text)
 
     def test_msdm_slic_and_dmi_are_not_copied(self):
         root, m = self.machine()

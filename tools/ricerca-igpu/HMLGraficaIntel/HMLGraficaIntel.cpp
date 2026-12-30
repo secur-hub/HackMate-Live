@@ -10,6 +10,9 @@
  *     qui il dispositivo riceve una copia della sua tabella dei metodi virtuali in cui configRead32/16/8 (quelli con
  *     l'indirizzo PCI, dove passano anche le extendedConfigRead* usate dai driver Intel; nell'SDK di macOS 27 le
  *     versioni con l'offset a 8 bit non ci sono più) rispondono con l'identità nuova ai byte 0-3; il resto è com'era.
+ * Allo stesso modo la UHD 620 dei NUC8 della serie BE (Coffee Lake-U GT2, 8086:3EA9, che i driver di Tahoe non hanno
+ * nell'elenco) si presenta come UHD 630 GT2 dei Mac mini 2018 (8086:3E9B): stessa generazione e stessi 24 EU, come fanno
+ * WhateverGreen e Dortania per le UHD 620 dei Coffee Lake-U e dei Whiskey Lake (device-id 9B3E0000).
  * Per i NUC8 (hml-lspcon-pcon): il convertitore LSPCON dell'uscita HDMI (DisplayPort -> HDMI 2.0) va messo in modo
  * PCON prima che parta il driver dello schermo di Apple, che lo tratta come DisplayPort e non lo comanda (il driver di
  * Tahoe non gestisce più le uscite HDMI native: «System supports TypeC only»). È quello che fanno Linux (i915,

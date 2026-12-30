@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale (su questo ramo una copia fatta con Anathema d7a1104, con la lista di fiducia e Safari: 51586887077)"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale (una copia fatta con Anathema 070cf06, installer-v0.1.5; quella di prima, 51586887077, è di d7a1104 e qui non va)"
         type: string
-        default: "51586887077"
+        required: true
       iso_da:
         description: "Numero della prova build-iso da cui prendere la ISO (vuoto: l'ultima riuscita su main)"
         type: string
@@ -31,9 +31,9 @@ on:
         options: ["no", ioaudiohda, anathemahda]
         default: "no"
       corredo_piu:
-        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887) e il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
+        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer, wifi = Wi-Fi Intel con itlwm più adattatori Ethernet USB; anawifi = Ethernet Intel e Wi-Fi Intel 9260/9560/AX2xx con il driver di Anathema, come il NUC8; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887), il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA; e lo stesso con in più il Wi-Fi 9560 del driver di Anathema; gli stessi caricatori vanno anche ai NUC8 con la UHD 620, 8086:3EA9, a cui HMLGraficaIntel dà l identità 3E9B) e il Latitude 5285 (HD 620 con 32 MB, Wi-Fi 8265 e adattatori USB, ALC225 con IOAudioHDA, driver da portatile); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
         type: string
-        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda"
+        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda cfl||no||anawifi|ioaudiohda skl|59160000|no|19,9|wifi|ioaudiohda"
       licenze_apple:
         description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
@@ -48,8 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      # il loro main del 24/12 (lista di fiducia, Safari): la copia deve essere fatta con la stessa versione
-      ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+      # installer-v0.1.5 del 28/12: la copia deve essere fatta con la stessa versione
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +61,7 @@ jobs:
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Per i driver Intel serve licenze_apple=AGREE."; exit 1; }
           for v in $PIU; do
-            printf '%s\n' "$v" | grep -qxE '(cfl|skl)\|[0-9]*\|(no|[BCD]+)\|[0-9,]*\|(0|1|re|alc)\|(ioaudiohda|anathemahda)?' \
+            printf '%s\n' "$v" | grep -qxE '(cfl|skl)\|[0-9]*\|(no|[BCD]+)\|[0-9,]*\|(0|1|re|alc|wifi|anawifi)\|(ioaudiohda|anathemahda)?' \
               || { echo "::error::corredo_piu: voce non valida: $v"; exit 1; }
           done
 
@@ -128,13 +128,27 @@ jobs:
           T=/work/T SRC=$PWD sh -eu /work/copia.sh
           cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
           grep -q "$ANATHEMA_REV" rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
+          rc=0
           # audio: anche ogni caricatore con quel driver (IOAudioHDA si compila una volta, dal sorgente; resta nella chiavetta)
           # corredo_piu: i caricatori in più per un PC preciso (rete Realtek o Killer, audio), con il loro nome
           sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_AUDIO="$AUDIO" -e HML_CORREDO_PIU="$PIU" \
             -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
-            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
-            || { for l in $(sudo ls -t /work/logs/*.log | head -1); do sudo tail -40 "$l"; done; exit 1; }
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|attesa della|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 || rc=$?
+          # quello che non riesce sta in «mancanti» (nome e voce): si va avanti fino al collaudo per vedere tutti i problemi in
+          # una volta, e la chiavetta si ferma prima dell immagine («Non manca niente»). Senza quell elenco ci si ferma qui
+          C=/work/m27/corredo; F=$C/mancanti
+          if [ $rc != 0 ]; then
+            registri=$(sudo cat $F 2>/dev/null | sed 's/ .*//; s,.*,/work/logs/&.log,'); [ -n "$registri" ] || registri=$(sudo ls -t /work/logs/*.log | head -1)
+            for l in $registri; do echo "== le ultime righe di $l"; sudo tail -n 170 "$l" | cut -c1-400; done
+            sudo test -s $F && sudo test -s $C/anathema || exit 1
+            echo "::error::corredo incompleto, non riusciti: $(sudo sed 's/ .*//' $F | tr '\n' ' ')"
+          fi
           sudo rm -rf /work/kci; ls -l /work/m27/corredo; df -h /work
+          # ogni caricatore pronto e quello della copia (AMD, grafica non Intel), riletti: la correzione dell attesa della grafica c è davvero
+          sudo apt-get install -y -qq mtools zstd >/dev/null
+          for f in /work/m27/corredo/*.zst /work/m27/stick/stick.img; do case $f in *.zst) sudo zstd -dqcf "$f" ;; *) sudo cat "$f" ;; esac > /work/c.img
+            s=$(python3 -I /work/hml/attesa_grafica.py immagine controlla /work/c.img) || { echo "::error::$(basename "$f"): attesa della grafica $s"; echo "attesa-$(basename "$f") -" | sudo tee -a $F >/dev/null; }
+            echo "$(basename "$f"): attesa della grafica $s"; done; rm -f /work/c.img
 
       - name: Partizione di macOS 27 (Alpine con gli attrezzi, macOS 27 e il corredo)
         run: |
@@ -151,7 +165,9 @@ jobs:
             mv /work/m27 "$A/work/m27"
             if [ -d "$A/work/m27/corredo" ]; then      # di Metal servono solo i pezzi e l attrezzo che li scrive
               mkdir -p "$A/work/metal"
-              mv /work/metal/radice /work/metal/anathema-media /work/metal/.pronto /work/metal/.adattatore "$A/work/metal/"
+              if [ -f /work/metal/.pronto ]; then mv /work/metal/radice /work/metal/anathema-media /work/metal/.pronto /work/metal/.adattatore "$A/work/metal/"
+              else grep -q "^metal-pezzi " "$A/work/m27/corredo/mancanti"      # senza Metal solo se si sa già che manca
+                [ ! -f /work/metal/anathema-media ] || mv /work/metal/anathema-media "$A/work/metal/"; fi      # la scrittura del disco lo usa lo stesso
               rm -rf /work/metal
             fi
             du -sh "$A" "$A/work/m27"'
@@ -168,12 +184,15 @@ jobs:
           sys.path.insert(0, "rootfs-overlay/usr/local/lib/hackmate-live")
           import hmlanathema as h
           h.chroot_dir = lambda: Path("/work/dati/alpine")
+          h.script_dir = lambda: Path("/work/hml")      # con la cartella intel, come nella live: entra nell impronta
           for v in sys.argv[1:]:
               mo, pi, hd, me, re, au = (v.split("|") + [""] * 6)[:6]
               plan = {"model": mo, "platform": pi, "hdmi": hd, "memory": me, "needs_mb": 0}
-              ok = h.intel_ready(plan, re, True, au)
+              f = Path("/work/dati/alpine/work/m27/corredo/mancanti")
+              manca = [r.split(" ", 1)[1] for r in f.read_text().splitlines()] if f.exists() else []
+              ok = h.intel_ready(plan, re, Path("/work/dati/alpine/work/metal/.pronto").exists(), au)
               print("guida, caricatore pronto senza Internet:", v, ok)
-              assert ok, v' $PIU
+              assert ok != (v in manca), v' $PIU
           fi
           sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO="$AUDIO" -e PIU="$PIU" alpine:3.25 sh -c '
             set -e
@@ -181,38 +200,62 @@ jobs:
             mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
             prima=$(sha256sum < "$M/stick/stick.img")
             fase() { chroot "$A" /usr/bin/env "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -4 /work/fase.txt; }
-            fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
-            fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=0 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
-            # con audio: il caricatore di un PC fisso Skylake con l uscita HDMI su B e il driver audio, anche lui senza rete
-            if [ -n "$AUDIO" ]; then
-              fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=B HML_MEMORIA= HML_RETE=0 HML_METAL=0 HML_AUDIO=$AUDIO bash /hml/costruisci-in-alpine.sh intel
-              grep -x "audio=$AUDIO" "$M/intel.txt"
-            fi
-            # corredo_piu: ogni caricatore in più si prende senza rete; l ultimo (di base il PC di un amico: HDMI su C e D,
-            # rete Realtek, audio, con Metal) è quello che poi si scrive sul disco finto
-            for v in $PIU; do
-              ( IFS="|"; set -f; set -- $v
-                fase HML_MODELLO=$1 HML_IGPU=$2 HML_HDMI=$3 HML_MEMORIA=$4 HML_RETE=$5 HML_AUDIO=${6:-} HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
-                grep "caricatore già pronto" "$A/work/logs/intel-driver.log"
-                grep -x "rete=$5" "$M/intel.txt"; grep -x "audio=${6:-}" "$M/intel.txt" )
+            # quello che manca già (mancanti: nome e voce) si salta; quello che non va qui ci si aggiunge, e si va avanti
+            F=$M/corredo/mancanti; metal=1; [ -f "$A/work/metal/.pronto" ] || metal=0
+            manca() { [ -f "$F" ] && cut -d" " -f2 "$F" | grep -qxF "$1"; }
+            # senza audio, poi con (se chiesto) il caricatore di un PC fisso Skylake con l uscita HDMI su B, senza Metal; poi
+            # corredo_piu. Ogni caricatore si prende senza rete; l ultimo (di base il Latitude 5285: Wi-Fi Intel e
+            # adattatori USB, audio, driver da portatile, con Metal) è quello che poi si scrive sul disco finto, con una
+            # rete Wi-Fi finta se ha itlwm
+            ultima=; ultima_m=0
+            for v in "cfl||no||0|" ${AUDIO:+"skl|59120000|B||0|$AUDIO"} $PIU; do
+              ! manca "$v" || { echo "collaudo, saltato (manca nel corredo): $v"; continue; }
+              m=$metal; [ "$v" != "skl|59120000|B||0|$AUDIO" ] || m=0
+              if ( IFS="|"; set -f; set -- $v
+                fase HML_MODELLO=$1 HML_IGPU=$2 HML_HDMI=$3 HML_MEMORIA=$4 HML_RETE=$5 HML_AUDIO=${6:-} HML_METAL=$m bash /hml/costruisci-in-alpine.sh intel
+                grep "caricatore già pronto" "$A/work/logs/intel-driver.log" || exit 1
+                { grep -x "rete=$5" "$M/intel.txt" && grep -x "audio=${6:-}" "$M/intel.txt"; } || exit 1 )
+              then ultima=$v; ultima_m=$m; else echo "collaudo NON riuscito: $v"; echo "collaudo $v" >> "$F"; fi
             done
-            cat "$M/intel.txt"
+            [ -n "$ultima" ] || { echo "nessun caricatore da scrivere"; exit 1; }
+            # uno non riuscito può aver lasciato il suo stato: si rimette quello che si scrive
+            [ "$ultima" = "$v" ] || ( IFS="|"; set -f; set -- $ultima
+              fase HML_MODELLO=$1 HML_IGPU=$2 HML_HDMI=$3 HML_MEMORIA=$4 HML_RETE=$5 HML_AUDIO=${6:-} HML_METAL=$ultima_m bash /hml/costruisci-in-alpine.sh intel )
+            echo "sul disco finto: $ultima"
+            case $ultima in *"|59160000|"*) grep -x "portatile=1" "$M/intel.txt" ;; esac
+            cat "$M/intel.txt"; grep -x "attesa=$(chroot "$A" python3 -I /hml/attesa_grafica.py voluta)" "$M/intel.txt"
             # un disco finto più grande del sistema (sparso): «scrivi» deve mettere nel volume il servizio che
             # allarga il contenitore al primo avvio (disco intero)
             truncate -s 48G /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
             trap "losetup -d $L" EXIT
-            fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            if grep -qx "rete=wifi" "$M/intel.txt"; then
+              fase HML_WIFI_SSID=Rete-finta HML_WIFI_CHIAVE=parolafinta bash /hml/costruisci-in-alpine.sh scrivi "$L"
+              chroot "$A" mcopy -n -i "$L@@20480" ::/anathema/xkc.bin - | grep -aq "<string>Rete-finta</string>"
+              echo "rete Wi-Fi finta nel disco"
+            else
+              fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            fi
+            chroot "$A" python3 -I /hml/attesa_grafica.py immagine controlla "$L@@20480"
+            if [ $ultima_m = 1 ]; then      # con Metal nel disco
             chroot "$A" python3 -I /hml/intel/metal-iop.py --am /work/metal/anathema-media --img "$L" --verifica
             # con la lista di fiducia l adattatore Metal arriva dal driver (niente DYLD_INSERT_LIBRARIES)
             grep -qx driver "$A/work/metal/.adattatore"; echo "adattatore Metal: dal driver"
+            else echo "sul disco finto Metal non c è"; fi
             cat "$A/work/logs/usb-disco-intero.log"; grep -q "servizio org.hackmate.allarga-disco nel volume M27" "$A/work/logs/usb-disco-intero.log"
             chroot "$A" sgdisk -p "$L" | tail -3; chroot "$A" sgdisk -v "$L" | tail -1
             grep -q "^libero=" "$M/disco-intero.txt"
-            # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC
-            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"; rm -rf "$M/intel.txt" "$M/disco-intero.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
+            # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC, e del disco finto non resta niente
+            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"
+            rm -rf "$M/intel.txt" "$M/disco-intero.txt" "$M/scritto.txt" "$M/nel-volume.txt" "$A/work/usbmap.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
             [ "$prima" = "$(sha256sum < "$M/stick/stick.img")" ]
             umount "$A/proc"; umount -l "$A/dev"; rm -rf "$A/hml"; echo "collaudo riuscito"'
           sudo rm -f /work/disco.raw; df -h /work
+
+      # Una chiavetta a cui manca qualcosa non si fa: qui la costruzione finisce rossa, con l elenco, prima dell immagine
+      - name: Non manca niente
+        run: |
+          F=/work/dati/alpine/work/m27/corredo/mancanti
+          if sudo test -e $F; then echo "::error::chiavetta incompleta, non riusciti: $(sudo sed 's/ .*//' $F | tr '\n' ' ')"; sudo cat $F; exit 1; fi
 
       - name: Immagine della chiavetta
         env:
@@ -246,7 +289,10 @@ jobs:
               echo "   Non servono Internet ne spazio sul disco fisso."
               echo "4. Riavvia e scegli «macOS 27 (Anathema)» nel menu di avvio. Per entrare in macOS 27:"
               echo "   utente:   $(cat "$M/credentials/user")"
-              echo "   password: $(cat "$M/credentials/password")"
+              echo "   password: quella che scegli nella guida quando installi; quella proposta e Hackmate2026!"
+              echo "   E scritta in un progetto pubblico, la conoscono tutti: con dati veri cambiala, nella guida o in"
+              echo "   Impostazioni di Sistema > Utenti e gruppi. La guida alla fine mostra quella giusta per quel disco."
+              echo "   Solo se la guida dice che non e riuscita a metterla vale quella della copia: $(cat "$M/credentials/password")"
             } > /work/uscita/LEGGIMI.txt
             rm -rf "$D"
             ls -ls /work/uscita'

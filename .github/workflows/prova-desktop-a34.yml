@@ -1,306 +1,586 @@
-# A34 (sessione A): PC fisso con i7-6700K (Skylake) e chipset Z170/H170 (Sunrise Point-H) sotto macOS 27 con Anathema,
-# tutto tranne la grafica. Si rifà solo la chiavetta della copia personale con gli interruttori di un PC fisso (rete Intel,
-# Killer e Realtek, audio), si mette nel disco un servizio di launchd che scrive sulla console cosa vede macOS e si avvia
-# la copia nel QEMU di Anthem (lo stesso di E3, tools/ricerca-latitude/e3/Dockerfile) vestito da scheda madre Z170:
-#   - xHCI con 26 porte come il Sunrise Point-H (16 USB 2 e poi 10 USB 3, p2=16,p3=10,usb2-first=on): il disco di macOS
-#     su una porta USB 3 (la 17), tastiera e mouse sulle USB 2, una chiavetta di dati sull'ultima USB 3 (la 26);
-#   - Ethernet: I219-V 8086:15B8 sul bus 0 (modello i219), Killer E2400 1969:E0A1 (ar8171) e Realtek RTL8111H 10ec:8168
-#     (rtl8168, hwrev 0x541) dietro porte PCIe, ognuna sulla sua rete (10.0.11-13.0/24);
-#   - audio: controller HDA 8086:A170 con un codec Realtek (hda-alc1220 di Anthem; di base vestito da ALC1150 0x10ec0900
-#     con il coefficiente 7 come lo lasciano certe schede), uscita di linea e, a metà prova, cuffie infilate dal monitor;
-#   - dischi: NVMe dietro una porta PCIe, SATA sull'AHCI di q35.
-# Prove: «mappa» (come il PC vero) e «senza» (\anathema\no-usb-map sul disco: macOS tiene solo le prime 15 porte, cioè
-# nessuna USB 3: è il controllo che fa vedere perché serve la mappa). Il processore resta quello delle altre prove
-# (EPYC o Haswell simulato): uno Skylake simulato si ferma subito (A1). Solo testo nei registri, nessun file di Apple
-# caricato. Vedi tools/ricerca-desktop/a34/RISULTATI.md.
+# C1: il PC B85 (i7-4770, RX 570, RTL8111, ALC887, grafica Intel spenta) con la chiavetta completa già fatta, senza driver
+# AMD. Si apre la chiavetta cifrata di una run precedente, si fa quello che farebbe la guida su quel PC (il caricatore già
+# pronto con rete Realtek e audio, senza Metal; poi «Installa su un disco») e si avvia il disco in un Haswell simulato con
+# lo schermo del firmware dietro la porta PCIe della scheda video: subito con tutti i processori, poi con uno solo dopo
+# «macOS 27 non parte? Torna a un processore» (hana.cpu_back, sulla partizione EFI lasciata «sporca»). Altri due dischi finti (una vecchia EFI di OpenCore, Windows) devono restare identici.
+# Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
+# Con «base_nuova» invece: le prove di una base nuova di Anathema (prova-base-nuova.yml), una macchina per parte.
+# (Il nome del file è quello di A34 perché un workflow si può lanciare a mano solo se esiste già su main.)
+# Con «assistenza» invece: HackMate Assistenza dentro macOS 27 simulato (tools/ricerca-desktop/assistenza), col portalino finto.
 name: prova-desktop-a34
 
 on:
   workflow_dispatch:
     inputs:
-      licenze_apple:
-        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+      chiavetta_da:
+        description: "Run di chiavetta-completa con PERSONALE-cifrato-chiavetta-completa"
         type: string
-        default: ""
-      copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
-        type: string
-        default: "50842167900"
-      interruttori:
-        description: "Interruttori di Anathema per la collezione (vuoto = nessuno, controllo)"
-        type: string
-        default: "M27_NET=1 M27_NET_ALC=1 M27_NET_RE=1 M27_HDA=1"
-      prove:
-        description: "Avvii: mappa (mappa USB di Anathema, come il PC vero), senza (\\anathema\\no-usb-map) o tutti e due"
-        type: choice
-        options: [mappa+senza, mappa, senza]
-        default: mappa+senza
-      codec:
-        description: "Codec audio finto: alc1150 (0x10ec0900, coefficiente 7 preso), alc1220, alc892 (0x10ec0892)"
-        type: choice
-        options: [alc1150, alc1220, alc892]
-        default: alc1150
-      i219:
-        description: "Opzioni del modello I219 (ulp=on: PHY in Ultra Low Power come dopo uno spegnimento con ULP armato)"
-        type: string
-        default: "device-id=0x15b8"
+        default: "52224618671"
       minuti:
-        description: "Minuti della prova «mappa» (la «senza» dura 7 minuti)"
+        description: "Minuti al massimo: primo avvio (tutti i processori) e secondo (uno)"
         type: string
-        default: "22"
-      argomenti:
-        description: "Argomenti di avvio di macOS in più"
+        default: "45 50"
+      smp:
+        description: "Processori del PC finto"
+        type: string
+        default: "4,sockets=1,cores=2,threads=2"
+      solo_test:
+        description: "Solo i test, senza simulatore"
+        type: boolean
+        default: false
+      un_avvio:
+        description: "Solo il primo avvio e la riparazione della EFI (F9), senza il secondo avvio"
+        type: boolean
+        default: false
+      base_nuova:
+        description: "Al posto del PC B85, parti della prova di una base nuova: usb calda accesa dmg (anche con -vecchio) accesso-base accesso-scelta f9 vecchio metal attesa-letta attesa-vecchio attesa-senza-vecchio caricatore, oppure secca (solo gli attrezzi)"
         type: string
         default: ""
+      copia_nuova:
+        description: "Con base_nuova (quelle senza vecchio, tranne metal): run di anathema-prova con la copia cifrata"
+        type: string
+        default: "52402174656"
+      assistenza:
+        description: "Al posto del PC B85: HackMate Assistenza dentro macOS 27 (finestra, doppio clic, copia da una chiavetta)"
+        type: boolean
+        default: false
+      parti:
+        description: "Con assistenza: finestra, oppure tutto (anche rapporto senza rete e dialogo del motore, visti nella 52377085773)"
+        type: string
+        default: "finestra"
+      quali:
+        description: "Con assistenza: [\"ingresso\",\"caduta\"] (le due metà della finestra, una macchina per una), [\"finestra\"] (tutta di fila), oppure [\"durata\",\"guasti\"] (chiavette a caldo per ore e dopo i guasti, una macchina per una)"
+        type: string
+        default: '["ingresso","caduta"]'
+      tentativo:
+        description: "Lo usa la prova da sola quando la macchina non è Intel"
+        type: string
+        default: "1"
 
 permissions:
   contents: read
+  actions: write
+
+env:
+  ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+  DRIVER_REV: 8a6200e7d9870f6ac91230658c4b685986c27c94
+  H7: 9db35e0f73749c2f0a1147e61425f0ac93215f30     # prova/h7: i sorgenti del simulatore (scheda di rete e audio finte)
+  A34: ab55062582b5bac0050663e3ff9a827b72c363b9    # prova/a34: desktop.py (toni e misura dell'audio)
 
 jobs:
-  prova:
+  test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    env:
-      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1, come la copia 50842167900
-      COPIA_DA: ${{ github.event.inputs.copia_da }}
-      MINUTI: ${{ github.event.inputs.minuti }}
-      INTERRUTTORI: ${{ github.event.inputs.interruttori }}
-      PROVE: ${{ github.event.inputs.prove || 'mappa+senza' }}
-      CODEC: ${{ github.event.inputs.codec || 'alc1150' }}
-      I219: ${{ github.event.inputs.i219 || 'device-id=0x15b8' }}
-      ARGOMENTI: ${{ github.event.inputs.argomenti }}
-      ESP: "usb.raw@@20480"   # la partizione EFI del disco come la scrive costruisci-in-alpine.sh scrivi
+    timeout-minutes: 40
+    if: inputs.tentativo == '1' && inputs.base_nuova == '' && inputs.parti != 'sonda'
     steps:
-      - name: Licenza Apple e processore
-        env:
-          LICENZE: ${{ github.event.inputs.licenze_apple }}
-        run: |
-          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
-          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
-          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
-          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
-          tail -1 "$GITHUB_ENV"
-
       - uses: actions/checkout@v4
+      - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools gdisk clang >/dev/null
+      - name: Partizione EFI rovinata da un blocco, su un disco finto vero (F9)
+        run: |
+          truncate -s 600M /tmp/d.raw; sgdisk -n 1:40:+200M -t 1:EF00 -n 2:0:0 -t 2:AF0A /tmp/d.raw >/dev/null; L=$(sudo losetup -P --find --show /tmp/d.raw); sudo udevadm settle || true
+          sudo mkfs.vfat -F 32 "${L}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${L}p1" /mnt/e; sudo mkdir -p /mnt/e/anathema /mnt/e/EFI/BOOT
+          head -c 3000000 /dev/urandom | sudo tee /mnt/e/anathema/xkernel >/dev/null; echo "-v dart=0 boot-uuid=X" | sudo tee /mnt/e/anathema/xargs.txt >/dev/null; sudo umount /mnt/e
+          sudo env PYTHONPATH="$PWD/rootfs-overlay/usr/local/lib/hackmate-live" python3 tools/ricerca-desktop/b85/efi-rovinata.py "$L"
+          sudo env PYTHONPATH="$PWD/rootfs-overlay/usr/local/lib/hackmate-live" python3 tools/ricerca-desktop/b85/efi-rovinata.py "$L" grande
+          sudo losetup -d "$L"
+      - name: Test mirati della guida e degli script
+        run: |
+          cd tests && HML_PROVA_ROOT=1 python3 -m unittest test_hmlefi test_pc_b85 test_confronta_dischi test_hmlassist test_assistenza_macos test_hmlsys.AnathemaHelpers test_disco_intero test_cestino test_base_nuova test_italiano_macos test_accesso_macos test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
+            test_hmlanathema.Candidates test_hmlanathema.Build test_hmlanathema.FullStick test_hmlanathema.IntelDrivers test_hmlanathema.IntelScript \
+            test_hmlanathema.Processors test_hmlanathema.ProcessorsOnTheDisk test_hmlanathema.Script 2>&1 | tail -40
+          exit "${PIPESTATUS[0]}"
+      - name: Guida (schermate)
+        run: cd tests && python3 -m unittest test_guide 2>&1 | tail -30; exit "${PIPESTATUS[0]}"
+      - name: Riga delle porte USB letta dal caricatore vero, e driver Realtek 1.0.1 con i suoi test
+        run: |
+          git init -q /tmp/a && cd /tmp/a && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          for p in "$GITHUB_WORKSPACE"/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/d7a1104/*.patch; do git apply "$p" && echo "applicata $(basename "$p")"; done
+          mkdir -p /tmp/s/class/dmi/id "/tmp/s/bus/pci/devices/0000:00:14.0"
+          echo "B85M-E45 (MS-7817)" > /tmp/s/class/dmi/id/board_name; echo 0x8086 > "/tmp/s/bus/pci/devices/0000:00:14.0/vendor"; echo 0x8c31 > "/tmp/s/bus/pci/devices/0000:00:14.0/device"
+          python3 -c 'import importlib.util as u, pathlib, sys; s=u.spec_from_file_location("x", sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); sys.exit(m.main(pathlib.Path("/tmp/s")))' \
+            "$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live/anathema/usb-porte.py" > /tmp/usbmap.txt; cat /tmp/usbmap.txt
+          cp "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/hml_b85.rs" crates/anathema-xboot/tests/
+          HML_USBMAP=/tmp/usbmap.txt cargo test -q -p anathema-xboot --test hml_b85 --test usbmap 2>&1 | tail -15; [ "${PIPESTATUS[0]}" = 0 ]
+          git init -q /tmp/d && cd /tmp/d && git fetch -q --depth 1 https://github.com/summythq/anathema-drivers "$DRIVER_REV" && git checkout -q FETCH_HEAD
+          for f in AnathemaRE.cpp Info.plist info.c re.cpp re_var.h rtl81x9reg.h; do cmp "/tmp/a/tools/m27/kext/AnathemaRE/$f" "AnathemaRE/$f"; done
+          cmp /tmp/a/tools/m27/kext/shared/pci_quiet.h shared/pci_quiet.h
+          # il test ufficiale sui nostri sorgenti corretti
+          cp -R AnathemaRE/tests /tmp/a/tools/m27/kext/AnathemaRE/; mkdir -p /tmp/a/tools/m27/kext/AnathemaRGE/tests; cp -R AnathemaRGE/tests/stub /tmp/a/tools/m27/kext/AnathemaRGE/tests/
+          bash /tmp/a/tools/m27/kext/AnathemaRE/tests/run.sh && echo "driver Realtek: test riusciti"
 
-      - name: Controlli
-        env:
-          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+  simulatore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    if: ${{ !inputs.solo_test && !inputs.assistenza && inputs.base_nuova == '' }}
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # installer-v0.1.5, come la guida di questo ramo
+      CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
+      MINUTI: ${{ inputs.minuti }}
+      SMP: ${{ inputs.smp }}
+      UN_AVVIO: ${{ inputs.un_avvio }}
+    steps:
+      - name: Macchina giusta (Intel, per un Haswell simulato)
+        env: { GH_TOKEN: "${{ github.token }}", TENTATIVO: "${{ inputs.tentativo }}" }
+        run: |
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
+          grep -q GenuineIntel /proc/cpuinfo && exit 0
+          if [ "$TENTATIVO" -lt 8 ]; then
+            gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f chiavetta_da="$CHIAVETTA_DA" \
+              -f minuti="$MINUTI" -f smp="$SMP" -f un_avvio="$UN_AVVIO" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina AMD: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else echo "::error::Troppe macchine sbagliate di fila."; fi
+          exit 1
+      - uses: actions/checkout@v4
+      - name: Spazio di lavoro
+        env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
-          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
-          case "$I219" in *[!a-z0-9=,_-]*) echo "::error::opzioni I219 non ammesse"; exit 1 ;; esac
-          for v in $INTERRUTTORI; do
-            case $v in M27_NET*=[01]|M27_HDA=[01]|M27_CPUS=[01]) ;; *) echo "::error::interruttore non ammesso: $v"; exit 1 ;; esac
-          done
-          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
-
-      - name: Spazio di lavoro
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
-                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
           GB=$((1024 * 1024 * 1024)); pvs=()
           root_free=$(df --output=avail -B1 / | tail -1)
-          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          sudo fallocate -l $((root_free - 8 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
           if mountpoint -q /mnt; then
             mnt_free=$(df --output=avail -B1 /mnt | tail -1)
             sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
           fi
           sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
-          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
-          sudo chmod 777 /work && df -h /work
-
-      - name: QEMU di Anthem (I219, AR8171/Killer, RTL8168, ALC1220, xHCI con 16 porte USB 2)
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          mkdir -p /work/tmp; df -h /work
+      - name: Attrezzi, QEMU con la rete Realtek e il codec ALC887 finti
         run: |
-          sudo docker build -q -t hml-qemu-anthem tools/ricerca-latitude/e3
-          sudo docker run --rm hml-qemu-anthem sh -c 'qemu-system-x86_64 --version | head -1
-            for d in i219 ar8171 rtl8168 hda-alc1220 intel-hda qemu-xhci nvme pcie-root-port; do
-              qemu-system-x86_64 -device help 2>&1 | grep -q "name \"$d\"" && echo "  $d: c è" || { echo "  $d: MANCA"; exit 1; }
-            done
-            qemu-system-x86_64 -device qemu-xhci,help 2>&1 | grep -E "p2|p3|usb2-first"
-            qemu-system-x86_64 -device intel-hda,help 2>&1 | grep -E "device-id" || echo "  intel-hda senza device-id"'
-
-      - name: Copia personale cifrata
-        env:
-          GH_TOKEN: ${{ github.token }}
+          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk ntfs-3g p7zip-full >/dev/null
+          for c in "$H7" "$A34"; do git fetch -q --depth 1 origin "$c"; done
+          mkdir -p /work/sim /work/a34; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu tools/ricerca-igpu/conta-rete.py | tar -x -C /work/sim
+          git archive "$A34" tools/ricerca-desktop/a34/desktop.py | tar -x -C /work/a34
+          sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools
+          sudo docker image prune -f >/dev/null; df -h / /work | cat
+      - name: Gli altri dischi del PC (una vecchia EFI di OpenCore, Windows)
         run: |
-          sudo apt-get install -y -qq socat mtools >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat mtools; }
+          echo "file finto della prova" > /work/finto
+          fai() { # fai FILE TIPO PERCORSI...
+            local f=$1 t=$2; shift 2; truncate -s 3G "$f"; sgdisk -n 1:2048:+200M -t 1:EF00 -n 2:0:0 -t 2:"$t" "$f" >/dev/null
+            local l; l=$(sudo losetup -P --find --show "$f"); sudo udevadm settle || true; sudo mkfs.vfat -F 32 "${l}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${l}p1" /mnt/e
+            for x in "$@"; do sudo mkdir -p "/mnt/e/$(dirname "$x")"; sudo cp /work/finto "/mnt/e/$x"; done; sudo umount /mnt/e
+            sudo mkntfs -Q -q -L DATI "${l}p2" >/dev/null; sudo losetup -d "$l"; }
+          fai /work/opencore.raw 0700 EFI/OC/OpenCore.efi EFI/OC/config.plist EFI/BOOT/BOOTx64.efi
+          fai /work/windows.raw 0700 EFI/Microsoft/Boot/bootmgfw.efi EFI/BOOT/BOOTx64.efi
+          truncate -s 1G /work/usb3.raw; mkdir -p /work/srv; head -c 209715200 /dev/urandom > /work/srv/prova.bin; echo "impronta del file di rete: $(sha256sum /work/srv/prova.bin | cut -c1-16)"
+          for d in opencore windows; do cp --sparse=always /work/$d.raw /work/$d.orig; done
+          cat > /work/confronta.sh <<'FINE'
+          export MTOOLS_SKIP_CHECK=1; cd /work; rc=0      # confronta.sh TITOLO [dopo]: esce con 1 se è cambiato altro che NvVars
+          for d in opencore windows; do
+            if [ "${2:-}" = dopo ]; then p=rif f=($d.orig $d.rif $d.raw) n=raw; else p=orig f=($d.orig $d.rif) n=rif; fi
+            echo "-- $1: $d"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/confronta.py" "${f[@]}" || rc=1
+            sudo mdir -a -/ -i $d.$n@@1048576 ::/ | grep -vE '^$|Total|bytes' > $d.ora; sudo mdir -a -/ -i $d.$p@@1048576 ::/ | grep -vE '^$|Total|bytes' > $d.era; diff $d.era $d.ora || true
+          done; exit $rc
+          FINE
+          # il firmware da solo, senza macOS: tocca i dischi?
+          sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars-solo.fd
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 90 qemu-system-x86_64 -machine q35,accel=kvm,smm=on \
+            -cpu host -m 2G -display none -no-reboot -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+            -drive if=pflash,format=raw,file=vars-solo.fd -nic none -drive file=opencore.raw,format=raw,if=none,id=d0 -device ide-hd,drive=d0,bus=ide.0 \
+            -drive file=windows.raw,format=raw,if=none,id=d1 -device ide-hd,drive=d1,bus=ide.1 || true
+          # il riferimento: i dischi come li lascia il firmware da solo; macOS parte da lì
+          for d in opencore windows; do sudo cp --sparse=always /work/$d.raw /work/$d.rif; done
+          set -o pipefail; bash /work/confronta.sh "firmware da solo" | tee /work/confronto-firmware.log
+
+      - name: Chiavetta completa già fatta (cifrata), aperta come sul PC
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
+        run: |
           for t in 1 2 3; do
-            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
-            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
-            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+            gh run download "$CHIAVETTA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D "/work/arc-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La chiavetta non si scarica."; exit 1; }; rm -rf "/work/arc-$t"; sleep 20
           done
-          mv "/work/copia-$t" /work/copia
-          ls -lh /work/copia
-
-      - name: Apertura della copia
-        env:
-          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
-        run: |
-          f=$(ls /work/copia/*.aes)
-          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
-            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
-            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
-          rm -f /work/copia/*.aes
-          ls -l /work/m27/stick /work/m27/deb
-
-      - name: Chiavetta da PC fisso (solo il passo 70)
-        run: |
-          set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
-            -e HML_INTERRUTTORI="$INTERRUTTORI" -v /work:/work \
-            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-desktop/a34:/a34:ro" \
-            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /a34/chiavetta-a34.sh' 2>&1 | tail -70
-          echo "== kcbuild: simboli aperti"; grep -A45 '^UNRESOLVED' /work/kcbuild-a34.log || echo "(nessuno)"
-
-      - name: Disco con macOS 27 (scritto come fa la live) e dischi vuoti di prova
+          LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta "/work/arc-$t/hackmate-live-macos27.7z" hackmate-live-macos27.img >/dev/null
+          rm -rf /work/arc-*; ls -ls /work/chiavetta; df -h /work | tail -1
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; echo "LC=$L" >> "$GITHUB_ENV"
+          P=$(sudo blkid -L HML-MACOS27); echo "partizione $P"; sudo mkdir -p /mnt/m27 && sudo mount "$P" /mnt/m27
+          A=/mnt/m27/alpine; echo "A=$A" >> "$GITHUB_ENV"; sudo ls "$A/work/m27/corredo"; df -h /mnt/m27 | tail -1
+          sudo grep -Eq "^$ANATHEMA_REV( |$)" "$A/work/m27/corredo/anathema" || { echo "::error::Questa chiavetta è fatta con un'altra versione di Anathema."; exit 1; }
+          sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
+          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+          mkdir -p /work/T; T=/work/T SRC=$PWD sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
+          sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
+          # /sys del PC vero, solo quello che legge usb-porte.py
+          S=/work/sys; mkdir -p $S/class/dmi/id "$S/bus/pci/devices/0000:00:14.0"/usb{3,4}
+          echo "B85M-E45 (MS-7817)" > $S/class/dmi/id/board_name; echo 0x8086 > "$S/bus/pci/devices/0000:00:14.0/vendor"; echo 0x8c31 > "$S/bus/pci/devices/0000:00:14.0/device"
+          echo 480 > "$S/bus/pci/devices/0000:00:14.0/usb3/speed"; echo 5000 > "$S/bus/pci/devices/0000:00:14.0/usb4/speed"
+          sudo mkdir -p "$A/sys"; sudo mount --bind $S "$A/sys"
+      - name: La scelta della guida, e «Installa su un disco» senza rete
         run: |
           set -o pipefail
-          truncate -s 40G /work/usb.raw
-          loop=$(sudo losetup --find --show /work/usb.raw)
-          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
-            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
-            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
-          sudo losetup -d "$loop"
-          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
-          truncate -s 2G /work/nvme.raw; truncate -s 3G /work/sata.raw; truncate -s 1G /work/dati.raw
-          ls -ls /work/*.raw
-          echo "== partizione EFI"; MTOOLS_SKIP_CHECK=1 mdir -i "/work/$ESP" ::/anathema | head -20
-
-      - name: Servizio di prova nel disco
+          sudo python3 tools/ricerca-desktop/b85/piano.py "$A" > /work/variabili; cat /work/variabili
+          fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
+          mapfile -t V < /work/variabili
+          fase "${V[@]}" bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
+          truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw); echo "D=$D" >> "$GITHUB_ENV"
+          # come la guida: modello e misura del disco scelto (il disco finto non ha modello), ricontrollati prima di scrivere
+          # e una cartella di prova per l'aggancio HML_NEL_DISCO: un file e un programma da aprire in /Applications
+          N="$A/hml/nel-disco/prova/radice"; P="$N/Applications/HackMate Prova.app/Contents"; sudo mkdir -p "$N/usr/local/hackmate-prova" "$P/MacOS"
+          echo "messo da nel_disco" | sudo tee "$N/usr/local/hackmate-prova/nota.txt" >/dev/null; printf '#!/bin/sh\necho "aperto da $(/usr/bin/id -un)" > /tmp/hml-nel-aperto\nsleep 90\n' | sudo tee "$P/MacOS/avvia" >/dev/null
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>avvia</string><key>CFBundleIdentifier</key><string>org.hackmate.prova</string><key>CFBundleName</key><string>HackMate Prova</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' | sudo tee "$P/Info.plist" >/dev/null
+          fase HML_CPUS=tutti HML_NEL_DISCO=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
+          sudo grep -qx 'processori=tutti' "$A/work/m27/scritto.txt"; sudo grep -qx 'aggiunte=cestino,prova' "$A/work/m27/scritto.txt"; sudo cat "$A/work/logs/usb-aggiunta-prova.log"
+          echo "== partizione EFI"; export MTOOLS_SKIP_CHECK=1; sudo mdir -i "$D@@20480" ::/anathema | tail -20
+          echo "usbmap.txt: $(sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt -)"
+          sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt - | grep -qx '8086:8c31 1,2,3,4,5,6,7,9=usb3,10=usb3,11=usb3,12=usb3,16=usb3,17=usb3,20=usb3,21=usb3'
+          echo "argomenti: $(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs.txt -)"; echo "di prima: $(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs-prima.txt -)"
+          [ -z "$(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | grep -o 'cpus=')" ]; [ -n "$(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs-prima.txt - | grep -o ' cpus=1 ')" ]
+      - name: Servizio di prova e accesso automatico, solo in questo disco
         run: |
-          R=/work/radice; rm -rf "$R"
-          python3 -I tools/ricerca-desktop/a34/desktop.py radice "$R"
-          sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
-            AM=/work/anathema-media; dove=
-            for n in 1 2 3 4 5; do
-              r=$($AM apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
-              if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
-            done
-            [ -n "$dove" ] || { echo "nessun volume M27 modificabile"; exit 1; }
-            echo "volume: $dove"
-            ops=""
-            for d in /usr/local /usr/local/hml-desk /Library/LaunchDaemons; do
-              $AM apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops="$ops mkdir $d --mode 755 --owner 0:0"
-            done
-            for f in prova.sh tono1000.wav tono440.wav; do
-              m=644; [ $f = prova.sh ] && m=755
-              ops="$ops put /usr/local/hml-desk/$f --from /work/radice/usr/local/hml-desk/$f --mode $m --owner 0:0"
-            done
-            P=/Library/LaunchDaemons/org.hackmate.desktop-a34.plist
-            $AM apfs-edit "$dove" --volume M27 $ops put $P --from /work/radice$P --mode 644 --owner 0:0 | tail -5
-            for f in /usr/local/hml-desk/prova.sh /usr/local/hml-desk/tono1000.wav $P; do
-              echo "   $f: $($AM apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"
-            done'
-          mkdir -p /work/srv && head -c 16777216 /dev/urandom > /work/srv/prova16
-          echo "sha256 del file di prova: $(sha256sum /work/srv/prova16 | cut -c1-16)"
-
-      - name: macOS 27 sulla scheda madre Z170 finta (QEMU)
+          B=tools/ricerca-desktop/b85; H=$A/work/hmlprova; sudo mkdir -p "$H"
+          python3 -I /work/a34/tools/ricerca-desktop/a34/desktop.py radice /work/radice >/dev/null
+          sudo cp $B/prova.sh $B/org.hackmate.b85.plist $B/accesso.py "$H/"; sudo cp /work/radice/usr/local/hml-desk/tono1000.wav "$H/tono.wav"
+          sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+            set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
+            for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+            [ -n "$dove" ]; L=/Library/Preferences/com.apple.loginwindow.plist
+            $AM "$dove" --volume M27 get $L --out $H/vecchio.plist >/dev/null 2>&1 && v=$H/vecchio.plist || v=-
+            python3 -I $H/accesso.py /work/m27/credentials $v $H/kc $H/nuovo.plist
+            ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
+            $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
+              put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/tono.wav --from $H/tono.wav --mode 644 --owner 0:0 \
+              put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 \
+              put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0 | tail -3
+            rm -rf $H' "$D"
+          # la stessa riga delle porte anche per il controller USB del simulatore, che ha un altro codice (stesse 15+6 porte)
+          export MTOOLS_SKIP_CHECK=1; sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt - > /work/u; sed 's/^8086:8c31/1b36:000d/' /work/u >> /work/u2; cat /work/u /work/u2 > /work/usbmap.txt
+          sudo mcopy -o -i "$D@@20480" /work/usbmap.txt ::/anathema/usbmap.txt
+          sync; sudo losetup -d "$D"
+          sudo umount "$A/sys" "$A/proc"; sudo umount -l "$A/dev"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta /work/tmp; df -h /work | tail -1
+      - name: macOS 27 sul PC B85 finto
         run: |
-          cd /work
-          export MTOOLS_SKIP_CHECK=1
-          case "$CODEC" in
-            alc1150) COD="vendor-id=0x10ec0900,coef7=0x2,strict-reset=on" ;;
-            alc892)  COD="vendor-id=0x10ec0892,strict-reset=on" ;;
-            *)       COD="strict-reset=on" ;;
-          esac
-          rete() {    # $1 = numero (11..13), $2 = dispositivo
-            echo "-netdev user,id=n$1,net=10.0.$1.0/24 -object filter-dump,id=f$1,netdev=n$1,file=/work/rete-$1.pcap -device $2,netdev=n$1"
-          }
-          DEV="-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
-            -device pcie-root-port,id=rp1,chassis=1,slot=1 -device pcie-root-port,id=rp2,chassis=2,slot=2 \
-            -device pcie-root-port,id=rp3,chassis=3,slot=3 \
-            $(rete 11 i219,$I219) $(rete 12 ar8171,device-id=0xe0a1,bus=rp1) $(rete 13 rtl8168,hwrev=0x541,bus=rp2) \
-            -drive file=nvme.raw,format=raw,if=none,id=nv -device nvme,serial=hmla34nvme,drive=nv,bus=rp3 \
-            -drive file=sata.raw,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1 \
-            -audiodev wav,id=a0,path=/work/uscita.wav -device intel-hda,id=hda,device-id=0xa170 \
-            -device hda-alc1220,id=codec,bus=hda.0,audiodev=a0,tap=/work/presa,$COD \
-            -device qemu-xhci,id=xhci,p2=16,p3=10,usb2-first=on \
-            -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
-            -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
-            -drive file=dati.raw,format=raw,if=none,id=dati -device usb-storage,bus=xhci.0,port=10,drive=dati"
-          echo "dispositivi: $DEV" | tr -s ' '
-          avvia() {   # $1 = nome, $2 = secondi
-            local t0 run w
-            t0=$(date +%s)
-            echo "== avvio $1 ($(( $2 / 60 )) minuti)"
-            # chi guarda: andamento ogni minuto e, quando il servizio lo chiede, le cuffie infilate nella presa davanti
-            ( c=0; cuffie=; while true; do sleep 20; c=$((c + 1))
-                if [ -z "$cuffie" ] && sudo grep -aq "HMLDESK cuffie-ora" "/work/serial-$1.log" 2>/dev/null; then
-                  cuffie=1; echo "qom-set codec jack-headphone true" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1
-                  echo "[$(date -u +%H:%M:%S)] $1: cuffie infilate" | sudo tee -a /work/andamento.txt
-                  sleep 2; echo "qom-get codec route" | sudo socat - UNIX-CONNECT:/work/mon.sock 2>&1 | tr -d '\r' | grep -av '^(qemu)' | sed "s/^/   via audio dopo le cuffie: /" | sudo tee -a /work/andamento.txt
-                fi
-                [ $((c % 3)) = 0 ] && echo "[$(date -u +%H:%M)] $1: seriale $(sudo wc -l < /work/serial-$1.log 2>/dev/null || echo 0) righe, HMLDESK $(sudo grep -ac HMLDESK /work/serial-$1.log 2>/dev/null || echo 0)" | sudo tee -a /work/andamento.txt
-              done ) &
-            w=$!
-            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e DEV="$DEV" -e NOME="$1" hml-qemu-anthem sh -c '
-              command -v python3 >/dev/null || apk add -q --no-cache python3 >/dev/null
+          cd /work; read -r M1 M2 <<<"$MINUTI"; export MTOOLS_SKIP_CHECK=1; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc
+          sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+          avvia() { # avvia NOME MINUTI
+            local n=$1 t0 g run; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
+            ( fine=0; while sleep 30; do
+                echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
+                echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/schermo.py" s.ppm 2>/dev/null)" >> "schermo-$n.log"; sudo rm -f s.ppm
+                if sudo grep -aqE 'HMLB85 CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 5 ] || { echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; fi
+              done ) & g=$!
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 sh -c '
               (cd /work/srv && python3 -m http.server 8080 >/dev/null 2>&1) &
-              cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
-              exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
-                -global driver=cfi.pflash01,property=secure,value=on \
+              n=$1; exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$2" -smp "$3" -m 8G -display none -no-reboot \
+                -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
                 -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-                -monitor unix:/work/mon.sock,server,nowait \
-                -m 8G -smp 1 -vga std -serial file:/work/serial-$NOME.log -nic none $DEV' \
-              "$2" "$CPU_QEMU" 2> "/work/qemu-$1.log" || true
-            kill "$w" 2>/dev/null || true
-            run=$(( $(date +%s) - t0 ))
-            echo "QEMU ($1) è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
-            [ "$run" -ge 60 ] || { sudo cat "/work/qemu-$1.log"; echo "::error::QEMU ($1) si è fermato subito"; }
-            mkdir -p "/work/$1"; sudo mv /work/rete-1?.pcap /work/uscita.wav /work/presa-*.wav "/work/$1/" 2>/dev/null || true
-            mcopy -n -i "/work/$ESP" ::/anathema/boot.log "/work/$1/boot.log" 2>/dev/null || echo "(boot.log non c'è sulla partizione EFI)"
+                -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log -vga none \
+                -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
+                -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
+                -object filter-dump,id=f0,netdev=n0,file=/work/rete-$n.pcap,maxlen=128 \
+                -audiodev wav,id=a1,path=/work/audio-$n.wav -device intel-hda,device-id=0x8c20,subsystem-vendor-id=0x1462,subsystem-device-id=0xf817,id=hda,addr=1b.0 \
+                -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc887 \
+                -device qemu-xhci,id=xhci,p2=15,p3=6,usb2-first=on,addr=14.0 -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+                -drive file=usb3.raw,format=raw,if=none,id=u3 -device usb-storage,bus=xhci.0,port=1,drive=u3 \
+                -drive file=opencore.raw,format=raw,if=none,id=d0 -device ide-hd,drive=d0,bus=ide.0 -drive file=windows.raw,format=raw,if=none,id=d1 -device ide-hd,drive=d1,bus=ide.1 \
+                -drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap -device ide-hd,drive=d2,bus=ide.2,bootindex=0' \
+              "$(($2 * 60))" "$n" "$CPU" "$SMP" 2> "qemu-$n.log" || true
+            kill $g 2>/dev/null || true; run=$(( $(date +%s) - t0 )); echo "acceso $((run / 60)) minuti e $((run % 60)) secondi"; head -5 "qemu-$n.log"
+            for f in boot.log boot-try.log; do sudo mcopy -n -i "mac.raw@@20480" "::/anathema/$f" "$n-$f" 2>/dev/null || true; done
+            sudo chmod a+r ./*.log; [ "$run" -ge 60 ] || { echo "::error::QEMU si è fermato subito"; exit 1; }
+            bash /work/confronta.sh "dopo l'avvio $n" dopo | tee "confronto-$n.log"
           }
-          if [ "$PROVE" != senza ]; then avvia mappa $((MINUTI * 60)); fi
-          if [ "$PROVE" != mappa ]; then
-            : > /work/vuoto; mcopy -o -i "/work/$ESP" /work/vuoto ::/anathema/no-usb-map && echo "messo \\anathema\\no-usb-map"
-            avvia senza 420
-            mdel -i "/work/$ESP" ::/anathema/no-usb-map || true
-          fi
-
+          avvia tutti "$M1"
+          grep -aq 'HMLB85 CHIUSO' serial-tutti.log || { echo "::error::il primo avvio non è arrivato in fondo"; exit 1; }
+          grep -aq "HMLB85 ESITO processori ${SMP%%,*}" serial-tutti.log || { echo "::error::il primo avvio non è partito con tutti i processori"; exit 1; }
+          grep -aq 'HMLB85 ESITO disco allargato SI' serial-tutti.log || { echo "::error::al primo avvio macOS non si è allargato a tutto il disco"; exit 1; }
+          sudo sgdisk -p mac.raw | tail -4
+          # la risoluzione chiesta al firmware (\anathema\xgop); poi la partizione EFI resta «sporca», come dopo un blocco, e la
+          # riporta a un processore la funzione vera della voce F9 (hana.cpu_disks e hana.cpu_back)
+          printf 1920x1080 > xg; sudo mcopy -o -i mac.raw@@20480 xg ::/anathema/xgop; sudo mcopy -n -i mac.raw@@20480 ::/anathema/xargs.txt - > xa
+          L=$(sudo losetup -P --find --show mac.raw); sudo udevadm settle || true
+          sudo env PYTHONPATH="$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live" python3 - "$L" <<'FINE'
+          import sys
+          import hmlanathema as h
+          dev = sys.argv[1] + "p1"
+          with open(dev, "r+b") as f:
+              b = f.read(512); pos = 0x41 if b[82:87] == b"FAT32" else 0x25
+              f.seek(0); f.write(b[:pos] + bytes([b[pos] | 1]) + b[pos + 1:])
+          print("partizione EFI segnata come non chiusa bene:", "FAT32" if pos == 0x41 else "FAT12/16")
+          for d in h.cpu_disks(): print({k: d[k] for k in ("dev", "cpus", "try", "before")})
+          assert [(d["dev"], d["cpus"], d["before"]) for d in h.cpu_disks()] == [(dev, "tutti", True)]
+          ok, msg = h.cpu_back(dev); print(ok, msg)
+          assert ok and [d["cpus"] for d in h.cpu_disks()] == ["1"]
+          FINE
+          # e il caso peggiore: la partizione che Linux non apre nemmeno in lettura; poi il secondo avvio parte da lì
+          sudo env PYTHONPATH="$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live" python3 "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/efi-rovinata.py" "$L"
+          sudo losetup -d "$L"; sudo mcopy -n -i mac.raw@@20480 ::/anathema/xargs.txt - > xb; echo "argomenti: $(cat xb)"
+          [ "$(sed 's/ cpus=1 / /' xb)" = "$(cat xa)" ] || { echo "::error::è cambiato altro negli argomenti"; exit 1; }
+          [ "$UN_AVVIO" != true ] || { echo "senza il secondo avvio, come chiesto"; exit 0; }
+          avvia uno "$M2"
+          sudo mdir -i mac.raw@@20480 ::/anathema | grep -iE 'xargs|boot' || true
+          grep -aq 'HMLB85 CHIUSO' serial-uno.log || { echo "::error::il secondo avvio non è arrivato in fondo"; exit 1; }
+          grep -aq 'HMLB85 ESITO processori 1' serial-uno.log || { echo "::error::il secondo avvio non è tornato a un processore"; exit 1; }
       - name: Registri (solo testo)
         if: always()
         run: |
-          cd /work 2>/dev/null || exit 0
-          sudo chmod -R a+r serial-*.log qemu-*.log kcbuild-a34.log mappa-a34.txt xargs-a34.txt andamento.txt mappa senza 2>/dev/null || true
-          echo "== interruttori della collezione: ${INTERRUTTORI:-nessuno}; codec $CODEC; I219 $I219"
-          echo "== argomenti di avvio: $(cat xargs-a34.txt 2>/dev/null)"
-          echo "== andamento"; cat andamento.txt 2>/dev/null
-          for nome in mappa senza; do
-            [ -f "serial-$nome.log" ] || continue
-            s=serial-$nome.log
-            echo; echo "################ avvio $nome ################"
-            echo "== QEMU"; grep -av "^$" "qemu-$nome.log" | head -12
-            echo "== caricatore: mappa USB, xHCI, processori, orologio (seriale)"
-            grep -aiE "usb map|xhci|msi vector|no-usb-map|cpus|tsc|lapic|FSB|_S3|S3 " "$s" | awk '!s[$0]++' | cut -c1-220 | head -40
-            if [ -f "$nome/boot.log" ]; then echo "== boot.log della partizione EFI (righe usb, xhci, tsc)"; grep -aiE "usb|xhci|tsc|cpu" "$nome/boot.log" | head -30; fi
-            echo "== traffico per scheda (solo numeri; 11 I219-V, 12 Killer E2400, 13 RTL8111H)"
-            for f in "$nome"/rete-1?.pcap; do
-              [ -f "$f" ] || continue
-              echo "-- $(basename "$f" .pcap)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" "$f" | sed 's/^/   /'
-            done
-            echo "== audio arrivato alle prese del codec (1000 Hz = prima prova, uscita di linea; 440 Hz = seconda, dopo le cuffie)"
-            python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/a34/desktop.py" wav "$nome"/uscita.wav "$nome"/presa-*.wav
-            echo "== quello che vede macOS e righe dei driver"
-            python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/a34/desktop.py" rapporto "$s"
-            echo "== root e disco di avvio"; grep -aiE "Still waiting for root|root device|BSD root|mounted root|apfs_vfsop_mount" "$s" | awk '!s[$0]++' | cut -c1-200 | head -12
-            echo "== kext che non si caricano o simboli mancanti"
-            grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|unresolved" "$s" | awk '!s[$0]++' | cut -c1-220 | head -20
-            echo "== programmi della scrivania"; for p in WindowServer loginwindow configd coreaudiod; do echo "   $p: $(grep -ac "$p" "$s") righe"; done
-            echo "== arresti anomali"; grep -aE "m27aot-crash|Crashed|SIGSEGV|SIGABRT" "$s" | awk '!s[$0]++' | cut -c1-220 | head -15
-            echo "== panic"; grep -a -m1 -A25 "panic(cpu" "$s" | cut -c1-220 || true
-            echo "== righe della seriale: $(wc -l < "$s")"
-            echo "== ultime righe"; tail -n 20 "$s" | cut -c1-200
+          cd /work 2>/dev/null || exit 0; sudo chmod a+r ./*.log ./*.pcap ./*.wav 2>/dev/null || true; mkdir -p rapporto
+          for n in tutti uno; do s=serial-$n.log; [ -f "$s" ] || continue
+            echo; echo "################ $n ################"
+            echo "== prova"; grep -a HMLB85 "$s" | tr -d '\r' | sed 's/.*HMLB85/HMLB85/' | awk '!v[$0]++' | cut -c1-230 | head -260
+            echo "== caricatore: schermo, porte USB, processori"; grep -aihE '^gop|gop:|usb map|override|cpus=|xargs|kext collection|refus' "$s" "$n"-boot*.log 2>/dev/null | awk '!v[$0]++' | cut -c1-240 | head -50
+            echo "== driver"; grep -aE 'AnathemaRE|IOAudioHDA|AnathemaGA|HMLGraficaIntel|AppleIntel|AppleAHCI' "$s" | grep -av HMLB85 | awk '!v[$0]++' | cut -c1-220 | head -50
+            echo "== schermo (solo numeri)"; awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' "schermo-$n.log" | tail -40
+            echo "== audio uscito dalle prese"; python3 -I a34/tools/ricerca-desktop/a34/desktop.py wav "audio-$n.wav" 2>/dev/null | head -20
+            echo "== rete"; python3 -I sim/tools/ricerca-igpu/conta-rete.py "rete-$n.pcap" | head -20
+            echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' "$s" | awk '!v[$0]++' | cut -c1-200 | head -10; grep -a -m1 -A25 'panic(cpu' "$s" | cut -c1-200 || true
+            echo "== ultime righe ($(wc -l < "$s") in tutto)"; tail -8 "$s" | cut -c1-180
+            cp "$s" "qemu-$n.log" "schermo-$n.log" rapporto/ 2>/dev/null || true
           done
-          mkdir -p /work/rapporto && cp serial-*.log qemu-*.log kcbuild-a34.log mappa-a34.txt xargs-a34.txt andamento.txt /work/rapporto/ 2>/dev/null || true
-          for nome in mappa senza; do [ -f "$nome/boot.log" ] && cp "$nome/boot.log" "/work/rapporto/boot-$nome.log"; done; true
-
-      - name: Carica i registri
+          echo "== gli altri dischi: identici?"; cat confronto-*.log; cp confronto-*.log rapporto/ 2>/dev/null || true; bash /work/confronta.sh "alla fine" dopo || { echo "::error::un altro disco è cambiato"; exit 1; }
+          { echo '```'; grep -ah 'HMLB85 ESITO' serial-*.log | tr -d '\r'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Programmi caduti, a confronto con la base di prima (52386141340)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: registri-desktop-a34
-          path: /work/rapporto/
-          if-no-files-found: ignore
-          retention-days: 30
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          [ -f /work/serial-tutti.log ] || exit 0
+          gh run download 52386141340 -R "$GITHUB_REPOSITORY" -n registri-b85 -D /work/prima || { echo "::warning::registri di prima non trovati"; exit 0; }
+          python3 -I tools/ricerca-desktop/base-nuova/caduti.py /work/prima/serial-tutti.log /work/serial-tutti.log || echo "::warning::cadono programmi che prima non cadevano"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-b85, path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
+
+  base-nuova:
+    if: ${{ inputs.base_nuova != '' }}
+    uses: ./.github/workflows/prova-base-nuova.yml
+    with:
+      parti: ${{ inputs.base_nuova }}
+      copia_nuova: ${{ inputs.copia_nuova }}
+      chiavetta_da: ${{ inputs.chiavetta_da }}
+      tentativo: ${{ inputs.tentativo }}
+    secrets: inherit
+
+  assistenza-mac:
+    strategy: { fail-fast: false, matrix: { macchina: [macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 30
+    if: ${{ inputs.assistenza && inputs.solo_test }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Solo la finestra
+        if: inputs.parti == 'sonda'
+        run: |
+          sudo cp -R "rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app" /Applications/
+          python3 -u tests/prova_finestra.py; rc=$?; cat /tmp/hml-err; exit $rc
+        shell: bash {0}
+      - name: Motore su un Mac vero, con il perl di macOS
+        if: inputs.parti != 'sonda'
+        run: sw_vers; /usr/bin/perl -v | sed -n 2p; HML_PROVA_ROOT=1 python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
+      - name: Rapporto vero, senza dati privati
+        if: ${{ always() && inputs.parti != 'sonda' }}
+        run: |
+          app="rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+          sudo cp -R "$app" /Applications/; ls -lR "/Applications/HackMate Assistenza.app"
+          time /usr/bin/perl "/Applications/HackMate Assistenza.app/Contents/Resources/motore.pl" --rapporto > dove; f=$(tail -1 dove); cut -c1-200 "$f" | head -420
+          grep -q 'END OF THE REPORT' "$f"
+          for x in "$(ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*IOPlatformSerialNumber" = "\(.*\)"/\1/p')" "$(ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*IOPlatformUUID" = "\(.*\)"/\1/p')" \
+            "$(scutil --get LocalHostName)" "$(id -un)" "$(ifconfig en0 | awk '/ether/{print $2}')"; do
+            [ -n "$x" ] || continue; if grep -qiwF -- "$x" "$f"; then echo "::error::un valore privato è nel rapporto"; exit 1; fi; done; echo "nessun valore privato"
+      - name: La finestra, premuta davvero
+        if: ${{ always() && inputs.parti != 'sonda' }}
+        run: |
+          python3 -u tests/prova_finestra.py; rc=$?; echo "== errori della finestra"; cat /tmp/hml-err; exit $rc
+        shell: bash {0}
+
+  assistenza:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    if: ${{ !inputs.solo_test && inputs.assistenza }}
+    strategy: { fail-fast: false, matrix: { quale: "${{ fromJSON(inputs.quali) }}" } }
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # vuole una chiavetta completa fatta con questa versione (chiavetta_da)
+      CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
+      QUALE: ${{ matrix.quale }}
+      MINUTI: ${{ contains('finestra ingresso caduta', matrix.quale) && '110' || matrix.quale == 'durata' && '225' || '120' }}
+      PARTI: ${{ inputs.parti }}
+      ARRACK: origin/prova/arrack      # risponde.py: preme mouse e tastiera dal monitor di QEMU
+      SMP: ${{ inputs.smp }}
+    steps:
+      - name: Macchina giusta (Intel, per un Haswell simulato)
+        env: { GH_TOKEN: "${{ github.token }}", TENTATIVO: "${{ inputs.tentativo }}" }
+        run: |
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
+          grep -q GenuineIntel /proc/cpuinfo && exit 0
+          if [ "$TENTATIVO" -lt 8 ]; then
+            gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f chiavetta_da="$CHIAVETTA_DA" \
+              -f assistenza=true -f parti="$PARTI" -f quali="[\"$QUALE\"]" -f smp="$SMP" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina AMD: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else echo "::error::Troppe macchine sbagliate di fila."; fi
+          exit 1
+      - uses: actions/checkout@v4
+      - name: Spazio di lavoro
+        env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 8 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          mkdir -p /work/tmp; df -h /work
+      - name: Attrezzi, QEMU con la rete Realtek e il codec ALC887 finti
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk exfatprogs p7zip-full grub-common grub-pc-bin grub-efi-amd64-bin xorriso python3-pil tesseract-ocr tesseract-ocr-ita >/dev/null; tesseract --list-langs | cat
+          git fetch -q --depth 1 origin "$H7"; git fetch -q --depth 1 origin prova/arrack:refs/remotes/origin/prova/arrack
+          mkdir -p /work/sim /work/risponde; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
+          git show "$ARRACK:tools/arrack-m27/risponde.py" > /work/risponde/risponde.py
+          sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools
+          sudo docker image prune -f >/dev/null; df -h / /work | cat
+      - name: Certificato di prova per il portalino finto
+        run: |
+          mkdir -p /work/cert; cd /work/cert
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=CA di prova" -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=10.0.2.2" -keyout server.key -out server.csr 2>/dev/null
+          printf 'subjectAltName=IP:10.0.2.2,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > est
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile est -out server.pem 2>/dev/null; openssl verify -CAfile ca.pem server.pem
+
+      - name: Chiavetta completa già fatta (cifrata), aperta come sul PC
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
+        run: |
+          for t in 1 2 3; do
+            gh run download "$CHIAVETTA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D "/work/arc-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La chiavetta non si scarica."; exit 1; }; rm -rf "/work/arc-$t"; sleep 20
+          done
+          LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta "/work/arc-$t/hackmate-live-macos27.7z" hackmate-live-macos27.img >/dev/null
+          rm -rf /work/arc-*; ls -ls /work/chiavetta; df -h /work | tail -1
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; echo "LC=$L" >> "$GITHUB_ENV"
+          P=$(sudo blkid -L HML-MACOS27); echo "partizione $P"; sudo mkdir -p /mnt/m27 && sudo mount "$P" /mnt/m27
+          A=/mnt/m27/alpine; echo "A=$A" >> "$GITHUB_ENV"; sudo ls "$A/work/m27/corredo"; df -h /mnt/m27 | tail -1
+          sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
+          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+          mkdir -p /work/T; T=/work/T SRC=$PWD sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
+          # l'indirizzo lo scrive la funzione della guida (hana.write_assist_conf); la chiavetta FAT32 la fa quella della voce F9
+          echo "HML_ASSIST_URL='https://10.0.2.2:8443/'" > /work/conf; mkdir -p /work/run
+          truncate -s 200M /work/fat.raw; sgdisk -n 1:2048:0 -t 1:0700 /work/fat.raw >/dev/null; F=$(sudo losetup -P --find --show /work/fat.raw); sudo udevadm settle || true; sudo mkfs.vfat -F 32 -n CHIAVETTA "${F}p1" >/dev/null
+          sudo HML_ASSIST_CONF=/work/conf HML_RUN=/work/run HML_GUIDE_LOG=/work/run/g.log HML_LOG_DIR=/work/run PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 - "$A" "${F}p1" <<'FINE'
+          import sys
+          from pathlib import Path
+          import hmlanathema as hana
+          assert hana.write_assist_conf(Path(sys.argv[1]) / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf")
+          hana.chroot_dir = lambda: Path(sys.argv[1]); assert hana.write_access("base") == "accesso"
+          ok, testo = hana.copy_assist(sys.argv[2]); print(ok, testo); assert ok
+          FINE
+          sudo cat "$A/hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"; sudo losetup -d "$F"
+          # questa si inserisce a macchina accesa (ospite.py)
+          truncate -s 100M /work/calda.raw; sgdisk -n 1:2048:0 -t 1:0700 /work/calda.raw >/dev/null; F=$(sudo losetup -P --find --show /work/calda.raw); sudo udevadm settle || true; sudo mkfs.vfat -F 32 -n CALDA "${F}p1" >/dev/null; sudo losetup -d "$F"; sudo chmod a+rw /work/calda.raw
+          # per durata.sh: MBR con una partizione, come la chiavetta del PC vero; il .dmg è un disco grezzo
+          fa() { truncate -s 100M "/work/$1"; echo ",,$2" | sfdisk -q "/work/$1"; F=$(sudo losetup -P --find --show "/work/$1"); sudo udevadm settle || true; shift 2; sudo "$@" "${F}p1" >/dev/null; sudo losetup -d "$F"; }
+          fa mbr.raw c mkfs.vfat -F 32 -n CALDA; fa esfat.raw 7 mkfs.exfat -L ESFAT; mkdir -p /work/srv; fa srv/prova.dmg c mkfs.vfat -F 32 -n IMMAGINE; sudo chmod a+rw /work/mbr.raw /work/esfat.raw /work/srv/prova.dmg
+          # una ISO in piccolo fatta come la nostra (scripts/05-make-iso.sh e tools/chiavetta-completa.sh): macOS 27 la legge?
+          mkdir -p /work/iso; sudo cp -R "$A/hml/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app" /work/iso/; sudo chmod -R a+rX /work/iso
+          sudo grub-mkrescue --locales="" --themes="" --fonts="" -o /work/iso.raw /work/iso -- -volid HACKMATE_LIVE >/work/run/iso.log 2>&1 || { tail -5 /work/run/iso.log; exit 1; }
+          sudo chmod a+rw /work/iso.raw; b=$(stat -c %s /work/iso.raw); truncate -s $((b + 64 * 1048576)) /work/iso.raw; sgdisk -e /work/iso.raw >/dev/null; sgdisk -n 9:0:+32M -t 9:8300 /work/iso.raw >/dev/null; sgdisk -p /work/iso.raw | tail -7
+          mkdir -p /work/srv; git archive --format=tar.gz --prefix=HackMate-Live-prova/ HEAD > /work/srv/prova.tar.gz     # come l'archivio di GitHub
+          sudo mkdir -p /work/am; sudo cp "$A/work/metal/anathema-media" /work/am/
+          sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
+          # /sys del PC vero, solo quello che legge usb-porte.py
+          S=/work/sys; mkdir -p $S/class/dmi/id "$S/bus/pci/devices/0000:00:14.0"/usb{3,4}
+          echo "B85M-E45 (MS-7817)" > $S/class/dmi/id/board_name; echo 0x8086 > "$S/bus/pci/devices/0000:00:14.0/vendor"; echo 0x8c31 > "$S/bus/pci/devices/0000:00:14.0/device"
+          echo 480 > "$S/bus/pci/devices/0000:00:14.0/usb3/speed"; echo 5000 > "$S/bus/pci/devices/0000:00:14.0/usb4/speed"
+          sudo mkdir -p "$A/sys"; sudo mount --bind $S "$A/sys"
+      - name: La scelta della guida, e «Installa su un disco» senza rete
+        run: |
+          set -o pipefail
+          sudo python3 tools/ricerca-desktop/b85/piano.py "$A" > /work/variabili; cat /work/variabili
+          fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
+          mapfile -t V < /work/variabili
+          fase "${V[@]}" bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
+          truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw); echo "D=$D" >> "$GITHUB_ENV"
+          # come la guida: modello e misura del disco scelto (il disco finto non ha modello), ricontrollati prima di scrivere
+          fase HML_CPUS=tutti HML_NEL_DISCO='assistenza accesso' HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
+          sudo grep -q '^aggiunte=cestino,assistenza,accesso$' "$A/work/m27/scritto.txt"
+          for r in lingua=it tastiera=it; do sudo grep -qx $r "$A/work/m27/scritto.txt"; done      # macOS 27 come lo avranno gli utenti
+          export MTOOLS_SKIP_CHECK=1; echo "argomenti: $(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs.txt -)"
+      - name: Servizio di prova e accesso automatico, solo in questo disco
+        run: |
+          H=$A/work/hmlprova; P=tools/ricerca-desktop/assistenza; sudo mkdir -p "$H"
+          sudo cp $P/prova.sh $P/persona.pl $P/org.hackmate.prova-assistenza.plist tools/ricerca-desktop/b85/accesso.py /work/cert/ca.pem "$H/"; echo "$PARTI" | sudo tee "$H/parti"
+          case $QUALE in finestra) ;; ingresso|caduta) echo "$QUALE" | sudo tee "$H/parti" ;; *) sudo cp $P/durata.sh "$H/prova.sh"; echo "$QUALE" | sudo tee "$H/parti" ;; esac
+          sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+            set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
+            for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+            [ -n "$dove" ]; L=/Library/Preferences/com.apple.loginwindow.plist
+            $AM "$dove" --volume M27 get $L --out $H/vecchio.plist >/dev/null 2>&1 && v=$H/vecchio.plist || v=-
+            python3 -I $H/accesso.py /work/m27/credentials $v $H/kc $H/nuovo.plist
+            ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
+            $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-prova --mode 755 --owner 0:0 \
+              put /usr/local/hml-prova/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-prova/persona.pl --from $H/persona.pl --mode 644 --owner 0:0 \
+              put /usr/local/hml-prova/parti --from $H/parti --mode 644 --owner 0:0 \
+              put /usr/local/hml-prova/ca.pem --from $H/ca.pem --mode 644 --owner 0:0 \
+              put /Library/LaunchDaemons/org.hackmate.prova-assistenza.plist --from $H/org.hackmate.prova-assistenza.plist --mode 644 --owner 0:0 \
+              put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0 | tail -3
+            rm -rf $H' "$D"
+          # la stessa riga delle porte anche per il controller USB del simulatore, che ha un altro codice (stesse 15+6 porte)
+          export MTOOLS_SKIP_CHECK=1; sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt - > /work/u; sed 's/^8086:8c31/1b36:000d/' /work/u >> /work/u2; cat /work/u /work/u2 > /work/usbmap.txt
+          sudo mcopy -o -i "$D@@20480" /work/usbmap.txt ::/anathema/usbmap.txt
+          sync; sudo losetup -d "$D"
+          sudo umount "$A/sys" "$A/proc"; sudo umount -l "$A/dev"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta /work/tmp; df -h /work | tail -1
+      - name: macOS 27 sul PC B85 finto, con chi assiste e chi è davanti
+        run: |
+          cd /work; sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd; touch serial.log schermo.log ospite.log
+          CHIAVETTE=(-drive file=fat.raw,format=raw,if=none,id=u1 -device usb-storage,bus=xhci.0,port=1,drive=u1,id=s1,removable=on -drive file=iso.raw,format=raw,if=none,id=u2,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u2,removable=on)
+          if [[ " finestra ingresso caduta " = *" $QUALE "* ]]; then
+            sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/ospite.py" /work/serial.log /work/qmp.sock /work/cert /work/risponde/risponde.py > ospite.log 2>&1 &
+          else CHIAVETTE=(); sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/chiavette.py" /work/serial.log /work/qmp.sock /work > ospite.log 2>&1 & fi
+          (cd /work/srv && exec python3 -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1) &
+          t0=$(date +%s)
+          ( fine=0; while sleep 30; do
+              echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
+              echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/schermo.py" s.ppm 2>/dev/null)" >> schermo.log; sudo rm -f s.ppm
+              if sudo grep -aqE 'HMLASSIST CHIUSO|^panic\(cpu' serial.log; then fine=$((fine + 1)); [ $fine -lt 4 ] || { echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; fi
+            done ) & g=$!
+          # rete dell'host: 10.0.2.2 dentro macOS è il 127.0.0.1 di questa macchina, dove ascolta il portalino finto
+          sudo docker run --rm --privileged --network host --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout $((MINUTI * 60)) qemu-system-x86_64 \
+            -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp "$SMP" -m 8G -display none -no-reboot \
+            -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+            -monitor unix:/work/mon.sock,server,nowait -qmp unix:/work/qmp.sock,server,nowait -serial file:/work/serial.log -vga none \
+            -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1280,yres=800 \
+            -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
+            -audiodev none,id=a1 -device intel-hda,device-id=0x8c20,subsystem-vendor-id=0x1462,subsystem-device-id=0xf817,id=hda,addr=1b.0 \
+            -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc887 \
+            -device qemu-xhci,id=xhci,p2=15,p3=6,usb2-first=on,addr=14.0 -device usb-kbd,bus=xhci.0,port=3 -device usb-tablet,bus=xhci.0,port=4 \
+            "${CHIAVETTE[@]}" \
+            -drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap -device ide-hd,drive=d2,bus=ide.2,bootindex=0 2> qemu.log || true
+          kill $g 2>/dev/null || true; echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu.log; sleep 8; sudo chmod a+r ./*.log
+          grep -aq 'HMLASSIST CHIUSO' serial.log || { echo "::error::la prova non è arrivata in fondo"; exit 1; }
+      - name: La live legge i registri di macOS dal disco, spento
+        if: ${{ inputs.parti == 'tutto' }}
+        run: |
+          mkdir -p /work/run/area; sudo docker create --name area hml-qemu-b85 >/dev/null; sudo mkdir -p /work/area; sudo docker export area | sudo tar -x -C /work/area
+          sudo mkdir -p /work/area/work/metal; sudo cp /work/am/anathema-media /work/area/work/metal/; sudo mount --rbind /dev /work/area/dev
+          L=$(sudo losetup -P --find --show -r /work/mac.raw); sudo udevadm settle || true; prima=$(sudo sha256sum "${L}p2" | cut -c1-16)
+          sudo HML_RUN=/work/run HML_GUIDE_LOG=/work/run/g.log HML_LOG_DIR=/work/run PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 - <<'FINE' | tee /work/spento.log
+          from pathlib import Path
+          import hmlassist as ha, hmlanathema as hana
+          hana.chroot_dir = lambda: Path("/work/area")
+          livello, testo, dettagli = ha.controllo_macos()
+          righe = ha.pulisci(dettagli).splitlines()
+          print("SPENTO", livello, testo, len(righe), "righe")
+          for t in ("WindowServer", "rapporto-mac-"): print("ESITO spento", t, "SI" if t in dettagli else "NO")
+          print("\n".join(r[:200] for r in righe[:60]))
+          FINE
+          [ "$prima" = "$(sudo sha256sum "${L}p2" | cut -c1-16)" ] && echo "ESITO disco-non-toccato SI" | tee -a /work/spento.log; sudo tail -5 /work/run/g.log || true
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0; sudo chmod a+r ./*.log 2>/dev/null || true; [ -f serial.log ] || exit 0; mkdir -p rapporto
+          echo "== da dentro macOS"; grep -a HMLASSIST serial.log | tr -d '\r' | sed 's/.*HMLASSIST/HMLASSIST/' | cut -c1-250 | head -900
+          echo "== da fuori"; cut -c1-1500 ospite.log
+          echo "== schermo (solo numeri)"; awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' schermo.log | tail -30
+          echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' serial.log | awk '!v[$0]++' | cut -c1-200 | head -20; grep -a -m1 -A25 'panic(cpu' serial.log | cut -c1-200 || true
+          cp serial.log qemu.log schermo.log ospite.log spento.log rapporto/ 2>/dev/null || true
+          { echo '```'; grep -ahoE 'ESITO .*' serial.log ospite.log spento.log | tr -d '\r'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ " finestra ingresso caduta " != *" $QUALE "* ]] || python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/esiti.py" "$QUALE" serial.log ospite.log | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-assistenza-${{ matrix.quale }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }

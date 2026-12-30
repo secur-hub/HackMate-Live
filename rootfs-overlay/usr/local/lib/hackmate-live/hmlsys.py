@@ -92,6 +92,21 @@ def write(path, text: str) -> bool:
         return False
 
 
+def write_whole(path, text: str) -> bool:
+    """Come write(), ma chi legge nello stesso istante trova il testo di prima o quello nuovo, mai un file vuoto o a metà:
+    si scrive accanto e si rinomina. Solo per file normali, non per /sys e /dev."""
+    accanto = Path(f"{path}.{os.getpid()}.nuovo")
+    if not write(accanto, text):
+        return False
+    try:
+        os.replace(accanto, path)
+        return True
+    except OSError as exc:
+        log(f"write {path}: {exc}")
+        accanto.unlink(missing_ok=True)
+        return False
+
+
 def run(cmd: list[str], timeout: float = 15, input_text: str | None = None) -> tuple[int, str]:
     """Esegue un comando; restituisce (codice, output). Mai eccezioni."""
     try:
@@ -745,7 +760,7 @@ def copy_files_to_partition(part: str, files: list[str], folder: str, fstype: st
         dest = mnt / folder
         dest.mkdir(exist_ok=True)
         for f in files:
-            rc, out = run(["cp", str(f), str(dest)], timeout=60)
+            rc, out = run(["cp", "-r", str(f), str(dest)], timeout=60)
             ok = ok and rc == 0
     except OSError as exc:
         log(f"save {part}: {exc}")

@@ -127,6 +127,113 @@ class DiscoIntero(unittest.TestCase):
         self.assertIn("|| echo", scrivi[scrivi.index("passo usb-disco-intero"):], "a failure does not stop the install")
 
 
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class NelDisco(unittest.TestCase):
+    """HML_NEL_DISCO: a ready folder of the live copied into the installed macOS (nel_disco in «scrivi»)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-nel-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        (self.tmp / "w/metal").mkdir(parents=True)
+        (self.tmp / "vol/Library/LaunchDaemons").mkdir(parents=True)
+        (self.tmp / "vol/usr/local").mkdir(parents=True)
+        # fake anathema-media: the M27 volume is the folder vol; --from must be a real file, the parent folder must exist
+        am = self.tmp / "w/metal/anathema-media"
+        am.write_bytes(b"""#!/bin/bash
+q=$(cd "$(dirname "$0")/../.." && pwd); echo "$*" >>"$q/chiamate"; shift
+case $1 in *@p2) ;; *) exit 1 ;; esac
+shift; [ $# -gt 0 ] || { echo "volume M27 (editable)"; exit 0; }
+shift 2
+while [ $# -gt 0 ]; do case $1 in
+stat) [ -e "$q/vol$2" ]; exit ;;
+mkdir) mkdir "$q/vol$2" || exit 1; shift 6 ;;
+put) cp "$4" "$q/vol$2" || exit 1; shift 8 ;;
+*) exit 9 ;;
+esac; done
+""")
+        am.chmod(0o755)
+
+    def put(self, path: str, text: str = "x", mode: int = 0o644, name: str = "prova") -> None:
+        f = self.tmp / "hml/nel-disco" / name / "radice" / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        f.chmod(mode)
+
+    def esegui(self, name: str = "prova") -> subprocess.CompletedProcess:
+        (self.tmp / "hml").mkdir(exist_ok=True)
+        (self.tmp / "hml/x.sh").write_bytes(
+            f'set -euo pipefail; W=w; SRC=w/src\n{funzioni()}\nnel_disco disco "$1"\n'.encode())
+        return subprocess.run(["bash", "hml/x.sh", name], cwd=self.tmp, capture_output=True, text=True, encoding="utf-8")
+
+    def test_the_folder_goes_into_the_volume(self):
+        self.put("usr/local/hackmate/assistenza/avvia.sh", "#!/bin/sh")
+        self.put("usr/local/hackmate/assistenza/con spazio.txt", "ciao")
+        self.put("Library/LaunchDaemons/org.hackmate.prova.plist", "<plist/>")
+        self.put("Library/Application Support/HackMate Prova/dati.txt", "dati")
+        out = self.esegui()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("prova: 4 file nel volume M27 (disco@p2)", out.stdout)
+        vol = self.tmp / "vol"
+        self.assertEqual((vol / "usr/local/hackmate/assistenza/con spazio.txt").read_text(), "ciao")
+        self.assertTrue((vol / "Library/LaunchDaemons/org.hackmate.prova.plist").is_file())
+        calls = (self.tmp / "chiamate").read_text()
+        self.assertRegex(calls, r"put /usr/local/hackmate/assistenza/avvia\.sh --from \S+ --mode 755 --owner 0:0")
+        self.assertRegex(calls, r"put /Library/LaunchDaemons/org\.hackmate\.prova\.plist --from \S+ --mode 644 --owner 0:0")
+        self.assertNotIn("mkdir /Library ", calls, "folders of macOS are left as they are")
+        out = self.esegui()
+        self.assertNotEqual(out.returncode, 0, "what is there already is never replaced")
+        self.assertIn("c'è già nel disco", out.stdout)
+
+    def test_system_places_and_bad_names_are_refused_before_writing(self):
+        for path in ("Applications/x", "Applications/Safari.app/Contents/Info.plist", "Applications/HackMate/x",
+                     "System/Library/x", "Library/Preferences/x.plist", "usr/bin/x", "private/etc/x",
+                     "usr/local/bin/x", "usr/local/hackmate", "Library/Application Support/Altro/x",
+                     "Library/Application Support/com.apple.TCC/TCC.db", "Library/Application Support/HackMate/com.apple.x",
+                     "Library/Logs/x.log", "Library/LaunchDaemons/com.apple.x.plist", "Library/LaunchDaemons/altro.plist",
+                     "Library/LaunchAgents/org.hackmate.x/y.plist", "Library/LaunchDaemons/org.hackmate.x.sh",
+                     "Applications/HackMate.app/Contents/com.Apple.x"):
+            shutil.rmtree(self.tmp / "hml", True)
+            self.put("usr/local/hackmate-ok/ok")
+            self.put(path)
+            out = self.esegui()
+            self.assertNotEqual(out.returncode, 0, path)
+            self.assertIn("non è fra le cartelle ammesse", out.stdout)
+            self.assertNotIn(" put ", (self.tmp / "chiamate").read_text())
+        for name in ("../prova", "", "manca"):
+            self.assertNotEqual(self.esegui(name).returncode, 0, name)
+
+    def test_a_program_of_ours_goes_into_applications_and_replaces_nothing(self):
+        (self.tmp / "vol/Applications").mkdir()
+        self.put("Applications/HackMate Assistenza.app/Contents/MacOS/avvia", "#!/bin/sh", name="assistenza")
+        self.put("Applications/HackMate Assistenza.app/Contents/Info.plist", "<plist/>", name="assistenza")
+        out = self.esegui("assistenza")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex((self.tmp / "chiamate").read_text(),
+                         r"put /Applications/HackMate Assistenza\.app/Contents/MacOS/avvia --from .* --mode 755 --owner 0:0")
+        shutil.rmtree(self.tmp / "vol/Applications/HackMate Assistenza.app")
+        (self.tmp / "vol/Applications/HackMate Assistenza.app").mkdir()
+        self.assertNotEqual(self.esegui("assistenza").returncode, 0, "a program with that name is there already")
+        self.assertEqual(list((self.tmp / "vol/Applications/HackMate Assistenza.app").iterdir()), [])
+
+    def test_remote_assistance_never_starts_by_itself(self):
+        for folder in ("LaunchDaemons", "LaunchAgents"):
+            shutil.rmtree(self.tmp / "hml", True)
+            self.put("usr/local/hackmate/assistenza/avvia.sh", name="assistenza")
+            self.put(f"Library/{folder}/org.hackmate.assistenza.plist", name="assistenza")
+            out = self.esegui("assistenza")
+            self.assertNotEqual(out.returncode, 0, folder)
+            self.assertIn("non è fra le cartelle ammesse", out.stdout)
+            self.assertFalse((self.tmp / "vol/usr/local/hackmate").exists(), "nothing was written")
+
+    def test_scrivi_adds_them_only_when_asked_and_goes_on_if_it_fails(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        scrivi = text[text.index('if [ "$FASE" = scrivi ]'):text.index("fatto: disco scritto su")]
+        self.assertLess(scrivi.index("usb-disco-intero disco_intero"), scrivi.index("${HML_NEL_DISCO:-}"))
+        self.assertIn('if passo "usb-aggiunta-$nome" nel_disco', scrivi)
+        self.assertIn('echo "aggiunte=$aggiunte"', scrivi)
+        self.assertIn("for nome in cestino ${HML_NEL_DISCO:-}; do", scrivi, "the Trash fix is not a choice")
+
+
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class Servizio(unittest.TestCase):
     """allarga-disco.sh con un diskutil finto: allarga, riprova, si toglie."""
@@ -142,24 +249,39 @@ class Servizio(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
 
+    # what diskutil said in the run with 4 processors, while the desktop was starting: nothing had been changed yet
+    GARA = """Started APFS operation
+Performing fsck_apfs -n -x /dev/disk0s2
+error: container /dev/rdisk3 is mounted with write access; please re-run with -l
+Storage system check exit code is 65
+Error: -69716: Storage system verify or repair failed"""
+
     def diskutil(self, resize_ok: bool, container: int = 36297465856, disk: int = 120034123776,
-                 lunga: bool = False) -> None:
-        stato = self.tmp / "contenitore"
-        stato.write_text(str(container))
+                 lunga: bool = False, gare: int = 0, meta: bool = False) -> None:
+        """gare: how many times it fails like in GARA; meta: a failure leaves the partition already grown."""
+        (self.tmp / "gare").write_text(str(gare))
+        (self.tmp / "gara").write_text(self.GARA)
+        (self.tmp / "partizione").write_text(str(119500000000 if lunga else container))
+        tmp = self.tmp.as_posix()
+        (self.tmp / "contenitore").write_text(str(container))
         (self.bin / "diskutil").write_text(f"""#!/bin/sh
-echo "$*" >> {self.tmp}/chiamate
-c=$(cat {stato})
+echo "$*" >> {tmp}/chiamate
+c=$(cat {tmp}/contenitore)
 case "$*" in
 "info /") echo "   Volume Name:               Macintosh HD"
           echo "   Part of Whole:             disk3"
           echo "   APFS Physical Store:       disk0s2"
           echo "   Container Total Space:     36.3 GB ($c Bytes) (exactly 1 512-Byte-Units)" ;;
-"info disk0s2") echo "   Part of Whole:             disk0" ;;
+"info disk0s2") echo "   Part of Whole:             disk0"
+          echo "   Disk Size:                 36.3 GB ($(cat {tmp}/partizione) Bytes) (exactly 1 512-Byte-Units)" ;;
 "info disk0") echo "   Disk Size:                 120.0 GB ({disk} Bytes) (exactly 234441648 512-Byte-Units)" ;;
 "apfs resizeContainer disk0s2 0")
-    if [ -f {self.tmp}/lunga ]; then echo "Error: -69743: The new size must be different than the existing size"; exit 1; fi
-    {'echo 119500000000 > ' + str(stato) + '; echo "Finished APFS operation"' if resize_ok else 'echo "Error: -69519"; exit 1'} ;;
-"apfs resizeContainer disk0s2 $c") rm -f {self.tmp}/lunga; echo "Finished APFS operation" ;;
+    g=$(cat {tmp}/gare); if [ "$g" -gt 0 ]; then echo $((g - 1)) > {tmp}/gare; cat {tmp}/gara; exit 1; fi
+    if [ -f {tmp}/lunga ]; then echo "Error: -69743: The new size must be different than the existing size"; exit 1; fi
+    {'echo 119500000000 > ' + tmp + "/partizione" if resize_ok or meta else ':'}
+    {'touch ' + tmp + "/lunga" if meta else ':'}
+    {'echo 119500000000 > ' + tmp + '/contenitore; echo "Finished APFS operation"' if resize_ok else 'echo "Error: -69519"; exit 1'} ;;
+"apfs resizeContainer disk0s2 $c") rm -f {tmp}/lunga; echo $c > {tmp}/partizione; echo "Finished APFS operation" ;;
 list*) echo "/dev/disk0 (internal, physical):" ;;
 esac
 """)
@@ -168,7 +290,8 @@ esac
             (self.tmp / "lunga").write_text("")
 
     def avvia(self) -> subprocess.CompletedProcess:
-        env = dict(os.environ, HML_RADICE=str(self.root), HML_PERCORSO=str(self.bin), HML_ATTESA="0")
+        env = dict(os.environ, HML_RADICE=str(self.root), HML_PERCORSO=str(self.bin), HML_ATTESA="0",
+                   HML_TENTATIVI="4")
         return subprocess.run(["sh", str(self.root / "usr/local/hackmate/allarga-disco.sh")], env=env,
                               capture_output=True, text=True, encoding="utf-8", timeout=60)
 
@@ -208,7 +331,60 @@ esac
         self.avvia()
         self.assertFalse(self.installato())
         self.assertIn("Non riuscito dopo 3 avvii", self.registro())
+        self.assertEqual((self.tmp / "chiamate").read_text().count("resizeContainer"), 3 * 4)
+
+    def test_a_race_at_the_first_start_is_tried_again_in_the_same_start(self):
+        self.diskutil(resize_ok=True, gare=2)
+        self.avvia()
         self.assertEqual((self.tmp / "chiamate").read_text().count("resizeContainer"), 3)
+        self.assertIn("Error: -69716", self.registro())
+        self.assertIn("il contenitore è come prima: riprovo", self.registro())
+        self.assertIn("Fatto: macOS ora usa tutto il disco (avvio 1, tentativo 3)", self.registro())
+        self.assertFalse(self.installato())
+
+    def test_never_left_half_way(self):
+        """The partition grew, the container did not: at the end the partition is as long as the container again."""
+        self.diskutil(resize_ok=False, meta=True)
+        self.avvia()
+        self.assertIn("è più lunga del contenitore: la riporto a 36297465856 byte", self.registro())
+        self.assertEqual((self.tmp / "partizione").read_text().strip(), "36297465856")
+        self.assertEqual((self.tmp / "contenitore").read_text().strip(), "36297465856")
+        self.assertTrue(self.installato(), "and it tries again at the next start")
+
+    def _dopo(self, volte: int, valore: str) -> None:
+        """From the reading number volte on, «diskutil info /» shows another container size ("" = it does not answer)."""
+        finto = self.bin / "diskutil"
+        tmp = self.tmp.as_posix()
+        finto.write_text(finto.read_text().replace(f"c=$(cat {tmp}/contenitore)\n", f"""c=$(cat {tmp}/contenitore)
+if [ "$*" = "info /" ]; then echo x >> {tmp}/letture; fi
+if [ -f {tmp}/letture ] && [ $(wc -l < {tmp}/letture) -ge {volte} ] && [ "$*" = "info /" ]; then
+    c={valore}; [ -n "$c" ] || exit 1; fi
+""", 1))
+
+    def _ristretto(self) -> bool:
+        return any("resizeContainer" in c and not c.endswith(" 0")
+                   for c in (self.tmp / "chiamate").read_text().splitlines())
+
+    def test_a_container_already_grown_is_never_shrunk(self):
+        """The answer of the attempt was a failure, but the container is large when read again (1: is diskutil there?, 2: the
+        size at the start, 3: after -69743, before the shrink; 4: after the attempt)."""
+        for volte in (3, 4, 5):
+            with self.subTest(volte=volte):
+                self.setUp()
+                self.diskutil(resize_ok=False, lunga=volte == 3, gare=0 if volte == 3 else 9)
+                self._dopo(volte, "119500000000")
+                self.avvia()
+                self.assertFalse(self._ristretto(), self.registro())
+                self.assertIn("Fatto: macOS ora usa tutto il disco", self.registro())
+                self.assertFalse(self.installato())
+
+    def test_unreadable_container_is_not_shrunk(self):
+        self.diskutil(resize_ok=False, lunga=True)
+        self._dopo(3, "")
+        self.avvia()
+        self.assertFalse(self._ristretto(), self.registro())
+        self.assertIn("non restringo niente", self.registro())
+        self.assertTrue(self.installato())
 
     def test_already_whole(self):
         self.diskutil(resize_ok=True, container=119500000000)

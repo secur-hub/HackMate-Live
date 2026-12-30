@@ -41,6 +41,7 @@ sgdisk -a 8 -n 1:40:409639 -t 1:EF00 -n 2:409640:$((409640 + BLOCCHI * 8 - 1)) -
 dd if="$W/contenitore.img" of="$D" bs=512 seek=409640 conv=notrunc,sparse status=none
 mformat -i "$D@@20480" -F -T 409600 -h 64 -s 32 ::
 qemu-img convert -O qcow2 "$D" "$M/deb/pipe273.target.qcow2"
+printf '%s\n' "$ANATHEMA_REV" >"$M/copia-rev"
 truncate -s 64M "$M/stick/stick.img"; mformat -i "$M/stick/stick.img" -F ::
 mmd -i "$M/stick/stick.img" ::/EFI ::/EFI/BOOT ::/anathema
 echo caricatore >"$W/c"; mcopy -i "$M/stick/stick.img" "$W/c" ::/EFI/BOOT/BOOTX64.EFI; mcopy -i "$M/stick/stick.img" "$W/c" ::/anathema/x
@@ -97,7 +98,7 @@ FINE
 echo 'echo "== finti"' >"$H/intel/metal-pezzi.sh"
 echo UUID >"$M/target_uuid"; rm "$M/intel.txt"; prima=$(sha256sum <"$M/stick/stick.img")
 LICENZE_APPLE=AGREE bash "$H/costruisci-in-alpine.sh" corredo >"$W/scrivi.txt" 2>&1 || errore corredo
-[ "$prima" = "$(sha256sum <"$M/stick/stick.img")" ] && [ "$(ls "$M/corredo" | grep -c zst)" = 22 ] || errore "corredo incompleto"
+[ "$prima" = "$(sha256sum <"$M/stick/stick.img")" ] && [ "$(ls "$M/corredo" | grep -c zst)" = 24 ] || errore "corredo incompleto"
 esito "$(tail -1 "$W/scrivi.txt")"
 intel() { env -u LICENZE_APPLE HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 \
 	unshare -n bash /hml/costruisci-in-alpine.sh intel >"$W/scrivi.txt" 2>&1; }
@@ -105,6 +106,22 @@ intel || errore "fase intel senza rete"
 [ "$(mcopy -n -i "$M/stick/stick.img" ::/anathema/scheda -)" = "skl 59160000 no 19,9 1" ] || errore "caricatore sbagliato"
 [ "$prima" = "$(sha256sum <"$M/stick/stick.img.originale")" ] && grep -qx metal=1 "$M/intel.txt" || errore "stato dei driver"
 scrivi && controlla si || errore "scrittura dal corredo"; esito "driver giusto dal corredo, senza rete e senza scaricare"
+echo "=== rete Wi-Fi solo nel disco"
+python3 -I - "$W/xkc.bin" <<'PY'
+import importlib.util, plistlib, sys
+s = importlib.util.spec_from_file_location("w", "/hml/wifi-rete.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
+rete = {"WiFi_1": {"ssid": w.NESSUNA, "password": "", "hml": w.POSTO}}
+open(sys.argv[1], "wb").write(b"\0" * (3 << 20) + plistlib.dumps({"WiFiConfig": rete}) + b"\0" * (1 << 20))
+PY
+mcopy -o -i "$M/stick/stick.img" "$W/xkc.bin" ::/anathema/xkc.bin; python3 -I /hml/wifi-rete.py controlla "$W/xkc.bin"
+export HML_WIFI_SSID='Casa & prova' HML_WIFI_CHIAVE=parolafinta; scrivi || errore "scrittura con il Wi-Fi"
+unset HML_WIFI_SSID HML_WIFI_CHIAVE; controlla si || errore "disco con Metal e Wi-Fi"
+mcopy -n -i "$LOOP@@20480" ::/anathema/xkc.bin - >"$W/letto"; [ "$(stat -c %s "$W/letto")" = "$(stat -c %s "$W/xkc.bin")" ] || errore grandezza
+grep -aq '<string>Casa &amp; prova</string><key>password</key><string>parolafinta</string>' "$W/letto" || errore "rete non scritta"
+rm "$W/letto"; ! grep -rlaF parolafinta "$W/m27" "$W/esp" "$W/logs" "$W/scrivi.txt" || errore "la password è rimasta nell'area di lavoro"
+scrivi || errore "scrittura senza Wi-Fi"; mcopy -n -i "$LOOP@@20480" ::/anathema/xkc.bin - >"$W/letto"
+cmp "$W/letto" "$W/xkc.bin" || errore "rete di prima rimasta"
+esito "rete nel disco, niente nell'area di lavoro"
 echo ALTRO >"$M/target_uuid"; rc=0; intel || rc=$?
 [ $rc = 3 ] || errore "copia diversa: uscita $rc invece di 3"; esito "corredo di un'altra copia: rifiutato"
 echo "TUTTO OK"

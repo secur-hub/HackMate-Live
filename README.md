@@ -42,6 +42,98 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > creazione della sua chiavetta né l'avvio di macOS 27. I dettagli, senza
 > sconti, sono in [docs/limitazioni.md](docs/limitazioni.md).
 
+## Novità della 1.13
+
+Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
+**prova**: leggi [docs/limitazioni.md](docs/limitazioni.md) prima di usarla.
+
+- **Tutti i processori dal primo avvio.** Quando installi macOS 27 la guida
+  propone di farlo partire con tutti i processori, ti dice se su quel modello non
+  è mai stato provato e ti avvisa che può bloccarsi. Ne propone uno solo dove si è già visto
+  un blocco, o dove il contatore del tempo del processore non è costante.
+- **«macOS 27 non parte? Torna a un processore».** Nuova voce del menu F9:
+  riporta il disco a un processore solo, senza reinstallare e senza Internet. Se
+  il blocco ha rovinato la partizione di avvio (EFI) di quel disco, te lo dice,
+  ne salva una copia sulla chiavetta e la ripara; se non è certo com'era, si
+  ferma e lo spiega. Va anche sui dischi installati con la 1.12.
+- **NUC8 BE con UHD 620 (`3EA9`): provato su un PC vero.** Vanno scrivania, Metal,
+  rete col cavo, audio e tutti i processori, per oltre 15 minuti di uso. Non
+  ancora provati: Wi-Fi, audio HDMI, sospensione e OpenGL. Una chiavetta in
+  formato Mac OS Esteso, con la versione di Anathema della 1.12, non si è letta: la
+  causa non è ancora nota.
+- **Anathema 0.1.5.** macOS 27 si costruisce con la versione appena uscita, che
+  corregge diversi problemi di sicurezza: app nel loro recinto (sandbox), download
+  controllati, Wi-Fi. Non ancora provata su un PC vero. Chi ha già installato
+  macOS 27 può continuare a usarlo; per passare alla nuova si reinstalla.
+- **Chiavette, prese USB e file `.dmg` in macOS 27: per ora solo nel simulatore.** Le
+  chiavette FAT32, exFAT e Mac OS Esteso si aprono da sole e i `.dmg` si aprono. Una
+  presa USB che non va si può far ricordare: accendi una volta con il dispositivo già
+  inserito lì. Su un PC vero sono ancora da provare:
+  [i limiti](docs/limitazioni.md).
+- **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
+  aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
+  va, ma senza accelerazione: niente Metal.
+- **Rete Realtek.** Driver corretto (AnathemaRE 1.0.1): provato finora solo con
+  i test automatici.
+- **Driver mai dimenticati in silenzio.** Prima di installare la guida dice
+  sempre che cosa mancherà (Metal, rete, audio) e alla fine che cosa c'è davvero
+  sul disco. Se la chiavetta è stata preparata per un altro computer lo dice.
+- **Perché i driver non si possono aggiungere.** Poca memoria riservata alla
+  grafica dal BIOS, o poco spazio per prepararli: la guida lo spiega prima di
+  chiedere di accettare le licenze, e dice che cosa cambiare.
+- **Dischi più al sicuro.** Prima di cancellare un disco la guida avvisa se da lì
+  si avviano Windows (anche con BitLocker) o OpenCore, e subito prima di scrivere
+  ricontrolla che sia ancora il disco scelto.
+- **HackMate Assistenza: aiuto a distanza anche da macOS 27.** Se qualcosa non va
+  dopo l'installazione, chi ti aiuta può cercare la causa senza farti riavviare
+  dalla chiavetta. La guida la mette in Applicazioni: è **spenta finché non la
+  apri**, dà un codice nuovo ogni volta e all'inizio permette solo di leggere. Si
+  aggiunge anche a un macOS 27 già installato:
+  [come si usa](docs/come-usare.md#hackmate-assistenza-aiuto-a-distanza-da-macos-27).
+- **Chiavette complete da rifare.** I caricatori pronti di una chiavetta fatta
+  con la 1.12 non valgono più: la chiavetta completa va rifatta con questa
+  versione.
+
+## Novità della 1.12
+
+Come per la 1.11, tutto riguarda la strada sperimentale con Anathema ed è una
+**prova**: leggi [docs/limitazioni.md](docs/limitazioni.md) prima di usarla.
+
+- **Portatili Kaby Lake (come il Latitude 5285).** La live prepara i driver
+  Intel anche per i portatili con HD 620 (`5916`), con Metal e con la correzione
+  dei 32 MB riservati; il caricatore del Latitude è anche nella chiavetta
+  completa e si aggiunge senza Internet.
+- **Audio dei portatili.** L'audio Realtek ALC225 (Dell lo chiama ALC3253) va con
+  IOAudioHDA, corretto come l'ALC235 del NUC8: suona dagli altoparlanti interni.
+- **Wi-Fi Intel (sperimentale).** Con una scheda Wi-Fi Intel fra la 7260 e la
+  8265 la guida può aggiungere [itlwm](https://github.com/OpenIntelWireless/itlwm):
+  chiede nome e password della rete prima di installare e li
+  scrive, in chiaro, solo sul disco di macOS 27.
+- **Adattatori di rete USB.** La stessa scelta fa funzionare gli adattatori da
+  USB (anche USB-C) a Ethernet con chip Realtek RTL8153 o RTL8156 o ASIX AX88179:
+  utile sui portatili senza presa di rete.
+- **Driver da portatile.** Sui portatili Kaby Lake la live accende da sola i
+  driver da portatile di Anathema (`M27_LAPTOP`): tastiera e touchpad, batteria,
+  alimentatore e coperchio.
+- **NUC8 con UHD 620 (`3EA9`).** I NUC8 della serie BE con la UHD 620 usano gli
+  stessi driver Intel del NUC8 con Iris Plus 655: la scheda si presenta come UHD
+  630 (`3E9B`). Metal provato nel simulatore: compone la scrivania. Il caricatore
+  è già nella chiavetta completa.
+- **Wi-Fi Intel 9560 con il driver di Anathema (sperimentale).** Con una Wi-Fi
+  Intel 9260, 9560 (quella dei NUC8), AX200, AX201, AX210 o AX211 la guida
+  aggiunge il driver Wi-Fi di Anathema insieme alla rete via cavo Intel; nome e
+  password si scelgono prima di installare. Nel simulatore si collega a una rete
+  WPA2 e naviga. Anche questo caricatore (NUC8 con il Wi-Fi) è nella chiavetta
+  completa.
+- **Audio ALC233.** La correzione di IOAudioHDA dell'ALC235 vale anche per
+  l'ALC233 (Linux chiama «ALC233» anche l'ALC235).
+- **Problema noto (resta dalla 1.11).** Con un solo processore WindowServer a
+  volte si ferma poco dopo l'avvio; la via d'uscita è «Processori» → «Prova con
+  tutti i processori».
+- **Provato solo nel simulatore.** Tutto questo è stato provato solo nel nostro
+  simulatore, non su un Latitude vero né su un NUC8 della serie BE vero: vedi le
+  limitazioni.
+
 ## Novità della 1.11
 
 Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema
@@ -459,6 +551,9 @@ Criteri di completamento della specifica:
 Gli script e i file di questo repository sono distribuiti con licenza MIT
 (vedi [LICENSE](LICENSE)). La ISO contiene software di terzi con le
 rispettive licenze: Alpine Linux, kernel Linux, firmware, HackMate (MIT),
-SSDTTime. Stambha (GPL-2.0) **non** è nella ISO: viene scaricato dal suo
+SSDTTime. [Anathema](https://github.com/summythq/anathema) e i suoi
+[driver](https://github.com/summythq/anathema-drivers) (MIT, con parti di altri
+autori sotto le loro licenze) si scaricano quando si costruisce macOS 27: nella ISO
+ci sono solo le nostre correzioni. Stambha (GPL-2.0) **non** è nella ISO: viene scaricato dal suo
 repository quando lo si usa, senza modifiche. macOS è software Apple: installarlo su hardware non Apple può
 violarne la licenza.

@@ -30,7 +30,7 @@ Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciut
 grafici di Tahoe; ``remove_intel()`` rimette quello di prima. Con ``opengl`` prepara in più
 il driver OpenGL accelerato Intel di Tahoe, che «scrivi» copia nel sistema di macOS 27 (sperimentale).
 
-Processori (sperimentale): il passo 70 di Anathema mette ``cpus=1`` negli argomenti
+Processori: il passo 70 di Anathema mette ``cpus=1`` negli argomenti
 di avvio, quindi macOS 27 usa un solo thread. ``cpu_default()`` (da hwprobe, per ora
 sempre "1") arriva allo script come ``HML_CPUS``; su un disco già installato
 ``cpu_disks()`` trova il caricatore e ``cpu_try()`` scrive ``\\anathema\\xargs-try.txt``
@@ -40,21 +40,25 @@ senza ``cpus=1``: il caricatore lo usa per una sola partenza e lo rinomina
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import sys
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
+import hmlefi
 import hmlsys as hs
-from hmli18n import L
+from hmli18n import L, get_lang
 
-ANATHEMA_REV = "d7a1104c9a0aab6875da7c0f14e9742f0544db77"   # come in .github/workflows/anathema-prova.yml
-# (ramo della chiavetta del PC di un amico: il loro main del 24/12, con la lista di fiducia e Safari; main e
-# prossima-versione restano su installer-v0.1.0 8083935)
+ANATHEMA_REV = "070cf06ac279470e83da11e4fde85b65909a51d5"   # come in .github/workflows/anathema-prova.yml
+# (installer-v0.1.5 del 28/12; i driver sono nel sottomodulo anathema-drivers, che scarica anathema/sottomodulo.sh)
 ANATHEMA_REPO = "https://github.com/summythq/anathema"
 AREA_DIR = "HackMate-Live-Anathema"
 AREA_FILE = "officina.img"
@@ -72,7 +76,7 @@ FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": 
 # Opzioni di montaggio in scrittura: con ntfs3 un file nuovo è sparso solo con "sparse", altrimenti
 # allungarlo scrive davvero tutti gli zeri (110 GB: visto in prova).
 RW_OPTIONS = {"ntfs": "rw,sparse"}
-FS_NAMES = {"ntfs": "NTFS (Windows)", "exfat": "exFAT", "ext4": "Linux ext4", "ext3": "Linux ext3",
+FS_NAMES = {"ntfs": "NTFS (Windows)", "bitlocker": "BitLocker (Windows)", "exfat": "exFAT", "ext4": "Linux ext4", "ext3": "Linux ext3",
             "ext2": "Linux ext2", "xfs": "Linux XFS", "btrfs": "Linux Btrfs"}
 PACKAGES = ["alpine-base", "bash"]
 APK_ETC = Path(os.environ.get("HML_APK_ETC", "/etc/apk"))   # chiavi e repository di Alpine della live
@@ -159,7 +163,7 @@ def requirements(online: bool | None = None) -> list[dict]:
 # --------------------------------------------------------------------------
 # Partizioni per l'area di lavoro
 def _lsblk() -> list[dict]:
-    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME"],
+    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE,PARTUUID"],
                      timeout=10)
     if rc != 0:
         return []
@@ -469,6 +473,7 @@ def source() -> tuple[bool, str]:
     cmd = (f"apk add --no-cache git >/dev/null && git init -q /work/src && "
            f"git -C /work/src fetch -q --depth 1 {ANATHEMA_REPO} {ANATHEMA_REV} && "
            f"git -C /work/src -c advice.detachedHead=false checkout -q FETCH_HEAD")
+    # i driver (sottomodulo tools/m27/kext) li scarica costruisci-in-alpine.sh con sottomodulo.sh
     rc, out = in_chroot(cmd)
     if rc != 0:
         hs.log(f"anathema source: {out.strip()[-500:]}")
@@ -601,10 +606,89 @@ def password_file() -> Path:
     return work_dir() / "m27" / "credentials" / "password"
 
 
-def macos_login() -> tuple[str, str]:
-    """(utente, password) dell'utente creato nel macOS costruito, se l'area li ha."""
+def copy_login() -> tuple[str, str]:
+    """(utente, password) dell'utente creato nel macOS costruito, se l'area li ha: la password è quella della copia."""
     creds = work_dir() / "m27" / "credentials"
     return hs.read(str(creds / "user")).strip(), hs.read(str(password_file())).strip()
+
+
+# La password proposta per entrare in macOS 27. È scritta in un progetto pubblico, la conoscono tutti: la guida lo dice.
+LOGIN_BASE = "Hackmate2026!"
+# Caratteri con lo stesso tasto (e lo stesso Maiusc) sulla tastiera italiana e su quella americana, che macOS 27 usa
+# se non gli si mette quella italiana (macos_italian): lettere, cifre e questi.
+LOGIN_SAME_KEYS = "!$%,."
+# Segni che la tastiera italiana di macOS può avere su un tasto diverso da quello stampato su una tastiera da PC.
+LOGIN_ODD_KEYS = "\\|<>~`{}"
+
+
+def login_error(password: str) -> str:
+    """Perché quella password non va bene per macOS; '' se va bene (stessa regola di anathema/accesso-macos.py)."""
+    if not re.fullmatch(r"[\x20-\x7e]*", password):
+        return L("Usa solo lettere senza accenti, cifre e segni comuni.", "Use only plain letters, digits and common signs.")
+    if password != password.strip(" "):
+        return L("Niente spazi all'inizio o alla fine.", "No spaces at the start or at the end.")
+    if not 8 <= len(password) <= 64:
+        return L("Servono da 8 a 64 caratteri.", "It must be 8 to 64 characters long.")
+    return ""
+
+
+def macos_italian() -> dict:
+    """Le variabili di «scrivi» per la lingua di macOS 27, «it» o «no». Di base italiano: lingua, paese, fuso e tastiera.
+    Chi sceglie l'inglese nella guida trova macOS com'esce dalla copia; chi sceglie un'altra tastiera con F2, senza
+    quella italiana."""
+    lang = "no" if get_lang() == "en" else "it"
+    return {"HML_MACOS_LINGUA": lang, "HML_MACOS_TASTIERA": lang if hs.current_keymap() == "it" else "no"}
+
+
+def login_moving_keys(password: str, italian: bool = False) -> str:
+    """I caratteri che alla schermata di accesso possono stare su altri tasti rispetto a una tastiera italiana ('' se
+    nessuno). italian: macOS avrà la tastiera italiana; altrimenti è l'americana."""
+    if italian:
+        return "".join(sorted({c for c in password if c in LOGIN_ODD_KEYS}))
+    return "".join(sorted({c for c in password if not (c.isascii() and c.isalnum()) and c not in LOGIN_SAME_KEYS}))
+
+
+def _login_run() -> Path:
+    return hs.RUN / "macos-password"
+
+
+def _login_remember(password: str) -> None:
+    """La password scelta per l'ultimo disco, solo in memoria (/run): serve alla guida per dirla alla fine."""
+    path = _login_run()
+    try:
+        path.unlink(missing_ok=True)
+        if password:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(password)
+    except OSError as exc:
+        hs.log(f"anathema password: {type(exc).__name__}")
+
+
+def disk_login() -> tuple[str, str, str]:
+    """(utente, password, quale) per l'ultimo disco scritto. quale: 'base' (LOGIN_BASE), 'scelta' (password vuota se la
+    live è stata riavviata: resta solo nella memoria), 'copia' (quella casuale: non si è potuta cambiare) o 'incerta' (questa
+    oppure quella della copia, copy_login: vanno provate)."""
+    user, copy = copy_login()
+    written = written_drivers().get("accesso") or "copia"
+    kind = "incerta" if written.startswith("incerta") else written
+    if written.endswith("base"):
+        return user, LOGIN_BASE, kind
+    if written.endswith("scelta"):
+        return user, hs.read(str(_login_run())).strip("\n"), kind
+    return user, copy, "copia"
+
+
+def password_refused() -> bool:
+    """La password scelta non è andata sull'ultimo disco: vale quella della copia."""
+    return any(step == "usb-password" and result != "OK" for step, result, _m in progress().get("done", []))
+
+
+def macos_login() -> tuple[str, ...]:
+    """Ciò che non deve uscire dal computer (hmlassist lo toglie dai testi): l'utente, la password scelta per l'ultimo disco e
+    quella della copia, che può valere ancora."""
+    user, copy = copy_login()
+    return tuple(dict.fromkeys(x for x in (user, hs.read(str(_login_run())).strip("\n"), disk_login()[1], copy) if x))
 
 
 def has_programs_copy() -> bool:
@@ -635,33 +719,58 @@ def running() -> bool:
         return True
 
 
+def live_version() -> str:
+    m = re.search(r"^HML_VERSION='?([\w.-]+)", hs.read("/etc/hackmate-live/release"), re.M)
+    return m.group(1) if m else ""
+
+
 def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
-          extra: dict | None = None, ready: bool = False) -> tuple[bool, str]:
+          extra: dict | None = None, ready: bool = False, password: str = "") -> tuple[bool, str]:
     """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'intel' (driver Intel nel caricatore),
     'scrivi DEV' o 'importa TIPO FILE'. extra: altre variabili per lo script.
-    ready: è già tutto sulla chiavetta completa, da Apple non si scarica niente."""
+    ready: è già tutto sulla chiavetta completa, da Apple non si scarica niente.
+    password (solo «scrivi»): quella per entrare in macOS; allo script arriva da stdin, mai da argomenti o variabili."""
     if running():
         return False, L("Una costruzione è già in corso.", "A build is already running.")
     if phase in ("completa", "intel") and not licenses and not ready:
         return False, L("Senza l'accettazione delle licenze Apple la costruzione non parte.",
                         "Without accepting Apple's licenses the build does not start.")
+    if phase == "scrivi" and password:      # quale delle due, mai la password: serve già alle aggiunte (HML_NEL_DISCO)
+        extra = dict(extra or {}, HML_ACCESSO="base" if password == LOGIN_BASE else "scelta")
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
     try:
         sync_scripts()
+        if phase == "scrivi":
+            adds = (extra or {}).get("HML_NEL_DISCO", "").split()
+            if ASSIST in adds:
+                write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf")
+            if write_access((extra or {}).get("HML_ACCESSO", "")):
+                extra = dict(extra, HML_NEL_DISCO=" ".join([*adds, "accesso"]))
     except OSError as exc:
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
+    if phase == "scrivi":
+        env = {**macos_italian(), **env}
+        env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
+        _login_remember(password)
+    if os.environ.get("HML_ATTESA_GRAFICA") in ("0", "1"):
+        env["HML_ATTESA_GRAFICA"] = os.environ["HML_ATTESA_GRAFICA"]     # vale più dell'interruttore di anathema/attesa_grafica.py
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
-        env["HML_CPUS"] = cpu_default()   # quanti processori fa partire macOS 27 (passo 70, disco scritto)
+        # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
+        env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"
     if secret:
         env["HML_CHIAVE"] = secret
     log = open(log_file(phase), "ab")
     try:
         proc = subprocess.Popen(["chroot", str(chroot_dir()), "/bin/bash", "/hml/costruisci-in-alpine.sh",
-                                 phase, *args], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 phase, *args], stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.PIPE if password else subprocess.DEVNULL,
                                 env=env, start_new_session=True)
+        if password:
+            with proc.stdin as pipe:
+                pipe.write(password.encode() + b"\n")
     except OSError as exc:
         hs.log(f"anathema start: {exc}")
         return False, L("Non riesco ad avviare la costruzione.", "The build could not be started.")
@@ -688,11 +797,10 @@ def progress() -> dict:
     for line in hs.read(str(summary)).splitlines():
         m = re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+(\d+) min", line)
         if m:
-            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal di prima non vale più
-            stale = {"usb-disco": "usb-metal", "intel-driver": "metal-pezzi"}.get(m.group(1))
-            if stale:
-                res["done"] = [d for d in res["done"] if d[0] != stale]
-                res["failed"] = "" if res["failed"] == stale else res["failed"]
+            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal e del Wi-Fi di prima non vale più
+            stale = {"usb-disco": ("usb-metal", "usb-wifi"), "intel-driver": ("metal-pezzi",)}.get(m.group(1), ())
+            res["done"] = [d for d in res["done"] if d[0] not in stale]
+            res["failed"] = "" if res["failed"] in stale else res["failed"]
             res["done"].append((m.group(1), m.group(2), int(m.group(3))))
             if m.group(2) != "OK" and m.group(1) != "00-preflight":
                 res["failed"] = m.group(1)
@@ -732,10 +840,71 @@ def release_copy() -> None:
         hs.run(["umount", str(copy_mnt())], timeout=60)
 
 
+BOOT_FILES = (("OpenCore", ("EFI/OC/OpenCore.efi",)),
+              ("Clover", ("EFI/CLOVER/CLOVERX64.efi",)),
+              ("Windows", ("EFI/Microsoft/Boot/bootmgfw.efi",)),
+              ("macOS 27 (Anathema)", ("anathema/xkernel",)))
+LINUX_LOADERS = ("shimx64.efi", "grubx64.efi", "systemd-bootx64.efi")
+
+
+def _has_file(root: Path, path: str) -> bool:
+    """Come su una FAT: maiuscole e minuscole non contano."""
+    here = root
+    for name in path.split("/"):
+        try:
+            here = next(p for p in here.iterdir() if p.name.lower() == name.lower())
+        except (OSError, StopIteration):
+            return False
+    return here.is_file()
+
+
+def esp_boots(part: str) -> list[str] | None:
+    """Che cosa si avvia da una partizione EFI, guardandola in sola lettura: ["OpenCore", "Windows", ...]. None se non
+    si riesce a guardare."""
+    mnt = hs.RUN / "anathema-guarda" / Path(part).name
+    try:
+        mnt.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    if _mounted(mnt):
+        hs.run(["umount", str(mnt)], timeout=30)
+    rc, _out = hs.run(["mount", "-t", "vfat", "-o", "ro", part, str(mnt)], timeout=30)
+    if rc != 0:
+        return None
+    try:
+        found = [name for name, files in BOOT_FILES if any(_has_file(mnt, f) for f in files)]
+        efi = next((p for p in mnt.iterdir() if p.name.lower() == "efi" and p.is_dir()), None)
+        for folder in sorted(efi.iterdir()) if efi else []:
+            if folder.is_dir() and folder.name.lower() != "boot" and any(_has_file(folder, f) for f in LINUX_LOADERS):
+                found.append(f"Linux ({folder.name})")
+        return found
+    except OSError:
+        return None
+    finally:
+        hs.run(["umount", str(mnt)], timeout=30)
+
+
+def opencore_disks() -> list[str]:
+    """I dischi (chiavette comprese, mai quello della live) con una EFI di OpenCore o Clover: il PC potrebbe avviare quella
+    al posto di Anathema. Sola lettura."""
+    boot, out = hs.boot_disk(), []
+    for p in _lsblk():
+        if p.get("type") != "part" or (p.get("fstype") or "") != "vfat" or p["_disk"].get("name") == boot \
+                or p.get("mountpoint"):
+            continue
+        if {"OpenCore", "Clover"} & set(esp_boots(p.get("path") or f"/dev/{p.get('name')}") or []):
+            d = p["_disk"]
+            name = f"{d.get('path') or '/dev/' + str(d.get('name'))} ({' '.join(str(d.get('model') or '').split())})"
+            out += [name] if name not in out else []
+    return out
+
+
 def install_targets() -> list[dict]:
     """Dischi su cui installare macOS 27 (il disco costruito più il caricatore di Anathema): chiavette e dischi USB,
     ma anche SSD e dischi interni, vuoti o con partizioni (si cancellano). Mai quello da cui gira la live né quello
-    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'ok', 'why'}]"""
+    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'boots', 'unknown', 'ok', 'why'}]
+    'boots': che cosa si avvia da quel disco (esp_boots: OpenCore, Windows... e macOS se c'è un volume APFS o HFS+);
+    'unknown': c'è una partizione EFI che non si è riusciti a guardare. Non si scrive niente."""
     release_copy()
     boot = hs.boot_disk()
     area_dev = load_state().get("dev", "")
@@ -749,13 +918,22 @@ def install_targets() -> list[dict]:
         tran = (d.get("tran") or "").lower()
         kind = "usb" if tran == "usb" else ("nvme" if tran == "nvme" or name.startswith("nvme") else "sata")
         size = int(d.get("size") or 0)
-        items, windows, mounted = [], False, ""
+        items, windows, mounted, boots, unknown = [], False, "", [], False
         for p in parts:
             fs = (p.get("fstype") or "").lower()
-            windows = windows or fs == "ntfs"
+            windows = windows or fs in ("ntfs", "bitlocker")   # un disco dati cifrato è comunque di Windows
             mounted = mounted or (p.get("mountpoint") or "")
             what = FS_NAMES.get(fs, fs.upper() if fs else L("senza file system", "no file system"))
-            items.append(" ".join(x for x in (what, p.get("label") or "", hs.human_size(int(p.get("size") or 0))) if x))
+            inside = []
+            if fs == "vfat" and not p.get("mountpoint"):
+                seen = esp_boots(p.get("path") or f"/dev/{p.get('name')}")
+                unknown = unknown or seen is None
+                inside = seen or []
+            elif fs in ("apfs", "hfsplus"):
+                inside = ["macOS"]
+            boots += [b for b in inside if b not in boots]
+            items.append(" ".join(x for x in (what, p.get("label") or "", hs.human_size(int(p.get("size") or 0)),
+                                              "(" + ", ".join(inside) + ")" if inside and fs == "vfat" else "") if x))
         why = ""
         if area_dev and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in parts):
             why = L("qui c'è l'area di lavoro, da cui si copia macOS 27: per installare su questo disco metti l'area su "
@@ -770,7 +948,8 @@ def install_targets() -> list[dict]:
                     f"a partition is open ({mounted}): close it and try again")
         out.append({"dev": d.get("path") or f"/dev/{name}", "name": name,
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
-                    "kind": kind, "contents": items, "windows": windows, "ok": not why, "why": why})
+                    "kind": kind, "contents": items, "windows": windows or "Windows" in boots, "boots": boots,
+                    "unknown": unknown, "ok": not why, "why": why})
     return out
 
 
@@ -781,26 +960,105 @@ def intel_plan() -> dict:
     Quello di hwprobe.igpu.tahoe_driver() più quello che va messo da solo insieme ai driver, letto dal computer:
     'network': HML_RETE della scheda Ethernet che Anathema sa guidare ("1" Intel, "re" Realtek, "alc" Killer/Atheros)
     o "", 'network_id': 'vvvv:dddd' della scheda; 'audio': il driver audio ("ioaudiohda" se c'è un codec analogico
-    sul controller del chipset) o "", 'audio_codec': il nome del codec.
+    sul controller del chipset) o "", 'audio_codec': il nome del codec; 'wifi': la scheda Wi-Fi Intel trovata (il suo
+    ID PCI) o "", 'wifi_driver': chi la guida, "anathema" (il driver Wi-Fi di Anathema: 9260, 9560 come nei NUC8, AX200,
+    AX201, AX210, AX211...), "itlwm" (7260-8265) o "". Con una Wi-Fi di Anathema e una Ethernet Intel (o nessuna)
+    'network' è "anawifi" (M27_NET=1 e M27_WIFI=intel: anche la rete Intel); con una Wi-Fi per itlwm è "wifi", che
+    comprende anche la rete Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella. Anche
+    un portatile senza Ethernet guidabile e senza Wi-Fi di Anathema ha "wifi", per gli adattatori USB (itlwm, senza la
+    sua scheda, non fa niente).
     'opengl': se questa live sa aggiungere l'OpenGL accelerato (il driver OpenGL dell'acceleratore
     AppleIntelKBLGraphics, lo stesso per tutte le varianti: Skylake e Kaby Lake come KBL, Coffee Lake).
-    'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
+    'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe).
+    Senza grafica Intel (spenta nel BIOS o processore che non l'ha), o con una accesa che i driver di Tahoe non
+    conoscono, vedi plan_without_intel()."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
     from hwprobe import igpu
     doc = igpu.collect("/", "/dev/mem")
     if not doc:
-        return {}
+        return plan_without_intel()
     plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD",
                              doc.get("stolen_mb"))
     if not plan:
-        return {}
+        return plan_without_intel(doc["gpu"]["device"])
     if not _avx2():
         plan["metal"] = "no"
-    net, sound = igpu.ethernet_anathema(), _audio_plan()
-    return dict(plan, network=net.get("rete", ""), network_id=net.get("id", ""),
+    net, sound, wifi, wifi_ana = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm(), igpu.wifi_anathema()
+    rete = net.get("rete", "")
+    if wifi_ana and rete in ("", "1"):
+        rete = "anawifi"       # la Wi-Fi con il driver di Anathema, e la Ethernet Intel se c'è
+    elif (wifi and rete in ("", "1")) or (not rete and plan.get("laptop")):
+        rete = "wifi"          # anche su un portatile senza Ethernet: almeno gli adattatori Ethernet USB
+    return dict(plan, network=rete, network_id=net.get("id", ""), wifi=wifi_ana or wifi,
+                wifi_driver="anathema" if wifi_ana else "itlwm" if wifi else "",
                 audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""),
                 opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
+
+
+# Le famiglie (prime due cifre dell'ID PCI) in cui i driver Intel dei caricatori con rete e audio conoscono almeno una
+# scheda: AppleIntelKBLGraphics Kaby Lake (59xx), Coffee e Comet Lake (3e92, 9bc8...) e 87C0, HMLGraficaIntel alcune
+# Skylake (19xx). tools/ricerca-igpu/RISULTATI.md, «La UHD 620 dei NUC8». Per prudenza si esclude tutta la famiglia: non
+# ogni ID è nelle loro liste, e che cosa succede con quelli senza una variante in tahoe_driver() non è mai stato provato.
+TAHOE_FAMILIES = ("19", "59", "3e", "87", "9b")
+
+
+def plan_without_intel(device: str = "") -> dict:
+    """Un PC fisso senza grafica Intel (per esempio con una Radeon e quella del processore spenta nel BIOS): solo la rete
+    e l'audio, 'without_intel': True. {} se non c'è niente da aggiungere, e sui portatili.
+    device: l'ID di una grafica Intel accesa ma senza driver ('intel_gpu'). Se i driver dei caricatori pronti si
+    potrebbero attaccare proprio a quella (TAHOE_FAMILIES: con la piattaforma sbagliata lo schermo può restare nero), 'clash':
+    True e niente caricatore: resta quello di base, senza rete né audio.
+
+    Il caricatore di base non ha né rete né audio. Quelli della chiavetta completa che li hanno contengono anche i driver
+    Intel di Tahoe, che senza una scheda Intel non partono: si usa uno di quelli, sempre senza Metal e senza OpenGL.
+    Si sceglie quello che c'è nella chiavetta completa: con una Realtek skl|59120000|CD, altrimenti cfl."""
+    from hwprobe import igpu
+    if igpu.is_laptop():
+        return {}
+    device = device.lower().removeprefix("0x")
+    if device.startswith(TAHOE_FAMILIES):
+        return {"model": "", "platform": "", "hdmi": "no", "memory": "", "needs_mb": None, "stolen_mb": None, "name": "",
+                "laptop": False, "simulated": False, "metal": "no", "opengl": False, "without_intel": True, "clash": True,
+                "intel_gpu": device, "network": "", "network_id": "", "wifi": "", "wifi_driver": "", "audio": "",
+                "audio_codec": ""}
+    net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_anathema()
+    rete = net.get("rete", "")
+    if wifi and rete in ("", "1"):
+        rete = "anawifi"
+    elif not wifi and not rete and not sound:
+        return {}
+    model, platform, hdmi = ("skl", "59120000", "CD") if rete == "re" else ("cfl", "", "no")
+    return {"model": model, "platform": platform, "hdmi": hdmi, "memory": "", "needs_mb": None, "stolen_mb": None,
+            "name": "", "laptop": False, "simulated": True, "metal": "no", "opengl": False, "without_intel": True,
+            "clash": False, "intel_gpu": device,
+            # senza una scheda di rete guidabile: il caricatore con la rete Intel, l'unico che ha l'audio
+            "network": rete or "1", "network_id": net.get("id", ""), "wifi": wifi if rete == "anawifi" else "",
+            "wifi_driver": "anathema" if rete == "anawifi" else "",
+            "audio": sound.get("driver", ""), "audio_codec": sound.get("codec", "")}
+
+
+def loader_for_other_pc(plan: dict, on: dict) -> bool:
+    """Il caricatore preparato (intel_state) è di un altro computer? La chiavetta si usa su più PC e quello scelto per
+    ultimo resta. Si confronta tutto quello che intel_plan() legge dal computer: modello, piattaforma, uscite HDMI,
+    memoria, rete, audio, Metal, OpenGL, portatile e se il PC è senza grafica Intel (senza_intel). Quello che manca in
+    intel.txt (caricatori fatti prima) non si confronta. Le scelte che la guida offre sullo stesso PC vanno bene: senza
+    Metal, senza OpenGL, senza rete, senza audio, senza i driver da portatile."""
+    if not on:
+        return False
+    if not plan or plan.get("clash"):
+        return True             # qui nessun caricatore con i driver Intel va bene
+    if "senza_intel" in on and (on["senza_intel"] == "1") != bool(plan.get("without_intel")):
+        return True
+    card = {"modello": plan.get("model", ""), "piattaforma": plan.get("platform", ""),
+            "hdmi": plan.get("hdmi") or "no", "memoria": plan.get("memory", "")}
+    if any(k in on and (on[k] or ("no" if k == "hdmi" else "")) != v for k, v in card.items()):
+        return True
+    return (on.get("metal") == "1" and plan.get("metal", "no") == "no"
+            or on.get("opengl") == "1" and not plan.get("opengl")
+            or on.get("portatile") == "1" and not plan.get("laptop")
+            or on.get("rete", "0") not in ("", "0", plan.get("network") or "0")
+            or on.get("audio", "") not in ("", plan.get("audio", "")))
 
 
 def _audio_plan() -> dict:
@@ -818,33 +1076,79 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria', 'metal', 'audio', 'opengl'} ('audio' e 'opengl' mancano nei caricatori fatti prima; 'rete': 0, 1, re o
-    alc). metal=1 e opengl=1: i pezzi Metal e l'OpenGL accelerato sono pronti e vanno sui dischi installati da ora in
-    poi."""
-    pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
+    'memoria', 'metal', 'audio', 'opengl', 'portatile', 'senza_intel'} (gli ultimi quattro mancano nei caricatori fatti
+    prima; senza_intel=1: scelto con plan_without_intel; 'rete': 0, 1, re, alc, wifi o anawifi; portatile=1: i driver da
+    portatile, M27_LAPTOP=1). metal=1 e opengl=1: i pezzi Metal e l'OpenGL accelerato sono pronti e vanno sui dischi
+    installati da ora in poi."""
+    return _pairs(_intel_file())
+
+
+def written_drivers() -> dict:
+    """Che cosa «scrivi» ha messo sull'ultimo disco finito: 'disco' e le chiavi di intel_state(), che mancano se il
+    caricatore era quello di base. opengl=1 solo se copiato davvero. {} se non si sa."""
+    return _pairs(work_dir() / "m27" / "scritto.txt")
+
+
+def _pairs(path: Path) -> dict:
+    pairs = (line.partition("=") for line in hs.read(str(path)).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
 
 def intel_memory_text(plan: dict) -> str:
     """Perché con questa memoria riservata i driver Intel non si aggiungono."""
     has, need = plan.get("stolen_mb"), plan["needs_mb"]
+    alone = bool(plan.get("network") or plan.get("audio"))       # anche questi caricatori contengono i driver Intel
     return L(f"Il BIOS riserva alla grafica {has} MB e a questi driver ne servono almeno {need}: macOS si fermerebbe "
-             "all'avvio. Alza a 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
+             "all'avvio. " + ("La rete e l'audio da soli non si possono mettere: i caricatori che li hanno contengono gli "
+                              "stessi driver Intel. " if alone else "") +
+             "Alza ad almeno 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
              f"The BIOS reserves {has} MB for the graphics and these drivers need at least {need}: macOS would stop at "
-             "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
+             "startup. " + ("Networking and sound cannot be added alone: the loaders that have them contain the same Intel "
+                            "drivers. " if alone else "") +
+             "Raise the BIOS entry DVMT Pre-Allocated to at least 64 MB, if there is one, and try again.")
 
 
-NETWORKS = ("0", "1", "re", "alc")
+def clash_text(plan: dict) -> str:
+    """Perché su questa grafica Intel accesa non si aggiunge nessun caricatore con rete e audio."""
+    dev = plan.get("intel_gpu", "")
+    return L("I caricatori con la rete e l'audio contengono anche driver Intel che potrebbero provare a guidare "
+             f"questa grafica (8086:{dev}) senza essere preparati per lei: non è mai stato provato e lo schermo potrebbe "
+             "restare nero. Per prudenza non si aggiungono: macOS 27 si installa con il caricatore di base: "
+             "scrivania senza accelerazione, senza rete né audio. Con una scheda video a parte puoi spegnere la grafica "
+             "Intel nel BIOS e riaprire questa schermata: allora la rete e l'audio si possono aggiungere.",
+             "The loaders with networking and sound also contain Intel drivers that may try to drive these graphics "
+             f"(8086:{dev}) without being prepared for them: it was never tested and the screen may stay black. To be safe "
+             "they are not added: macOS 27 installs with the basic loader: a desktop without "
+             "acceleration, without networking or sound. With a separate graphics card you can turn the Intel graphics off "
+             "in the BIOS and open this screen again: then networking and sound can be added.")
+
+
+NETWORKS = ("0", "1", "re", "alc", "wifi", "anawifi")
+WIFI_NETWORKS = ("wifi", "anawifi")      # le reti per cui la guida chiede nome e password del Wi-Fi quando installa
 
 
 def _rete(network: bool | str) -> str:
-    """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1)
-    o "alc" (in più Killer/Atheros, M27_NET_ALC=1). True vale "1", come prima."""
+    """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1),
+    "alc" (in più Killer/Atheros, M27_NET_ALC=1), "wifi" (Ethernet Intel, adattatori Ethernet USB e Wi-Fi Intel con
+    itlwm) o "anawifi" (Ethernet Intel e Wi-Fi Intel con il driver di Anathema, M27_WIFI=intel). True vale "1", come
+    prima."""
     if isinstance(network, str) and network.strip().lower() in NETWORKS:
         return network.strip().lower()
     if isinstance(network, str) and network.strip():
         raise ValueError(f"rete sconosciuta: {network}")
     return str(int(bool(network)))
+
+
+def wifi_error(ssid: str, key: str) -> str:
+    """Perché questa rete non si può dare a macOS 27, "" se va bene (come controlla() in anathema/wifi-rete.py e
+    anathema/wifi-anathema.py, uguali)."""
+    if not 1 <= len(ssid.encode("utf-8")) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid + key):
+        return L("Il nome della rete deve avere da 1 a 32 caratteri, senza caratteri speciali di controllo.",
+                 "The network name must be 1 to 32 characters long, without control characters.")
+    if key and not 8 <= len(key.encode("utf-8")) <= 63:
+        return L("La password del Wi-Fi deve avere da 8 a 63 caratteri.",
+                 "The Wi-Fi password must be 8 to 63 characters long.")
+    return ""
 
 
 def _audio(audio: str) -> str:
@@ -860,34 +1164,144 @@ def _audio(audio: str) -> str:
     raise ValueError(f"driver audio sconosciuto o più di uno: {audio}")
 
 
-def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "") -> bool:
+def _portatile_auto(plan: dict) -> str:
+    """HML_PORTATILE che chiavetta-intel.sh sceglie da solo: "1" (M27_LAPTOP=1) con la piattaforma 59160000, quella che
+    tahoe_driver dà solo ai portatili."""
+    return "1" if plan.get("platform") == "59160000" else "0"
+
+
+def _portatile(plan: dict, laptop: str | None) -> str:
+    """HML_PORTATILE da passare: "" (da solo, il solito) oppure "0"/"1" se diverso da quello automatico."""
+    if laptop in (None, ""):
+        return ""
+    if laptop not in ("0", "1"):
+        raise ValueError(f"portatile: {laptop}")
+    return "" if laptop == _portatile_auto(plan) else laptop
+
+
+LOADER_SOURCES = ("intel/chiavetta-intel.sh", "intel/HMLGraficaIntel/*", "intel/memoria-kbl.py",
+                  "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py", "attesa_grafica.py")
+
+
+def patch_mark() -> str:
+    """L'impronta di quello che mettiamo noi in un caricatore, come patch_impronta() in costruisci-in-alpine.sh: le
+    correzioni ad Anathema (patches/REV) e, dalla cartella intel, lo script che lo fa, HMLGraficaIntel, la correzione della
+    memoria e quelle di IOAudioHDA, più quella di itlwm e l'attesa della grafica. I caricatori pronti fatti con altri (per esempio il driver
+    Realtek di prima) non valgono più."""
+    h = hashlib.sha256()
+    base = script_dir()
+    for pattern in (f"patches/{ANATHEMA_REV[:7]}/*.patch", *LOADER_SOURCES):
+        for p in sorted((p for p in base.glob(pattern) if p.is_file()), key=lambda p: p.name.encode()):
+            h.update(p.name.encode() + b"\n" + p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def kit_mark() -> str:
+    """Il segno dei caricatori pronti (corredo/anathema): versione di Anathema e impronta di patch_mark()."""
+    return f"{ANATHEMA_REV} correzioni={patch_mark()}"
+
+
+def kit_outdated() -> bool:
+    """Sulla chiavetta ci sono caricatori pronti, ma fatti da una versione diversa di HackMate-Live?"""
+    mark = hs.read(str(work_dir() / "m27" / "corredo/anathema")).strip()
+    return bool(mark) and mark != kit_mark()
+
+
+def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                laptop: str | None = None) -> bool:
     """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal e il driver
-    audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh."""
-    if not plan or plan.get("needs_mb"):
+    audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh (anche il nome:
+    _portatileN solo se diverso da quello automatico)."""
+    if not plan or plan.get("needs_mb") or plan.get("clash"):
         return False
     m27 = work_dir() / "m27"
     try:
-        aud, net = _audio(audio), _rete(network)
+        aud, net, lap = _audio(audio), _rete(network), _portatile(plan, laptop)
     except ValueError:
         return False
     name = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
-            f"_rete{net}{'_audio-' + aud if aud else ''}.img.zst")
+            f"_rete{net}{'_audio-' + aud if aud else ''}{'_portatile' + lap if lap else ''}.img.zst")
     uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
     return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
-                and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
+                and hs.read(str(m27 / "corredo/anathema")).strip() == kit_mark()
                 and (not metal or hs.read(str(work_dir() / "metal/.pronto")).strip() == ANATHEMA_REV))
 
 
+def _intel_need(ready: bool, metal: bool, opengl: bool) -> int:
+    """I byte liberi che servono nell'area per la fase «intel»."""
+    return (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
+
+
+def drivers_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                  laptop: str | None = None, opengl: bool = False) -> str:
+    """Perché questi driver non si possono aggiungere nell'area di adesso: lo spazio non basta. '' se basta. Con il
+    caricatore già pronto bastano pochi MB; per costruirlo servono 12-22 GB, che sulla chiavetta completa non ci sono."""
+    ready = intel_ready(plan, network, metal, audio, laptop)
+    need, free = _intel_need(ready, metal, opengl), _free_bytes(area_mnt())
+    if free >= need:
+        return ""
+    need_t, free_t = hs.human_size(need), hs.human_size(free)
+    if ready:
+        return L(f"Per i driver Intel servono circa {need_t} liberi nell'area di lavoro, ce ne sono {free_t}.",
+                 f"The Intel drivers need about {need_t} free in the work area, there are {free_t}.")
+    return L(f"Questi driver non sono fra quelli già pronti: per prepararli servono circa {need_t} liberi nell'area di lavoro "
+             f"e ce ne sono {free_t}. Serve una chiavetta completa aggiornata che li contenga, oppure un'area di lavoro su "
+             "un disco.",
+             f"These drivers are not among the ready ones: preparing them needs about {need_t} free in the work area and "
+             f"there are {free_t}. You need an updated complete stick that has them, or a work area on a disk.")
+
+
+def opengl_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                 laptop: str | None = None) -> str:
+    """Perché con questi driver l'OpenGL accelerato non si può aggiungere: lo spazio nell'area non basta (sulla chiavetta
+    completa succede sempre). '' se basta."""
+    need = _intel_need(intel_ready(plan, network, metal, audio, laptop), metal, True)
+    free = _free_bytes(area_mnt())
+    if free >= need:
+        return ""
+    alone = drivers_space(plan, network, metal, audio, laptop)      # non c'è posto nemmeno per gli altri
+    return L(f"OpenGL accelerato: qui non si può aggiungere, servono circa {hs.human_size(need)} liberi nell'area di lavoro "
+             f"e ce ne sono {hs.human_size(free)}." + ("" if alone else " Gli altri driver si aggiungono lo stesso."),
+             f"Accelerated OpenGL: it cannot be added here, about {hs.human_size(need)} free are needed in the work area and "
+             f"there are {hs.human_size(free)}." + ("" if alone else " The other drivers are added all the same."))
+
+
+def intel_refused() -> str:
+    """Perché l'ultima richiesta di driver non è partita; '' se è partita o non ce ne sono state."""
+    return str(load_state().get("intel_refused") or "")
+
+
 def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False,
-                audio: str = "", opengl: bool = False) -> tuple[bool, str]:
+                audio: str = "", opengl: bool = False, laptop: str | None = None) -> tuple[bool, str]:
+    """_start_intel(), e se non parte il motivo resta nei registri e nello stato: senza, chi installa dopo crede di avere i
+    driver (visto su un NUC8, rimasto con il caricatore di base)."""
+    ok, why = _start_intel(plan, network, licenses, metal, audio, opengl, laptop)
+    save_state(intel_refused="" if ok else why)
+    if not ok:
+        asked = f"rete={network} audio={audio or 'no'} metal={int(bool(metal))} opengl={int(bool(opengl))}"
+        hs.log(f"anathema driver Intel non partiti ({asked}): {why}")
+        try:
+            log_file("intel").parent.mkdir(parents=True, exist_ok=True)
+            with open(log_file("intel"), "a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} non partito ({asked}): {why}\n")
+        except OSError as exc:
+            hs.log(f"anathema registro dei driver: {exc}")
+    return ok, why
+
+
+def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, audio: str, opengl: bool,
+                 laptop: str | None) -> tuple[bool, str]:
     """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete), Metal e il
     driver audio (_audio: spento di base); con opengl prepara anche l'OpenGL accelerato Intel per i dischi installati
-    da ora in poi (si scarica sempre da Apple, anche con la chiavetta completa: vuole le licenze)."""
+    da ora in poi (si scarica sempre da Apple, anche con la chiavetta completa: vuole le licenze). laptop: i driver da
+    portatile, None = da solo (_portatile_auto), "0"/"1"."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
         return False, intel_memory_text(plan)
+    if plan.get("clash"):
+        return False, clash_text(plan)
     metal = metal and plan.get("metal") != "no"
     opengl = bool(opengl and plan.get("opengl"))
     try:
@@ -899,21 +1313,24 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
     except ValueError:
         return False, L("Scegli un solo driver audio: IOAudioHDA (analogico e HDMI) oppure AnathemaHDA (solo analogico).",
                         "Choose one audio driver only: IOAudioHDA (analog and HDMI) or AnathemaHDA (analog only).")
-    ready = intel_ready(plan, network, metal, audio)
-    free = _free_bytes(area_mnt())
-    need = (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
-    if free < need:
-        return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
-                        f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
-                        "su un disco.",
-                        f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
-                        f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
+    try:
+        lap = _portatile(plan, laptop)
+    except ValueError:
+        return False, L("Driver da portatile: 0 o 1.", "Laptop drivers: 0 or 1.")
+    ready = intel_ready(plan, network, metal, audio, laptop)
+    no_room = drivers_space(plan, network, metal, audio, laptop, opengl)
+    if no_room:
+        return False, no_room
     extra = {"HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
+    if plan.get("without_intel"):
+        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
     if opengl:
         extra["HML_GL"] = "1"           # l'OpenGL si prepara scaricando da Apple: qui le licenze servono sempre
+    if lap:
+        extra["HML_PORTATILE"] = lap    # solo se diverso da quello che chiavetta-intel.sh sceglie da solo
     return start("intel", licenses=licenses, ready=ready and not opengl, extra=extra)
 
 
@@ -929,9 +1346,22 @@ def remove_intel() -> tuple[bool, str]:
     except OSError as exc:
         hs.log(f"anathema driver Intel: {exc}")
         return False, L("Non riesco a rimettere il caricatore di prima.", "The previous loader could not be restored.")
-    save_state(phase="")
+    save_state(phase="", intel_refused="")
     return True, L("Driver Intel tolti: il caricatore è quello di prima.",
                    "Intel drivers removed: the loader is the previous one.")
+
+
+def disk_identity(d: dict) -> dict:
+    """Modello e misura del disco scelto, per lo script: prima di scrivere controlla che dietro lo stesso nome ci sia
+    ancora quel disco. Il modello si legge da /sys, come fa lo script (quello di lsblk può essere più lungo)."""
+    try:
+        raw = (hs.SYS / "block" / d["name"] / "device/model").read_bytes()
+    except OSError:
+        raw = b""
+    # gli stessi byte che lo script si ritrova dopo tr, sed e $(): un modello non ASCII o rovinato resta identico
+    # (os.fsdecode, e la variabile d'ambiente torna gli stessi byte)
+    raw = re.sub(rb"[ \t\n]+", b" ", raw).removeprefix(b" ").removesuffix(b" ").replace(b"\0", b"")
+    return {"HML_DISCO_MISURA": str(d["size"]), "HML_DISCO_MODELLO": os.fsdecode(raw)}
 
 
 def usb_targets() -> list[dict]:
@@ -955,13 +1385,13 @@ def cpu_advice() -> dict:
         from hwprobe import cpu as hcpu
         from hwprobe.util import Tree
         return hcpu.macos27_cpus(hcpu.collect_cpu(Tree("/")))
-    except Exception as exc:  # noqa: BLE001 - senza consiglio si resta a un processore
+    except Exception as exc:  # noqa: BLE001 - senza consiglio vale la proposta di tutti i computer sconosciuti
         hs.log(f"anathema processori: {exc}")
-        return {"sockets": 0, "cores": 0, "threads": 0, "default": "1", "try": False, "why": "old"}
+        return {"sockets": 0, "cores": 0, "threads": 0, "default": "tutti", "try": True, "why": "old"}
 
 
 def cpu_default() -> str:
-    """HML_CPUS per lo script: per ora "1" (cpus=1) su ogni computer, deciso da hwprobe."""
+    """Quanti processori proporre all'installazione, deciso da hwprobe: "tutti", o "1" dove c'è una prova contraria."""
     value = str(cpu_advice().get("default") or "1")
     return value if value == "tutti" or value.isdigit() else "1"
 
@@ -1017,6 +1447,12 @@ def cpu_disks() -> list[dict]:
     con macOS 27 già installato, mai quello della live. Si montano un momento in sola lettura.
     [{'dev', 'model', 'size', 'usb', 'args', 'cpus', 'try', 'tried', 'boot_try', 'before'}]
     cpus/try/tried: '1', un numero o 'tutti' (try e tried sono None se il file non c'è)."""
+    with _ESP_LOCK:
+        return _cpu_disks()
+
+
+def _cpu_disks(more=lambda folder: {}) -> list[dict]:
+    """more(cartella anathema): altro da leggere finché la partizione è montata."""
     boot = hs.boot_disk()
     out = []
     for p in _lsblk():
@@ -1029,16 +1465,52 @@ def cpu_disks() -> list[dict]:
         if not was_mounted:
             rc, _o = hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)
             if rc != 0:
-                continue
+                continue                # se è la nostra, rovinata da un blocco, la trova cpu_damaged()
         try:
             folder = mnt / "anathema"
             if (folder / "xargs.txt").is_file() and (folder / "xkernel").is_file():
                 disk = p["_disk"]
-                out.append(dict(_esp_state(dev, folder), model=" ".join(str(disk.get("model") or "").split()),
+                out.append(dict(_esp_state(dev, folder), **more(folder), model=" ".join(str(disk.get("model") or "").split()),
                                 size=int(disk.get("size") or 0), usb=(disk.get("tran") or "").lower() == "usb"))
         finally:
             if not was_mounted:
                 hs.run(["umount", str(mnt)], timeout=30)
+    return out
+
+
+GPT_EFI, GPT_APFS = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "7c3457ef-0000-11aa-aa11-00306543ecac"
+
+
+def cpu_damaged() -> list[dict]:
+    """Le partizioni EFI di macOS 27 che non si aprono nemmeno in sola lettura, come può succedere dopo un blocco:
+    cpu_disks() non le vede. Si guardano solo quelle di tipo EFI con una partizione APFS sullo stesso disco, mai quello
+    della live, e solo leggendo (hmlefi.look).
+    [{'dev', 'model', 'size', 'usb', 'sure'}]; sure: dentro c'è il caricatore di Anathema e si sa con certezza che cosa
+    rimettere. Falso se non si legge proprio niente (può essere di un altro macOS) o se non è certo com'era: non si tocca.
+    Se si legge e il caricatore non c'è, non compare."""
+    with _ESP_LOCK:
+        boot, parts, out = hs.boot_disk(), [p for p in _lsblk() if p.get("type") == "part"], []
+        apfs = {p["_disk"].get("name") for p in parts
+                if p.get("fstype") == "apfs" or (p.get("parttype") or "").lower() == GPT_APFS}
+        for p in parts:
+            disk = p["_disk"]
+            if (p.get("parttype") or "").lower() != GPT_EFI or disk.get("name") == boot or disk.get("name") not in apfs \
+                    or p.get("mountpoint"):
+                continue
+            dev = p.get("path") or f"/dev/{p.get('name')}"
+            mnt = _esp_mnt(dev)
+            mnt.mkdir(parents=True, exist_ok=True)
+            if _mounted(mnt):
+                continue
+            if hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)[0] == 0:
+                hs.run(["umount", str(mnt)], timeout=30)
+                continue                                    # si apre: è di cpu_disks(), o non è nostra
+            look = hmlefi.look(dev)
+            hs.log(f"anathema processori {dev}: non si apre; {look or 'non si legge'}")
+            if look.get("loader") or not look:
+                out.append({"dev": dev, "model": " ".join(str(disk.get("model") or "").split()),
+                            "size": int(disk.get("size") or 0), "usb": (disk.get("tran") or "").lower() == "usb",
+                            "sure": bool(look) and not look["stop"]})
     return out
 
 
@@ -1054,15 +1526,138 @@ def _write_file(path: Path, text: str) -> None:
         raise OSError(f"{path.name} riletto diverso")
 
 
+@contextmanager
+def stick_copies():
+    """La cartella «copie-efi» sulla partizione HML-MACOS27 della chiavetta completa: resta anche dopo lo spegnimento, la
+    live invece vive in memoria. None se non c'è o non si scrive. All'uscita è tutto sulla chiavetta."""
+    part, mnt, folder = stick_copy_part(), hs.RUN / "chiavetta-copie", None
+    if part:
+        mnt.mkdir(parents=True, exist_ok=True)
+        rc, out = hs.run(["mount", "-t", "ext4", "-o", "rw", part, str(mnt)], timeout=60)
+        if rc != 0:
+            hs.log(f"copie efi {part}: {out.strip()}")
+        else:
+            folder = mnt / "copie-efi"
+            try:
+                folder.mkdir(mode=0o700, exist_ok=True)
+            except OSError as exc:
+                hs.log(f"copie efi {part}: {exc}")
+                folder = None
+    try:
+        yield folder
+    finally:
+        if part and rc == 0:
+            os.sync()
+            hs.run(["umount", str(mnt)], timeout=120)
+
+
+def part_by_uuid(uuid: str) -> str:
+    """Il dispositivo della partizione con quel codice (PARTUUID), "" se non è collegata o ce n'è più di una."""
+    found = [p for p in _lsblk() if uuid and p.get("type") == "part" and p.get("partuuid") == uuid]
+    return (found[0].get("path") or f"/dev/{found[0].get('name')}") if len(found) == 1 else ""
+
+
+# la guida e la voce del menu F9 guardano gli stessi dischi: uno alla volta, le cartelle di montaggio sono le stesse
+_ESP_LOCK = threading.RLock()
+
+
 class _Refused(Exception):
     """change() non fa nulla, e dice perché (il disco resta com'era)."""
 
 
 def _esp_change(dev: str, change) -> tuple[bool, str]:
-    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta."""
+    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
+    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora, solo se
+    dentro c'è il caricatore di Anathema ed è certo com'era, se ne salva una copia sulla chiavetta (senza copia non si
+    ripara), si rimette quello che manca, fsck.fat fa il resto (solo su quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
+    with _ESP_LOCK:
+        ok, msg, broken = _esp_once(dev, change)
+        if broken:
+            look = hmlefi.look(dev)
+            if not look.get("loader") or look["stop"]:
+                hs.log(f"anathema processori {dev}: non si ripara; {look or 'non si legge'}")
+                return False, msg + " " + L(
+                    "Non la riparo: da quello che resta non è certo com'era, e provando potrei perdere altro. Non ho scritto "
+                    "niente: serve l'assistenza (F9 → Modalità assistita) o installare di nuovo macOS 27.",
+                    "I do not repair it: from what is left it is not certain how it was, and trying could lose more. I wrote "
+                    "nothing: get remote help (F9 → Assisted mode) or install macOS 27 again.")
+            part = next((p for p in _lsblk() if (p.get("path") or f"/dev/{p.get('name')}") == dev), {})
+            with stick_copies() as folder:
+                saved = hmlefi.save(dev, look["head"], folder, {
+                    "partuuid": part.get("partuuid") or "",
+                    "model": " ".join(str((part.get("_disk") or {}).get("model") or "").split())}) if folder else ""
+            if not saved:
+                return False, msg + " " + L(
+                    "Si potrebbe riparare, ma prima devo salvarne una copia sulla chiavetta e non ci riesco: serve la "
+                    "chiavetta completa di HackMate-Live (quella con macOS 27 dentro), collegata e con un po' di posto libero. Non ho "
+                    "scritto niente su quel disco.",
+                    "It could be repaired, but first I must save a copy of it on the stick and I cannot: the complete "
+                    "HackMate-Live stick is needed (the one with macOS 27 inside), connected and with some free space. I wrote nothing on "
+                    "that disk.")
+            try:
+                hmlefi.write(dev, look["writes"])
+            except OSError as exc:
+                hs.log(f"anathema processori {dev}: {exc}")
+            rc, out = hs.run(["fsck.fat", "-a", dev], timeout=120)
+            hs.log(f"anathema processori {dev}: fsck.fat {rc}: {out.strip()[-300:]}")
+            ok, msg, broken = _esp_once(dev, change)
+            if not broken:
+                msg = L(f"La partizione EFI era rimasta a metà: l'ho riparata. Com'era prima è nella copia {saved} sulla "
+                        "chiavetta (per rimetterla: hml-rimetti-efi nella shell). ",
+                        f"The EFI partition had been left half-written: I repaired it. How it was before is in the copy "
+                        f"{saved} on the stick (to put it back: hml-rimetti-efi in the shell). ") + msg
+            else:
+                msg += " " + L("Ho provato anche a ripararla, senza riuscirci: serve l'assistenza (F9 → Modalità assistita) "
+                               f"o installare di nuovo macOS 27. Com'era prima è nella copia {saved} sulla chiavetta.",
+                               "I also tried to repair it, without success: get remote help (F9 → Assisted mode) or "
+                               f"install macOS 27 again. How it was before is in the copy {saved} on the stick.")
+    return ok, msg
+
+
+def repair_note() -> str:
+    """Da dire prima di cambiare i processori di un disco: che cosa si fa se la sua partizione EFI non si apre."""
+    return L("Se dopo un blocco la partizione di avvio (EFI) di quel disco è rovinata, prima ne salvo una copia sulla "
+             "chiavetta e poi la riparo, con le mie correzioni e fsck.fat: solo quella partizione, non i tuoi file.",
+             "If a hang left that disk's boot partition (EFI) damaged, I first save a copy of it on the stick and then "
+             "repair it, with my own fixes and fsck.fat: only that partition, not your files.")
+
+
+INSTALLED = "hackmate-installato.json"       # anathema/installato.py: che cosa la live ha messo su quel disco
+
+
+def _installed_follow(folder: Path) -> None:
+    """Dopo un cambio dei processori: la scheda del disco dice quelli di adesso. Un disco di prima non ce l'ha, e se non si
+    riesce a scriverla la modifica vale lo stesso."""
+    path = folder / INSTALLED
+    if not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
+        data["scelte"]["processori"] = args_cpus(_esp_read(folder, "xargs.txt") or "")
+        if "argomenti" in data:
+            data["argomenti"] = args_with_cpus(" ".join(data["argomenti"]), data["scelte"]["processori"]).split()
+        before = f"anathema/{CPU_BEFORE}"
+        data["efi"] = [f for f in data["efi"] if f["file"] != before]
+        if (folder / CPU_BEFORE).is_file():
+            data["efi"].append({"file": before, "personale": True})
+        data["efi"].sort(key=lambda f: f["file"])
+        new = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+        if new != text:
+            _write_file(path, new)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        hs.log(f"anathema {INSTALLED}: {exc}")
+        try:
+            (folder / "xargs-hml.tmp").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
+    """Un tentativo di _esp_change: (riuscito, messaggio, la partizione non si apre o non si scrive)."""
     mnt = _esp_mnt(dev)
     mnt.mkdir(parents=True, exist_ok=True)
     if _mounted(mnt):
@@ -1070,18 +1665,20 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
     rc, out = hs.run(["mount", "-t", "vfat", "-o", "rw", dev, str(mnt)], timeout=30)
     if rc != 0:
         hs.log(f"anathema processori {dev}: {out.strip()}")
-        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened.")
+        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened."), True
     try:
         folder = mnt / "anathema"
         if not (folder / "xargs.txt").is_file():
-            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk.")
-        return True, change(folder, _esp_state(dev, folder))
+            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk."), False
+        msg = change(folder, _esp_state(dev, folder))
+        _installed_follow(folder)
+        return True, msg, False
     except _Refused as exc:
-        return False, str(exc)
+        return False, str(exc), False
     except (OSError, ValueError) as exc:
         hs.log(f"anathema processori {dev}: {exc}")
         return False, L("Non riesco a scrivere sulla partizione EFI: il disco resta com'era.",
-                        "Writing to the EFI partition failed: the disk stays as it was.")
+                        "Writing to the EFI partition failed: the disk stays as it was."), True
     finally:
         os.sync()
         hs.run(["umount", str(mnt)], timeout=60)
@@ -1127,12 +1724,157 @@ def cpu_keep(dev: str, value: str = "tutti") -> tuple[bool, str]:
 
 
 def cpu_back(dev: str) -> tuple[bool, str]:
-    """Torna a un solo processore: rimette xargs-prima.txt se c'è, altrimenti aggiunge cpus=1."""
+    """Torna a un solo processore: la riga di adesso con cpus=1, il resto (Wi-Fi compreso) non cambia. xargs-prima.txt
+    serve solo se quella di adesso è rimasta vuota. Va bene anche per i dischi installati con la 1.12."""
     def change(folder: Path, st: dict) -> str:
-        before = _esp_read(folder, CPU_BEFORE)
-        _write_file(folder / "xargs.txt", before if before and args_cpus(before) == "1" else
-                    args_with_cpus(st["args"], "1"))
+        args = st["args"] or _esp_read(folder, CPU_BEFORE) or ""
+        if not args:
+            raise _Refused(L("Gli argomenti di avvio di quel disco sono vuoti: installa di nuovo macOS 27.",
+                             "That disk's boot arguments are empty: install macOS 27 again."))
+        _write_file(folder / "xargs.txt", args_with_cpus(args, "1"))
         (folder / CPU_BEFORE).unlink(missing_ok=True)
         (folder / CPU_TRY).unlink(missing_ok=True)
         return L("Fatto: macOS 27 parte di nuovo con un solo processore.", "Done: macOS 27 starts with one processor again.")
     return _esp_change(dev, change)
+
+
+def _wait_tools():
+    """anathema/attesa_grafica.py e installato.py: gli stessi controlli e gli stessi byte di chi scrive il disco."""
+    if str(script_dir()) not in sys.path:
+        sys.path.append(str(script_dir()))
+    import attesa_grafica
+    import installato
+    return attesa_grafica, installato
+
+
+def wait_disks() -> list[dict]:
+    """Come cpu_disks(), con «attesa»: com'è sul disco la correzione delle pause dello schermo (attesa_grafica.stato):
+    'corretta', 'originale' o 'sconosciuta' (niente grafica Intel, o una collezione mai vista: non si tocca)."""
+    def look(folder: Path) -> dict:
+        try:
+            return {"attesa": _wait_tools()[0].stato((folder / "xkc.bin").read_bytes())}
+        except OSError:
+            return {"attesa": "sconosciuta"}
+    with _ESP_LOCK:
+        return _cpu_disks(look)
+
+
+def wait_set(dev: str, want: str) -> tuple[bool, str]:
+    """Toglie (want='originale', i byte di Apple) o rimette ('corretta') la correzione delle pause, sul disco già installato.
+    Cambia solo gli otto byte del limite, al loro posto nel file: la partizione può non avere spazio per una seconda copia.
+    Se il punto non è esattamente quello atteso non scrive niente."""
+    def change(folder: Path, st: dict) -> str:
+        tools, record = _wait_tools()
+        path = folder / "xkc.bin"
+        before = path.read_bytes()
+        now = tools.stato(before)
+        if now == "sconosciuta":
+            raise _Refused(L("Su quel disco non riconosco il punto da cambiare: non ho scritto niente.",
+                             "On that disk I do not recognise the place to change: I wrote nothing."))
+        if now == want:
+            raise _Refused(L("Quel disco è già così: non ho scritto niente.", "That disk is already like that: I wrote nothing."))
+        after = tools.corretta(before) if want == "corretta" else tools.originale(before)
+        places = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        first, last = places[0], places[-1] + 1
+        with open(path, "r+b") as fh:
+            fh.seek(first)
+            fh.write(after[first:last])
+            fh.flush()
+            os.fsync(fh.fileno())
+        if path.read_bytes() != after:
+            raise OSError("xkc.bin riletto diverso")
+        _installed_wait(folder, before, after, want, record)
+        return L("Fatto: la correzione è tolta. Aprendo un programma lo schermo può di nuovo fermarsi per 10 secondi.",
+                 "Done: the fix is removed. Opening a program may freeze the screen for 10 seconds again.") if want == "originale" else \
+            L("Fatto: la correzione è di nuovo al suo posto.", "Done: the fix is back in place.")
+    return _esp_change(dev, change)
+
+
+def _installed_wait(folder: Path, before: bytes, after: bytes, want: str, record) -> None:
+    """La scheda del disco dopo wait_set(). L'impronta si aggiorna solo se era quella di prima: se il file l'aveva già
+    cambiato qualcun altro, deve continuare a vedersi. Se non si riesce, la modifica vale lo stesso."""
+    path = folder / INSTALLED
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["attesa_grafica"] = want
+        for f in data["efi"]:
+            if f["file"].lower() != "anathema/xkc.bin":
+                continue
+            for key, how in (("sha256", lambda b: hashlib.sha256(b).hexdigest()), ("sha256_senza_rete", record.senza_rete)):
+                if f.get(key) and f[key] == how(before):
+                    f[key] = how(after)
+        _write_file(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        hs.log(f"anathema {INSTALLED}: {exc}")
+        try:
+            (folder / "xargs-hml.tmp").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+ASSIST = "assistenza"      # anathema/nel-disco/assistenza: l'assistenza a distanza per il macOS installato
+
+
+def assist_available() -> bool:
+    """La live ha il programma di assistenza a distanza da mettere nel macOS installato?"""
+    return (script_dir() / "nel-disco" / ASSIST / "radice").is_dir()
+
+
+ASSIST_APP = "HackMate Assistenza.app"
+ASSIST_FOLDER = "HackMate-macOS"        # sulla chiavetta FAT32/exFAT
+_CODICE = re.compile(r"(?:[A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}|[A-Z2-9]{16}")
+
+
+def assist_address() -> str:
+    """L'indirizzo del portalino da lasciare al programma per macOS: solo https, solo caratteri che non escono dalle
+    virgolette, e mai qualcosa che somigli a un codice di collegamento. "" se non c'è o non va: lo chiede la finestra."""
+    import hmlassist
+    url = hmlassist.indirizzo()
+    m = re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)", url)
+    if not m or any(_CODICE.fullmatch(p) for p in m.group(1).split("/")):
+        return ""
+    return url
+
+
+def write_assist_conf(file: Path) -> bool:
+    """La riga che legge motore.pl. Non c'è altro: nessun codice, nessuna password. Senza un indirizzo buono niente file."""
+    file.unlink(missing_ok=True)
+    url = assist_address()
+    if not url:
+        return False
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"HML_ASSIST_URL='{url}'\n", encoding="ascii", newline="\n")
+    return True
+
+
+def write_access(kind: str) -> str:
+    """Quale password di accesso va sul disco, 'base' (la proposta della guida, che è pubblica) o 'scelta': solo questo, mai la
+    password. Diventa un file di root nel macOS installato, solo per saperlo: HackMate Assistenza prova da sé se quella pubblica
+    apre ancora il Mac. Ritorna il nome dell'aggiunta per HML_NEL_DISCO, vuoto se non c'è niente da dire."""
+    file = chroot_dir() / "hml/nel-disco/accesso/radice/usr/local/hackmate/accesso.conf"
+    file.unlink(missing_ok=True)
+    if kind not in ("base", "scelta"):
+        return ""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"HML_ACCESSO='{kind}'\n", encoding="ascii", newline="\n")
+    return "accesso"
+
+
+def copy_assist(part: str, fstype: str = "vfat") -> tuple[bool, str]:
+    """HackMate Assistenza su una chiavetta FAT32/exFAT, per un macOS 27 già installato: lì si trascina in Applicazioni.
+    I dischi con macOS non si toccano, e sulla chiavetta non si cancella niente."""
+    src = script_dir() / "nel-disco" / ASSIST / "radice/Applications" / ASSIST_APP
+    tmp = hs.RUN / "assistenza-mac"
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp / ASSIST_APP)
+        write_assist_conf(tmp / ASSIST_APP / "Contents/Resources/assistenza.conf")
+    except OSError as exc:
+        hs.log(f"assistenza per macOS: {exc}")
+        return False, L("Non riesco a preparare la copia.", "The copy could not be prepared.")
+    try:
+        return hs.copy_files_to_partition(part, [str(tmp / ASSIST_APP)], ASSIST_FOLDER, fstype)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

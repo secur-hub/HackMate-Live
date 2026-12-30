@@ -569,6 +569,21 @@ How it goes:
    far it gets and send the report (F9 → "Hardware report for Anathema"). For
    now the whole disk is used: installing next to Windows on the same disk will
    come later.
+   **The password to log in to macOS** is asked by the guide before you choose
+   the disk. It suggests `Hackmate2026!`: press Enter to keep it, or type your
+   own, 8 to 64 characters without accents. It is the administrator password
+   too. The suggested one is written here, in a public project, and everybody
+   knows it: if the Mac will hold real data change it, in the guide or later in
+   System Settings › Users & Groups, and do not use it elsewhere. If a sign may
+   be on another key at the login window, the guide warns you. At the end the guide shows the user name and password of that
+   disk: if it could not put the one you chose, the random one of the copy
+   applies, and it says so.
+   **With the guide in English macOS stays in English**, with the American
+   keyboard: on an Italian one letters, digits and `! $ % , .` are typed the
+   same way, the other signs are not. With the guide in Italian macOS starts in
+   Italian: language, country, time zone and, if it is the one picked in the
+   guide (F2), the Italian keyboard, with the American one (ABC) as a spare in
+   the keyboard menu, at the login window too.
    **macOS takes the whole disk.** The system Anathema prepares takes about
    36 GB, and Linux cannot grow an APFS container. When the chosen disk is
    larger (at least 2 GB more), the live leaves the free space right after the
@@ -619,6 +634,7 @@ the loader. Do it **before** "Install on a disk".
 | Graphics | Computer | Tested |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
+| UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | one real PC (desktop, Metal, wired network, sound) and the simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
@@ -636,24 +652,46 @@ modes by itself and turns on the highest one the monitor offers among those that
 fit. 4K (3840x2160), at 30 or 60 Hz, only comes with 64 MB reserved, if the BIOS
 allows it.
 
+**Kaby Lake laptops (trial).** With the laptops' HD 620 (platform `59160000`,
+like the Latitude 5285) the live system adds by itself, together with the Intel
+drivers, Anathema's laptop drivers (`M27_LAPTOP`: keyboard and touchpad, battery,
+power adapter, lid) and the Realtek ALC225 sound with the fixed IOAudioHDA. If
+the laptop has no supported network socket the guide offers the "Wi-Fi" network
+(itlwm and USB adapters, see below). All tried only in the simulator, never on a
+real laptop.
+
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
 system reads the HDMI outputs from the BIOS. If there is a suitable Intel Ethernet
 card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
-experimental too, can be added as well. "Remove the Intel drivers" puts the
+experimental too, can be added as well. With an Intel Wi-Fi card between the 7260
+and the 8265, **Wi-Fi** can be added with
+[itlwm](https://github.com/OpenIntelWireless/itlwm): the guide asks for the network
+name and password (WPA or WPA2) before installing and writes them, in plain text,
+only to the macOS 27 disk. The same choice covers USB to Ethernet adapters with
+Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips. On macOS 27 it was never tested
+with a real card. With an Intel 9260, 9560 (the NUC8's), AX200, AX201, AX210 or
+AX211 Wi-Fi card the guide uses Anathema's Wi-Fi driver instead, together with
+the Intel wired network: here too name and password are chosen before installing
+(WPA2 or open networks only; they go into the disk's boot arguments); until restart they
+can also be changed from the Terminal with
+`sudo sysctl -w net.anxwifi.ssid="NAME" net.anxwifi.psk="PASSWORD"`. Tried only in
+the simulator with an emulated card; USB adapters do not work with this choice.
+"Remove the Intel drivers" puts the
 previous loader back; a disk already written has to be installed again.
 
 **Metal, graphics acceleration (trial).** Behind the "Intel drivers" button the
 live system offers "with Metal" first: it takes the Metal driver for the
 graphics it found from macOS 26, adapts it and puts it on the disk when you
 press "Install on a disk". It needs 10 GB more free space, about 1.6 GB more to
-download, and a processor with AVX2. **It was tried on one real computer only**:
-a desktop PC with an HD 530, where macOS 27 reports "Metal 3"; whether the
-desktop is really composed with Metal is still to be confirmed.
+download, and a processor with AVX2. **It was tried on two real computers**:
+a BE-series NUC8 with the UHD 620 (`3EA9`), where it works, and a desktop PC with
+an HD 530, where macOS 27 reports "Metal 3"; whether the desktop there is really composed with Metal is still to be confirmed.
 
 | Graphics | Metal in the simulator |
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
+| NUC8 UHD 620 (`3EA9`) | macOS uses it for the desktop, 40 minutes without errors |
 | HD 530 (`1912`) | macOS uses it for the desktop, 40 minutes without errors |
 | HD 620 (`5916`) | macOS uses it for the desktop, even with 32 MB reserved |
 | all the others in the table (UHD 630 too) | never tested |
@@ -696,6 +734,24 @@ the cards in the table: the guide offers the PC's own one by itself and
 downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
+
+## Putting the boot partition back as it was
+
+When F9 → "macOS 27 does not start? Go back to one processor" finds the boot
+partition (EFI) damaged, before writing it saves a copy of it on the complete
+stick, in the `copie-efi` folder. The copy stays there with the computer off. To
+undo the repair: start from that stick with the disk connected, **F9** menu →
+"Open a root shell", and type
+
+```sh
+hml-rimetti-efi              # lists the copies
+hml-rimetti-efi NAME         # puts that one back, after asking
+```
+
+It writes only on the partition the copy came from, after checking that the copy
+is intact, and reads it again at the end. The partition is damaged again as it
+was: this is for trying another way. Do not give those copies away: they may hold
+the Wi-Fi password and Apple files.
 
 ## Commands for trials (from the root shell)
 
@@ -769,12 +825,84 @@ and licences stay on your keyboard.
 **Full control** is a separate permission, off until you type "ACCEPT". With it your
 helper can run **any command** as administrator: copy your files, change settings,
 erase disks. Accept it only if you trust that person and have a copy of your data. A
-panel shows you every command with its answer; for those recognised as dangerous the
-guide asks again. It goes off with "Withdraw full control", with F10, when the
-connection ends and when another step is opened.
+panel shows you every command with its answer; for long ones and those recognised as
+dangerous the guide asks again. It goes off with "Withdraw full control", with F10,
+when the connection ends and when another step is opened. A command run as
+administrator can resist, though: **once you turned full control on, the only safe
+way to stop is to power off the computer or unplug the network.**
 
 Serial numbers, network addresses, the Wi-Fi name and passwords are removed from texts
-before sending; files copied with full control are sent as they are. **F10** stops it at once; nothing is left after power-off.
+before sending; files copied with full control are sent as they are. **F10** stops the connection; nothing is left after power-off.
+
+### HackMate Assistenza: remote help from macOS 27
+
+It is the same assistance, but inside the macOS 27 installed with Anathema: it helps find out
+why graphics, sound or networking are missing, or why something quit, without starting
+from the stick again.
+
+**It is off until you open it.** It does not start by itself, leaves nothing running and
+opens no ports to the outside. Closing the window ends everything.
+
+1. Open **Applications** and double-click **HackMate Assistenza**.
+2. Press "Connect" and read the **code** out to your helper. It is new every time. If the
+   window asks for an address, your helper has it.
+3. When someone asks to enter, press "Let them in" only if you know them and were
+   expecting them.
+
+**If the mouse does not work**, the keyboard is enough: press Command-Space, type
+`HackMate Assistenza` and press Return to open it. In the window **Tab** moves from one
+button to the next and **Space** presses it. Page Down scrolls a long text. Saying yes
+always takes Space: Return never accepts anything. **With VoiceOver** it works the same way:
+"Let them in" and "Accept" are pressed only with the mouse or with Tab and Space, not with
+VoiceOver's own press command; the other buttons are. It has not been tested yet with
+VoiceOver turned on.
+
+**What your helper sees.** Only read-only checks from a fixed list: macOS version,
+processors, loaded drivers, graphics and Metal, sound, network, USB, space, programs that
+quit badly and system logs. On entering they receive a report with this information.
+Serial numbers, network addresses, network names and your user name are removed first.
+They do not see your screen or your documents.
+
+**Full control** is separate, and turns on only if you type "ACCEPT". It is like handing
+over the keys to the Mac: your helper can see, change and delete your files. Accept only if
+you really trust them.
+
+- Only commands from a list that just reads start without asking. Every other command, and
+  every file copy, needs your yes. Commands appear in the window.
+- These warnings help against mistakes, but they do not stop someone who means harm.
+- **Never type your password in a window that appears by itself.** Type it only if you have
+  just read, in the assistance window, a command that starts with `sudo` and you agree.
+- It does not turn on while you enter macOS with the password suggested by the guide, which
+  is public and the same for everyone: change it in System Settings, Users & Groups. The
+  program tries only that one. Checks and report still work.
+- It turns off if you close, cover or minimize the window, if the screen locks, or with
+  "Withdraw control".
+
+**A stick does not show up?** With Anathema, macOS 27 gives no warning when it cannot read one.
+The "USB" check, also in the report, says whether it was seen but has a format that cannot be
+read, and which one; was seen but macOS did not open it; or was not seen at all. If macOS offers to initialize it, do not: that
+erases everything.
+
+**Without Internet** press "Save a report": the file goes to `/Users/Shared/HackMate` and
+you can copy it to a stick.
+
+**If macOS 27 is already installed**, the app is added without reinstalling. It only needs
+to be in Applications:
+
+- **With Internet.** In macOS 27 open Terminal and paste this line, which takes it from
+  this project:
+
+  ```sh
+  cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+  ```
+
+- **With the HackMate-Live stick.** Plug it in while macOS 27 is running. If the
+  `HACKMATE_LIVE` disk opens, drag **HackMate Assistenza** into Applications. On some
+  computers it may not show up: use one of the other two ways.
+- **With another stick.** Start HackMate-Live, plug in a second stick formatted FAT32 or exFAT,
+  press **F9** → "Assistance for an installed macOS 27: copy it to a stick". Then, from
+  macOS 27, open the `HackMate-macOS` folder and drag **HackMate Assistenza** into
+  Applications.
 
 ## Useful keys
 
@@ -784,7 +912,7 @@ before sending; files copied with full control are sent as they are. **F10** sto
 | Enter | confirm |
 | **F2** | change keyboard layout |
 | **F10** | stops assisted mode |
-| **F9** | menu: assisted mode, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
+| **F9** | menu: assisted mode, copy of the assistance for macOS 27, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
 | Ctrl+Alt+F2 | a root shell on another console (Ctrl+Alt+F1 to go back) |
 
 ## If something goes wrong
@@ -796,6 +924,14 @@ before sending; files copied with full control are sent as they are. **F10** sto
   page (hotels) and company networks with a user name are not supported.
 - **The stick does not show up in the list** → try another USB port (a
   rear/USB 2.0 port is best). SD cards in built-in readers cannot be used.
+- **macOS 27 (Anathema) does not show a USB stick or disk** → while the screen is
+  locked macOS refuses new sticks: unlock it before plugging them in. If yours was
+  already in, unplug it and plug it in again. Nor does macOS tell you when a disk is not readable. Open Disk Utility → View → "Show All Devices": if it is
+  there, the format is the problem. Use FAT32 or exFAT; NTFS, old-style encrypted Mac
+  disks and Linux partitions (this stick's own too) do not open. **Never press
+  "Initialize"**: it erases everything. If it is not there either, try another port,
+  without a hub, or power on the computer with the stick already plugged in there: from
+  1.13 the loader remembers that socket. [The details](limitations.md).
 - **HackMate closes with an error** → the guide comes back and offers to
   retry or to go back to the HackMate version bundled in the ISO.
 - **Stambha does not download or does not start** → a menu appears: try

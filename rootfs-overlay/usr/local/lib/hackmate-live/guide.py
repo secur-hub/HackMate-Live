@@ -176,6 +176,9 @@ ModalScreen { align: center middle; background: #010409 70%; }
 #cmd-scroll { height: 1fr; background: #0d1117; padding: 0 1; }
 .textmode #cmd-box { border: solid #ffff55; background: #000000; }
 .textmode #cmd-scroll { background: #000000; }
+#cmd-more, #ask-more { height: 1; color: #d29922; }
+.dialog #ask-text { max-height: 24vh; background: #0d1117; padding: 0 1; }
+.textmode .dialog #ask-text { background: #000000; }
 #hana-agree { margin: 1 0 0 0; width: 40; }
 #hana-log { margin: 1 0 0 0; color: #8b949e; }
 #ana-box VerticalScroll { height: 1fr; max-height: 100%; }
@@ -261,9 +264,9 @@ class WifiPasswordModal(ModalScreen[str]):
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
-    def __init__(self, ssid: str, keymap_label: str) -> None:
+    def __init__(self, ssid: str, keymap_label: str, yes: str = "") -> None:
         super().__init__()
-        self._ssid, self._keymap = ssid, keymap_label
+        self._ssid, self._keymap, self._yes = ssid, keymap_label, yes
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
@@ -283,7 +286,7 @@ class WifiPasswordModal(ModalScreen[str]):
             )
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Annulla", "Cancel"), id="cancel")
-                yield Button(L("Collega", "Connect"), id="ok", variant="primary")
+                yield Button(self._yes or L("Collega", "Connect"), id="ok", variant="primary")
 
     def on_mount(self) -> None:
         self.query_one("#pw", Input).focus()
@@ -484,6 +487,7 @@ class TypeModal(ModalScreen[bool]):
     def __init__(self, title: str, text: str, expected: str, yes: str) -> None:
         super().__init__()
         self._title, self._text, self._expected, self._yes = title, text, expected, yes
+        self.typed = ""         # quello che è stato scritto davvero
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
@@ -498,7 +502,8 @@ class TypeModal(ModalScreen[bool]):
         self.query_one("#typed", Input).focus()
 
     def _value_ok(self) -> bool:
-        return self.query_one("#typed", Input).value.strip() == self._expected
+        self.typed = self.query_one("#typed", Input).value.strip()
+        return self.typed == self._expected
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(self._value_ok())
@@ -516,16 +521,17 @@ class PasswordModal(ModalScreen[str]):
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
-    def __init__(self, title: str, text: str, yes: str, hidden: bool = True, placeholder: str = "") -> None:
+    def __init__(self, title: str, text: str, yes: str, hidden: bool = True, placeholder: str = "",
+                 value: str = "") -> None:
         super().__init__()
-        self._title, self._text, self._yes = title, text, yes
+        self._title, self._text, self._yes, self._value = title, text, yes, value
         self._hidden, self._placeholder = hidden, placeholder
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Static(self._title, classes="dialog-title")
             yield Static(self._text)
-            yield Input(password=self._hidden, placeholder=self._placeholder, id="secret")
+            yield Input(self._value, password=self._hidden, placeholder=self._placeholder, id="secret")
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Annulla", "Cancel"), id="no")
                 yield Button(self._yes, id="yes", variant="primary")
@@ -550,6 +556,23 @@ class _Btn:
         self.label, self.disabled, self.hidden = "...", False, True
 
 
+def assist_mac_name() -> str:
+    """La voce del menu F9 che copia il programma di assistenza per un macOS 27 già installato."""
+    return L("Assistenza per un macOS 27 già installato: copiala su una chiavetta",
+             "Assistance for an installed macOS 27: copy it to a stick")
+
+
+def cpu_rescue_name() -> str:
+    """La voce del menu F9 che riporta a un processore il macOS 27 di un disco."""
+    return L("macOS 27 non parte? Torna a un processore", "macOS 27 does not start? Go back to one processor")
+
+
+def wait_name() -> str:
+    """La voce del menu F9 che toglie o rimette la correzione delle pause dello schermo sul macOS 27 di un disco."""
+    return L("macOS 27: lo schermo si ferma? Togli o rimetti la correzione delle pause",
+             "macOS 27: does the screen stop? Remove or put back the fix for the pauses")
+
+
 class AnathemaScreen(StepScreen):
     """macOS 27 con Anathema, costruito dalla live su un'area di lavoro nel disco fisso (hmlanathema).
     Lo stato si legge dal disco: si può uscire e rientrare, la costruzione continua da sola."""
@@ -568,19 +591,25 @@ class AnathemaScreen(StepScreen):
         "40-aot": ("ricompilazione dei programmi (la più lunga)", "recompiling programs (the longest)"),
         "50-payload": ("correzioni al sistema", "system fixes"), "81-install": ("volume APFS", "APFS volume"),
         "82-disk": ("disco completo", "complete disk"), "70-stick": ("caricatore e driver", "loader and drivers"),
+        "usb-controllo": ("controllo del disco scelto", "check of the chosen disk"),
         "usb-disco": ("scrittura di macOS 27 sul disco", "writing macOS 27 to the disk"),
         "usb-gpt": ("tabella delle partizioni", "partition table"),
         "usb-caricatore": ("caricatore di Anathema sul disco", "Anathema's loader on the disk"),
+        "usb-wifi": ("rete Wi-Fi sul disco", "Wi-Fi network on the disk"),
         "usb-pacchetti": ("strumenti per la scrittura", "writing tools"),
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
         "importa-download": ("download della tua copia", "downloading your copy"),
+        "copia-versione": ("versione di Anathema della copia", "Anathema version of the copy"),
         "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
+        "usb-password": ("password per entrare in macOS", "password to log in to macOS"),
+        "usb-italiano": ("lingua, fuso orario e tastiera italiani", "Italian language, time zone and keyboard"),
         "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
         "usb-disco-intero": ("macOS a tutto il disco (finisce al primo avvio)",
                              "macOS on the whole disk (finished at first start)"),
+        "usb-installato": ("scheda di che cosa c'è sul disco", "record of what is on the disk"),
         "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
         "intel-opengl": ("OpenGL accelerato Intel (sperimentale)", "accelerated Intel OpenGL (experimental)"),
         "usb-opengl": ("OpenGL accelerato Intel nel disco", "accelerated Intel OpenGL on the disk"),
@@ -614,8 +643,11 @@ class AnathemaScreen(StepScreen):
         self._stick_tried = False
         self._plan: dict | None = None       # driver grafici Intel adatti a questo computer (hana.intel_plan)
         self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
+        self._login_pw = ""                  # la password per entrare in macOS, dalla domanda a «scrivi»
         self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
+        self._room: dict[str, str] = {}      # le scelte dei driver: perché non c'è posto per prepararle ('' = si può)
         self._intel_offered = False
+        self._opencore: list[str] = []       # dischi con una EFI di OpenCore o Clover (hana.opencore_disks)
         self._cpu_disks: list[dict] = []     # dischi con il caricatore di Anathema (hana.cpu_disks)
         self._cpu_advice: dict | None = None  # il consiglio di hwprobe sui processori
         self.refresh_state()
@@ -645,9 +677,11 @@ class AnathemaScreen(StepScreen):
             self._intel_on = hana.intel_state()
             plan = self._plan or {}       # con la rete e l'audio che la guida mette da sola
             self._intel_ready = hana.intel_ready(self._plan, plan.get("network") or "0", False, plan.get("audio", ""))
+            self._room = {k: hana.drivers_space(plan, *v) for k, v in self._driver_choices().items()}
         if not light:
             if not st["running"]:    # mai mentre si scrive un disco: la sua partizione EFI non si tocca
                 self._cpu_disks = hana.cpu_disks()
+                self._opencore = hana.opencore_disks()
                 if self._cpu_advice is None:
                     self._cpu_advice = hana.cpu_advice()
             if self._reqs is None:
@@ -672,6 +706,13 @@ class AnathemaScreen(StepScreen):
             cur = prog["current"]
             label = self.STEP_NAMES.get(cur, (cur, cur))[0 if get_lang() == "it" else 1]
             lines.append(f" {s.badge('wait')} [b]{escape(label)}[/b]")
+        if not prog.get("running") and last.get("copia-versione", ("OK",))[0] != "OK":
+            lines.append(L("[b]La copia di macOS 27 è di un'altra versione di Anathema, o non si sa di quale:[/b] con i "
+                           "driver di questa live non va. Elimina l'area di lavoro e rifai la copia, oppure scarica di "
+                           "nuovo quella giusta senza cambiarle nome. Non è stato cambiato niente.",
+                           "[b]The macOS 27 copy is from another version of Anathema, or from an unknown one:[/b] it does "
+                           "not work with this live's drivers. Delete the work area and build the copy again, or download "
+                           "the right one again and keep its name. Nothing was changed."))
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
@@ -680,7 +721,8 @@ class AnathemaScreen(StepScreen):
         if self._cpu_disks and not st.get("running"):
             cpu.label, cpu.hidden = L("Processori", "Processors"), False
         self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
-        if (st.get("stick") and self._intel_ready and not self._intel_on and not st.get("running")
+        other = hana.loader_for_other_pc(self._plan or {}, self._intel_on)
+        if (st.get("stick") and self._intel_ready and (other or not self._intel_on) and not st.get("running")
                 and not self._intel_offered and self.app.screen is self):
             self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
             self.call_later(self._ask_intel)
@@ -738,6 +780,12 @@ class AnathemaScreen(StepScreen):
                                            "[b]Downloading and opening your copy.[/b] The download depends on the "
                                            "connection (about 15–20 GB); if it stops it resumes where it was.")
                                          if importing else
+                                         L("[b]Aggiungo la rete e l'audio al caricatore.[/b] Se sono già sulla chiavetta "
+                                           "bastano pochi minuti, altrimenti li scarico (di solito meno di un'ora).",
+                                           "[b]Adding networking and sound to the loader.[/b] If they are already on the "
+                                           "stick it takes a few minutes, otherwise I download them (usually under an "
+                                           "hour).")
+                                         if intel and self._no_intel() else
                                          L("[b]Aggiungo i driver grafici Intel al caricatore.[/b] Scarico i driver da "
                                            "Apple e li preparo: di solito meno di un'ora (con OpenGL accelerato "
                                            "qualche minuto in più), dipende dalla connessione.",
@@ -752,7 +800,9 @@ class AnathemaScreen(StepScreen):
                 "", self._steps_text(prog)]))
             primary.label = L("Ferma", "Stop")
             return
-        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished") and prog.get("failed") != "usb-metal":
+        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished") \
+                and prog.get("failed") not in ("usb-metal", "usb-wifi", "usb-controllo", "usb-disco") \
+                and (prog.get("failed") != "usb-password" or hana.written_drivers()):
             self._mode = "written"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('ok')} " + L("[b]macOS 27 è sul disco.[/b]", "[b]macOS 27 is on the disk.[/b]"),
@@ -763,9 +813,12 @@ class AnathemaScreen(StepScreen):
                   "Restart and, with Secure Boot off, pick «macOS 27 (Anathema)» in the boot menu (internal disk) "
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
+                *self._written_lines(),
                 self._privacy_line(),
+                *self._after_install_lines(),
                 *self._disk_whole_lines(),
                 *self._login_lines(),
+                *self._refused_lines(),
                 *self._intel_lines(st),
                 *([] if st.get("stick") else
                   ["", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
@@ -795,7 +848,8 @@ class AnathemaScreen(StepScreen):
                   "internal disk, or a 64 GB stick or external disk. The chosen disk is erased completely and gets "
                   "macOS 27 and Anathema's loader. If the disk is larger, macOS takes all the space by itself at "
                   "the first start."),
-                *self._login_lines(),
+                *self._login_later(),
+                *self._refused_lines(),
                 *self._intel_lines(st)]))
             primary.label = L("Installa su un disco", "Install on a disk")
             self._intel_button(third)
@@ -1009,18 +1063,183 @@ class AnathemaScreen(StepScreen):
                 "disk0s2).")]
         return []
 
-    def _login_lines(self) -> list[str]:
-        user, password = hana.macos_login()
-        if not (user and password):
+    def _written_lines(self) -> list[str]:
+        """Dopo l'installazione: che cosa è finito davvero sul disco (hana.written_drivers), anche quando non c'è niente."""
+        on = hana.written_drivers()
+        if not on:
             return []
-        return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
-                      "(annotala).",
-                      f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
-                      "(write it down).")]
+        yes, no = L("sì", "yes"), "no"
+        net = {"1": "Ethernet Intel", "re": "Ethernet Realtek", "alc": "Ethernet Killer/Atheros",
+               "wifi": L("Wi-Fi Intel e adattatori USB", "Intel Wi-Fi and USB adapters"),
+               "anawifi": L("Wi-Fi Intel con il driver di Anathema", "Intel Wi-Fi with Anathema's driver")
+               }.get(on.get("rete", "0"), "")
+        graphics = bool(on.get("modello")) and on.get("senza_intel") != "1"
+        found = [(L("grafica Intel", "Intel graphics"), yes if graphics else no),
+                 (L("Metal", "Metal"), yes if on.get("metal") == "1" else no),
+                 (L("rete", "networking"), f"{yes} ({net})" if net else no),
+                 (L("audio", "sound"), yes if on.get("audio") else no)]
+        if on.get("opengl") == "1":
+            found.append((L("OpenGL accelerato", "accelerated OpenGL"), yes))
+        nothing = not (graphics or net or on.get("audio"))
+        line = L("[b]Driver su questo disco:[/b] ", "[b]Drivers on this disk:[/b] ") + ", ".join(f"{k} {v}" for k, v in found)
+        if nothing:
+            line += L(". È il caricatore di base: per averli aggiungili e installa di nuovo.",
+                      ". This is the basic loader: to have them, add them and install again.")
+        lines = [f"{self.sym.badge('warn' if nothing else 'ok')} {line}"]
+        if on.get("lingua") == "it":
+            keys = on.get("tastiera") == "it"
+            lines.append(f"{self.sym.badge('ok')} " + L(
+                "[b]macOS 27 in italiano:[/b] lingua, paese e ora italiani" + (", tastiera italiana." if keys else "."),
+                "[b]macOS 27 in Italian:[/b] Italian language, country and time" + (", Italian keyboard." if keys else ".")))
+        elif any(step == "usb-italiano" for step, _r, _m in hana.progress().get("done", [])):
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "Lingua e tastiera italiane non si sono potute mettere: macOS 27 parte in inglese, con la tastiera "
+                "americana. Si cambiano in Impostazioni di Sistema (System Settings › General › Language & Region, e Keyboard).",
+                "The Italian language and keyboard could not be set: macOS 27 starts in English, with the American keyboard. "
+                "Change them in System Settings › General › Language & Region, and Keyboard."))
+        if on.get("attesa", "corretta") != "corretta":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "La correzione per le pause dello schermo non è su questo disco: aprendo un programma può fermarsi 10 secondi.",
+                "The fix for the screen pauses is not on this disk: opening a program may freeze it for 10 seconds."))
+        if on.get("caricatore") == "copia":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "La correzione delle prese USB non è su questo disco: una chiavetta può non comparire in qualche presa.",
+                "The USB port fix is not on this disk: a stick may not show up in some ports."))
+        if hana.ASSIST in on.get("aggiunte", "").split(","):
+            lines.append(f"{self.sym.badge('ok')} " + L(
+                "[b]Assistenza a distanza:[/b] installata, spenta finché non la apri.",
+                "[b]Remote assistance:[/b] installed, off until you open it."))
+        elif "aggiunte" in on and hana.assist_available():
+            lines.append(f"{self.sym.badge('info')} " + L("[b]Assistenza a distanza:[/b] non installata.",
+                                                          "[b]Remote assistance:[/b] not installed."))
+        if on.get("installato") == "0":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "macOS 27 è a posto, ma non sono riuscito a scrivere sul disco la scheda che dice che cosa c'è installato.",
+                "macOS 27 is fine, but the record of what is installed could not be written to the disk."))
+        return lines
+
+    def _refused_lines(self) -> list[str]:
+        """L'ultima richiesta di driver non è partita: il motivo resta finché non si riprova o si tolgono."""
+        why = hana.intel_refused()
+        return ["", f"{self.sym.badge('block')} " + L("[b]I driver non sono stati aggiunti:[/b] ",
+                                                      "[b]The drivers were not added:[/b] ") + escape(why)] if why else []
+
+    def _after_install_lines(self) -> list[str]:
+        """Dopo l'installazione: una vecchia EFI di OpenCore da non scegliere, e come accendere tutti i processori."""
+        s, lines = self.sym, []
+        if self._opencore:
+            where = escape(", ".join(self._opencore))
+            lines += ["", f"{s.badge('warn')} " + L(
+                f"[b]C'è anche un altro caricatore (OpenCore o Clover) su {where}.[/b] Non avvia macOS 27: all'accensione "
+                "scegli «macOS 27 (Anathema)», non quello. Se è su una chiavetta, toglila.",
+                f"[b]There is another loader (OpenCore or Clover) on {where}.[/b] It does not start macOS 27: at power-on "
+                "pick «macOS 27 (Anathema)», not that one. If it is on a stick, unplug it.")]
+        cpus = hana.written_drivers().get("processori", "")
+        if cpus and cpus != "1":
+            lines += ["", f"{s.badge('warn')} " + L(
+                "[b]macOS 27 parte con tutti i processori:[/b] su alcuni computer può bloccarsi. Se lo schermo "
+                "resta nero o fermo per più di 5 minuti, o il computer si riavvia da solo: spegni, avvia da questa chiavetta, "
+                f"premi F9 e scegli «{cpu_rescue_name()}». Non serve reinstallare.",
+                "[b]macOS 27 starts with all the processors:[/b] on some computers it may hang. If the "
+                "screen stays black or frozen for more than 5 minutes, or the computer restarts by itself: power off, start "
+                f"from this stick, press F9 and pick \"{cpu_rescue_name()}\". No need to reinstall.")]
+        elif (self._cpu_advice or {}).get("why") != "one" and any(
+                d.get("cpus") == "1" and not d.get("try") and not d.get("tried") for d in self._cpu_disks):
+            lines += ["", f"{s.badge('info')} " + L(
+                "macOS 27 parte con un solo processore, il modo più prudente ma lento. Quando la scrivania funziona, torna qui "
+                "con la chiavetta e premi «Processori» per provarli tutti.",
+                "macOS 27 starts with one processor, the most careful way but slow. Once the desktop works, come back here "
+                "with the stick and press \"Processors\" to try all of them.")]
+        lines += ["", f"{s.badge('info')} " + L(
+            "[b]Chiavette e dischi USB in macOS 27:[/b] usa FAT32 o exFAT. NTFS, dischi Mac cifrati di vecchio tipo e la parte "
+            "Linux di questa chiavetta non si aprono, e macOS non avvisa. Non premere mai «Inizializza»: cancella tutto. "
+            "Con lo schermo bloccato macOS rifiuta le chiavette nuove: sbloccalo prima di infilarle. Se l'avevi già "
+            "infilata, toglila e rimettila.",
+            "[b]USB sticks and disks in macOS 27:[/b] use FAT32 or exFAT. NTFS, old-style encrypted Mac disks and the Linux "
+            "part of this stick do not open, and macOS does not say so. Never press \"Initialize\": it erases everything. "
+            "While the screen is locked macOS refuses new sticks: unlock it before plugging them in. If yours was "
+            "already in, unplug it and plug it in again.")]
+        return lines
+
+    def _login_lines(self) -> list[str]:
+        """Dopo la scrittura: utente e password di quel disco."""
+        user, password, kind = hana.disk_login()
+        if not user or not (password or kind in ("scelta", "incerta")):
+            return []
+        if kind == "incerta":
+            copy = hana.copy_login()[1]
+            chosen = f"[b]{escape(password)}[/b]" if password else L("quella che hai scelto", "the one you chose")
+            return ["", f"{self.sym.badge('warn')} " + L(
+                f"Per entrare in macOS 27: utente [b]{escape(user)}[/b]. [b]Le password da provare sono due[/b], non si è "
+                f"potuto controllare quale vale: {chosen} oppure [b]{escape(copy)}[/b] (annotale). Se non va nessuna delle "
+                "due installa di nuovo.",
+                f"To log in to macOS 27: user [b]{escape(user)}[/b]. [b]There are two passwords to try[/b], it could not be "
+                f"checked which one is valid: {chosen} or [b]{escape(copy)}[/b] (write them down). If neither works install "
+                "again.")]
+        if not password:
+            return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password quella che hai scelto prima di "
+                          "installare (qui non è più scritta).",
+                          f"To log in to macOS 27: user [b]{escape(user)}[/b], password the one you chose before installing "
+                          "(it is no longer written here).")]
+        lines = ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
+                       "(annotala).",
+                       f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
+                       "(write it down).")]
+        if kind == "base":
+            lines.append(L("È quella proposta, scritta in un progetto pubblico: la conoscono tutti. Se nel Mac metti dati "
+                           "veri cambiala in Impostazioni di Sistema › Utenti e gruppi.",
+                           "It is the suggested one, written in a public project: everybody knows it. If the Mac holds real "
+                           "data change it in System Settings › Users & Groups."))
+        elif kind == "copia" and hana.password_refused():
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "[b]La password scelta non si è potuta mettere su questo disco:[/b] vale quella qui sopra, della copia.",
+                "[b]The password you chose could not be put on this disk:[/b] the one above, from the copy, is valid."))
+        if hana.written_drivers().get("tastiera") != "it" and hana.login_moving_keys(password):
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "Nella schermata di accesso macOS usa la tastiera americana: alcuni segni di questa password stanno su altri tasti.",
+                "At the login window macOS uses the American keyboard: some signs of this password may be on other keys."))
+        return lines
+
+    def _login_later(self) -> list[str]:
+        """Prima della scrittura: la password si sceglie installando."""
+        user = hana.copy_login()[0]
+        return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b]; la password la scegli installando.",
+                      f"To log in to macOS 27: user [b]{escape(user)}[/b]; you choose the password when installing.")
+                ] if user else []
 
     # -- driver grafici Intel --------------------------------------------------------------------
+    def _no_intel(self) -> bool:
+        """PC senza grafica Intel: dal caricatore servono solo la rete e l'audio (hana.plan_without_intel)."""
+        return bool((self._plan or {}).get("without_intel"))
+
+    def _driver_choices(self) -> dict[str, tuple]:
+        """Le scelte dei driver per questo computer: id -> (rete, Metal, audio, portatile) per hana.start_intel. Nessuna
+        se qui i driver non si possono mettere (memoria riservata, 'clash')."""
+        plan = self._plan or {}
+        if not plan or plan.get("clash") or plan.get("needs_mb"):
+            return {}
+        net, audio = plan.get("network") or "0", plan.get("audio", "")
+        if self._no_intel():
+            both = audio and (plan.get("network_id") or plan.get("wifi"))
+            return {"tutto": (net, False, audio, None), **({"rete": (net, False, "", None)} if both else {})}
+        # «solo»: senza rete, audio e driver da portatile, per tornare indietro se uno non va sul PC vero
+        return {**({"metal": (net, True, audio, None)} if plan.get("metal", "no") != "no" else {}),
+                "schermo": (net, False, audio, None),
+                **({"solo": ("0", False, "", "0")} if net != "0" or audio or plan.get("laptop") else {})}
+
+    def _main_room(self) -> str:
+        """Perché non c'è posto per tutti i driver (senza contare Metal); '' se c'è."""
+        return self._room.get("tutto" if self._no_intel() else "schermo", "")
+
+    def _no_room(self) -> str:
+        """Perché nessuna scelta dei driver si può preparare qui; '' se almeno una si può."""
+        return self._main_room() if self._room and all(self._room.values()) else ""
+
     def _intel_button(self, btn: "_Btn") -> None:
-        if self._plan or self._intel_on:
+        if self._no_intel():
+            btn.label = L("Rete e audio", "Network and sound")
+            btn.hidden = bool((self._plan or {}).get("clash") and not self._intel_on)   # niente da scegliere
+        elif self._plan or self._intel_on:
             btn.label, btn.hidden = L("Driver Intel", "Intel drivers"), False
 
     def _intel_lines(self, st: dict) -> list[str]:
@@ -1028,6 +1247,10 @@ class AnathemaScreen(StepScreen):
         s, plan, on = self.sym, self._plan or {}, self._intel_on
         lines = []
         prog = st.get("progress") or {}
+        if hana.loader_for_other_pc(plan, on):
+            return ["", f"{s.badge('warn')} " + self._other_pc_text()]
+        if self._no_intel():
+            return ["", *self._network_sound_lines(st)]
         if st.get("phase") == "intel" and prog.get("failed") == "intel-driver":
             lines.append(f"{s.badge('block')} " + L(
                 "[b]I driver Intel non sono stati aggiunti:[/b] il caricatore è quello di prima. Controlla Internet e "
@@ -1040,6 +1263,12 @@ class AnathemaScreen(StepScreen):
                 "riprova da «Driver Intel».",
                 "[b]Metal is not ready:[/b] the display drivers are there, graphics acceleration is not. Check the Internet "
                 "and try again from \"Intel drivers\"."))
+        if st.get("phase") == "scrivi" and prog.get("failed") == "usb-wifi":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]Il Wi-Fi non è stato aggiunto al disco, che non è completo.[/b] Installa di nuovo; se succede ancora, "
+                "scegli «Nessuna: installa senza Wi-Fi».",
+                "[b]The Wi-Fi was not added to the disk, which is not complete.[/b] Install again; if it happens again, "
+                "choose \"None: install without Wi-Fi\"."))
         if st.get("phase") == "scrivi" and prog.get("failed") == "usb-metal":
             lines.append(f"{s.badge('block')} " + L(
                 "[b]Metal non è stato aggiunto al disco, che non va usato così.[/b] Installa di nuovo; se succede ancora, "
@@ -1058,15 +1287,23 @@ class AnathemaScreen(StepScreen):
                 "reinstallare per riprovare.",
                 "[b]Accelerated OpenGL was not copied to the disk:[/b] macOS 27 starts all the same, without it. You "
                 "can install again to retry."))
-        if on:
+        if on and plan.get("needs_mb"):
+            lines.append(f"{s.badge('warn')} " + escape(hana.intel_memory_text(plan)))
+        elif on:
             net_on, audio_on = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
             gl_on = on.get("opengl") == "1"
             extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("l'OpenGL accelerato (sperimentale)", gl_on),
-                                         ("la rete Ethernet", net_on), ("l'audio", audio_on)) if yes]
+                                         ("la rete Ethernet", net_on and on.get("rete") != "wifi"),
+                                         ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi"),
+                                         ("il Wi-Fi Intel con il driver di Anathema", on.get("rete") == "anawifi"),
+                                         ("i driver da portatile", on.get("portatile") == "1"), ("l'audio", audio_on)) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("accelerated OpenGL (experimental)", gl_on),
-                                         ("Ethernet networking", net_on), ("sound", audio_on)) if yes]
+                                         ("Ethernet networking", net_on and on.get("rete") != "wifi"),
+                                         ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi"),
+                                         ("Intel Wi-Fi with Anathema's driver", on.get("rete") == "anawifi"),
+                                         ("the laptop drivers", on.get("portatile") == "1"), ("sound", audio_on)) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
                 "per i dischi installati da ora in poi.",
@@ -1075,6 +1312,8 @@ class AnathemaScreen(StepScreen):
         elif plan.get("needs_mb"):
             name = escape(plan["name"])
             lines.append(f"{s.badge('warn')} [b]Intel {name}:[/b] " + escape(hana.intel_memory_text(plan)))
+        elif plan and self._no_room():
+            lines.append(f"{s.badge('warn')} [b]Intel {escape(plan['name'])}:[/b] " + escape(self._no_room()))
         elif plan:
             name = escape(plan["name"])
             lines.append(f"{s.badge('info')} " + L(
@@ -1085,7 +1324,147 @@ class AnathemaScreen(StepScreen):
                                                 if self._intel_ready else ""))
         return ["", *lines] if lines else []
 
+    def _other_pc_text(self) -> str:
+        button = L("Rete e audio", "Network and sound") if self._no_intel() else L("Driver Intel", "Intel drivers")
+        return L("[b]Il caricatore è preparato per un altro computer[/b] (l'ultimo su cui hai usato questa chiavetta): qui lo "
+                 f"schermo potrebbe restare nero. Prima di installare rifai la scelta da «{button}».",
+                 "[b]The loader is prepared for another computer[/b] (the last one this stick was used on): here the screen "
+                 f"may stay black. Before installing choose again from \"{button}\".")
+
+    def _kit_lines(self) -> list[str]:
+        """I caricatori pronti della chiavetta sono di una versione di prima: perché adesso si scarica."""
+        if self._intel_ready or not hana.kit_outdated():
+            return []
+        no_room = self._no_room()
+        return [L("I caricatori già sulla chiavetta sono di una versione precedente e non si usano più (i driver sono stati "
+                  "corretti): " + ("bisogna rifare la chiavetta completa." if no_room else
+                                   "conviene rifare la chiavetta completa, oppure si scaricano da Apple."),
+                  "The loaders already on the stick are from an earlier version and are no longer used (the drivers were "
+                  "fixed): " + ("the complete stick must be made again." if no_room else
+                                "it is best to make the complete stick again, or they are downloaded from Apple."))]
+
+    def _network_sound_lines(self, st: dict) -> list[str]:
+        """Senza grafica Intel: niente driver grafici né Metal, solo la rete e l'audio."""
+        s, plan, on = self.sym, self._plan or {}, self._intel_on
+        if plan.get("clash"):
+            return [f"{s.badge('warn')} " + L("[b]Scrivania senza accelerazione.[/b] ",
+                                              "[b]Desktop without acceleration.[/b] ") + escape(hana.clash_text(plan))]
+        lines = []
+        if st.get("phase") == "intel" and (st.get("progress") or {}).get("failed") == "intel-driver":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]La rete e l'audio non sono stati aggiunti:[/b] il caricatore è quello di prima. Riprova.",
+                "[b]Networking and sound were not added:[/b] the loader is the previous one. Try again."))
+        net, sound = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
+        if on:
+            it = " e ".join(t for t, yes in (("la rete", net), ("l'audio", sound)) if yes)
+            en = " and ".join(t for t, yes in (("networking", net), ("sound", sound)) if yes)
+            lines.append(f"{s.badge('ok')} " + L(
+                f"[b]Nel caricatore ci sono {it}.[/b] Valgono per i dischi installati da ora in poi.",
+                f"[b]The loader has {en}.[/b] They apply to disks installed from now on."))
+        elif self._no_room():
+            lines.append(f"{s.badge('warn')} " + L("[b]Il caricatore non ha la rete e l'audio di questo computer.[/b] ",
+                                                   "[b]The loader does not have this computer's networking and sound.[/b] ")
+                         + escape(self._no_room()))
+        else:
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]Il caricatore non ha ancora la rete e l'audio di questo computer.[/b] Aggiungili da «Rete e audio» prima "
+                "di installare.",
+                "[b]The loader does not have this computer's networking and sound yet.[/b] Add them from \"Network and "
+                "sound\" before installing."))
+        if plan.get("intel_gpu"):
+            gpu = escape(plan["intel_gpu"])
+            lines.append(f"{s.badge('info')} " + L(
+                f"[b]Scrivania senza accelerazione:[/b] per la grafica Intel di questo computer (8086:{gpu}) non ci sono "
+                "driver. macOS 27 disegna con il processore (niente Metal): la scrivania funziona, ma animazioni e video sono "
+                "lenti.",
+                f"[b]Desktop without acceleration:[/b] there are no drivers for this computer's Intel graphics (8086:{gpu}). "
+                "macOS 27 draws with the processor (no Metal): the desktop works, but animations and videos are slow."))
+            return lines
+        lines.append(f"{s.badge('info')} " + L(
+            "Questo computer non ha una grafica Intel accesa: macOS 27 disegna con il processore, senza accelerazione "
+            "grafica (niente Metal). La scrivania funziona, ma animazioni e video sono lenti.",
+            "This computer has no active Intel graphics: macOS 27 draws with the processor, without graphics acceleration "
+            "(no Metal). The desktop works, but animations and videos are slow."))
+        return lines
+
+    def _ask_network_sound(self) -> None:
+        plan, on = self._plan or {}, self._intel_on
+        if plan.get("clash"):
+            if on:
+                self.app.push_screen(ChoiceModal(
+                    L("Rete e audio per macOS 27", "Networking and sound for macOS 27"),
+                    [("via", L("Rimetti il caricatore di base (consigliato)", "Restore the basic loader (recommended)"))],
+                    self._other_pc_text() + "\n" + escape(hana.clash_text(plan))),
+                    lambda key: self._intel_remove() if key == "via" else None)
+            return
+        other = hana.loader_for_other_pc(plan, on)
+        found = []
+        if plan.get("wifi"):
+            found.append(L(f"Rete: Wi-Fi Intel ({plan['wifi']}) con il driver di Anathema.",
+                           f"Network: Intel Wi-Fi ({plan['wifi']}) with Anathema's driver."))
+        if plan.get("network_id"):
+            card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
+            found.append(L(f"Rete: scheda Ethernet {card} ({plan['network_id']}). Collega il cavo di rete.",
+                           f"Network: {card} Ethernet card ({plan['network_id']}). Plug in the network cable."))
+        if not found:
+            found.append(L("Rete: non ho trovato una scheda che macOS 27 sappia guidare.",
+                           "Network: I found no card that macOS 27 can drive."))
+        if plan.get("audio"):
+            codec = escape(plan.get("audio_codec") or L("audio", "audio"))
+            found.append(L(f"Audio: {codec}, per le prese della scheda madre. L'audio nel monitor (HDMI) di norma non va.",
+                           f"Sound: {codec}, for the motherboard's jacks. Sound in the monitor (HDMI) normally does not "
+                           "work."))
+        net_only = bool(plan.get("audio") and (plan.get("network_id") or plan.get("wifi")))
+        choices = [("tutto", L("Aggiungi la rete e l'audio", "Add networking and sound") if net_only else
+                    L("Aggiungi l'audio", "Add sound") if plan.get("audio") else L("Aggiungi la rete", "Add networking"))]
+        if net_only:
+            choices.append(("rete", L("Solo la rete (se con l'audio qualcosa non va)",
+                                      "Only networking (if something goes wrong with sound)")))
+        choices = [c for c in choices if not self._room.get(c[0])]
+        if not choices and not on:
+            self._say("warn", self._no_room())
+            return
+        if on:
+            choices.append(("via", L("Togli tutto: il caricatore di base, senza rete né audio",
+                                     "Remove everything: the basic loader, without networking or sound")))
+        else:
+            choices.append(("nessuno", L("Niente: installa macOS 27 senza rete né audio",
+                                         "Nothing: install macOS 27 without networking or sound")))
+        note = "\n".join(([self._other_pc_text()] if other else []) + found + [
+            L("Scrivania senza accelerazione: per la grafica di questo computer Metal e OpenGL accelerato non ci sono.",
+              "Desktop without acceleration: there is no Metal or accelerated OpenGL for this computer's graphics.")]
+            + ([escape(self._main_room())] if self._main_room() else []) + self._kit_lines() + ([L("È già tutto sulla chiavetta: non serve Internet.",
+                  "Everything is already on the stick: no Internet needed.")] if self._intel_ready else []))
+
+        def chosen(key: str) -> None:
+            if key == "via":
+                self._intel_remove()
+            if key not in ("tutto", "rete"):
+                return
+            net, audio = plan["network"], plan.get("audio", "") if key == "tutto" else ""
+            add = functools.partial(self._intel_add, net, False, audio=audio)
+            # senza posto start_intel rifiuta e lo scrive nei registri: prima di far accettare le licenze
+            if hana.intel_ready(plan, net, False, audio) or hana.drivers_space(plan, net, False, audio):
+                add(licenses=False)
+                return
+            self.app.push_screen(TypeModal(
+                L("Licenze Apple", "Apple's licenses"),
+                L("Questo caricatore non è sulla chiavetta: per farlo scarico da Apple i kit di sviluppo del kernel di macOS "
+                  "26 e 27 e le intestazioni dell'SDK, che di norma si può usare solo su computer Apple. Se hai letto le "
+                  "licenze e le accetti, scrivi AGREE.",
+                  "This loader is not on the stick: to make it I download from Apple the macOS 26 and 27 Kernel Debug Kits "
+                  "and the SDK headers, which may normally be used on Apple computers only. If you have read the licenses "
+                  "and accept them, type AGREE."),
+                "AGREE", L("Aggiungi", "Add")),
+                lambda ok: add() if ok else self._say("warn", L(
+                    "Rete e audio non aggiunti: serve AGREE.", "Networking and sound not added: AGREE is needed.")))
+        self.app.push_screen(ChoiceModal(L("Rete e audio per macOS 27", "Networking and sound for macOS 27"),
+                                         choices, note), chosen)
+
     def _ask_intel(self) -> None:
+        if self._no_intel():
+            self._ask_network_sound()
+            return
         plan, on = self._plan or {}, self._intel_on
         choices, note = [], ""
         if plan.get("needs_mb"):
@@ -1107,9 +1486,14 @@ class AnathemaScreen(StepScreen):
             choices.append(("schermo", L(f"Aggiungi i driver grafici Intel{', ' + with_it if with_it else ''}, senza Metal",
                                          f"Add the Intel graphics drivers{', ' + with_en if with_en else ''}, "
                                          "without Metal")))
-            if with_it:
+            if with_it or plan.get("laptop"):
                 choices.append(("solo", L("Solo i driver grafici Intel, senza altro (se qualcosa non va)",
                                           "Only the Intel graphics drivers, nothing else (if something goes wrong)")))
+            choices = [c for c in choices if not self._room.get(c[0])]      # solo quelle che si possono preparare qui
+            if not choices and not on:
+                self._say("warn", self._no_room())
+                return
+            left_out = self._main_room() or self._room.get("metal", "")
             tested = L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
                        "On this model they were tested only in a simulator, never on a real computer.") \
                 if plan["simulated"] else \
@@ -1144,7 +1528,33 @@ class AnathemaScreen(StepScreen):
             }.get(metal, L("Metal (accelerazione grafica) non c'è: vuole un processore con AVX2.",
                            "Metal (graphics acceleration) is not available: it needs a processor with AVX2."))
             found = []
-            if plan.get("network"):
+            if plan.get("network") == "wifi" and not plan.get("wifi"):
+                found.append(L("Rete: non ho trovato una scheda Ethernet che macOS 27 sappia guidare. Aggiungo da solo gli "
+                               "adattatori da USB a Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179): "
+                               "collegane uno prima di accendere. Alla domanda sul Wi-Fi scegli «Nessuna».",
+                               "Network: I found no Ethernet card that macOS 27 can drive. I add by myself USB to Ethernet "
+                               "adapters with Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips: plug one in before "
+                               "power-on. When asked about Wi-Fi, choose \"None\"."))
+            elif plan.get("network") == "wifi":
+                ids = f" ({plan['wifi']})" if plan.get("wifi") else ""
+                found.append(L(f"Rete: ho trovato il Wi-Fi Intel{ids} e lo aggiungo da solo con itlwm, mai provato su macOS 27 "
+                               "con una scheda vera; la rete Wi-Fi si sceglie quando installi. Vanno anche gli adattatori da "
+                               "USB a Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179), collegati prima di "
+                               "accendere.",
+                               f"Network: I found the Intel Wi-Fi{ids} and add it by myself with itlwm, never tested on "
+                               "macOS 27 with a real card; the Wi-Fi network is chosen when you install. USB to Ethernet "
+                               "adapters with Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips work too, plugged in before "
+                               "power-on."))
+            elif plan.get("network") == "anawifi":
+                ids = f" ({plan['wifi']})" if plan.get("wifi") else ""
+                cable = L(" e la scheda Ethernet Intel", " and the Intel Ethernet card") if plan.get("network_id") else ""
+                found.append(L(f"Rete: ho trovato il Wi-Fi Intel{ids}{cable} e li aggiungo da solo; il Wi-Fi con il driver "
+                               "di Anathema, mai provato su macOS 27 con una scheda vera (solo schede finte in un "
+                               "simulatore). La rete Wi-Fi si sceglie quando installi.",
+                               f"Network: I found the Intel Wi-Fi{ids}{cable} and add them by myself; the Wi-Fi with "
+                               "Anathema's driver, never tested on macOS 27 with a real card (only emulated cards in a "
+                               "simulator). The Wi-Fi network is chosen when you install."))
+            elif plan.get("network"):
                 card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
                 ids = f" ({plan['network_id']})" if plan.get("network_id") else ""
                 found.append(L(f"Rete: ho trovato la scheda Ethernet {card}{ids} e la aggiungo da sola. Collega il cavo "
@@ -1153,14 +1563,23 @@ class AnathemaScreen(StepScreen):
                                "network cable."))
             if plan.get("audio"):
                 codec = escape(plan.get("audio_codec") or L("audio", "audio"))
-                found.append(L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
+                found.append(L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per altoparlanti, cuffie e l'uscita "
+                               "video esterna.",
+                               f"Sound: I found {codec} and add it by myself, for speakers, headphones and the external "
+                               "video output.") if plan.get("laptop") else
+                             L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
                                "l'HDMI del monitor.",
                                f"Sound: I found {codec} and add it by myself, for the motherboard's jacks and the "
                                "monitor's HDMI."))
+            if plan.get("laptop"):
+                found.append(L("Portatile: aggiungo da solo i driver di Anathema per batteria, alimentatore, coperchio, "
+                               "tastiera e touchpad (anche quelli I2C); provati solo in un simulatore.",
+                               "Laptop: I add by myself Anathema's drivers for battery, charger, lid, keyboard and "
+                               "touchpad (I2C ones too); tested only in a simulator."))
             if plan.get("network") and plan.get("audio"):
                 found.append(L("Anche rete e audio sono stati provati solo in un simulatore.",
                                "Networking and sound too were tested only in a simulator."))
-            elif found:
+            elif plan.get("network") or plan.get("audio"):
                 found.append(L("Anche la rete è stata provata solo in un simulatore.",
                                "Networking too was tested only in a simulator.") if plan.get("network") else
                              L("Anche l'audio è stato provato solo in un simulatore.",
@@ -1171,7 +1590,10 @@ class AnathemaScreen(StepScreen):
                       "them, and install again.") if found else \
                 L("Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
                   "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")
-            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, *found, again])
+            no_gl = hana.opengl_space(plan, plan.get("network") or "0", metal != "no", plan.get("audio", "")) \
+                if plan.get("opengl") else ""
+            note = "\n".join([f"Intel {plan['name']}", *self._kit_lines(), tested, accel, *([left_out] if left_out else []),
+                              *([no_gl] if no_gl else []), *memory, where, *found, again])
         if self._intel_ready:
             note += "\n" + L("I driver sono già sulla chiavetta: non serve Internet.",
                              "The drivers are already on the stick: no Internet needed.")
@@ -1184,21 +1606,23 @@ class AnathemaScreen(StepScreen):
 
         def chosen(key: str) -> None:
             if key in ("metal", "schermo", "solo"):
-                # «solo»: senza rete né audio, per tornare indietro se uno dei due non va sul PC vero
-                net, audio = ("0", "") if key == "solo" else (plan.get("network") or "0", plan.get("audio", ""))
-                add = functools.partial(self._intel_add, net, key == "metal", audio=audio)
+                net, _metal, audio, laptop = self._driver_choices()[key]
+                add = functools.partial(self._intel_add, net, key == "metal", audio=audio, laptop=laptop)
             if key == "via":
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and plan.get("opengl"):
-                self._ask_opengl(lambda gl: go(add, net, key == "metal", audio, gl))
+            elif key and plan.get("opengl") and not hana.opengl_space(plan, net, key == "metal", audio, laptop):
+                self._ask_opengl(lambda gl: go(add, net, key == "metal", audio, gl, laptop))
             elif key:
-                go(add, net, key == "metal", audio, False)
+                go(add, net, key == "metal", audio, False, laptop)
 
-        def go(add, net: str, metal: bool, audio: str, opengl: bool) -> None:
-            if not opengl and hana.intel_ready(plan, net, metal, audio):
+        def go(add, net: str, metal: bool, audio: str, opengl: bool, laptop: str | None = None) -> None:
+            if not opengl and hana.intel_ready(plan, net, metal, audio, laptop):
                 add(licenses=False)
+                return
+            if hana.drivers_space(plan, net, metal, audio, laptop, opengl):
+                add(licenses=False, opengl=opengl)      # start_intel rifiuta e lo scrive: prima di far accettare le licenze
                 return
             tahoe = L(" Per l'OpenGL accelerato scarico in più, a pezzi, il programma di installazione di macOS 26 "
                       "(Tahoe 26.7.3), con la sua licenza, e ne uso il driver OpenGL Intel.",
@@ -1242,9 +1666,9 @@ class AnathemaScreen(StepScreen):
                              lambda key: then(key == "gl") if key else None)
 
     def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "",
-                   opengl: bool = False) -> None:
+                   opengl: bool = False, laptop: str | None = None) -> None:
         ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio,
-                                   opengl=opengl)
+                                   opengl=opengl, laptop=laptop)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 
@@ -1264,7 +1688,7 @@ class AnathemaScreen(StepScreen):
         return L(f"parte con {value} processori", f"starts with {value} processors")
 
     def _cpu_lines(self) -> str:
-        """Una riga per disco quando c'è qualcosa da dire: una prova pronta o appena fatta."""
+        """Una riga per disco quando c'è qualcosa da dire: tutti i processori, una prova pronta o appena fatta."""
         s, lines = self.sym, []
         for d in self._cpu_disks:
             where = escape(d["dev"])
@@ -1278,6 +1702,12 @@ class AnathemaScreen(StepScreen):
                     "andava bene, rendila fissa da «Processori».",
                     f"[b]Processors ({where}):[/b] the test was done. If macOS 27 reached the desktop and worked "
                     "well, make it permanent from \"Processors\"."))
+            elif d.get("cpus") != "1" and self._mode != "written":       # dopo l'installazione lo dice già il riassunto
+                lines.append(f"{s.badge('info')} " + L(
+                    f"[b]Processori ({where}):[/b] macOS 27 {self._cpu_now(d)}. Se non parte o si blocca: F9 → "
+                    f"«{cpu_rescue_name()}».",
+                    f"[b]Processors ({where}):[/b] macOS 27 {self._cpu_now(d)}. If it does not start or hangs: F9 → "
+                    f"\"{cpu_rescue_name()}\"."))
         return "\n".join(lines)
 
     def _ask_cpu(self) -> None:
@@ -1314,13 +1744,16 @@ class AnathemaScreen(StepScreen):
         if adv.get("threads"):
             note.append(L(f"Questo computer ha {adv.get('cores') or '?'} core e {adv['threads']} thread.",
                           f"This computer has {adv.get('cores') or '?'} cores and {adv['threads']} threads.")
-                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("try") else
+                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("tried") else
+                                 L("Su questo modello nessuno l'ha ancora provato: la prova si può fare.",
+                                   "Nobody has tried it on this model yet: the test can be done.") if adv.get("try") else
                                  L("La prova non è consigliata qui, ma si può fare.",
                                    "The test is not advised here, but it can be done.")))
         note.append(L("Come funziona: il caricatore usa la prova una volta sola, poi torna da solo a come prima. Se macOS "
                       "si blocca, spegni e riaccendi. È sperimentale.",
                       "How it works: the loader uses the test once only, then goes back by itself to how it was. If "
                       "macOS hangs, power off and on again. It is experimental."))
+        note.append(hana.repair_note())
         actions = {"prova": hana.cpu_try, "annulla": hana.cpu_cancel, "fisso": hana.cpu_keep, "uno": hana.cpu_back}
         self.app.push_screen(ChoiceModal(L("Processori di macOS 27 (sperimentale)", "macOS 27 processors (experimental)"),
                                          choices, "\n".join(note)),
@@ -1424,6 +1857,231 @@ class AnathemaScreen(StepScreen):
                              lambda ok: (hana.stop(), self.refresh_state(light=True)) if ok else None)
 
     def _ask_write(self) -> None:
+        """Prima di cancellare un disco: mai in silenzio senza i driver che questo computer può avere, né con il caricatore
+        preparato per un altro computer. Poi il Wi-Fi, se c'è nel caricatore, e il disco."""
+        plan, on = self._plan or {}, self._intel_on
+        other = hana.loader_for_other_pc(plan, on)
+        memory = hana.intel_memory_text(plan) if plan.get("needs_mb") else ""     # nemmeno con i driver già messi
+        if not other and not memory and (on or not plan or plan.get("clash")):
+            self._ask_wifi_then_disk()
+            return
+        blocked = memory or self._no_room()
+        can = bool(plan) and not plan.get("clash") and not blocked
+        choices = [("senza", L("Installa senza driver", "Install without drivers"))]
+        if can:
+            choices.insert(0, ("driver", L("Metti prima i driver (consigliato)", "Add the drivers first (recommended)")))
+        elif blocked:
+            choices.insert(0, ("indietro", L("Torna indietro: prima cambio il BIOS (consigliato)",
+                                             "Go back: I change the BIOS first (recommended)") if memory else
+                               L("Torna indietro: prima aggiorno la chiavetta (consigliato)",
+                                 "Go back: I update the stick first (recommended)")))
+        parts = [(L("l'accelerazione grafica", "graphics acceleration"), not plan.get("without_intel")),
+                 (L("la rete", "networking"), plan.get("network")), (L("l'audio", "sound"), plan.get("audio"))]
+        missing = ", ".join(t for t, yes in parts if yes)
+        lines = [self._other_pc_text()] if other else [] if on else [L(
+            f"[b]Nel caricatore non ci sono i driver di questo computer.[/b] Se installi adesso mancheranno: {missing}. Per "
+            "averli dopo bisogna installare di nuovo.",
+            f"[b]The loader does not have this computer's drivers.[/b] If you install now you will lack: {missing}. To have "
+            "them later you must install again.")]
+        if blocked:
+            lines.append(escape(blocked))
+        refused = hana.intel_refused()
+        if refused and can:
+            lines.append(L("L'ultima volta non sono stati aggiunti: ", "Last time they were not added: ") + escape(refused))
+        if can:
+            lines.append(L("I driver sono già sulla chiavetta: ci vogliono pochi minuti, senza Internet.",
+                           "The drivers are already on the stick: it takes a few minutes, without the Internet.")
+                         if self._intel_ready else
+                         L("Qui si può aggiungere solo una parte dei driver, che scegli nella prossima schermata. ",
+                           "Only some of the drivers can be added here; you choose them on the next screen. ")
+                         + escape(self._main_room()) if self._main_room() else
+                         L("I driver non sono pronti sulla chiavetta: si scaricano da Apple (serve Internet).",
+                           "The drivers are not ready on the stick: they are downloaded from Apple (Internet needed)."))
+        elif on:
+            lines.append(L("«Installa senza driver» rimette prima il caricatore di base.",
+                           "\"Install without drivers\" first restores the basic loader."))
+
+        def chosen(key: str) -> None:
+            if key == "driver":
+                self._ask_intel()
+            elif key == "senza":
+                if on:                      # i driver di un altro computer, o senza memoria: si tolgono
+                    ok, why = hana.remove_intel()
+                    if not ok:
+                        self._say("warn", why)
+                        return
+                    self._intel_on = {}
+                self._ask_wifi_then_disk()
+        self.app.push_screen(ChoiceModal(L("Installare macOS 27 senza i driver?", "Install macOS 27 without the drivers?"),
+                                         choices, "\n".join(lines), current=choices[0][0]), chosen)
+
+    def _missing(self) -> list[str]:
+        """Che cosa non avrà il macOS che si sta per installare, dal caricatore di adesso."""
+        on = self._intel_on
+        return [t for t, there in (
+            (L("Metal (l'accelerazione grafica)", "Metal (graphics acceleration)"), on.get("metal") == "1"),
+            (L("la rete", "networking"), on.get("rete", "0") not in ("", "0")),
+            (L("l'audio", "sound"), on.get("audio"))) if not there]
+
+    def _ask_start(self, extra: dict | None = None) -> None:
+        """L'ultimo avviso prima di scegliere il disco: che cosa mancherà, e con quanti processori parte macOS 27."""
+        adv = self._cpu_advice or {}
+        missing, lines = self._missing(), []
+        if missing:
+            what = ", ".join(missing)
+            lines.append(L(f"[b]Nel macOS che stai per installare mancheranno: {what}.[/b] Per averli dopo bisogna "
+                           "installare di nuovo.",
+                           f"[b]The macOS you are about to install will lack: {what}.[/b] To have them later you must "
+                           "install again."))
+        else:
+            lines.append(L("Nel macOS che stai per installare ci sono Metal, rete e audio.",
+                           "The macOS you are about to install has Metal, networking and sound."))
+        if adv.get("why") == "one":
+            choices = [("1", L("Continua", "Continue"))]
+        else:
+            lines += ["", L(
+                "[b]Processori.[/b] Con tutti i processori macOS 27 usa tutto il computer, ma su alcuni modelli può bloccarsi: "
+                "schermo nero, immagine ferma o riavvii da solo. Se succede non serve reinstallare: aspetta 5 minuti, spegni, "
+                f"avvia da questa chiavetta, premi F9 e scegli «{cpu_rescue_name()}».",
+                "[b]Processors.[/b] With all the processors macOS 27 uses the whole computer, but on some models it may hang: "
+                "black screen, frozen picture or restarts by itself. If that happens there is no need to reinstall: wait 5 "
+                f"minutes, power off, start from this stick, press F9 and pick \"{cpu_rescue_name()}\".")]
+            if adv.get("try", True):
+                choices = [("tutti", L("Tutti i processori (consigliato)", "All the processors (recommended)")
+                            if adv.get("tried") else L("Tutti i processori (proposto: mai provato su questo modello)",
+                                                       "All the processors (proposed: never tried on this model)")),
+                           ("1", L("Un solo processore: più lento, più prudente", "Only one processor: slower, safer"))]
+            else:
+                lines.append({
+                    "hybrid": L("Qui è consigliato uno solo: su un processore ibrido come questo (core P ed E), con 4 o più "
+                                "processori, l'avvio a volte si è bloccato.",
+                                "Only one is recommended here: on a hybrid processor like this (P and E cores), with 4 or "
+                                "more processors, the start sometimes hung."),
+                    "tsc": L("Qui è consigliato uno solo: il contatore del tempo di questo processore non è costante, e con "
+                             "più processori macOS può fermarsi.",
+                             "Only one is recommended here: this processor's time counter is not constant, and with "
+                             "several processors macOS may stop."),
+                }.get(adv.get("why"), L("Qui è consigliato uno solo.", "Only one is recommended here.")))
+                choices = [("1", L("Un solo processore (consigliato qui)", "Only one processor (recommended here)")),
+                           ("tutti", L("Tutti i processori: può bloccarsi",
+                                       "All the processors: may hang"))]
+        self.app.push_screen(ChoiceModal(L("Prima di installare macOS 27", "Before installing macOS 27"), choices,
+                                         "\n".join(lines), current=choices[0][0]),
+                             lambda key: self._ask_login(dict(extra or {}, HML_CPUS=key)) if key else None)
+
+    def _ask_login(self, extra: dict, value: str = "", why: str = "") -> None:
+        """La password per entrare in macOS 27: quella proposta si accetta con Invio. Si vede mentre la si scrive."""
+        def go(password: str) -> None:
+            self._login_pw = password        # non in «extra»: quelle diventano variabili dello script
+            self._ask_disk(extra)
+
+        def typed(password: str) -> None:
+            if not password:
+                return
+            wrong = hana.login_error(password)
+            if wrong:
+                self._ask_login(extra, password, wrong)
+                return
+            italian = hana.macos_italian()["HML_MACOS_TASTIERA"] == "it"
+            moving = " ".join(hana.login_moving_keys(password, italian).replace(" ", ""))
+            if not moving:
+                go(password)
+                return
+            if italian:      # la guida è in italiano e la tastiera pure: questo testo in inglese non serve
+                self.app.push_screen(ConfirmModal(
+                    "Questi segni possono cambiare posto",
+                    "macOS 27 parte con la tastiera italiana, ma nella schermata di accesso questi segni possono stare su "
+                    f"altri tasti: {escape(moving)} . Potresti non riuscire a scriverli. Tutti gli altri vanno bene.",
+                    "Usala lo stesso"),
+                    lambda ok: go(password) if ok else self._ask_login(extra, password))
+                return
+            self.app.push_screen(ConfirmModal(
+                L("Questi segni cambiano posto", "These signs change place"),
+                L(f"Nella schermata di accesso macOS usa di partenza la tastiera americana. Con una tastiera italiana questi "
+                  f"segni stanno su altri tasti: {escape(moving)} . Potresti non riuscire a scriverli. Vanno bene "
+                  "ovunque lettere, cifre e ! $ % , .",
+                  "At the login window macOS starts with the American keyboard. On other keyboards these signs are on "
+                  f"different keys: {escape(moving)} . You may be unable to type them. Letters, digits and ! $ % , . are safe "
+                  "on the Italian keyboard."),
+                L("Usala lo stesso", "Use it anyway")),
+                lambda ok: go(password) if ok else self._ask_login(extra, password))
+        text = L("Premi Invio per usare quella proposta, oppure scrivine una tua (da 8 a 64 caratteri). È anche la password di "
+                 "amministratore.\n[b]Quella proposta è scritta in un progetto pubblico: la conoscono tutti.[/b] Se nel Mac "
+                 "metterai dati veri cambiala, qui o dopo in Impostazioni di Sistema › Utenti e gruppi, e non usarla altrove.",
+                 "Press Enter to use the suggested one, or type your own (8 to 64 characters). It is the administrator "
+                 "password too.\n[b]The suggested one is written in a public project: everybody knows it.[/b] If the Mac will "
+                 "hold real data change it, here or later in System Settings › Users & Groups, and do not use it "
+                 "elsewhere.")
+        self.app.push_screen(PasswordModal(
+            L("Password per entrare in macOS", "Password to log in to macOS"), (f"[b]{why}[/b]\n" if why else "") + text,
+            L("Continua", "Continue"), hidden=False, value=value or hana.LOGIN_BASE), typed)
+
+    def _ask_assist(self, extra: dict | None = None) -> None:
+        """L'assistenza a distanza dentro il macOS installato: di base sì, ma spenta finché non la si apre."""
+        if not hana.assist_available():
+            self._ask_start(extra)
+            return
+        self.app.push_screen(ChoiceModal(
+            L("Assistenza a distanza in macOS 27", "Remote assistance in macOS 27"), [
+                ("si", L("Installala, spenta (consigliato)", "Install it, switched off (recommended)")),
+                ("no", L("Non installarla", "Do not install it"))],
+            L("Se macOS 27 avrà problemi, potrai farti seguire a distanza anche da lì. Non parte da sola: resta spenta finché "
+              "non la apri tu.",
+              "If macOS 27 has trouble, you can get remote help from there too. It does not start by itself: it stays off "
+              "until you open it.")),
+            lambda key: self._ask_start(dict(extra or {}, **({"HML_NEL_DISCO": hana.ASSIST} if key == "si" else {})))
+            if key else None)
+
+    def _ask_wifi_then_disk(self) -> None:
+        """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi le ultime scelte e il disco."""
+        rete = self._intel_on.get("rete")
+        if rete not in hana.WIFI_NETWORKS:
+            self._ask_assist()
+            return
+
+        def go(ssid: str, key: str) -> None:
+            why = hana.wifi_error(ssid, key)
+            if why:
+                self._say("warn", why)
+            else:
+                self._ask_assist({"HML_WIFI_SSID": ssid, "HML_WIFI_CHIAVE": key})
+
+        def named(ssid: str, is_open: bool) -> None:
+            if ssid and is_open:
+                go(ssid, "")
+            elif ssid:
+                self.app.push_screen(
+                    WifiPasswordModal(ssid, self.app.keymap_label(), L("Continua", "Continue")),  # type: ignore[attr-defined]
+                    lambda key: go(ssid, key) if key else None)
+
+        def chosen(kind: str) -> None:
+            if kind == "senza":
+                self._ask_assist()
+            elif kind:
+                self.app.push_screen(PasswordModal(
+                    L("Nome della rete Wi-Fi", "Wi-Fi network name"),
+                    L("Scrivilo come lo vedi sul telefono, con le stesse maiuscole e minuscole.",
+                      "Type it as you see it on your phone, with the same upper and lower case."),
+                    L("Continua", "Continue"), hidden=False, placeholder=L("nome della rete", "network name")),
+                    lambda ssid: named(ssid, kind == "aperta"))
+        self.app.push_screen(ChoiceModal(L("A quale Wi-Fi si collega macOS 27?", "Which Wi-Fi should macOS 27 join?"), [
+            ("password", L("Una rete con password (WPA o WPA2)", "A network with a password (WPA or WPA2)")),
+            ("aperta", L("Una rete aperta, senza password", "An open network, no password")),
+            ("senza", L("Nessuna: installa senza Wi-Fi", "None: install without Wi-Fi"))],
+            L("In macOS 27 questo Wi-Fi si vede come una scheda Ethernet e la rete si sceglie qui. Nome e password restano "
+              "scritti in chiaro sul disco di macOS 27, non su questa chiavetta. Per cambiarli si installa di nuovo.",
+              "macOS 27 sees this Wi-Fi as an Ethernet card, so the network is chosen here. Name and password stay in "
+              "plain text on the macOS 27 disk, not on this stick. To change them, install again.") if rete == "wifi" else
+            L("In macOS 27 questo Wi-Fi si vede come una scheda Ethernet e la rete si sceglie qui. Nome e password restano "
+              "scritti in chiaro sul disco di macOS 27 (negli argomenti di avvio), non su questa chiavetta. Per cambiarli: "
+              "installa di nuovo, oppure nel Terminale di macOS sudo sysctl -w net.anxwifi.ssid=\"NOME\" "
+              "net.anxwifi.psk=\"PASSWORD\" (vale fino al riavvio).",
+              "macOS 27 sees this Wi-Fi as an Ethernet card, so the network is chosen here. Name and password stay in "
+              "plain text on the macOS 27 disk (in the boot arguments), not on this stick. To change them: install "
+              "again, or in the macOS Terminal sudo sysctl -w net.anxwifi.ssid=\"NAME\" net.anxwifi.psk=\"PASSWORD\" "
+              "(lasts until restart).")), chosen)
+
+    def _ask_disk(self, extra: dict | None = None) -> None:
         disks = hana.install_targets()
         usable = [d for d in disks if d["ok"]]
         if not usable:
@@ -1440,9 +2098,30 @@ class AnathemaScreen(StepScreen):
 
         def label(d: dict) -> str:
             text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds[d['kind']]})"
-            if d["windows"]:
-                text += L("  —  ATTENZIONE: contiene Windows o dati NTFS", "  —  WARNING: holds Windows or NTFS data")
+            if d.get("boots"):
+                names = ", ".join(d["boots"])
+                text += L(f"  —  ATTENZIONE: da qui si avvia {names}", f"  —  WARNING: {names} starts from here")
+            elif d["windows"]:
+                text += L("  —  ATTENZIONE: contiene Windows o dati di Windows", "  —  WARNING: holds Windows or its data")
+            elif d.get("unknown"):
+                text += L("  —  ATTENZIONE: ha una partizione di avvio che non riesco a leggere",
+                          "  —  WARNING: it has a boot partition I cannot read")
             return text
+
+        def lost(d: dict) -> str:
+            """Che cosa non si avvia più cancellando il disco: gli altri dischi possono dipendere dalla sua partizione EFI."""
+            if d.get("boots"):
+                names = ", ".join(d["boots"])
+                return L(f"ATTENZIONE: da questo disco si avvia {names}. Cancellandolo NON partirà più, anche se il suo "
+                         "sistema sta su un altro disco: la partizione di avvio (EFI) è qui. Se vuoi tenerlo, scegli un "
+                         "altro disco.",
+                         f"WARNING: {names} starts from this disk. If you erase it, it will NOT start any more, even if its "
+                         "system is on another disk: the boot partition (EFI) is here. To keep it, choose another disk.")
+            if d.get("unknown"):
+                return L("ATTENZIONE: su questo disco c'è una partizione di avvio (EFI) che non riesco a leggere: potrebbe "
+                         "servire a un altro sistema.",
+                         "WARNING: this disk has a boot partition (EFI) I cannot read: another system may need it.")
+            return ""
         choices = [(d["dev"], label(d)) for d in usable]
         # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
         excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
@@ -1452,12 +2131,14 @@ class AnathemaScreen(StepScreen):
             note += "\n" + L("Non disponibili:", "Not available:") + "\n" + excluded
 
         def type_name(d: dict) -> None:
+            identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
             self.app.push_screen(TypeModal(
                 L(f"Cancellare {d['dev']}?", f"Erase {d['dev']}?"),
+                (lost(d) + "\n" if lost(d) else "") +
                 L(f"Tutto il contenuto di {d['dev']} verrà cancellato. Per confermare scrivi il suo nome: {d['name']}",
                   f"Everything on {d['dev']} will be erased. To confirm, type its name: {d['name']}"),
                 d["name"], L("Cancella e installa", "Erase and install")),
-                lambda ok: self._write(d["dev"]) if ok else None)
+                lambda ok: self._write(d["dev"], dict(extra or {}, **identity)) if ok else None)
 
         def chosen(dev: str) -> None:
             d = next((x for x in usable if x["dev"] == dev), None)
@@ -1471,15 +2152,17 @@ class AnathemaScreen(StepScreen):
             text = L(f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) è un disco DENTRO il computer.\n"
                      f"Ora contiene: {now}.\n"
                      "Verrà cancellato TUTTO e ci andranno macOS 27 e il caricatore di Anathema; nel menu di avvio "
-                     "comparirà «macOS 27 (Anathema)».",
+                     "comparirà «macOS 27 (Anathema)», al primo posto. Gli altri dischi non vengono toccati.",
                      f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) is a disk INSIDE the computer.\n"
                      f"It now holds: {now}.\n"
                      "EVERYTHING on it will be erased and macOS 27 with Anathema's loader written to it; the boot "
-                     "menu will show «macOS 27 (Anathema)».")
-            if d["windows"]:
-                text += "\n" + L("ATTENZIONE: su questo disco c'è Windows o ci sono dati NTFS. Se è il disco da cui "
+                     "menu will show «macOS 27 (Anathema)», in first place. The other disks are not touched.")
+            if lost(d):
+                text += "\n" + lost(d)
+            if d["windows"] and "Windows" not in d.get("boots", []):
+                text += "\n" + L("ATTENZIONE: su questo disco c'è Windows o ci sono dati di Windows. Se è il disco da cui "
                                  "avvii Windows, Windows non partirà più.",
-                                 "WARNING: this disk holds Windows or NTFS data. If it is the disk Windows starts "
+                                 "WARNING: this disk holds Windows or Windows data. If it is the disk Windows starts "
                                  "from, Windows will no longer start.")
             self.app.push_screen(ConfirmModal(L("Installare su un disco interno?", "Install on an internal disk?"),
                                               text, L("Continua", "Continue"), danger=True),
@@ -1487,8 +2170,9 @@ class AnathemaScreen(StepScreen):
         self.app.push_screen(ChoiceModal(L("Su quale disco installare macOS 27?", "Which disk should macOS 27 go on?"),
                                          choices, note), chosen)
 
-    def _write(self, dev: str) -> None:
-        ok, why = hana.start("scrivi", dev)
+    def _write(self, dev: str, extra: dict | None = None) -> None:
+        password, self._login_pw = self._login_pw, ""
+        ok, why = hana.start("scrivi", dev, password=password, **({"extra": extra} if extra else {}))
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 
@@ -3946,7 +4630,8 @@ class AssistScreen(StepScreen):
                 f"{b} Cancellare dischi, password e licenze restano a te, con questa tastiera. Solo se accetti",
                 "  il controllo completo, con una domanda a parte, può eseguire comandi da solo.",
                 f"{b} Numeri di serie, indirizzi di rete e nome del Wi-Fi vengono tolti prima di partire.",
-                f"{b} Con F10 interrompi in qualsiasi momento.",
+                f"{b} Con F10 interrompi in qualsiasi momento. Se hai acceso il controllo completo, l'unica interruzione",
+                "  sicura è spegnere il computer o staccare la rete.",
             ], [
                 "Use it only with someone you know and are talking to right now.",
                 "",
@@ -3957,7 +4642,8 @@ class AssistScreen(StepScreen):
                 f"{b} Erasing disks, passwords and licences stay with you, on this keyboard. Only if you",
                 "  accept full control, with a separate question, can they run commands themselves.",
                 f"{b} Serial numbers, network addresses and the Wi-Fi name are removed before sending.",
-                f"{b} Press F10 to stop at any time.",
+                f"{b} Press F10 to stop at any time. If you turned full control on, the only safe way to stop is to",
+                "  power off the computer or unplug the network.",
             ])))
             return
         who = escape(st.get("chi") or "")
@@ -4036,6 +4722,72 @@ class AssistScreen(StepScreen):
             self.goto(0)
 
 
+def numbered(text: str) -> str:
+    """Un comando di più righe con il numero davanti: una riga che va a capo non si confonde con una riga nuova."""
+    lines = text.expandtabs(4).split("\n")
+    return text.expandtabs(4) if len(lines) == 1 else "\n".join(f"{i:>3}  {line}" for i, line in enumerate(lines, 1))
+
+
+def how_long(text: str) -> str:
+    n = text.count("\n") + 1
+    return L(f"{n} {'riga' if n == 1 else 'righe'}, {len(text)} caratteri", f"{n} line{'s' * (n > 1)}, {len(text)} characters")
+
+
+class AssistCommandModal(ModalScreen[bool]):
+    """Il sì a un comando: «Esegui» si accende solo quando si è visto fino all'ultima riga. Esc = no."""
+
+    BINDINGS = [Binding("escape", "no", show=False),
+                Binding("up", "scroll(-1)", show=False, priority=True), Binding("down", "scroll(1)", show=False, priority=True),
+                Binding("pageup", "scroll(-5)", show=False, priority=True),
+                Binding("pagedown", "scroll(5)", show=False, priority=True),
+                Binding("left", "app.focus_previous", show=False), Binding("right", "app.focus_next", show=False)]
+
+    def __init__(self, who: str, text: str) -> None:
+        super().__init__()
+        self._who, self._text = who, text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(L("Un comando che aspetta il tuo sì", "A command waiting for your yes"), classes="dialog-title")
+            yield Static(L(f"«{self._who}» vuole eseguire ({how_long(self._text)}):",
+                           f'"{self._who}" wants to run ({how_long(self._text)}):'), markup=False)
+            with VerticalScroll(id="ask-text", can_focus=False):
+                yield Static(numbered(self._text), markup=False)
+            yield Static("", id="ask-more")
+            yield Static(L("Può toccare dischi o dati. Fatti spiegare a voce che cosa fa, su quale disco e se cancella "
+                           "qualcosa.",
+                           "It may touch disks or data. Ask them to explain what it does, on which disk and whether it "
+                           "erases anything."))
+            with Horizontal(classes="dialog-actions"):
+                yield Button("No", id="no")
+                yield Button(L("Esegui", "Run it"), id="yes", variant="error", disabled=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#no", Button).focus()
+        self.set_interval(0.2, self._look)
+
+    def _look(self) -> None:
+        box = self.query_one("#ask-text", VerticalScroll)
+        if not box.size.height:
+            return
+        left = round(box.max_scroll_y - box.scroll_y)
+        self.query_one("#ask-more", Static).update(
+            L(f"↓ continua: altre {left} righe. Scorri con ↓ fino in fondo.",
+              f"↓ continues: {left} more lines. Scroll with ↓ to the end.") if left > 0 else
+            L("Fine del comando.", "End of the command."))
+        if left <= 0:
+            self.query_one("#yes", Button).disabled = False
+
+    def action_scroll(self, lines: int) -> None:
+        self.query_one("#ask-text", VerticalScroll).scroll_relative(y=lines, animate=False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+
 class AssistCommandsScreen(ModalScreen[None]):
     """Il controllo completo è acceso: qui si vede ogni comando di chi assiste. I comandi partono solo finché questo
     riquadro è sullo schermo (hmlassist.mostra), quindi per usare la guida il controllo si toglie."""
@@ -4052,17 +4804,25 @@ class AssistCommandsScreen(ModalScreen[None]):
             yield Static("", id="cmd-title", classes="dialog-title")
             with VerticalScroll(id="cmd-scroll", can_focus=False):
                 yield Static("", id="cmd-text")
+            yield Static("", id="cmd-more", markup=False)
+            yield Static(L("Interruzione sicura: spegni il computer o stacca la rete.",
+                           "Safe way to stop: power off the computer or unplug the network."))
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Togli il controllo completo", "Withdraw full control"), id="off", variant="error")
-                yield Button(L("Interrompi tutto (F10)", "Stop everything (F10)"), id="stop")
+                yield Button(L("Interrompi (F10)", "Stop (F10)"), id="stop")
+
+    def on_mount(self) -> None:
+        self.set_interval(0.3, self._look)
 
     def show(self, st: dict) -> None:
         who = escape(st.get("chi") or "?")
         lines = []
         for v in (st.get("comandi") or {}).get("voci") or []:
-            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {escape(v.get('testo', ''))}[/b]")
-            if v.get("uscita"):
-                lines.append(escape(v["uscita"].rstrip()))
+            text = v.get("testo", "")
+            head = f"({how_long(text)})\n" if "\n" in text else ""
+            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {head}{escape(numbered(text))} [/b]")
+            if v.get("uscita"):             # la barra: una risposta non può sembrare un comando
+                lines += ["│ " + escape(r) for r in v["uscita"].rstrip().split("\n")]
             lines += [f"[{C_WARN}]" + (escape(v["esito"]) if v.get("esito") else L("in corso...", "running...")) + "[/]", ""]
         text = "\n".join(lines) or L("Ancora nessun comando.", "No command yet.")
         try:
@@ -4070,11 +4830,21 @@ class AssistCommandsScreen(ModalScreen[None]):
                 L(f"CONTROLLO COMPLETO ACCESO: «{who}» può eseguire comandi su questo computer",
                   f'FULL CONTROL ON: "{who}" can run commands on this computer'))
             if text != self._shown:
+                box = self.query_one("#cmd-scroll", VerticalScroll)
+                follow = not self._shown or box.scroll_y >= box.max_scroll_y - 1    # chi sta rileggendo resta dov'è
                 self._shown = text
                 self.query_one("#cmd-text", Static).update(text)
-                self.query_one("#cmd-scroll", VerticalScroll).scroll_end(animate=False)
+                if follow:
+                    box.scroll_end(animate=False)
         except NoMatches:
             return
+
+    def _look(self) -> None:
+        box = self.query_one("#cmd-scroll", VerticalScroll)
+        up, down = round(box.scroll_y), round(box.max_scroll_y - box.scroll_y)
+        self.query_one("#cmd-more", Static).update("   ".join(
+            [L(f"↑ continua sopra: {up} righe", f"↑ continues above: {up} lines")] * (up > 0)
+            + [L(f"↓ continua sotto: {down} righe", f"↓ continues below: {down} lines")] * (down > 0)))
 
     def action_scroll(self, lines: int) -> None:
         self.query_one("#cmd-scroll", VerticalScroll).scroll_relative(y=lines, animate=False)
@@ -4135,9 +4905,12 @@ class Guide(App):
             use_console_palette()
         self.sym = Sym(self.text_mode)
         self.state = hs.load_state()
-        self._assist_seen: set = set()      # richieste già mostrate
+        self._assist_seen: set = set()      # richieste già mostrate (il 'rid' dato dall'agente)
+        self._assist_dialog: tuple[str, ModalScreen] | None = None      # la domanda aperta adesso, e di quale richiesta è
         self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
         self._assist_on = False
+        self._assist_loose = False         # e i comandi non erano in un cgroup
+        self._assist_control = False        # il controllo completo è stato acceso, in questo collegamento o prima
 
     # -- utilità -------------------------------------------------------------
 
@@ -4267,6 +5040,8 @@ class Guide(App):
             return
         choices = [
             ("stay", L("Torna alla guida", "Back to the guide")),
+            ("un-processore", cpu_rescue_name()),
+            ("pause", wait_name()),
             ("first", L("Ricomincia la guida dal primo passo", "Restart the guide from the first step")),
             ("lang", "Lingua / Language: " + lang_name()),
             ("hackmate", L("Avvia subito HackMate (salta la guida)", "Start HackMate now (skip the guide)")),
@@ -4283,6 +5058,8 @@ class Guide(App):
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
         ]
+        if hana.assist_available():
+            choices.append(("assist-mac", assist_mac_name()))
 
         def chosen(key: str | None) -> None:
             if key == "first":
@@ -4299,6 +5076,14 @@ class Guide(App):
                 self.start_tool(key)
             elif key == "anathema":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
+            elif key == "assist-mac":
+                self.set_timer(0.1, self.assist_mac)
+            elif key == "un-processore":
+                self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
+                self.cpu_rescue()
+            elif key == "pause":
+                self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
+                self.wait_choice()
             elif key == "anathema-build":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
             elif key == "soloefi":
@@ -4313,6 +5098,166 @@ class Guide(App):
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
 
+    # -- assistenza a distanza per un macOS 27 già installato ---------------------
+
+    def assist_mac(self) -> None:
+        """Copia HackMate Assistenza su una chiavetta FAT32/exFAT: dal macOS 27 che c'è già si trascina in Applicazioni.
+        Si potrebbe scrivere direttamente in quel disco, ma toccarlo mentre ha i dati di qualcuno è un rischio inutile."""
+        title, targets = assist_mac_name(), hs.save_targets()
+        if not targets:
+            self.push_screen(ConfirmModal(title, L(
+                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e scegli di nuovo questa "
+                "voce. Non viene cancellato nulla.",
+                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and pick this entry again. "
+                "Nothing is erased."), L("Ho capito", "OK")))
+            return
+        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
+        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})") for t in targets]
+        self.push_screen(ChoiceModal(title, choices, L(
+            f"Ci metto HackMate Assistenza, nella cartella «{hana.ASSIST_FOLDER}». Poi, da macOS 27, trascinala in Applicazioni "
+            "e aprila con un doppio clic. Sulla chiavetta non viene cancellato nulla.",
+            f'HackMate Assistenza goes in the "{hana.ASSIST_FOLDER}" folder. Then, from macOS 27, drag it into Applications and '
+            "double-click it. Nothing on the stick is erased.")), lambda part: self._assist_mac_copy(part, kinds[part]) if part else None)
+
+    @work(thread=True, exclusive=True, group="assist-mac")
+    def _assist_mac_copy(self, part: str, fstype: str) -> None:
+        ok, msg = hana.copy_assist(part, fstype)
+        self.call_from_thread(self.notify, msg, timeout=15, severity="information" if ok else "error")
+
+    # -- macOS 27 non parte? torna a un processore -------------------------------
+
+    @work(thread=True, exclusive=True, group="cpu-uno")
+    def cpu_rescue(self) -> None:
+        """Cerca i dischi con macOS 27 (anche installati con la 1.12) e, dopo una conferma, li riporta a un processore."""
+        busy = hana.running()
+        disks = [] if busy else hana.cpu_disks()
+        self.call_from_thread(self._cpu_rescue_ask, disks, busy, [] if busy else hana.cpu_damaged())
+
+    def _cpu_rescue_ask(self, disks: list[dict], busy: bool, damaged: list[dict] | None = None) -> None:
+        title = cpu_rescue_name()
+        ok = L("Ho capito", "OK")
+
+        def name(d: dict) -> str:
+            return escape(" ".join(x for x in (d["dev"], d.get("model") or "", f"({hs.human_size(int(d['size']))})"
+                                               if d.get("size") else "") if x))
+
+        def say(text: str) -> None:
+            self.push_screen(ChoiceModal(title, [("ok", ok)], text))
+
+        def go(d: dict) -> None:
+            if "sure" in d:             # la partizione di avvio non si apre: prima la riparazione, detta per nome
+                self.push_screen(ConfirmModal(title, L(
+                    f"La partizione di avvio (EFI) su {name(d)} è rovinata: può succedere dopo un blocco.\n\n",
+                    f"The boot partition (EFI) on {name(d)} is damaged: it can happen after a hang.\n\n") + L(
+                    "Dentro ho trovato il caricatore di macOS 27. Prima ne salvo una copia su questa chiavetta: senza la copia "
+                    "non tocco niente. Poi la riparo: rimetto io i pezzi di cui sono certo (settore di avvio, tabella dei "
+                    "file), il resto lo fa fsck.fat, che può togliere pezzi già persi del caricatore. Scrivo solo su quella "
+                    "partizione, non sui tuoi file. Alla fine macOS 27 parte con un solo processore. Non serve Internet.",
+                    "Inside I found macOS 27's loader. First I save a copy of it on this stick: without the copy I touch "
+                    "nothing. Then I repair it: I put back the pieces I am certain of (boot sector, file table) and fsck.fat "
+                    "does the rest; it may drop pieces of the loader already lost. I write only on that partition, not on "
+                    "your files. At the end macOS 27 starts with one processor. No Internet needed."),
+                    L("Ripara e torna a un processore", "Repair and go back to one processor")),
+                    lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
+                return
+            self.push_screen(ConfirmModal(title, L(
+                f"Il macOS 27 su {name(d)} partirà con un solo processore: più lento, ma più prudente.\n\nCambio soltanto "
+                "questa scelta nella partizione di avvio: i tuoi file, i programmi e i driver restano come sono. Non serve "
+                "Internet.",
+                f"The macOS 27 on {name(d)} will start with one processor: slower, but more careful.\n\nI change only this "
+                "choice in the boot partition: your files, programs and drivers stay as they are. No Internet needed.")
+                + "\n\n" + hana.repair_note(),
+                L("Torna a un processore", "Go back to one processor")),
+                lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
+        slow = [d for d in disks if d.get("cpus") == "1" and not d.get("try")]
+        fast = [d for d in disks if d not in slow] + [d for d in damaged or [] if d["sure"]]
+        unread = [d for d in damaged or [] if not d["sure"]]
+        if busy:
+            say(L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                  "A build or an installation is running: wait until it is done."))
+        elif len(fast) == 1:
+            go(fast[0])
+        elif fast:
+            self.push_screen(ChoiceModal(title, [(str(i), name(d) + (L(": partizione di avvio rovinata",
+                                                                       ": damaged boot partition") if "sure" in d else ""))
+                                                 for i, d in enumerate(fast)],
+                                         L("Su quale disco?", "On which disk?")),
+                             lambda key: go(fast[int(key)]) if key else None)
+        elif unread:
+            say(L(f"La partizione di avvio (EFI) su {', '.join(name(d) for d in unread)} è rovinata e non è certo com'era. Può "
+                  "essere quella di macOS 27, ma anche di un altro macOS: non la tocco. Fatti seguire a distanza (F9 → Modalità "
+                  "assistita) o installa di nuovo macOS 27.",
+                  f"The boot partition (EFI) on {', '.join(name(d) for d in unread)} is damaged and it is not certain how it "
+                  "was. It may be macOS 27's, but also another macOS's: I leave it alone. Get remote help (F9 → Assisted mode) or install macOS 27 again."))
+        elif slow:
+            say(L(f"macOS 27 parte già con un solo processore ({', '.join(name(d) for d in slow)}): il problema è un altro. "
+                  "Fatti seguire a distanza (F9 → Modalità assistita) o prova a installare di nuovo.",
+                  f"macOS 27 already starts with one processor ({', '.join(name(d) for d in slow)}): the problem is "
+                  "something else. Get remote help (F9 → Assisted mode) or try installing again."))
+        else:
+            say(L("Non trovo dischi con macOS 27 e il caricatore di Anathema. Collega il disco e riprova.",
+                  "I find no disks with macOS 27 and Anathema's loader. Connect the disk and try again."))
+
+    @work(thread=True, exclusive=True, group="cpu-uno")
+    def cpu_rescue_do(self, dev: str) -> None:
+        done, msg = hana.cpu_back(dev)
+        if done:
+            msg += " " + L("Ora riavvia (F9 → Riavvia il computer) e togli la chiavetta.",
+                           "Now restart (F9 → Reboot the computer) and unplug the stick.")
+        self.call_from_thread(self.push_screen, ChoiceModal(cpu_rescue_name(), [("ok", L("Ho capito", "OK"))], escape(msg)))
+
+    # -- la correzione delle pause dello schermo, tolta o rimessa ----------------
+
+    @work(thread=True, exclusive=True, group="cpu-uno")
+    def wait_choice(self) -> None:
+        busy = hana.running()
+        self.call_from_thread(self._wait_ask, [] if busy else hana.wait_disks(), busy)
+
+    def _wait_ask(self, disks: list[dict], busy: bool) -> None:
+        title, known = wait_name(), [d for d in disks if d.get("attesa") in ("corretta", "originale")]
+
+        def name(d: dict) -> str:
+            return escape(" ".join(x for x in (d["dev"], d.get("model") or "", f"({hs.human_size(int(d['size']))})"
+                                               if d.get("size") else "") if x))
+
+        def go(d: dict) -> None:
+            off = d["attesa"] == "corretta"
+            text = L(
+                f"Il macOS 27 su {name(d)} ha la nostra correzione, che toglie le pause di 10 secondi quando apri un programma.\n\n"
+                "Se con più processori lo schermo si ferma e non riparte, torna prima a un processore (è la voce qui sopra nel menu F9). "
+                "Togliere la correzione si può provare dopo: non è detto che basti, e le pause torneranno. Puoi rimetterla da qui quando vuoi.",
+                f"The macOS 27 on {name(d)} has our fix, which removes the 10-second pauses when you open a program.\n\n"
+                "If with more than one processor the screen stops and does not come back, first go back to one processor (the entry above "
+                "in the F9 menu). Removing the fix can be tried after that: it may not be enough, and the pauses will return. You can put it back from here at any time.") if off else L(
+                f"Il macOS 27 su {name(d)} non ha la nostra correzione: aprendo un programma lo schermo può fermarsi 10 secondi. "
+                "La rimetto?",
+                f"The macOS 27 on {name(d)} does not have our fix: opening a program may freeze the screen for 10 seconds. "
+                "Shall I put it back?")
+            text += "\n\n" + L("Cambio soltanto questo nella partizione di avvio: i tuoi file restano come sono. Non serve Internet.",
+                               "I change only this in the boot partition: your files stay as they are. No Internet needed.")
+            self.push_screen(ConfirmModal(title, text + "\n\n" + hana.repair_note(),
+                                          L("Togli la correzione", "Remove the fix") if off else L("Rimetti la correzione", "Put the fix back")),
+                             lambda yes: self.wait_do(d["dev"], "originale" if off else "corretta") if yes else None)
+        if len(known) == 1:
+            go(known[0])
+        elif known:
+            self.push_screen(ChoiceModal(title, [(str(i), name(d)) for i, d in enumerate(known)], L("Su quale disco?", "On which disk?")),
+                             lambda key: go(known[int(key)]) if key else None)
+        else:
+            self.push_screen(ChoiceModal(title, [("ok", L("Ho capito", "OK"))], L(
+                "Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                "A build or an installation is running: wait until it is done.") if busy else L(
+                "Non trovo un macOS 27 con questa correzione da togliere o da rimettere. Non ho cambiato niente.",
+                "I find no macOS 27 with this fix to remove or to put back. I changed nothing.")))
+
+    @work(thread=True, exclusive=True, group="cpu-uno")
+    def wait_do(self, dev: str, want: str) -> None:
+        done, msg = hana.wait_set(dev, want)
+        if done:
+            msg += " " + L("Ora riavvia (F9 → Riavvia il computer) e togli la chiavetta.",
+                           "Now restart (F9 → Reboot the computer) and unplug the stick.")
+        self.call_from_thread(self.push_screen, ChoiceModal(wait_name(), [("ok", L("Ho capito", "OK"))], escape(msg)))
+
     # -- modalità assistita ----------------------------------------------------
 
     def assist_tick(self) -> None:
@@ -4326,6 +5271,8 @@ class Guide(App):
                               + "[/]  " + L("F10: interrompi  F9: menu", "F10: stop  F9: menu") if st else step.hint())
         self._assist_on = bool(st)
         screen = self._assist_panel(st)
+        self._assist_drop(st)
+        screen = self.screen
         if not st:
             return
         messages = st.get("messaggi") or []
@@ -4339,35 +5286,70 @@ class Guide(App):
         if isinstance(screen, (ModalScreen, LanguageScreen)) and not isinstance(screen, AssistCommandsScreen):
             return                          # una domanda alla volta: questa aspetta
         guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
-        if guest.get("cid") and guest["cid"] not in self._assist_seen:
-            self._assist_seen.add(guest["cid"])
-            self._assist_ask_access(guest)
-        elif req.get("id") and req["id"] not in self._assist_seen:
-            self._assist_seen.add(req["id"])
-            self._assist_ask_step(req, st.get("chi") or "?")
+        if guest.get("rid") and guest["rid"] not in self._assist_seen:
+            self._assist_seen.add(guest["rid"])
+            self._assist_ask_access(dict(guest))
+        elif req.get("rid") and req["rid"] not in self._assist_seen:
+            self._assist_seen.add(req["rid"])
+            self._assist_ask_step(dict(req), st.get("chi") or "?")
+
+    @staticmethod
+    def _assist_waiting(st: dict) -> set:
+        """Le richieste che l'agente sta aspettando adesso."""
+        return {(st.get(k) or {}).get("rid") for k in ("ospite", "richiesta")} - {None, ""}
+
+    def _assist_drop(self, st: dict) -> None:
+        """Toglie dallo schermo la domanda di una richiesta scaduta, cambiata o ritirata: nessuno la può più accettare."""
+        if not self._assist_dialog:
+            return
+        rid, modal = self._assist_dialog
+        if modal not in self.screen_stack:
+            self._assist_dialog = None
+        elif rid not in self._assist_waiting(st) and self.screen is modal:
+            self._assist_dialog = None
+            self.pop_screen()               # senza risposta: l'agente ha già chiuso la richiesta
+            if st:
+                self.notify(L("La richiesta di chi ti assiste è scaduta o è stata ritirata.",
+                              "Your helper's request expired or was withdrawn."), timeout=8)
+
+    def _assist_ask(self, rid: str, modal: ModalScreen, answer) -> None:
+        """Mostra la domanda. answer(sì) solo se la richiesta è ancora quella: lo ricontrolla comunque l'agente."""
+        def done(yes: bool | None) -> None:
+            self._assist_dialog = None
+            if rid in self._assist_waiting(hassist.stato()):
+                answer(yes is True)
+        self._assist_dialog = (rid, modal)
+        self.push_screen(modal, done)
+
+    def _assist_asking(self) -> bool:
+        """In cima c'è la domanda dell'assistenza aperta adesso, e nient'altro: il riquadro dei comandi sotto vale ancora."""
+        return self._assist_dialog is not None and self.screen is self._assist_dialog[1]
 
     def _assist_panel(self, st: dict) -> Screen:
         """Il riquadro dei comandi c'è se e solo se il controllo completo è acceso. Restituisce la schermata in cima."""
         on = bool((st.get("comandi") or {}).get("attivo"))
         panel = next((s for s in self.screen_stack if isinstance(s, AssistCommandsScreen)), None)
+        self._assist_control = self._assist_control or on
+        self._assist_loose = self._assist_loose or on and st["comandi"].get("gruppo") is False
         if panel and not on:
             while panel in self.screen_stack:           # anche la domanda su un comando, che non vale più
                 self.pop_screen()
         elif on and not panel and not isinstance(self.screen, (ModalScreen, LanguageScreen)):
             panel = AssistCommandsScreen()
             self.push_screen(panel)
-        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, ConfirmModal)):
+        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and self._assist_asking()):
             panel.show(st)
             if panel.is_mounted:
                 hassist.mostra()
         return self.screen
 
     def _assist_ask_access(self, guest: dict) -> None:
-        def answer(yes: bool | None) -> None:
-            hassist.rispondi(tipo="accesso", ok=bool(yes), cid=guest["cid"])
+        def answer(yes: bool) -> None:
+            hassist.rispondi(tipo="accesso", ok=yes, rid=guest["rid"],
+                             impronta=hassist.impronta(guest["rid"], guest["cid"], guest["nome"]))
 
         name = escape(guest.get("nome") or "?")
-        self.push_screen(ConfirmModal(
+        self._assist_ask(guest["rid"], ConfirmModal(
             L("Qualcuno chiede di assisterti", "Someone asks to assist you"),
             L(f"Si presenta come «{name}» e conosce il tuo codice.\n\n"
               "Accetta solo se è la persona con cui stai parlando in questo momento.",
@@ -4378,29 +5360,23 @@ class Guide(App):
     def _assist_ask_step(self, req: dict, who: str) -> None:
         step, name = req.get("passo"), dict(hassist.passi()).get(req.get("passo"), "?")
 
-        def answer(yes: bool | None) -> None:
-            if not yes:
-                hassist.rispondi(tipo="passo", ok=False, id=req["id"])
+        def tell(yes: bool, **more) -> None:
+            hassist.rispondi(tipo="passo", ok=yes, rid=req["rid"], **more,
+                             impronta=hassist.impronta(req["rid"], step, req.get("testo", "")))
+
+        def answer(yes: bool) -> None:
+            if yes and step == "vai-pronti" and not self.state.get("target"):
+                tell(False, motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
                 return
-            if step == "vai-pronti" and not self.state.get("target"):
-                hassist.rispondi(tipo="passo", ok=False, id=req["id"],
-                                 motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
-                return
-            hassist.rispondi(tipo="passo", ok=True, id=req["id"])
-            self._assist_do(step)
+            tell(yes)
+            if yes:
+                self._assist_do(step)
 
         if step == "comandi":
-            self._assist_ask_control(who, answer_to=req["id"])
+            self._assist_ask_control(who, req["rid"], tell)
             return
         if step == "comando":
-            self.push_screen(ConfirmModal(
-                L("Un comando che può toccare dischi o dati", "A command that may touch disks or data"),
-                L(f"«{escape(who)}» vuole eseguire:", f'"{escape(who)}" wants to run:')
-                + f"\n\n[b]{escape(req.get('testo', ''))}[/b]\n\n"
-                + L("Fatti spiegare a voce che cosa fa, su quale disco e se cancella qualcosa.",
-                    "Ask them to explain what it does, on which disk and whether it erases anything."),
-                L("Esegui", "Run it"), "No", danger=True),
-                lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=req["id"]))
+            self._assist_ask(req["rid"], AssistCommandModal(who, req.get("testo", "")), tell)
             return
         extra = {
             "riavvia": L("Alla riaccensione il collegamento sarà chiuso: per riaverlo serve un codice nuovo.",
@@ -4411,34 +5387,36 @@ class Guide(App):
                          "The guide makes way for Stambha, which will ask its own questions."),
         }.get(step, L("Si apre solo la schermata: le domande restano a te.",
                       "Only the screen opens: the questions stay with you."))
-        self.push_screen(ConfirmModal(
+        self._assist_ask(req["rid"], ConfirmModal(
             L("Richiesta di chi ti assiste", "Request from your helper"),
             L(f"«{escape(who)}» chiede: ", f'"{escape(who)}" asks: ') + f"[b]{escape(name)}[/b]\n\n{extra}",
             L("Sì, fallo", "Yes, do it"), "No", danger=step == "riavvia"), answer)
 
-    def _assist_ask_control(self, who: str, answer_to: str) -> None:
-        word = L("ACCETTO", "ACCEPT")
+    def _assist_ask_control(self, who: str, rid: str, tell) -> None:
+        word = L(*hassist.PAROLE)
         b = escape(self.sym.bullet)
-        self.push_screen(TypeModal(
+        modal = TypeModal(
             L(f"«{escape(who)}» chiede il controllo completo", f'"{escape(who)}" asks for full control'),
             "\n".join(L([
-                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi",
-                "file, cambiare impostazioni, cancellare dischi. Un errore può farti perdere i dati.",
-                f"{b} Vedi qui ogni comando e la risposta. F10 interrompe tutto.",
-                f"{b} Se riconosco un comando pericoloso ti chiedo ancora, ma non li",
-                "  riconosco tutti.",
-                "Accetta solo se hai una copia dei tuoi dati e ti fidi di questa persona.",
+                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi file, cambiare impostazioni, "
+                "cancellare dischi. Un errore può farti perdere i dati.",
+                f"{b} Vedi qui ogni comando. Per quelli che riconosco come pericolosi ti chiedo ancora, ma non li "
+                "riconosco tutti.",
+                f"{b} F10 chiede di smettere, ma un programma può resistere: [b]l'unica interruzione sicura è spegnere il "
+                "computer o staccare la rete[/b].",
+                "Accetta solo se hai una copia dei dati e ti fidi di questa persona.",
                 f"Per accettare scrivi  [b]{word}[/b]  e premi Invio. Esc rifiuta.",
             ], [
-                "They can run [b]any command[/b] as administrator: copy your files, change",
-                "settings, erase disks. A mistake can make you lose data.",
-                f"{b} You see every command and its answer here. F10 stops everything.",
-                f"{b} If I recognise a dangerous command I ask again, but I cannot",
-                "  recognise them all.",
+                "They can run [b]any command[/b] as administrator: copy your files, change settings, erase disks. A "
+                "mistake can make you lose data.",
+                f"{b} You see every command here. For those I recognise as dangerous I ask again, but I cannot "
+                "recognise them all.",
+                f"{b} F10 asks to stop, but a program can resist: [b]the only safe way to stop is to power off the "
+                "computer or unplug the network[/b].",
                 "Accept only if you have a copy of your data and you trust this person.",
                 f"To accept, type  [b]{word}[/b]  and press Enter. Esc refuses.",
-            ])), word, L("Accetta", "Accept")),
-            lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=answer_to))
+            ])), word, L("Accetta", "Accept"))
+        self._assist_ask(rid, modal, lambda yes: tell(yes, **({"parola": modal.typed} if yes else {})))
 
     def _assist_do(self, step: str) -> None:
         if step in ("hackmate", "stambha"):
@@ -4463,8 +5441,17 @@ class Guide(App):
     @work(thread=True, exclusive=True, group="assist-stop")
     def _assist_stop(self) -> None:
         hassist.ferma()
-        self.call_from_thread(self.notify, L("Assistenza interrotta: nessuno è più collegato.",
-                                             "Assisted mode stopped: nobody is connected any more."), timeout=6)
+        self.call_from_thread(self.notify, L(
+            "Assistenza interrotta. Il controllo completo era stato acceso: per essere sicuro che non resti niente in "
+            "funzione spegni il computer o stacca la rete.",
+            "Assisted mode stopped. Full control had been on: to be sure nothing is left running, power off the computer or "
+            "unplug the network.")
+            + (L(" Qui i comandi non si possono fermare tutti insieme (cgroup non disponibile): qualcuno può essere ancora "
+                 "in funzione.",
+                 " Here commands cannot be stopped all together (cgroup not available): some may still be running.")
+               if self._assist_loose else "") if self._assist_control else L(
+            "Assistenza interrotta: nessuno è più collegato.",
+            "Assisted mode stopped: nobody is connected any more."), timeout=20 if self._assist_control else 6)
 
     def ask_power(self, code: int) -> None:
         off = code == EXIT_POWEROFF

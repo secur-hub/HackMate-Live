@@ -1,0 +1,695 @@
+# Una base nuova di Anathema nel simulatore, prima di pubblicarla. La chiama prova-desktop-a34.yml (input base_nuova): un
+# workflow nuovo non si può lanciare a mano finché non è su main. Ogni parte ha la sua macchina e non aspetta le altre:
+#   usb      copia nuova, 4 processori: chiavette FAT32, exFAT, HFS+ semplice e NTFS infilate a macOS acceso
+#   calda    copia nuova: FAT32 pulita appena c'è la Scrivania, exFAT, la stessa a 15 minuti e poi con lo schermo bloccato, infine una non espulsa
+#   calda-sveglia   lo stesso senza lasciar bloccare lo schermo: l'ultima dopo 45 minuti
+#   accesa   copia nuova: la stessa FAT32 già inserita all'accensione, poi tolta e rimessa
+#   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
+#   blocco-mac  su un Mac vero di GitHub: con lo schermo bloccato che cosa fa macOS a un disco nuovo (un'immagine nostra, non USB)
+#   dmg-mac  i nostri .dmg su un Mac vero di GitHub: hdiutil li accetta?
+#   calda-vecchio, accesa-vecchio, dmg-vecchio   le stesse con un disco d7a1104, per confronto
+#   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
+#   accesso-base-vecchio, accesso-scelta-vecchio   lo stesso con una copia d7a1104 e la live di oggi (il record dell'utente è uguale)
+#   accesso-italiano, accesso-italiano-base   copia nuova con macOS 27 in italiano: la password (una con segni che cambiano tasto, e quella
+#            proposta) scritta con i tasti di una tastiera italiana; poi lingua, paese, fuso, elenco delle tastiere ed è ò à @ in una finestra
+#   accesso-inglese   lo stesso disco come lo vuole la guida in inglese: tutto com'esce dalla copia
+#   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
+#   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
+#   chiavetta-letta  chiavetta completa NUOVA (chiavetta_da), senza simulatore: caricatore, elenco dei driver, attesa e spazio di ognuno
+#   metal, metal-4   chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D); con uno e quattro processori
+#   cestino, cestino-inglese, cestino-vecchio   il Cestino del Finder da ogni cartella: buttare, rimettere a posto, svuotare; macOS in italiano, in inglese, disco d7a1104
+#   attesa-f9   chiavetta completa NUOVA (chiavetta_da): la voce F9 toglie la correzione delle pause, un avvio, la rimette, un avvio
+#   caricatore            «costruisci-in-alpine.sh caricatore», come nella chiavetta completa: senza la correzione 07 deve dare
+#                         lo stesso BOOTX64.EFI della copia, con la 07 uno nuovo; poi messo in immagini finte e riletto
+#   attesa-letta          la chiavetta 1.12: attesa_grafica.py su ogni caricatore, e che cosa fa il driver senza il servizio
+#   attesa-vecchio, attesa-senza-vecchio   grafica Intel finta con un disco d7a1104 e Metal: cinque programmi, con la
+#                         correzione dell'attesa e con i byte di Apple, contando i blocchi dello schermo
+#   attesa-lunga, attesa-lunga-senza   chiavetta completa NUOVA (chiavetta_da): lo stesso carico per un'ora, un processore, con la correzione e con i
+#                         byte di Apple; attesa-lunga-2 e -4 (e -2-senza, -4-senza) con due e quattro processori, -4-media 25 minuti; anche con -vecchio in fondo
+#   porte    controller con 26 porte: una chiavetta in una presa che macOS non crea (12), poi accesa con lei, poi di nuovo a caldo; tastiera spostata
+#   porte-mappa   la stessa macchina con una mappa scritta sbagliata: tastiera e mouse con il caricatore della copia e con quello corretto
+#   porte-corrente   solo il caricatore (va bene anche una macchina AMD): la corrente tolta a ogni scrittura sulla partizione EFI
+#   porte-vecchio, porte-mappa-vecchio, porte-corrente-vecchio   le stesse con una copia d7a1104
+#   corredo-finto   i passi veri di chiavetta-completa.yml, dalla copia nuova all'immagine finita, con i driver Intel finti e i
+#            pezzi Metal della chiavetta 1.12: niente licenze, niente scaricato da Apple. Da fare PRIMA della chiavetta completa
+#   corredo-rotto   lo stesso con due caricatori che non si costruiscono: la costruzione prova tutto il resto, dice che cosa manca e perché,
+#            e si ferma prima dell'immagine
+#   wifi-costruzione   il driver Wi-Fi di Anathema costruito dal passo 70 vero, con e senza le nostre correzioni, senza file di Apple
+#   riserva, riserva-anawifi   chiavetta completa NUOVA (chiavetta_da): macOS parte con i caricatori che hanno 1 MB per l'elenco dei driver
+#   riserva-vecchio, riserva-anawifi-vecchio   lo stesso con la chiavetta 1.12
+#   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
+# Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
+name: prova-base-nuova
+
+on:
+  workflow_call:
+    inputs:
+      parti: { type: string, required: true }
+      copia_nuova: { type: string, required: true }
+      chiavetta_da: { type: string, required: true }
+      tentativo: { type: string, default: "1" }
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  NUOVA: 070cf06ac279470e83da11e4fde85b65909a51d5         # installer-v0.1.5
+  VECCHIA: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+  CHIAVETTA_VECCHIA: "52224618671"                         # chiavetta completa 1.12, fatta con la base vecchia
+  LIVE_VECCHIA: 021ea896b473f143f2be32fd746d561e0323c4b8   # la live con cui è stata fatta
+  COPIA_VECCHIA: "51586887077"                             # copia personale d7a1104, fatta da anathema-prova
+  STRUMENTI_DA: "52400827431"                              # anathema-media 0.1.5, compilato da anathema-prova (strumenti)
+  H7: 9db35e0f73749c2f0a1147e61425f0ac93215f30             # prova/h7: i sorgenti del simulatore
+
+jobs:
+  piano:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs: { parti: "${{ steps.p.outputs.parti }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        env: { PARTI: "${{ inputs.parti }}" }
+        run: |
+          python3 - <<'FINE' >> "$GITHUB_OUTPUT"
+          import json, os
+          parti = os.environ["PARTI"].split()
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
+          FINE
+      - name: Il caricatore, ricompilato come nella chiavetta completa
+        if: ${{ contains(inputs.parti, 'caricatore') }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -o pipefail; H=/tmp/hml; cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema $H; P=$H/patches/${NUOVA:0:7}; N=07-porte-usb-ricordate.patch
+          mv $P/$N /tmp/$N; mkdir -p /tmp/w
+          fai() { sudo docker run --rm -e ANATHEMA_REV="$NUOVA" -v /tmp/w:/work -v $H:/hml:ro alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh caricatore' | tail -4
+            I=$(sha256sum < /tmp/w/strumenti/bin/BOOTX64.EFI | cut -c1-64); }
+          fai; senza=$I
+          gh run download "$STRUMENTI_DA" -R "$GITHUB_REPOSITORY" -n "anathema-strumenti-$NUOVA" -D /tmp/strum; suo=$(sha256sum < /tmp/strum/bin/BOOTX64.EFI | cut -c1-64)
+          echo "senza la 07: $senza"; echo "quello di anathema-prova $STRUMENTI_DA: $suo"; cp /tmp/w/strumenti/bin/BOOTX64.EFI /tmp/senza.efi
+          mv /tmp/$N $P/$N; fai; con=$I; echo "con la 07: $con"
+          python3 -c "import sys; a, b = ('usbseen.txt'.encode('utf-16-le') in open(f, 'rb').read() for f in sys.argv[1:]); sys.exit(a or not b)" /tmp/senza.efi /tmp/w/strumenti/bin/BOOTX64.EFI
+          [ "$senza" = "$suo" ] || { cmp -l /tmp/senza.efi /tmp/strum/bin/BOOTX64.EFI | wc -l; ls -l /tmp/senza.efi /tmp/strum/bin/BOOTX64.EFI; echo "::error::il caricatore ricompilato è diverso da quello della copia"; exit 1; }
+          # le stesse funzioni, su immagini FAT vere: la copia, quella di prima e due del corredo
+          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools zstd >/dev/null; sudo chown -R "$USER" /tmp/w; M=/tmp/w/m27; mkdir -p $M/stick $M/corredo
+          truncate -s 64M $M/stick/stick.img; mkfs.vfat -F 32 $M/stick/stick.img >/dev/null; mmd -i $M/stick/stick.img ::/EFI ::/EFI/BOOT; mcopy -i $M/stick/stick.img /tmp/senza.efi ::/EFI/BOOT/BOOTX64.EFI
+          cp $M/stick/stick.img $M/stick/stick.img.originale; zstd -q $M/stick/stick.img -o $M/corredo/vecchio.img.zst
+          { echo 'set -euo pipefail; W=/tmp/w T=/tmp/w/strumenti'; sed -n '/^patch_nomi() {/,/^corredo_segno() {/p' $H/costruisci-in-alpine.sh | sed '$d'; echo '"$@"'; } > $H/prova.sh
+          p() { ANATHEMA_REV=$NUOVA bash $H/prova.sh "$@"; }
+          [ "$(p caricatore_stato)" = copia ]; p caricatore_metti $M/stick/stick.img $M/stick/stick.img.originale; [ "$(p caricatore_stato)" = corretto ]
+          if p caricatori_uguali; then echo "::error::un caricatore vecchio nel corredo non è stato visto"; exit 1; fi
+          rm $M/corredo/vecchio.img.zst; zstd -q $M/stick/stick.img -o $M/corredo/nuovo.img.zst; p caricatori_uguali | tee /tmp/u; grep -q "$con" /tmp/u
+          echo "caricatore: senza la 07 uguale a quello della copia ($senza); con la 07 $con" >> "$GITHUB_STEP_SUMMARY"
+      - name: Chiavette finte, senza macOS
+        if: ${{ contains(inputs.parti, 'secca') }}
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq dosfstools exfatprogs hfsprogs ntfs-3g gdisk "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y -qq dosfstools exfatprogs hfsprogs ntfs-3g gdisk >/dev/null
+          D=tools/ricerca-desktop/base-nuova; for f in $D/*.sh tools/ricerca-desktop/b85/prova.sh; do bash -n "$f"; done
+          mkdir /tmp/c; sudo bash $D/chiavette.sh crea /tmp/c; cat /tmp/c/attese
+          sudo bash $D/chiavette.sh guarda /tmp/c
+          mkdir /tmp/s; sudo GRUPPO=dischi bash $D/chiavette.sh crea /tmp/s; sudo GRUPPO=dischi bash $D/chiavette.sh guarda /tmp/s | tee /tmp/s.txt
+          [ "$(grep -c 'dopo: .*da controllare' /tmp/s.txt)" = 1 ]; [ "$(grep -c 'intatto SI' /tmp/s.txt)" = 3 ]
+          mkdir /tmp/d; sudo bash $D/chiavette.sh dmg /tmp/d; cat /tmp/d/attese; for f in /tmp/d/*.dmg; do 7z t "$f" | tail -4; done; cd tests && python3 -m unittest test_base_nuova
+
+  corredo-finto:
+    if: ${{ contains(inputs.parti, 'corredo-finto') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env: { ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5, B: tools/ricerca-desktop/base-nuova }
+    steps:
+      - uses: actions/checkout@v4
+      - name: I passi della chiavetta completa, senza Apple
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA_DA: ${{ inputs.copia_nuova }}
+          ISO_DA: "52454230724"      # la ISO che va nella chiavetta vera
+          AUDIO: ""
+          DRIVER: "true"
+          # le stesse voci della chiavetta vera; per ultima, quella scritta sul disco finto, una senza Wi-Fi: con i driver finti itlwm non c'è
+          PIU: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda cfl||no||anawifi|ioaudiohda skl|59160000|no|19,9|wifi|ioaudiohda skl|59120000|CD||re|ioaudiohda"
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          fa() { echo "=== [$(date -u +%H:%M:%S)] PASSO $1"; python3 $B/passo-workflow.py .github/workflows/chiavetta-completa.yml "$1" > /tmp/passo.sh
+            bash -e /tmp/passo.sh || { echo "::error::si ferma al passo «$1»"; exit 1; }; echo "ESITO passo «$1» SI" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y -qq python3-yaml >/dev/null; fa "Spazio di lavoro"
+          # i pezzi Metal già fatti, dalla nostra chiavetta 1.12
+          sudo apt-get install -y -qq p7zip-full >/dev/null
+          for t in 1 2 3; do gh run download "$CHIAVETTA_VECCHIA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D /work/arc && break; rm -rf /work/arc; sleep 20; done
+          LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z hackmate-live-macos27.img >/dev/null; rm -rf /work/arc
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; sudo mkdir -p /mnt/m27; sudo mount -o ro "$(sudo blkid -L HML-MACOS27)" /mnt/m27
+          mkdir -p /work/metal-gia-fatto/vero; cp tools/ricerca-igpu/chiavetta-intel.sh tools/ricerca-igpu/metal-pezzi.sh /work/metal-gia-fatto/vero/; sudo cp -a /mnt/m27/alpine/work/metal/radice /mnt/m27/alpine/work/metal/anathema-media /work/metal-gia-fatto/; sudo umount /mnt/m27; sudo losetup -d "$L"; rm -rf /work/chiavetta
+          # solo qui: i due script che scaricano da Apple diventano quelli finti, prima che i passi li copino
+          cp $B/finti/chiavetta-intel.sh $B/finti/metal-pezzi.sh tools/ricerca-igpu/
+          for p in "ISO di HackMate-Live" "Copia personale cifrata" "Apertura della copia" "Corredo: driver Intel"; do fa "$p"; done
+          # i controlli della prova si contano e si dicono alla fine: non saltano i passi veri che restano
+          ko=0; sc() { local r=SI; "${@:2}" || { r=NO; ko=$((ko + 1)); }; echo "ESITO $1 $r" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          sudo cat /work/logs/riepilogo.txt || true
+          sc "attrezzi Metal di questa versione, senza Apple" sudo grep -q 'HMLMetalAdattatore.dylib: ' /work/logs/metal-pezzi.log
+          sudo grep -A40 'diritti dei pezzi' /work/logs/metal-pezzi.log | cut -c1-200 || true
+          sc "driver finti usati" sudo grep -q 'FINTO' /work/logs/corredo-cfl_base_no_intera_rete0.img.zst.log
+          for p in "Partizione di macOS 27" "Collaudo senza rete" "Non manca niente" "Immagine della chiavetta"; do fa "$p"; done
+          # l'immagine finita si apre e dentro c'è tutto quello che cerca la guida
+          ls -ls /work/uscita || true; M=/mnt/m27/alpine/work/m27; P=
+          L=$(sudo losetup -P --find --show /work/uscita/hackmate-live-macos27.img) || L=; sudo udevadm settle || true
+          for p in "$L"p*; do [ "$(sudo blkid -p -s LABEL -o value "$p")" != HML-MACOS27 ] || P=$p; done
+          sc "la partizione di macOS 27 si apre" sudo mount -o ro "${P:-/dev/null}" /mnt/m27
+          sudo ls -l $M $M/stick $M/deb /mnt/m27/alpine/work/metal || true; sudo cat $M/caricatore $M/corredo/anathema || true; echo
+          n=$(sudo ls $M/corredo | grep -c 'img.zst$') || true; echo "caricatori: $n"; sc "30 caricatori pronti" [ "$n" = 30 ]
+          sc "corredo di questa versione" sudo grep -q "^$ANATHEMA_REV correzioni=" $M/corredo/anathema
+          for f in stick/stick.img deb/pipe273.target.qcow2 target_uuid copia-rev credentials/user credentials/password ../metal/.pronto ../metal/.adattatore ../metal/anathema-media; do sc "c'è $f" sudo test -s $M/$f; done
+          sc "nessun resto del collaudo" sudo test ! -e $M/stick/stick.img.originale -a ! -e $M/intel.txt -a ! -e $M/scritto.txt -a ! -e $M/nel-volume.txt -a ! -e /mnt/m27/alpine/hml
+          sudo sha256sum /work/strumenti/bin/BOOTX64.EFI | cut -c1-64 > /tmp/vuole || true; cat /tmp/vuole
+          sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i $M/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-64 > /tmp/trovato || true
+          sc "caricatore nuovo nell'immagine finita" bash -c '[ -s /tmp/vuole ] && cmp /tmp/vuole /tmp/trovato'
+          sc "LEGGIMI scritto" test -s /work/uscita/LEGGIMI.txt
+          sudo umount /mnt/m27 || true; [ -z "$L" ] || sudo losetup -d "$L" || true; df -h /work
+          [ "$ko" = 0 ] || { echo "::error::$ko controlli della prova non riusciti: righe «ESITO … NO»"; exit 1; }
+      - name: Registri dei passi (solo testo), se si è fermata
+        if: failure()
+        run: for f in $(sudo ls -t /work/logs/*.log /work/dati/alpine/work/logs/*.log 2>/dev/null | head -3); do echo "== $f"; sudo tail -40 "$f" | cut -c1-300; done; df -h /work
+
+  corredo-rotto:
+    if: ${{ contains(inputs.parti, 'corredo-rotto') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env: { ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5, B: tools/ricerca-desktop/base-nuova }
+    steps:
+      - uses: actions/checkout@v4
+      - name: I passi della chiavetta completa con due caricatori che non si costruiscono
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA_DA: ${{ inputs.copia_nuova }}
+          AUDIO: ""
+          DRIVER: "true"
+          PIU: "cfl||no||anawifi|ioaudiohda skl|59120000|CD||re|ioaudiohda cfl||no||anawifi|"
+        run: |
+          passo() { python3 $B/passo-workflow.py .github/workflows/chiavetta-completa.yml "$1" > /tmp/passo.sh; bash -e /tmp/passo.sh; }
+          fa() { echo "=== [$(date -u +%H:%M:%S)] PASSO $1"; passo "$1" 2>&1 | tee /tmp/uscita.txt; [ "${PIPESTATUS[0]}" = 0 ] || { echo "::error::si ferma al passo «$1»"; exit 1; }; }
+          ko=0; sc() { local r=SI; "${@:2}" || { r=NO; ko=$((ko + 1)); }; echo "ESITO $1 $r" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y -qq python3-yaml >/dev/null; fa "Spazio di lavoro"
+          mkdir -p /work/metal-gia-fatto/vero; cp tools/ricerca-igpu/chiavetta-intel.sh tools/ricerca-igpu/metal-pezzi.sh /work/metal-gia-fatto/vero/      # gli attrezzi Metal sì, i pezzi no
+          cp $B/finti/chiavetta-intel.sh $B/finti/metal-pezzi.sh tools/ricerca-igpu/; echo anawifi > /work/finto-rotto
+          for p in "Copia personale cifrata" "Apertura della copia" "Corredo: driver Intel"; do fa "$p"; done
+          sc "il registro dice la causa" grep -q 'causa finta: manca un file' /tmp/uscita.txt; sc "80 righe intere" grep -qx 'riga 1' /tmp/uscita.txt
+          for n in corredo-cfl_base_no_intera_reteanawifi_audio-ioaudiohda corredo-cfl_base_no_intera_reteanawifi. metal-pezzi; do sc "nell'elenco $n" grep -q "::error::corredo incompleto.* $n" /tmp/uscita.txt; done
+          sc "gli altri caricatori ci sono" [ "$(sudo ls /work/m27/corredo | grep -c 'img.zst$')" = 25 ]
+          fa "Partizione di macOS 27"; fa "Collaudo senza rete"
+          sc "il collaudo salta quello che manca" [ "$(grep -c '^collaudo, saltato' /tmp/uscita.txt)" = 2 ]
+          sc "e scrive l'ultimo che c'è" grep -qx 'sul disco finto: skl|59120000|CD||re|ioaudiohda' /tmp/uscita.txt
+          rc=0; passo "Non manca niente" 2>&1 | tee /tmp/uscita.txt; [ "${PIPESTATUS[0]}" != 0 ] || rc=1; sc "la costruzione si ferma prima dell'immagine" [ $rc = 0 ]
+          sc "e dice che cosa manca" grep -q '::error::chiavetta incompleta.*reteanawifi_audio.* metal-pezzi' /tmp/uscita.txt; sc "nessuna immagine" test ! -e /work/uscita
+          [ "$ko" = 0 ] || { echo "::error::$ko controlli non riusciti"; exit 1; }
+      - name: Registri dei passi (solo testo), se si è fermata
+        if: failure()
+        run: for f in $(sudo ls -t /work/logs/*.log /work/dati/alpine/work/logs/*.log 2>/dev/null | head -3); do echo "== $f"; sudo tail -40 "$f" | cut -c1-300; done; df -h /work
+
+  wifi-costruzione:
+    if: ${{ contains(inputs.parti, 'wifi-costruzione') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5, B: tools/ricerca-desktop/base-nuova }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Le nostre prove su questi script (chiavetta finta, caricatori che non riescono)
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq zstd mtools >/dev/null; export PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live:tests
+          python3 -m unittest tests.test_hmlanathema.IntelScript tests.test_base_nuova tests.test_latitude_f24 tests.test_attesa_grafica tests.test_nuc8_wifi tests.test_hwprobe_audio_m27 2>&1 | tail -60; [ "${PIPESTATUS[0]}" = 0 ]
+          echo "ESITO le nostre prove SI" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Il passo 70 vero sul driver Wi-Fi, senza file di Apple
+        if: always()
+        run: |
+          set -o pipefail; mkdir -p /tmp/w
+          docker run --rm -e ANATHEMA_REV -v /tmp/w:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD:/repo:ro" alpine:3.25 \
+            sh -c "apk add -q --no-cache bash sed >/dev/null && exec bash /repo/$B/wifi-costruzione.sh" 2>&1 | tee /tmp/uscita.txt; grep '^ESITO' /tmp/uscita.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Le prove di Anathema sui sorgenti del Wi-Fi, con la nostra patch
+        run: |
+          sudo apt-get install -y -qq clang lld >/dev/null; sudo chown -R "$USER" /tmp/w; sudo ln -s /tmp/w /work; cd /work/kci/src/tools/m27/kext; git log --oneline -1
+          grep -q 'static void pctDecode' AnathemaWiFi/AnathemaWiFi.cpp
+          bash shared/tests/run.sh; echo "ESITO prove dei pezzi condivisi SI" | tee -a "$GITHUB_STEP_SUMMARY"
+          timeout 2400 bash AnathemaWiFi/test/run.sh 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]; echo "ESITO prove di AnathemaWiFi SI" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: cache-dylib di hao, commit e impronte che usa metal-pezzi.sh
+        run: |
+          eval "$(grep -E '^HAO_(REV|SHA_CACHE_DYLIB|SHA_DSC)=' tools/ricerca-igpu/metal-pezzi.sh)"; git init -q /tmp/hao; git -C /tmp/hao fetch -q --depth 1 https://github.com/lythka/hao "$HAO_REV"
+          for x in "$HAO_SHA_CACHE_DYLIB cache_dylib.py" "$HAO_SHA_DSC dsc.py"; do set -- $x; [ "$(git -C /tmp/hao show "FETCH_HEAD:release/host-tools/cache-dylib/$2" | sha256sum | cut -c1-64)" = "$1" ]; done
+          echo "ESITO cache-dylib ancora scaricabile e con le impronte attese SI" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  chiavetta-letta:
+    if: ${{ contains(inputs.parti, 'chiavetta-letta') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: { B: tools/ricerca-desktop/base-nuova }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ogni caricatore della chiavetta, solo letto
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", CHIAVETTA_DA: "${{ inputs.chiavetta_da }}" }
+        run: |
+          set -o pipefail; python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y -qq python3-yaml >/dev/null
+          python3 $B/passo-workflow.py .github/workflows/chiavetta-completa.yml "Spazio di lavoro" > /tmp/passo.sh; bash -e /tmp/passo.sh
+          sudo apt-get install -y -qq p7zip-full mtools zstd >/dev/null
+          for t in 1 2 3; do gh run download "$CHIAVETTA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D /work/arc && break; rm -rf /work/arc; sleep 20; done
+          ls -l /work/arc; LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z >/dev/null; rm -rf /work/arc; ls -l /work/chiavetta
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; sudo mkdir -p /mnt/m27; sudo mount -o ro "$(sudo blkid -L HML-MACOS27)" /mnt/m27; M=/mnt/m27/alpine/work/m27
+          sudo cat $M/caricatore $M/corredo/anathema || true; echo; sudo cat /mnt/m27/alpine/work/metal/.adattatore; echo; df -h /mnt/m27 | tail -1
+          # il caricatore con la 07, come è uscito da corredo-finto (52459891398)
+          sudo python3 -I $B/chiavetta-letta.py $M 3d53aa1d616a808abca96f92b26b78d3ca85a52521128a701ec1112e12f2bb20 rootfs-overlay/usr/local/lib/hackmate-live/anathema | tee /tmp/letta.txt
+          grep '^ESITO' /tmp/letta.txt >> "$GITHUB_STEP_SUMMARY"
+
+  blocco-mac:
+    if: ${{ contains(inputs.parti, 'blocco-mac') }}
+    strategy: { fail-fast: false, matrix: { macchina: [macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 20
+    steps:
+      - name: Un disco nuovo a schermo aperto e a schermo bloccato
+        shell: bash {0}
+        run: |
+          sw_vers | head -2; cd /tmp; sta() { ioreg -l -w0 -n Root -d 1 | grep -o '"IOConsoleLocked" = [A-Za-z]*'; }
+          hdiutil create -quiet -size 40m -layout MBRSPUD -fs MS-DOS -volname HMLPROVA prova.dmg
+          prova() { echo "== $1: $(sta)"; ora=$(date '+%Y-%m-%d %H:%M:%S'); prima=$(ls /dev | grep '^disk'); d=$(hdiutil attach $2 prova.dmg | awk 'NR == 1 {print $1}'); sleep 8; mount | grep -q HMLPROVA && echo "si è aperto da solo" || echo "non si è aperto da solo"
+            echo "dischi nuovi dopo 8 s: $(ls /dev | grep '^disk' | grep -vxF "$prima" | tr '\n' ' ')"; [ -n "$d" ] && [ -e "$d" ] && echo "ESITO $1: il disco resta SI" || echo "ESITO $1: il disco resta NO"
+            diskutil mountDisk "$d" 2>&1 | tail -1; mount | grep -q HMLPROVA && echo "ESITO $1: si apre a richiesta SI" || echo "ESITO $1: si apre a richiesta NO"
+            sudo log show --start "$ora" --info --debug --style compact --predicate '(process == "loginwindow" AND eventMessage CONTAINS "DiskArb") OR (process == "diskarbitrationd" AND (eventMessage CONTAINS[c] "eject" OR eventMessage CONTAINS "mount approval"))' 2>/dev/null | cut -c1-230 | head -30; hdiutil detach "$d" -force >/dev/null 2>&1; }
+          echo "== parole di diskarbitrationd sul blocco"; strings - /usr/libexec/diskarbitrationd | grep -iE 'lock(ed|screen)|unlock|screen|console' | sort -u | cut -c1-120 | head -30
+          echo "== parole di loginwindow sui dischi"; strings - /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow | grep -E 'MountApproval|DiskArb|DADiskEject' | sort -u | cut -c1-160 | head -30
+          prova aperto -nomount; prova "aperto, da solo"
+          python3 -c 'import ctypes; print("blocco:", ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login").SACLockScreenImmediate())'; sleep 10
+          sta | grep -q Yes || echo "ESITO lo schermo di questo Mac non si lascia bloccare: non verificabile qui"
+          prova bloccato -nomount; prova "bloccato, da solo"
+
+  dmg-mac:
+    if: ${{ contains(inputs.parti, 'dmg-mac') }}
+    strategy: { fail-fast: false, matrix: { macchina: [macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: I nostri .dmg e quelli di hdiutil, sullo stesso Mac
+        shell: bash {0}
+        run: |
+          sw_vers | head -2; mkdir /tmp/d; cd /tmp/d; B=$GITHUB_WORKSPACE/tools/ricerca-desktop/base-nuova; rc=0
+          for t in HFS+ MS-DOS; do n=HML${t:0:2}; hdiutil create -quiet -size 24m -layout NONE -fs "$t" -volname $n $n-a.dmg; hdiutil convert -quiet $n-a.dmg -format UDTO -o $n; python3 "$B/fai-dmg.py" $n.cdr $n-nostro.dmg
+            hdiutil convert -quiet $n-a.dmg -format UDZO -o $n-suo.dmg
+            for f in $n-nostro $n-suo; do echo "== $f"; hdiutil verify $f.dmg 2>&1 | tail -2; hdiutil imageinfo -plist $f.dmg 2>/dev/null | grep -A1 -E '>Format<|>Format Description<' | tr -d '\n\t'; echo
+              python3 -c "import plistlib,struct,sys; d=open(sys.argv[1],'rb').read(); k=d[-512:]; o,s=struct.unpack('>QQ',k[216:232]); r=plistlib.loads(d[o:o+s])['resource-fork']; print({c:[(x['Name'],x['ID'],x['Attributes'],len(x['Data'])) for x in v] for c,v in r.items()}); print(k[:64].hex(' ',4)); print(r['blkx'][0]['Data'][:72].hex(' ',4))" $f.dmg
+              if hdiutil attach -readonly -nobrowse $f.dmg; then echo "ESITO $f hdiutil attach SI"; hdiutil detach /Volumes/$n; else echo "ESITO $f hdiutil attach NO"; rc=1; fi; done; done; exit $rc
+
+  parte:
+    needs: piano
+    if: ${{ needs.piano.outputs.parti != '[]' }}
+    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(needs.piano.outputs.parti) }}" } }
+    name: ${{ matrix.parte }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    env:
+      PARTE: ${{ matrix.parte }}
+      COPIA_NUOVA: ${{ inputs.copia_nuova }}
+      CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
+      B: tools/ricerca-desktop/base-nuova
+    steps:
+      - name: Macchina giusta (Intel, per un Haswell simulato)
+        env: { GH_TOKEN: "${{ github.token }}", TENTATIVO: "${{ inputs.tentativo }}" }
+        run: |
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
+          grep -q GenuineIntel /proc/cpuinfo && exit 0
+          case $PARTE in porte-corrente*|attesa-letta) exit 0 ;; esac      # macOS non parte: basta il caricatore
+          if [ "$TENTATIVO" -lt 20 ]; then
+            gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f base_nuova="$PARTE" \
+              -f copia_nuova="$COPIA_NUOVA" -f chiavetta_da="$CHIAVETTA_DA" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina AMD: «$PARTE» riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else echo "::error::Troppe macchine sbagliate di fila."; fi
+          exit 1
+      - uses: actions/checkout@v4
+      - name: Spazio di lavoro
+        env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case $PARTE in *vecchio|attesa-letta) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
+          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*|attesa-f9) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 8 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          mkdir -p /work/tmp; df -h /work
+      - name: Attrezzi e simulatore (preparati mentre si scarica la copia)
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full exfatprogs hfsprogs ntfs-3g >/dev/null
+          case $PARTE in usb|calda*|accesa*|dmg*) false ;; esac || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
+          git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
+          case $PARTE in cestino*) sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ita python3-pil >/dev/null ;; esac
+          case $PARTE in attesa-lunga*|metal*) python3 -I $B/conta-interruzioni.py /work/sim/tools/simulatore-igpu/hml-igd.c ;; esac
+          sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools > /work/docker.txt 2>&1 & qemu=$!
+          prendi() { # prendi RUN NOME CARTELLA: fino a tre volte, la connessione a volte cade
+            for t in 1 2 3; do gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "$3" && return 0; rm -rf "$3"; sleep 20; done; echo "::error::$2 della run $1 non si scarica"; return 1; }
+          prendi "$STRUMENTI_DA" "anathema-strumenti-$NUOVA" /work/strumenti-015; chmod +x /work/strumenti-015/bin/anathema-media
+          if [ -n "$CHIAVETTA" ]; then
+            prendi "$CHIAVETTA" PERSONALE-cifrato-chiavetta-completa /work/arc
+            LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z hackmate-live-macos27.img >/dev/null; rm -rf /work/arc
+          else
+            prendi "$COPIA" PERSONALE-cifrato-anathema-risultato-finale /work/copia
+            f=$(ls /work/copia/*.aes); [[ $f == *"anathema-risultato-${ANATHEMA_REV:0:7}."* ]] || { echo "::error::La copia non è di ${ANATHEMA_REV:0:7}: $(basename "$f")"; exit 1; }
+            sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+              sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f" | tail -3
+            rm -rf /work/copia
+          fi
+          wait $qemu || { cat /work/docker.txt; exit 1; }; sudo docker image prune -f >/dev/null; df -h / /work | cat
+      - name: L'area di lavoro della live
+        run: |
+          if [ -n "$CHIAVETTA" ]; then
+            L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true
+            sudo mkdir -p /mnt/m27 && sudo mount "$(sudo blkid -L HML-MACOS27)" /mnt/m27; A=/mnt/m27/alpine; echo "LC=$L" >> "$GITHUB_ENV"
+            sudo grep -Eq "^$ANATHEMA_REV( |$)" "$A/work/m27/corredo/anathema" || { echo "::error::La chiavetta $CHIAVETTA è fatta con un'altra versione di Anathema."; exit 1; }
+          else      # la stessa cartella che fa chiavetta-completa, senza corredo: anathema-media viene dagli strumenti
+            A=/work/dati/alpine
+            sudo docker run --rm -v /work:/work alpine:3.25 sh -c 'set -e; A=/work/dati/alpine; mkdir -p "$A"
+              apk --root "$A" --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories --no-interactive --no-cache -q add alpine-base bash qemu-img sgdisk mtools python3 util-linux efibootmgr zstd
+              mkdir -p "$A/work/metal"; mv /work/m27 "$A/work/m27"; cp /work/strumenti-015/bin/anathema-media "$A/work/metal/"'
+          fi
+          echo "A=$A" >> "$GITHUB_ENV"
+          # gli script della live: quella di oggi, o quella che ha scritto il disco vecchio
+          if [ "$LIVE_USATA" = vecchia ]; then
+            git fetch -q --depth 1 origin "$LIVE_VECCHIA"; mkdir -p /work/live; git archive "$LIVE_VECCHIA" rootfs-overlay scripts tools/ricerca-igpu | tar -x -C /work/live
+          else ln -s "$PWD" /work/live; fi
+          sudo mkdir -p "$A/hml"; sudo cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
+          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' /work/live/scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+          mkdir -p /work/T; T=/work/T SRC=/work/live sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
+          if [[ $PARTE = *f9 ]]; then      # un'aggiunta di prova: deve comparire nella scheda con il suo SHA-256
+            N="$A/hml/nel-disco/prova/radice/usr/local/hackmate-prova"; sudo mkdir -p "$N"; echo "messo da nel_disco" | sudo tee "$N/nota.txt" >/dev/null
+          fi
+          sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
+      - name: L'attesa della grafica nei caricatori della chiavetta
+        if: matrix.parte == 'attesa-letta'
+        run: |
+          sudo apt-get install -y -qq llvm zstd >/dev/null; python3 -m venv /work/v && /work/v/bin/pip install -q capstone
+          G=rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py; mkdir -p /work/rapporto; export MTOOLS_SKIP_CHECK=1
+          { for f in $(sudo find "$A/work/m27/corredo" -name '*rete0.img.zst' | sort | tail -1) "$A/work/m27/stick/stick.img"; do      # tutti e 31: 52427292543
+              case $f in *.zst) sudo zstd -dqcf "$f" ;; *) sudo cat "$f" ;; esac > /work/c.img
+              p=$(python3 -I $G immagine stato /work/c.img || true); python3 -I $G immagine correggi /work/c.img >/dev/null || { echo "ESITO $(basename "$f"): NO, $p"; continue; }
+              echo "ESITO $(basename "$f"): $p, poi $(python3 -I $G immagine stato /work/c.img || true)"; done
+            sudo zstd -dqcf "$A/work/m27/corredo/skl_59120000_CD_intera_retere.img.zst" > /work/c.img
+            for f in xkc.bin xkernel; do mcopy -o -n -i /work/c.img ::/anathema/$f /work/$f; done
+            PATH=$PATH:$(ls -d /usr/lib/llvm-*/bin | tail -1) /work/v/bin/python tools/ricerca-igpu/attesa-analisi.py /work/xkc.bin /work/xkernel; } 2>&1 | tee /work/prova.txt
+          if grep -E 'ESITO.*(NO|sconosciuta)|Traceback' /work/prova.txt; then exit 1; fi; grep -q 'ESITO senza servizio la risposta è zero SI' /work/prova.txt
+      - name: «Installa su un disco», senza rete
+        if: matrix.parte != 'attesa-letta'
+        run: |
+          fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
+          CPU=tutti; NEL=; PW=; QUALE=; ITA=it      # due password di prova, pubbliche; la prima è quella che propone la guida
+          case $PARTE in accesso-base*|accesso-italiano-base|accesso-inglese) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; accesso-italiano) QUALE=scelta PW='Scelta-2027.@' ;; esac
+          case $PARTE in accesso-inglese|cestino-inglese|calda*) ITA=no ;; esac      # calda scrive la password della copia con i tasti americani
+          [ $PARTE != attesa-f9 ] || NEL=prova
+          case $PARTE in
+          metal*|attesa-*) [[ $PARTE = attesa-lunga-[24]* || $PARTE = metal-4 ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
+            # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
+            case $PARTE in attesa-*) c=correggi; [[ $PARTE != *senza* ]] || c=togli
+              sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$A/work/m27/stick/stick.img" ;; esac ;;
+          f9) NEL=prova ;;
+          riserva-anawifi*) fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=anawifi HML_METAL=0 HML_AUDIO=ioaudiohda bash /hml/costruisci-in-alpine.sh intel ;;
+          riserva*) fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=wifi HML_METAL=0 HML_AUDIO=ioaudiohda bash /hml/costruisci-in-alpine.sh intel ;;
+          esac
+          if [[ $PARTE = riserva* ]]; then      # quanto è lungo l'elenco dei driver e quanto posto ha
+            sudo cat "$A/work/m27/intel.txt"; sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$A/work/m27/stick/stick.img" ::/anathema/xkc.bin - | head -c 64 > /work/testa
+            python3 -I -c 'import struct; h = struct.unpack("<8Q", open("/work/testa", "rb").read()); p = h[7] - h[3] - 0x2000; print(f"ESITO elenco dei driver {h[4] / 1024:.1f} KB su {p // 1024}", "SI" if h[4] <= p == 0x100000 else "NO")' | tee -a /work/prova.txt
+            grep -q '^ESITO elenco.* SI$' /work/prova.txt
+          fi
+          truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw)
+          printf '%s\n' "$PW" | fase HML_MACOS_LINGUA=$ITA HML_MACOS_TASTIERA=$ITA HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          if [[ $PARTE = attesa-lunga* ]]; then      # la live di oggi corregge da sola mentre scrive: per il confronto i byte di Apple si rimettono sul disco
+            v=corretta; [[ $PARTE != *senza* ]] || { v=originale; sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine togli "$D@@20480"; }
+            s=$(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true); echo "ESITO attesa sul disco: $s, processori $CPU" | tee -a /work/prova.txt; [ "$s" = $v ]
+          fi
+          if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
+            sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx "lingua=$ITA" "$A/work/m27/scritto.txt"; sudo grep -qx "tastiera=$ITA" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
+            sudo grep -qE '^aggiunte=cestino(,|$)' "$A/work/m27/scritto.txt"      # il rimedio del Cestino c'è sempre; nella cestino-vecchio (live di allora) si lancia a mano
+          fi
+          [[ $PARTE != metal* ]] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
+          if [ -n "$QUALE" ]; then
+            sudo grep -qx "accesso=$QUALE" "$A/work/m27/scritto.txt"
+            sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
+          fi
+          # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-i*) echo "accesso-${PARTE:8:8}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-f9) echo pause ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio|cestino*) Z=porte; F=crea ;; *) F= ;; esac
+          if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
+          [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
+          printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
+          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
+          sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+            set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
+            for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+            [ -n "$dove" ]; L=/Library/Preferences/com.apple.loginwindow.plist
+            $AM "$dove" --volume M27 get $L --out $H/vecchio.plist >/dev/null 2>&1 && v=$H/vecchio.plist || v=-
+            [ -n "$1" ] || python3 -I $H/accesso.py /work/m27/credentials $v $H/kc $H/nuovo.plist
+            ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
+            [ -n "$1" ] || ops+=(put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0)
+            dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+            $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
+              put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/parola --from $H/parola --mode 600 --owner 0:0 put /usr/local/hml-b85/utente --from $H/utente --mode 600 --owner 0:0 \
+              put /usr/local/hml-b85/attese --from $H/attese --mode 644 --owner 0:0 \
+              put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
+            rm -rf $H' "$D" "$QUALE"
+          printf '%s' "$PW" > /work/parola
+          [[ $PARTE != calda* ]] || sudo cat "$A/work/m27/credentials/password" | tr -d '\n' > /work/parola      # per sbloccare lo schermo: quella della copia, mai nei registri
+          sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"
+          if [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
+          rm -rf /work/tmp; df -h /work | tail -1
+      - name: Caricatore con le correzioni di oggi (solo per le porte USB), dalla fase della chiavetta completa
+        if: ${{ startsWith(matrix.parte, 'porte') }}
+        run: |
+          H=/tmp/hml; cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema $H; P=$H/patches; N=07-porte-usb-ricordate.patch
+          [ -f "$P/${ANATHEMA_REV:0:7}/$N" ] || cp "$P/070cf06/$N" "$P/${ANATHEMA_REV:0:7}/"      # la stessa va anche su d7a1104
+          mkdir -p /work/car; sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -v /work/car:/work -v $H:/hml:ro alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh caricatore' > /tmp/car.txt 2>&1 || { tail -40 /tmp/car.txt; exit 1; }
+          sudo cp /work/car/strumenti/bin/BOOTX64.EFI /work/caricatore.efi; sudo rm -rf /work/car; echo "ESITO caricatore $(sha256sum < /work/caricatore.efi | cut -c1-64)" | tee -a /work/prova.txt
+      - name: macOS 27 nel simulatore
+        if: matrix.parte != 'attesa-letta'
+        run: |
+          export MTOOLS_SKIP_CHECK=1; G=$GITHUB_WORKSPACE; LIVE=$G/rootfs-overlay/usr/local/lib/hackmate-live; cd /work
+          sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+          mon() { echo "$1" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
+          tasti() { # tasti TENTATIVO: la password sulla tastiera finta, americana; dal secondo prima si sveglia o si pulisce il campo
+            case $1 in 2) mon 'sendkey ret'; sleep 3 ;; 3) mon 'sendkey esc'; sleep 3; mon 'sendkey ret'; sleep 3 ;; 4) mon 'sendkey tab'; sleep 1 ;; esac
+            [ "$1" = 1 ] || { mon 'sendkey meta_l-a'; sleep 1; mon 'sendkey backspace'; sleep 1; }
+            python3 -I "$G/$B/tasti.py" $([[ $PARTE != accesso-italiano* ]] || echo it) < parola 2>/dev/null | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
+          avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
+            local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
+            if [[ $PARTE = metal* || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* || $PARTE = metal-4 ]] || smp=1; [[ $PARTE != attesa-lunga-2* ]] || smp=2; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
+            local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
+            local disco=(-drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap)
+            [ -z "${REGISTRA:-}" ] || disco=(-blockdev driver=file,node-name=dati,filename=mac.raw -blockdev "driver=file,node-name=reg,filename=$REGISTRA" -blockdev driver=blklogwrites,node-name=d2,file=dati,log=reg)
+            # porte-corrente: il firmware tiene le sue variabili nella flash finta, come un PC vero (con «secure» il nostro OVMF non ci riesce
+            # e le scrive in un file NvVars sulla EFI, prima del caricatore); e il riavvio che chiede il caricatore si fa davvero
+            local flash=on fermo=-no-reboot; case $PARTE in porte-corrente*) flash=off fermo= ;; esac
+            local xhci=qemu-xhci,id=xhci,p2=6,p3=6 presa=1
+            case $PARTE in porte*) xhci=qemu-xhci,id=xhci,p2=15,p3=11,usb2-first=on presa=12 ;; esac
+            local qmp=() punta=usb-mouse; case $PARTE in cestino*) qmp=(-qmp unix:/work/qmp.sock,server,nowait) punta=usb-tablet ;; esac
+            [ "$n" != piena ] || dischi+=(-drive file=usb/HMLFAT.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=12,drive=u0,id=s0,removable=on)
+            for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
+            ( if [ -n "${TAGLIO:-}" ]; then      # la corrente se ne va TAGLIO secondi dopo che il caricatore ha guardato le porte
+                sudo bash -c 'while ! grep -aq "ports in use" "$0"; do sleep 0.005; done; sleep "$1"; pkill -KILL -x qemu-system-x86' "serial-$n.log" "$TAGLIO"; exit; fi
+              fine=0; date +%s > "vista-$n"; while sleep 5; do
+                [[ $PARTE != accesso-* && $PARTE != calda* ]] || for x in 1 2 3 4; do
+                  if [ ! -e "scritta-$x" ] && sudo grep -aq "HMLBN PRONTO ACCESSO$x" "serial-$n.log"; then touch "scritta-$x"; tasti $x; echo "$(( $(date +%s) - t0 )) s: password scritta, tentativo $x"; fi; done
+                if [[ $PARTE = accesso-i* && ! -e tasti-scritti ]] && sudo grep -aq "HMLBN PRONTO TASTI" "serial-$n.log"; then touch tasti-scritti; sleep 4      # i tasti stampati è ò à, @ (AltGr e ò), - e < di una tastiera italiana
+                  for k in bracket_left semicolon apostrophe alt_r-semicolon slash less ret; do mon "sendkey $k"; sleep 0.6; done; echo "tasti scritti"; fi
+                # METTI IMMAGINE NUMERO e TOGLI NUMERO, sempre nella stessa porta: ogni volta un disco nuovo per QEMU, con lo stesso file
+                { sudo grep -aoE 'HMLBN (METTI HML[A-Z]+|TOGLI) [0-9]' "serial-$n.log" 2>/dev/null || true; } | awk '!v[$0]++' | while read -r _ che x y; do
+                  k=$che-${y:-$x}; [ ! -e "fatto-$k" ] || continue; touch "fatto-$k"; echo "$(( $(date +%s) - t0 )) s: $che $x $y"
+                  if [ "$che" = TOGLI ]; then mon "device_del s$x"; else mon "drive_add 0 file=usb/$x.raw,format=raw,if=none,id=u$y"; sleep 1; mon "device_add usb-storage,bus=xhci.0,port=$presa,drive=u$y,id=s$y,removable=on"; fi; done
+                for v in $porte; do x=${v%:*}
+                  if [ ! -e "messa-$x" ] && sudo grep -aq "HMLBN PRONTO HML$x" "serial-$n.log"; then touch "messa-$x"; sleep 2; mon "device_add usb-storage,bus=xhci.0,port=${v#*:},drive=u$x,id=s$x,removable=on"; echo "$(( $(date +%s) - t0 )) s: infilata HML$x"; fi; done
+                if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 18 ] || { mon quit; break; }; fi
+              done ) & g=$!
+            sudo docker run --rm --privileged --network host --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout $(($2 * 60)) qemu-system-x86_64 \
+              -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp $smp -m 8G -display none -vga none $fermo \
+              -global driver=cfi.pflash01,property=secure,value=$flash -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log "${qmp[@]}" "${igd[@]}" \
+              -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
+              -device "$xhci" -device usb-kbd,bus=xhci.0,port="${TASTIERA:-3}" -device $punta,bus=xhci.0,port=4 "${dischi[@]}" \
+              "${disco[@]}" -device ide-hd,drive=d2,bus=ide.2,bootindex=0 2> "qemu-$n.log" || true
+            kill $g 2>/dev/null || true; echo "acceso $(( $(date +%s) - t0 )) secondi"; sudo chmod a+r ./*.log; head -5 "qemu-$n.log"
+            sudo mcopy -n -i mac.raw@@20480 ::/anathema/boot.log "boot-$n.txt" 2>/dev/null || true
+            [ -z "${TAGLIO:-}" ] || return 0
+            grep -aq 'HMLBN CHIUSO' "serial-$n.log" || { echo "::error::l'avvio $n non è arrivato in fondo"; return 1; }
+            grep -aq 'HMLBN ESITO scrivania SI' "serial-$n.log" || { echo "::error::avvio $n senza scrivania"; return 1; }
+            grep -aq "HMLBN ESITO processori $3" "serial-$n.log" || { echo "::error::avvio $n: processori diversi da $3"; return 1; }
+          }
+          hana() { L=$(sudo losetup -P --find --show mac.raw); sudo udevadm settle || true; local rc=0      # hana TIPO: le funzioni vere della voce F9
+            sudo env PYTHONPATH="$LIVE" python3 "$G/$B/f9.py" "$L" "$1" | tee -a prova.txt || rc=1; [ "${PIPESTATUS[0]}" = 0 ] || rc=1; sudo losetup -d "$L"; return $rc; }
+          scheda() { sudo rm -rf /work/esp; mkdir esp; sudo mcopy -s -n -i mac.raw@@20480 ::/EFI ::/anathema esp/; sudo chmod -R a+rX esp; python3 -I "$G/$B/scheda.py" esp "$1" "$ANATHEMA_REV" prova | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]; }
+          am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
+          efi() { sudo mcopy -o -i mac.raw@@20480 "$1" "$2"; }
+          leggi() { echo "== $1, come l'ha lasciato l'avvio $2"; sudo mtype -i mac.raw@@20480 "::/anathema/$1" 2>/dev/null | tr -d '\r' || echo "(manca)"; }
+          righe() { grep -a 'usb map' "boot-$1.txt" | tr -d '\r' | cut -c1-200; }
+          vuoi() { grep -aq "HMLBN ESITO $2" "serial-$1.log" && echo "ESITO avvio $1: $3 SI" | tee -a prova.txt || { echo "::error::avvio $1: $3"; echo "ESITO avvio $1: $3 NO" | tee -a prova.txt; male=1; }; }
+          reg() { grep -aqE "$2" "boot-$1.txt" && echo "ESITO avvio $1: $3 SI" | tee -a prova.txt || { echo "::error::avvio $1: $3"; echo "ESITO avvio $1: $3 NO" | tee -a prova.txt; male=1; }; }
+          case $PARTE in
+          porte|porte-vecchio)
+            efi caricatore.efi ::/EFI/BOOT/BOOTX64.EFI
+            for n in dimenticata piena ricordata spostata; do
+              rm -f fatto-*; [ $n != spostata ] || TASTIERA=14; avvia $n 35 4 || male=1; righe $n; leggi usbseen.txt $n; done
+            vuoi dimenticata 'presa vista NO' 'la presa mai usata non si vede, come oggi'
+            vuoi piena 'presa vista SI (dal principio)' 'inserita all.accensione si vede'
+            for n in ricordata spostata; do vuoi $n 'presa vista SI (a caldo)' 'la stessa presa, vuota all.accensione, ora si vede'; vuoi $n 'HMLFAT lettura SI' 'il file sulla chiavetta si legge'
+              reg $n 'ports used at earlier starts: .*12' 'il caricatore se ne ricorda'; done
+            for n in dimenticata piena ricordata spostata; do vuoi $n 'tastiera SI' tastiera; vuoi $n 'mouse SI' mouse; done
+            [ -z "${male:-}" ] ;;
+          porte-corrente*)
+            efi caricatore.efi ::/EFI/BOOT/BOOTX64.EFI; T="sudo bash $G/$B/taglio.sh"
+            for n in nuovo cambiato; do      # il file non c'è ancora; c'è già e va rifatto con una porta in più
+              rm -f prima.txt; [ $n = nuovo ] || printf '00:02.0 1b36:000d 1af4:1100 26 4\n' > prima.txt
+              $T base mac.raw /work/taglio $([ ! -f prima.txt ] || echo prima.txt); $T attrezzo mac.raw /work/taglio
+              rm -f scritture.log; : > scritture.log; REGISTRA=scritture.log TAGLIO=4; avvia "corrente-$n" 3 4; REGISTRA= TAGLIO=
+              grep -a 'usb map.*\(use\|rememb\)' "serial-corrente-$n.log" | tr -d '\r' || true
+              echo "== $n"; sudo python3 -I "$G/$B/passi.py" scritture.log /work/taglio 40 "26 3,4" | tee "passi-$n.txt" | sed "s/^ESITO /ESITO $n: /"; [ "${PIPESTATUS[0]}" = 0 ] || male=1
+              grep -q '^ESITO' "passi-$n.txt" || echo "::error::$n: l'analisi non è arrivata in fondo, la prova non dice niente"; ! grep -q '^ESITO.* NO$' "passi-$n.txt" || echo "::error::$n: un passo lascia un danno"
+              sed -n "s/^ESITO /ESITO $n: /p" "passi-$n.txt" >> prova.txt
+              for x in $(sudo ls /work/taglio/guasti | sort -n); do      # si accende davvero da ogni tipo di guasto: il caricatore parte e rifà il file
+                sudo dd if="/work/taglio/guasti/$x" of=mac.raw bs=1M oflag=seek_bytes seek=20480 conv=notrunc status=none; TAGLIO=2; avvia "guasto-$n-${x%.raw}" 3 4; TAGLIO=
+                grep -a -m1 'half removed' "serial-guasto-$n-${x%.raw}.log" | tr -d '\r' || true
+                if grep -aq 'ports in use' "serial-guasto-$n-${x%.raw}.log" && leggi usbseen.txt "guasto $n $x" | tee /dev/stderr | grep -q ' 26 3,4$'; then echo "ESITO $n: acceso dal passo ${x%.raw}, parte e rifà il file SI"
+                else echo "::error::$n: dal passo ${x%.raw} il caricatore non riparte"; echo "ESITO $n: acceso dal passo ${x%.raw}, parte e rifà il file NO"; male=1; fi | tee -a prova.txt
+                ! grep -q "passo ${x%.raw}, parte e rifà il file NO" prova.txt || male=1
+              done; $T rimetti mac.raw /work/taglio
+            done; [ -z "${male:-}" ] ;;
+          porte-mappa*)
+            printf '1b36:000d 1,2,5,16-26\n' > mappa.txt; efi mappa.txt ::/anathema/usbmap.txt; head -c 700 /dev/urandom > rotto.txt; efi rotto.txt ::/anathema/usbseen.txt
+            avvia prima 35 4 || male=1; righe prima
+            efi caricatore.efi ::/EFI/BOOT/BOOTX64.EFI
+            efi rotto.txt ::/anathema/usbseen.txt; avvia dopo 35 4 || male=1; righe dopo; leggi usbseen.txt dopo
+            vuoi prima 'tastiera NO' 'con il caricatore di oggi la mappa sbagliata toglie la tastiera'
+            vuoi dopo 'tastiera SI' 'con quello corretto la tastiera resta'; vuoi dopo 'mouse SI' 'e anche il mouse'
+            reg dopo 'port 3 kept' 'la porta della tastiera tenuta apposta'
+            leggi usbseen.txt dopo | grep -q ' 26 3,4$' && echo "ESITO memoria rovinata rifatta da capo SI" | tee -a prova.txt || { echo "::error::memoria rovinata"; male=1; }
+            [ -z "${male:-}" ] ;;
+          usb)
+            avvia usb 45 4
+            for x in FAT EXFAT HFS; do for c in vista lettura scrittura; do grep -aqE "HMLBN ESITO HML$x $c (SI|\(nessun)" serial-usb.log || { echo "::error::HML$x: $c"; male=1; }; done; done
+            grep -aq 'HMLBN ESITO HMLNTFS non blocca niente SI' serial-usb.log || { echo "::error::NTFS"; male=1; }
+            sudo bash "$G/$B/chiavette.sh" guarda /work/usb /work/serial-usb.log | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] && [ -z "${male:-}" ] ;;
+          calda*|accesa*)
+            avvia "$PARTE" 75 4 || male=1; sudo GRUPPO=dischi bash "$G/$B/chiavette.sh" guarda /work/usb | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] || male=1
+            case $PARTE in calda*) v="subito exfat mezza"; [[ $PARTE != calda-sveglia* ]] || v="$v tardi" ;; *) v="accesa rimessa" ;; esac
+            for x in $v; do grep -aq "HMLBN ESITO $x aperta da sola SI" "serial-$PARTE.log" || { echo "::error::$x: la chiavetta pulita non si apre da sola"; male=1; }; done; [ -z "${male:-}" ] ;;
+          dmg*)
+            avvia "$PARTE" 60 4 || male=1
+            for y in HMLDMGH/diskutil HMLDMGH/doppio-clic HMLDMGF/diskutil HMLDMGF/doppio-clic HMLDMGM/hdiutil HMLDMGM/diskutil; do x=${y%/*} s=${y#*/}; for c in agganciato montato; do grep -aq "HMLBN ESITO $x $s $c SI" "serial-$PARTE.log" || { echo "::error::$x con $s: non $c"; male=1; }; done; done;      # hdiutil rifiuta i nostri (scritti a mano), apre quello fatto da macOS: 52453455049
+            [ -z "${male:-}" ] ;;
+          accesso-*)
+            avvia accesso 45 4 || male=1
+            [[ $PARTE != accesso-i* ]] || for c in lingua paese 'fuso orario' 'elenco delle tastiere' 'tastiera scelta' 'tasti scritti nella finestra'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done
+            for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
+              'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
+          cestino*)
+            g=; [ $PARTE != cestino-vecchio ] || g=mano:40      # un disco già installato: lo script a mano, e si riavvia
+            for x in $g primo:75 secondo:55 terzo:45; do      # tre avvii: il primo account, un secondo, di nuovo il primo
+              n=${x%:*}; rm -f fatto-*; touch "serial-$n.log"; sudo python3 -I "$G/$B/cestino.py" "/work/serial-$n.log" /work/qmp.sock > "ospite-$n.txt" 2>&1 & o=$!
+              avvia $n "${x#*:}" 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== $n: tasti, pulsanti e parole sullo schermo"; cut -c1-700 "ospite-$n.txt"; done
+            detto() { grep -aqE "HMLBN ESITO $1" serial-*.log; }
+            for n in primo secondo terzo; do detto "$n: il Finder risponde SI" || { echo "::error::$n: prova NON VALIDA, il Finder non risponde nemmeno sulla chiavetta"; male=1; }; done
+            # la radice del disco resta fuori: lì il Finder chiede ancora di eliminare subito
+            for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapp2c HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:; do
+              n=${g%%:*}; for c in ${g#*:}; do detto "$n: $c nel Cestino SI" || { echo "::error::$n: $c non è andato nel Cestino"; male=1; }; done
+              for c in 'collegamento SI' 'nel Cestino solo cose della prova SI' 'svuotato SI' 'spazio liberato SI' 'lsof vede un file tolto e ancora aperto SI' 'il file da 300 MB non sta in nessun Cestino SI' 'nessun programma lo tiene aperto SI'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
+            for c in 'primo: HMLcasa.txt rimesso a posto SI' 'primo: HMLdownc rimesso a posto SI' 'secondo: HMLcasa.txt rimesso a posto SI' 'secondo: HMLdownc rimesso a posto SI' \
+              'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono rimaste SI' \
+              'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio tutto ancora nel Cestino SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
+            ! detto 'Spotlight prima: trova un file nuovo SI' || detto 'Spotlight dopo: trova un file nuovo SI' || { echo "::error::Spotlight non trova più i file nuovi"; male=1; }
+            detto 'terzo: HMLdesk.txt rimesso a posto SI' || { ! detto 'terzo: HMLusbf.txt rimesso a posto SI' && echo "::warning::dopo il riavvio «Ripristina» non va, nemmeno per la chiavetta"; } || { echo "::error::dopo il riavvio «Ripristina» va per la chiavetta e non per il disco"; male=1; }
+            if detto 'secondo: legge .* SI' || detto 'a mano.* NO'; then echo "::error::il secondo account legge il Cestino del primo, o le cose di prima non sono tornate"; male=1; fi
+            [ $PARTE = cestino-vecchio ] || detto 'primo: collegamento fatto prima del Finder SI' || { echo "::error::il collegamento arriva dopo il Finder"; male=1; }
+            [ $PARTE != cestino-vecchio ] || detto 'a mano: le cose di prima sono nel Cestino SI' || { echo "::error::a mano: manca"; male=1; }
+            [ -z "${male:-}" ] ;;
+          riserva*) avvia "$PARTE" 45 4; echo "ESITO macOS parte con 1 MB per l'elenco dei driver SI" | tee -a prova.txt ;;
+          f9) scheda tutti; hana uno; scheda 1; avvia uno 40 1; hana tutti; scheda tutti; avvia tutti 40 4 ;;
+          vecchio)
+            avvia prima 40 4; [ -s boot-prima.txt ] && echo "ESITO registro del caricatore letto SI ($(wc -l < boot-prima.txt) righe)" | tee -a prova.txt
+            am get /Library/Logs/HackMate/allarga-disco.log --out /work/allarga.txt >/dev/null; sudo grep -q 'inizio:' allarga.txt && echo "ESITO registro di macOS letto con anathema-media 0.1.5 SI" | tee -a prova.txt
+            hana uno
+            sudo mdir -b -i mac.raw@@20480 ::/anathema | grep -i installato && { echo "::error::una scheda su un disco vecchio"; exit 1; }
+            L=$(sudo losetup -P --find --show mac.raw); sudo udevadm settle || true
+            sudo env PYTHONPATH="$LIVE" python3 "$G/tools/ricerca-desktop/b85/efi-rovinata.py" "$L" | tail -4 | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]; sudo losetup -d "$L"
+            echo "ESITO partizione EFI vecchia riparata SI" | tee -a prova.txt
+            avvia dopo 40 1 ;;
+          metal*|attesa-*)
+            rustup target add x86_64-unknown-uefi >/dev/null; (cd sim/tools/simulatore-igpu/gop && cargo build -q --release)
+            python3 -I sim/tools/simulatore-igpu/crea-rom.py sim/tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi hml-gop.rom 8086 1912
+            if [ $PARTE = attesa-f9 ]; then      # la voce F9: tolta, un avvio, rimessa, un avvio; la scheda del disco segue
+              attese() { grep -ao 'HMLBN ESITO blocchi dello schermo, attese da 10 secondi [0-9]*' "serial-$1.log" | grep -o '[0-9]*$' | tail -1; }
+              scheda 1; hana togli; scheda 1; avvia togli 60 1; hana rimetti; scheda 1; avvia rimetti 60 1
+              echo "attese da 10 secondi, solo per informazione (un processore, pochi programmi): tolta $(attese togli), rimessa $(attese rimetti)" | tee -a prova.txt
+              if grep -aq 'panic(cpu' serial-togli.log serial-rimetti.log; then echo "::error::panic"; exit 1; fi
+              echo "ESITO macOS parte con la correzione tolta e con quella rimessa SI" | tee -a prova.txt; exit
+            fi
+            if [[ $PARTE = attesa-* ]]; then
+              # il carico: una pagina con un video e un disegno in movimento, e un file da scaricare, serviti da qui
+              command -v ffmpeg >/dev/null || sudo apt-get install -y -qq ffmpeg >/dev/null; mkdir -p carico; head -c 50M /dev/urandom > carico/dati
+              ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 60 -c:v libx264 -preset veryfast -pix_fmt yuv420p -movflags +faststart carico/video.mp4
+              cp "$G/$B/carico.html" carico/index.html; python3 -m http.server 8099 -d carico >/dev/null 2>carico.log & web=$!
+              nuove() { grep -a 'gt lavori schermo' qemu-attesa.log | sed -nE 's/.*schermo ([0-9]+)s.*indirizzo nuovo=([0-9]+).*/\1 \2/p'; }      # secondi e immagini nuove arrivate allo schermo finto
+              ( while sleep 10; do nuove 2>/dev/null | tail -1 | cut -d' ' -f2 > schermo.tmp; mv schermo.tmp carico/schermo; done ) & conta=$!
+              p=1; [[ $PARTE != attesa-lunga-[24]* ]] || { p=${PARTE#attesa-lunga-}; p=${p%%-*}; }; m=100; [[ $PARTE != attesa-lunga* ]] || m=125; avvia attesa $m $p || male=1; kill $web $conta; echo "la pagina del carico:"; grep -o 'GET /esito[^ ]*' carico.log | tail -4; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; echo "ESITO panic SI" | tee -a prova.txt; male=1; fi
+              grep -aq 'HMLBN CHIUSO' serial-attesa.log && echo "ESITO acceso fino in fondo, nessun riavvio SI" | tee -a prova.txt || { echo "ESITO acceso fino in fondo, nessun riavvio NO" | tee -a prova.txt; tail -60 serial-attesa.log | cut -c1-300; }
+              grep -aqE 'righe di WindowServer nel registro [1-9][0-9]+' serial-attesa.log || { echo "::error::registro di WindowServer vuoto: i blocchi non si contano"; male=1; }
+              for c in TextEdit Calculator Safari 'System Information' Terminal; do grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
+              for c in 'WindowServer sempre lo stesso' 'carico rete' 'carico finito' 'WindowServer dopo il carico' 'Safari dopo il carico'; do
+                grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
+              echo "ESITO pagina del carico: $(grep -o 'GET /esito[^ ]*' carico.log | tail -1 | cut -c12- || true)" | tee -a prova.txt; grep -aE 'HMLBN (ESITO (blocchi|carico)|carico: tutto|arresti)' serial-attesa.log || true
+              grep -a 'gt stato interruzioni' qemu-attesa.log | awk 'NR % 4 == 1' | cut -c1-420 || true
+              grep -a 'HMLBN \(memoria\|schermo fermo\|campione\)' serial-attesa.log | cut -c1-330 || true
+              # gli esiti sono scritti due volte: si guarda l'ultima. Solo le attese da 10 secondi dicono qualcosa della correzione
+              for c in 'blocchi dello schermo' 'blocchi sotto carico'; do
+                b=$(grep -ao "HMLBN ESITO $c, attese da 10 secondi [0-9]*" serial-attesa.log | grep -o '[0-9]*$' | tail -1); r=$(grep -ao "HMLBN ESITO $c, altri ritardi [0-9]*" serial-attesa.log | grep -o '[0-9]*$' | tail -1)
+                echo "ESITO $c: attese da 10 secondi ${b:-?}, altri ritardi ${r:-?}" | tee -a prova.txt; [ "${r:-0}" = 0 ] || echo "::warning::$c: $r altri ritardi sotto i 9 secondi, che non sono l'attesa"
+                [[ $PARTE = *senza* ]] || [ "${b:-9}" = 0 ] || { echo "::error::$c: ancora $b attese da 10 secondi"; male=1; }; done
+              # lo schermo deve cambiare fino in fondo: la pagina conta i suoi fotogrammi anche se allo schermo non arriva più niente
+              u=$(grep -ao 'HMLBN memoria [0-9]*' serial-attesa.log | head -1 | grep -o '[0-9]*$'); f=$(grep -ao 'HMLBN CHIUSO a [0-9]*' serial-attesa.log | grep -o '[0-9]*$' | tail -1)
+              x=$(nuove | awk -v da="${u:-0}" -v fine="${f:-99999}" '$1 <= da {n0 = $2; t = da; n = $2} $1 > da {if ($2 != n) {if (ferma == "" && $1 - t > 180) {ferma = t; nf = n} t = $1; n = $2}} END {if (ferma == "" && fine - t > 180) {ferma = t; nf = n} if (ferma != "") print "FERMATA, immagini nuove sotto carico " nf - n0 " in " ferma - da " s"; else print "NON FERMATA, immagini nuove sotto carico " n - n0 " in " fine - da " s"}')
+              echo "ESITO criterio: $(grep -m1 'attesa sul disco' prova.txt | cut -d: -f2-): $x; runner$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)" | tee -a prova.txt
+              u=$(nuove | awk -v da="${u:-0}" -v fine="${f:-99999}" 'BEGIN {t = da} $1 >= da && $2 != p {if ($1 - t > m) {m = $1 - t; q = t} t = $1} {p = $2} END {if (fine - t > m) {m = fine - t; q = t} print m, q}')
+              echo "ESITO schermo: sotto carico la pausa più lunga senza immagini nuove è di ${u% *} s, da ${u#* } s $([ "${u% *}" -lt 180 ] && echo SI || echo NO)" | tee -a prova.txt; grep -q '^ESITO schermo:.* SI$' prova.txt || { echo "::error::lo schermo ha smesso di cambiare: i conti sotto carico non valgono"; male=1; }
+              u=$(grep -o 'GET /esito?secondi=[0-9]*' carico.log | tail -1 | grep -o '[0-9]*$'); v=3400; [[ $PARTE != *-media* ]] || v=1300; [[ $PARTE != attesa-lunga* ]] || [ "${u:-0}" -ge $v ] || { echo "::error::la pagina del carico si è fermata a ${u:-0} s"; male=1; }
+              [ -z "${male:-}" ]; exit
+            fi
+            p=1; [ $PARTE != metal-4 ] || p=4; avvia metal 60 $p; grep -a 'gt stato interruzioni' qemu-metal.log | tail -3
+            # Safari con Metal: da 0.1.5 WebKit gira nella sandbox di Apple, il disegno sta nel suo processo GPU
+            for c in 'TextEdit' 'Safari' 'WebKit pagina' 'WebKit WebContent' 'WebKit GPU'; do grep -aq "HMLBN ESITO $c SI" serial-metal.log || { echo "::error::$c"; male=1; }; done
+            grep -a 'HMLBN arresti' serial-metal.log | grep -E 'WebKit|Safari' && { echo "::error::WebKit o Safari caduti"; male=1; }
+            grep -aq 'HMLBN ESITO WebKit WebGL SI' serial-metal.log || echo "::warning::la pagina 3D di prova non ha dato il colore giusto"
+            am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true
+            [ -s HMLMetal.log ] && echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe)" | tee -a prova.txt || { echo "::error::l'adattatore Metal non ha scritto niente"; exit 1; }
+            n=$(grep -a 'gt lavori schermo' qemu-metal.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
+            [ "${n:-0}" -ge 10 ] || { echo "::error::lo schermo non cambia"; exit 1; }; [ -z "${male:-}" ] ;;
+          esac
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0; sudo chmod a+r ./*.log 2>/dev/null || true; mkdir -p rapporto
+          for s in serial-*.log; do [ -f "$s" ] || continue; echo; echo "################ $s ################"
+            grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -600
+            echo "== USB e volumi"; grep -aiE 'usb map|IOUSBMassStorage|msdos|exfat|hfs|ntfs|unreadable' "$s" | grep -av HMLBN | awk '!v[$0]++' | cut -c1-200 | head -30
+            # inizio, lettura e scrittura ultime, ultima espulsione (StS ...:1B): i comandi alla chiavetta visti dal kernel, in ms
+            echo "== comandi alle chiavette"; grep -aoE 'Sta:[0-9]+[^ ]*StS:[^ ]{0,60}[^ ]*LWr[^ ]{0,20}|Sta:[0-9]+[^ ]*StS:[^ ]{0,160}' "$s" | head -12
+            echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' "$s" | awk '!v[$0]++' | cut -c1-200 | head -20; grep -a -m1 -A25 'panic(cpu' "$s" | cut -c1-200 || true
+            echo "== ultime righe"; tail -5 "$s" | cut -c1-180; done
+          [ ! -f HMLMetal.log ] || { echo "== Metal"; head -60 HMLMetal.log | cut -c1-300; grep -a 'gt lavori schermo' qemu-metal.log | tail -5; }
+          cp serial-*.log qemu-*.log prova.txt rapporto/ 2>/dev/null || true
+          { echo "**$PARTE**"; echo '```'; grep -ah 'ESITO' serial-*.log prova.txt 2>/dev/null | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-base-nuova-${{ matrix.parte }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }

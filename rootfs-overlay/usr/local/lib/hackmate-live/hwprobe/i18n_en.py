@@ -632,6 +632,9 @@ EN: dict[str, str] = {
         "Touchpad: {name} — {detail} (confidence: {confidence})",
     "Dispositivi PCI (indirizzo, id, classe, percorso OpenCore, nome):":
         "PCI devices (address, id, class, OpenCore path, name):",
+    "Porte USB (scheda madre: {board}):": "USB ports (motherboard: {board}):",
+    "(+ = occupata; hotplug = presa, hardwired = collegata dentro, not used = senza presa)":
+        "(+ = in use; hotplug = socket, hardwired = wired inside, not used = no socket)",
     "Codec audio HDA:": "HDA audio codecs:",
     "scheda {card} codec {address}:": "card {card} codec {address}:",
     "Tabelle ACPI: {tables}": "ACPI tables: {tables}",
@@ -846,25 +849,27 @@ EN: dict[str, str] = {
     'A favore: {list}.': 'In its favour: {list}.',
     # ------------------------------------------------------------------ cpu.py: processors for macOS 27
     "c'è un solo thread": "there is only one thread",
-    "computer virtuale: sotto un hypervisor si è visto il blocco IPI timeout":
-        "virtual machine: under a hypervisor the IPI timeout hang was seen",
+    "computer virtuale: il blocco IPI timeout visto sotto un hypervisor è corretto nella versione che usiamo":
+        "virtual machine: the IPI timeout hang seen under a hypervisor is fixed in the version we use",
     "più processori fisici: mai provato": "several physical processors: never tried",
-    "processore ibrido (core P ed E): mai provato": "hybrid processor (P and E cores): never tried",
-    "il contatore del tempo (TSC) non è invariante: serve la correzione che c'è solo nel main di Anathema":
-        "the time stamp counter (TSC) is not invariant: it needs the fix that is only in Anathema's main branch",
-    "processore troppo vecchio o mai provato": "processor too old or never tried",
+    "processore ibrido (core P ed E): su un PC così, con 4 o più processori, a volte l'avvio si è bloccato":
+        "hybrid processor (P and E cores): on such a PC, with 4 or more processors, the start sometimes hung",
+    "il contatore del tempo (TSC) non è invariante: con più processori macOS può fermarsi":
+        "the time stamp counter (TSC) is not invariant: with several processors macOS may stop",
+    "; mai provato su questo modello": "; never tried on this model",
+    "su un processore così non è mai stato provato": "it was never tried on a processor like this",
     "Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano alla "
     "scrivania con tutti i core":
         "Intel Haswell or newer with an invariant TSC: like the PCs where Anathema's authors reach the desktop "
         "with all the cores",
     "AMD Ryzen con TSC invariante: gli autori di Anathema arrivano alla scrivania con tutti i core":
         "AMD Ryzen with an invariant TSC: Anathema's authors reach the desktop with all the cores",
-    "Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; di base ne parte uno "
-    "(cpus=1). Prova con tutti: {verdict} ({why}).":
-        "Processors for macOS 27: {sockets} processor, {cores} cores, {threads} threads; by default one starts "
-        "(cpus=1). Trying all of them: {verdict} ({why}).",
-    "consigliata": "advised",
-    "non consigliata": "not advised",
+    "Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; all'installazione si "
+    "propone: {verdict} ({why}).":
+        "Processors for macOS 27: {sockets} processor, {cores} cores, {threads} threads; proposed when "
+        "installing: {verdict} ({why}).",
+    "tutti": "all of them",
+    "uno solo (cpus=1)": "only one (cpus=1)",
     # ------------------------------------------------------------------ anathema.py
     "anathema-segnalazione.txt": "anathema-report.txt",
     "anathema-segnalazione.html": "anathema-report.html",

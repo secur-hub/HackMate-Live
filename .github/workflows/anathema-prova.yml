@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       versione:
-        description: "Commit del codice ufficiale da usare al posto di quello fissato (per provare una versione nuova prima di passarci; vuoto = quello fissato). Per esempio 9a5310c95e9ec7d8efaacf913426f472496748a1 = v0.1.0-beta1; pronte anche a8b20fb2cb1f9572a496cf862b880d8f15d509fd = installer-v0.1.2 e d7a1104c9a0aab6875da7c0f14e9742f0544db77 = il loro main del 24/12; tutte con macOS 27.3 26C62"
+        description: "Commit del codice ufficiale da usare al posto di quello fissato (per provare una versione nuova prima di passarci; vuoto = quello fissato). Per esempio 9a5310c95e9ec7d8efaacf913426f472496748a1 = v0.1.0-beta1; pronte anche a8b20fb2cb1f9572a496cf862b880d8f15d509fd = installer-v0.1.2, d7a1104c9a0aab6875da7c0f14e9742f0544db77 = il loro main del 24/12 e 070cf06ac279470e83da11e4fde85b65909a51d5 = installer-v0.1.5 (quella fissata); tutte con macOS 27.3 26C62"
         type: string
         default: ""
       riusa_programmi_da:
@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 355
     env:
       # Versione fissata del codice ufficiale (summythq/anathema): si cambia solo dopo averla provata (con «versione»).
-      ANATHEMA_REV: ${{ github.event.inputs.versione || 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' }}
+      ANATHEMA_REV: ${{ github.event.inputs.versione || '070cf06ac279470e83da11e4fde85b65909a51d5' }}
       FASE: ${{ github.event.inputs.fase || 'strumenti' }}
       COPIA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && 'si' || 'no' }}
       RIUSA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && github.event.inputs.riusa_programmi_da || '' }}
@@ -91,6 +91,7 @@ jobs:
 
       - name: Risorse della macchina
         run: |
+          echo "INIZIO=$(date +%s)" >> "$GITHUB_ENV"
           echo "processori: $(nproc) ($(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-))"; free -h; df -h / /mnt || true; lsblk
           ls -l /dev/kvm || echo "KVM non disponibile: QEMU sarà lento"
 
@@ -128,6 +129,8 @@ jobs:
           sudo git -C /work/src fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV"
           sudo git -C /work/src -c advice.detachedHead=false checkout -q FETCH_HEAD
           sudo git -C /work/src log -1 --format='%H %ad %s' --date=iso
+          # i driver: da installer-v0.1.3 sono un sottomodulo, al commit scritto nel codice principale
+          sudo sh rootfs-overlay/usr/local/lib/hackmate-live/anathema/sottomodulo.sh /work/src
 
       - name: "Copia personale: cartella per la copia della prova precedente"
         if: env.RIUSA != ''
@@ -194,10 +197,14 @@ jobs:
           LICENZE_APPLE: ${{ github.event.inputs.licenze_apple }}
         run: |
           sudo rm -rf /work/consegna /work/m27/payload.tar
+          # la macchina ha 355 minuti: i passi 81-70 e il salvataggio ne vogliono circa 27, l'avvio in QEMU 15. Se è
+          # tardi si salta l'avvio, non la copia
+          minuti=$((($(date +%s) - INIZIO) / 60)); salta=0
+          if [ $minuti -gt 305 ]; then salta=1; echo "::warning::passati $minuti minuti: salto l'avvio in QEMU per salvare la copia"; fi
           kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
           sudo docker run --rm --privileged "${kvm[@]}" \
             -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
-            -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE="$LICENZE_APPLE" -e BOOT_SECS=900 \
+            -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE="$LICENZE_APPLE" -e BOOT_SECS=900 -e SKIP_BOOT=$salta \
             alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$0"' "$FASE"
 
       - name: "Copia personale: risultato finale (cifrato)"
@@ -211,6 +218,9 @@ jobs:
           # dell'utente «anathema» creato nel sistema; dal main di Anathema (d7a1104) anche la lista di fiducia del volume
           # (trustcache.bin), che serve per rifare il caricatore con i driver Intel
           TC=; [ -f /work/m27/trustcache.bin ] && TC=trustcache.bin
+          # copia-rev: con quale versione di Anathema è fatta (la live si rifiuta di usarne un'altra)
+          [ ! -f /work/m27/copia-rev ] || TC="$TC copia-rev"
+          for f in caricatore patch; do [ ! -f /work/m27/$f ] || TC="$TC $f"; done      # con quali nostre correzioni è fatta
           sudo tar -C /work/m27 -cf - deb/pipe273.target.qcow2 stick/stick.img target_uuid credentials/user \
               credentials/password $TC \
             | zstd -q -T0 -3 \

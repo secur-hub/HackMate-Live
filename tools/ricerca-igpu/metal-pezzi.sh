@@ -26,6 +26,8 @@ if [ ! -x "$R/anathema/target/release/anathema-media" ]; then
 	rm -rf "$R/anathema"; git init -q "$R/anathema"
 	git -C "$R/anathema" remote add origin https://github.com/summythq/anathema
 	git -C "$R/anathema" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$R/anathema" checkout -q FETCH_HEAD
+	# i driver di Anathema (da installer-v0.1.3 un sottomodulo): qui servono solo al controllo dei diritti, in fondo
+	[ ! -f /hml/sottomodulo.sh ] || sh /hml/sottomodulo.sh "$R/anathema" || echo "  driver di Anathema non scaricati: niente controllo dei diritti"
 	git -C "$R/anathema" apply "$RIC/anathema-media-x86.patch"
 	(cd "$R/anathema" && cargo build -q --release --locked -p anathema-media)
 fi
@@ -114,7 +116,7 @@ fi
 bash "$RIC/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
 # il lanciatore di MTLCompilerService non va nella radice: lo mette metal-installa.py --xpc-lanciatore (si-servizio)
 mv "$R/radice/usr/lib/HMLLanciatoreCompilatore" "$R/HMLLanciatoreCompilatore"
-# con un Anathema che controlla i diritti all'avvio (AnathemaAMFI del main d7a1104): nessun pezzo deve essere rifiutato
+# con un Anathema che controlla i diritti all'avvio (AnathemaAMFI dal main d7a1104 in poi): nessun pezzo deve essere rifiutato
 # (solo un controllo scritto nel registro; con le versioni di prima controlla.sh non fa niente)
 if [ -f "$RIC/diritti-amfi/controlla.sh" ] && { command -v cc >/dev/null || command -v clang >/dev/null; }; then
 	log "diritti dei pezzi e AnathemaAMFI ($ANATHEMA_REV)"
