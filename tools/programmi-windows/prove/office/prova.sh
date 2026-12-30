@@ -28,14 +28,14 @@ avanti() { # programma
       entro 30 wine_qui "$N/office/ufficio.exe" attiva NUIDialog > /dev/null; g leggi "$x" > "$T/pagina.txt"
       punto=$(tr '[:upper:]' '[:lower:]' < "$T/pagina.txt" | sed -nE "s/^(-?[0-9]+ -?[0-9]+) $v\$/\\1/p" | tail -1); [ -z "$punto" ] || break; sleep 6
     done
-    echo "-- $1, letta $k volte: $q"; [ -n "$punto" ] || { cut -d' ' -f3- "$T/pagina.txt" | cut -c1-90; echo "FERMO $1: «$v» non si trova, non premo niente"; return 1; }
+    echo "-- $1, letta $k volte: $q"; [ -n "$punto" ] || { cut -d' ' -f3- "$T/pagina.txt" | cut -c1-90; echo "FERMO $1: «${v}» non si trova, non premo niente"; return 1; }
     # shellcheck disable=SC2086
-    entro 30 wine_qui "$N/office/ufficio.exe" clicca $punto; echo "PREMUTO «$v»"; sleep 8
+    entro 30 wine_qui "$N/office/ufficio.exe" clicca $punto; echo "PREMUTO «${v}»"; sleep 8
   done
   echo "FERMO $1: la finestra di dialogo c'è ancora"; return 1
 }
-aperto() { # programma: la sua finestra c'è ed è disegnata
-  if [ "$MODO" = finto ]; then vede "$(colore_di "$1")"; else finestre_win | grep -q "\[$(classe_di "$1")\]"; fi; }
+aperto() { # programma: la sua finestra c'è ed è disegnata. Nella foto entra anche la pagina che le sta sopra
+  if [ "$MODO" = finto ]; then vede "$(colore_di "$1")" 25; else finestre_win | grep -q "\[$(classe_di "$1")\]"; fi; }
 apri_office() { segna; open "$AV/$1.app"; aspetta "${2:-300}" aperto "$1"; }
 scritto() { # programma documento: il nome del file nel titolo e la nostra frase sullo schermo
   finestre_win > /dev/null; local q x; q=$(grep "\[$(classe_di "$1")\]" "$T/finestre.txt" | grep -m1 "$2"); [ -n "$q" ] || return 1
