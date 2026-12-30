@@ -30,7 +30,8 @@ printf '#FINTO\nesci 7\n' > "$F/inst-male.exe"
 printf '#FINTO\ncrea windows/base.ok\n' > "$F/base.exe"
 printf '#FINTO\ncrea windows/Microsoft.NET/Framework/v4.0.30319/clr.dll\n' > "$F/net.exe"
 printf '#FINTO\ncrea windows/altro.dll\n' > "$F/altro.exe"
-for f in inst-ok.exe inst-male.exe base.exe net.exe altro.exe; do n=${f%.exe}; n=${n//-/_}; eval "S_$n=$(sha "$F/$f") D_$n=$(dim "$F/$f")"; done
+S_inst_ok=$(sha "$F/inst-ok.exe"); D_inst_ok=$(dim "$F/inst-ok.exe"); S_inst_male=$(sha "$F/inst-male.exe"); D_inst_male=$(dim "$F/inst-male.exe")
+S_base=$(sha "$F/base.exe"); D_base=$(dim "$F/base.exe"); S_net=$(sha "$F/net.exe"); D_net=$(dim "$F/net.exe"); S_altro=$(sha "$F/altro.exe"); D_altro=$(dim "$F/altro.exe")
 CAB=0
 if command -v bsdtar > /dev/null && command -v gcab > /dev/null; then
   CAB=1; mkdir -p "$T/c/i" "$T/c/o" "$T/c/t"
@@ -42,8 +43,8 @@ if command -v bsdtar > /dev/null && command -v gcab > /dev/null; then
   echo "carattere di prova" > "$T/c/t/ARIAL.TTF"; echo "x" > "$T/c/t/fontinst.exe"
   (cd "$T/c/t" && gcab -c "$F/caratteri.exe" ARIAL.TTF fontinst.exe)
   mkdir -p "$T/c/z/build/x86"; echo "xaudio di prova" > "$T/c/z/build/x86/xa.dll"; (cd "$T/c/z" && bsdtar -a -cf "$F/pacchetto.zip" build)
-  for f in pacchetto.cab sfx.exe caratteri.exe pacchetto.zip; do n=${f%.*}; n=${n//./_}; eval "S_$n=$(sha "$F/$f") D_$n=$(dim "$F/$f")"; done
-  eval "S_sfx=$(sha "$F/sfx.exe") D_sfx=$(dim "$F/sfx.exe")"
+  S_pacchetto=$(sha "$F/pacchetto.cab"); D_pacchetto=$(dim "$F/pacchetto.cab"); S_sfx=$(sha "$F/sfx.exe"); D_sfx=$(dim "$F/sfx.exe")
+  S_caratteri=$(sha "$F/caratteri.exe"); D_caratteri=$(dim "$F/caratteri.exe"); S_zip=$(sha "$F/pacchetto.zip"); D_zip=$(dim "$F/pacchetto.zip")
 else echo "salto le prove dei pacchetti: mancano bsdtar o gcab"; fi
 
 u() { echo "file://$F/$1"; }
@@ -81,7 +82,7 @@ if [ $CAB = 1 ]; then cat <<EOF
   "segni_installato":[{"file":"windows/syswow64/leggimi-sfx.txt"}]},
 "car":{"nome":"Caratteri","file":[{"nome":"caratteri.exe","url":"$(u caratteri.exe)","sha256":"$S_caratteri","dimensione":$D_caratteri}],$LIC,
   "passi":[{"fai":"caratteri","file":"caratteri.exe","registra":{"arial.ttf":"Arial"}}],"segni_installato":[{"file":"windows/Fonts/arial.ttf"}]},
-"zip":{"nome":"Zip","file":[{"nome":"pacchetto.zip","url":"$(u pacchetto.zip)","sha256":"$S_pacchetto_zip","dimensione":$D_pacchetto_zip}],$LIC,
+"zip":{"nome":"Zip","file":[{"nome":"pacchetto.zip","url":"$(u pacchetto.zip)","sha256":"$S_zip","dimensione":$D_zip}],$LIC,
   "passi":[{"fai":"estrai_file","file":"pacchetto.zip","membro":"build/x86/xa.dll","come":"xaudio2_9.dll","dove":"32"}],"segni_installato":[{"file":"windows/syswow64/xaudio2_9.dll","vero":true}]}
 EOF
 fi
@@ -104,7 +105,7 @@ grep -q "^ok	" "$A/hackmate-componenti.tsv" && ok "segnato fra gli installati" |
 ls "$PW_CACHE"/"$S_inst_ok"/inst-ok.exe > /dev/null 2>&1 && ok "nella cache, sotto la sua impronta" || no "cache"
 ls "$T/ambienti/Registri"/*.log > /dev/null 2>&1 && ok "registro nella cartella Registri dell'app" || no "registro"
 [ ! -d "$A/.componenti-in-corso" ] && ok "serratura tolta" || no "serratura rimasta"
-ls "$A/drive_c/windows/temp" 2>/dev/null | grep -q hackmate && no "file temporanei rimasti" || ok "file temporanei tolti"
+[ -z "$(find "$A/drive_c/windows" -maxdepth 2 -name 'hackmate-componenti-*')" ] && ok "file temporanei tolti" || no "file temporanei rimasti"
 
 echo "== già installato: si salta subito"
 : > "$A/finto-wine.log"

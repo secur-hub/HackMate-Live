@@ -7,8 +7,9 @@
   "64": "windows/system32"
  },
  "esclusi": {
-  "cleartypefonts": "Calibri, Cambria, Consolas e gli altri caratteri ClearType si prendevano dal PowerPoint Viewer, che Microsoft non offre più dal 2018: si trova solo in archivi non ufficiali, quindi non c'è.",
-  "msxml4": "Microsoft ha tolto MSXML 4.0 dai suoi server: non c'è."
+  "cleartypefonts": "Calibri, Cambria, Consolas e gli altri caratteri ClearType si prendevano dal PowerPoint Viewer, che Microsoft non offre più (404 il 30/12/2026): si trova solo in archivi non ufficiali, quindi non c'è.",
+  "msxml4": "Microsoft ha tolto MSXML 4.0 dai suoi server (404 il 30/12/2026): non c'è.",
+  "vb6_kb290887": "Il pacchetto piccolo del runtime di Visual Basic 6 (VB6.0-KB290887-X86.exe) non c'è più sui server di Microsoft (404 il 30/12/2026): vb6run lo prende da Windows XP SP3."
  },
  "alias": {
   "xaudio2_7": "xact",
@@ -82,15 +83,17 @@
      "nome": "vcredist2005_x86.exe",
      "url": "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE",
      "sha256": "8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd",
-     "dimensione": null,
-     "arch": "32"
+     "dimensione": 2710520,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "vcredist2005_x64.exe",
      "url": "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x64.EXE",
      "sha256": "4487570bd86e2e1aac29db2a1d0a91eb63361fcaac570808eb327cd4e0e2240d",
-     "dimensione": null,
-     "arch": "64"
+     "dimensione": 3179000,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -180,15 +183,17 @@
      "nome": "vcredist2008_x86.exe",
      "url": "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe",
      "sha256": "8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92",
-     "dimensione": null,
-     "arch": "32"
+     "dimensione": 4483040,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "vcredist2008_x64.exe",
      "url": "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe",
      "sha256": "c5e273a4a16ab4d5471e91c7477719a2f45ddadb76c7f98a38fa5074a6838654",
-     "dimensione": null,
-     "arch": "64"
+     "dimensione": 5211080,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -278,15 +283,17 @@
      "nome": "vcredist2010_x86.exe",
      "url": "https://download.microsoft.com/download/5/B/C/5BC5DBB3-652D-4DCE-B14A-475AB85EEF6E/vcredist_x86.exe",
      "sha256": "31d32fa39d52cac9a765a43660431f7a127eee784b54b2f5e2af3e2b763a1af8",
-     "dimensione": null,
-     "arch": "32"
+     "dimensione": 5076456,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "vcredist2010_x64.exe",
      "url": "https://download.microsoft.com/download/A/8/0/A80747C3-41BD-45DF-B505-E9710D2744E0/vcredist_x64.exe",
      "sha256": "2fddbc3aaaab784c16bc673c3bae5f80929d5b372810dbc28649283566d33255",
-     "dimensione": null,
-     "arch": "64"
+     "dimensione": 5677032,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -393,15 +400,17 @@
      "nome": "vcredist2012_x86.exe",
      "url": "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe",
      "sha256": "b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386",
-     "dimensione": null,
-     "arch": "32"
+     "dimensione": 6554576,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "vcredist2012_x64.exe",
      "url": "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe",
      "sha256": "681be3e5ba9fd3da02c09d7e565adfa078640ed66a0d58583efad2c1e3cc4064",
-     "dimensione": null,
-     "arch": "64"
+     "dimensione": 7186992,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -510,15 +519,17 @@
      "nome": "vcredist2013_x86.exe",
      "url": "https://download.microsoft.com/download/0/5/6/056dcda9-d667-4e27-8001-8a0c6971d6b1/vcredist_x86.exe",
      "sha256": "89f4e593ea5541d1c53f983923124f9fd061a1c0c967339109e375c661573c17",
-     "dimensione": null,
-     "arch": "32"
+     "dimensione": 6510544,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "vcredist2013_x64.exe",
      "url": "https://download.microsoft.com/download/0/5/6/056dcda9-d667-4e27-8001-8a0c6971d6b1/vcredist_x64.exe",
      "sha256": "20e2645b7cd5873b1fa3462b99a665ac8d6e14aae83ded9d875fea35ffdd7d7e",
-     "dimensione": null,
-     "arch": "64"
+     "dimensione": 7201032,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -625,19 +636,21 @@
    "file": [
     {
      "nome": "vc_redist14_x86.exe",
-     "url": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
-     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-     "dimensione": null,
+     "url": "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe",
+     "sha256": "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64",
+     "dimensione": 13953392,
      "arch": "32",
-     "url_breve": "https://aka.ms/vs/17/release/vc_redist.x86.exe"
+     "url_breve": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "vc_redist14_x64.exe",
-     "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
-     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-     "dimensione": null,
+     "url": "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
+     "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+     "dimensione": 25635768,
      "arch": "64",
-     "url_breve": "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+     "url_breve": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -775,8 +788,9 @@
      "nome": "dotNetFx40_Full_x86_x64.exe",
      "url": "https://download.microsoft.com/download/9/5/A/95A9616B-7A37-4AF6-BC36-D6EA96C8DAAE/dotNetFx40_Full_x86_x64.exe",
      "sha256": "65e064258f2e418816b304f646ff9e87af101e4c9552ab064bb74d281c38659f",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 50449456,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -882,8 +896,9 @@
      "nome": "ndp48-x86-x64-allos-enu.exe",
      "url": "https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe",
      "sha256": "95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 72721568,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -972,15 +987,17 @@
      "nome": "windowsdesktop-runtime-6.0.36-win-x86.exe",
      "url": "https://download.visualstudio.microsoft.com/download/pr/cdc314df-4a4c-4709-868d-b974f336f77f/acd5ab7637e456c8a3aa667661324f6d/windowsdesktop-runtime-6.0.36-win-x86.exe",
      "sha256": "4e77bd970df0a06528ee88d33e4a8c9fb85beedbdd7219b017083acf0c3aa39e",
-     "dimensione": null,
-     "arch": "32"
+     "dimensione": 52173224,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "windowsdesktop-runtime-6.0.36-win-x64.exe",
      "url": "https://download.visualstudio.microsoft.com/download/pr/f6b6c5dc-e02d-4738-9559-296e938dabcb/b66d365729359df8e8ea131197715076/windowsdesktop-runtime-6.0.36-win-x64.exe",
      "sha256": "0d20debb26fc8b2bc84f25fbd9d4596a6364af8517ebf012e8b871127b798941",
-     "dimensione": null,
-     "arch": "64"
+     "dimensione": 57380656,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1043,7 +1060,7 @@
    "grande": false
   },
   "dotnetdesktop8": {
-   "nome": "Microsoft .NET Desktop Runtime 8.0.12",
+   "nome": "Microsoft .NET Desktop Runtime 8.0.34",
    "descrizione": {
     "it": "Il motore dei programmi fatti con .NET 8 (finestre WinForms e WPF).",
     "en": "Runtime for programs built with .NET 8 (WinForms and WPF windows)."
@@ -1062,24 +1079,26 @@
    "versione_windows": null,
    "file": [
     {
-     "nome": "windowsdesktop-runtime-8.0.12-win-x86.exe",
-     "url": "https://download.visualstudio.microsoft.com/download/pr/acf6e5d3-1e2f-4072-833c-fa84a10841c5/acd48342207247f404a5aaa58d1a1ea1/windowsdesktop-runtime-8.0.12-win-x86.exe",
-     "sha256": "340e30c8611af3800b74f0560f0b6f3feab82ee5cfa3fc0d115b84b08bd5456d",
-     "dimensione": null,
-     "arch": "32"
+     "nome": "windowsdesktop-runtime-8.0.34-win-x86.exe",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.34/windowsdesktop-runtime-8.0.34-win-x86.exe",
+     "sha256": "5c3b9172c69593b28b42df5e9def6d4e1e35085f7bc9b38fb3ac085ed790bcae",
+     "dimensione": 53693344,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
-     "nome": "windowsdesktop-runtime-8.0.12-win-x64.exe",
-     "url": "https://download.visualstudio.microsoft.com/download/pr/f1e7ffc8-c278-4339-b460-517420724524/f36bb75b2e86a52338c4d3a90f8dac9b/windowsdesktop-runtime-8.0.12-win-x64.exe",
-     "sha256": "cb51b559f343cb56e23cad2e5af8c4d1701e221a0a2a4116193a2a9375568814",
-     "dimensione": null,
-     "arch": "64"
+     "nome": "windowsdesktop-runtime-8.0.34-win-x64.exe",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.34/windowsdesktop-runtime-8.0.34-win-x64.exe",
+     "sha256": "37aa8a02acc1973ddd7e3de993a02007ccef26b48fa35b09d087fa8ab4602795",
+     "dimensione": 58431296,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
     {
      "fai": "esegui",
-     "file": "windowsdesktop-runtime-8.0.12-win-x86.exe",
+     "file": "windowsdesktop-runtime-8.0.34-win-x86.exe",
      "argomenti": [
       "/install",
       "/quiet",
@@ -1094,7 +1113,7 @@
     },
     {
      "fai": "esegui",
-     "file": "windowsdesktop-runtime-8.0.12-win-x64.exe",
+     "file": "windowsdesktop-runtime-8.0.34-win-x64.exe",
      "argomenti": [
       "/install",
       "/quiet",
@@ -1158,8 +1177,9 @@
      "nome": "directx_Jun2010_redist.exe",
      "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
      "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1269,8 +1289,9 @@
      "nome": "directx_Jun2010_redist.exe",
      "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
      "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1342,8 +1363,9 @@
      "nome": "directx_Jun2010_redist.exe",
      "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
      "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1435,8 +1457,9 @@
      "nome": "directx_Jun2010_redist.exe",
      "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
      "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1509,8 +1532,9 @@
      "nome": "directx_Jun2010_redist.exe",
      "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
      "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1692,8 +1716,9 @@
      "nome": "directx_Jun2010_redist.exe",
      "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
      "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -1875,16 +1900,18 @@
     {
      "nome": "sdk81_2630bae9681db6a9f6722366f47d055c.cab",
      "url": "https://download.microsoft.com/download/B/0/C/B0C80BA3-8AD6-4958-810B-6882485230B5/standalonesdk/Installers/2630bae9681db6a9f6722366f47d055c.cab",
-     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-     "dimensione": null,
-     "arch": "32"
+     "sha256": "d0440eb81c532dc23639c0c63f2fcde9deddb23bb4cce01c19ac6b96cc3e269d",
+     "dimensione": 1488323,
+     "arch": "32",
+     "verificato": "2026-12-30"
     },
     {
      "nome": "sdk81_61d57a7a82309cd161a854a6f4619e52.cab",
      "url": "https://download.microsoft.com/download/B/0/C/B0C80BA3-8AD6-4958-810B-6882485230B5/standalonesdk/Installers/61d57a7a82309cd161a854a6f4619e52.cab",
-     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-     "dimensione": null,
-     "arch": "64"
+     "sha256": "f736e161547095bb8d98c636b85fdfeb4070fefeee3c3745db3ce88f6eb1d9de",
+     "dimensione": 1776364,
+     "arch": "64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -2263,8 +2290,9 @@
      "nome": "msxml6-KB2957482-enu-amd64.exe",
      "url": "https://download.microsoft.com/download/2/7/7/277681BE-4048-4A58-ABBA-259C465B1699/msxml6-KB2957482-enu-amd64.exe",
      "sha256": "260cd870851ffc3c6d10b71691f134e20d8d03ac26073bb36951eacb7aa85897",
-     "dimensione": null,
-     "arch": "32+64"
+     "dimensione": 1885336,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
     }
    ],
    "passi": [
@@ -2336,7 +2364,7 @@
     "32"
    ],
    "licenza": {
-    "url": "https://support.microsoft.com/help/936929",
+    "url": "https://www.catalog.update.microsoft.com/Search.aspx?q=KB936929",
     "nota": "Condizioni di licenza di Windows XP Service Pack 3: il testo completo è dentro il pacchetto."
    },
    "dipendenze": [],
@@ -2346,9 +2374,9 @@
    "file": [
     {
      "nome": "WindowsXP-KB936929-SP3-x86-ENU.exe",
-     "url": "https://download.windowsupdate.com/msdownload/update/software/dflt/2008/04/windowsxp-kb936929-sp3-x86-enu_c81472f7eeea2eca421e116cd4c03e2300ebfde4.exe",
+     "url": "https://catalog.s.download.windowsupdate.com/msdownload/update/software/dflt/2008/04/windowsxp-kb936929-sp3-x86-enu_c81472f7eeea2eca421e116cd4c03e2300ebfde4.exe",
      "sha256": "62e524a552db9f6fd22d469010ea4d7e28ee06fa615a1c34362129f808916654",
-     "dimensione": null,
+     "dimensione": 331805736,
      "arch": "32"
     }
    ],
@@ -2397,50 +2425,45 @@
    "ufficiale": true
   },
   "vb6run": {
-   "nome": "Visual Basic 6.0 runtime (SP6)",
+   "nome": "Visual Basic 6.0 runtime (da Windows XP SP3)",
    "descrizione": {
-    "it": "Le librerie dei vecchi programmi scritti in Visual Basic 6 (msvbvm60.dll e compagne).",
-    "en": "Runtime for old Visual Basic 6 programs (msvbvm60.dll and friends)."
+    "it": "La libreria dei vecchi programmi scritti in Visual Basic 6 (msvbvm60.dll). Microsoft ha tolto il pacchetto piccolo (KB290887): si prende dal Service Pack 3 di Windows XP, un download grande (316 MB).",
+    "en": "Runtime for old Visual Basic 6 programs (msvbvm60.dll), from Windows XP SP3 (large download, 316 MB): the small KB290887 package is gone."
    },
    "categoria": "vcrun",
    "architetture": [
     "32"
    ],
    "licenza": {
-    "url": "https://support.microsoft.com/help/290887",
-    "nota": "Condizioni di licenza di Visual Basic 6.0 SP6 runtime: il testo completo è dentro il pacchetto."
+    "url": "https://www.catalog.update.microsoft.com/Search.aspx?q=KB936929",
+    "nota": "Condizioni di licenza di Windows XP Service Pack 3: il testo completo è dentro il pacchetto."
    },
    "dipendenze": [],
    "conflitti": [],
    "versione_windows": null,
    "file": [
     {
-     "nome": "VB6.0-KB290887-X86.exe",
-     "url": "https://download.microsoft.com/download/5/a/d/5ad868a0-8ecd-4bb0-a882-fe53eb7ef348/VB6.0-KB290887-X86.exe",
-     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-     "dimensione": null,
+     "nome": "WindowsXP-KB936929-SP3-x86-ENU.exe",
+     "url": "https://catalog.s.download.windowsupdate.com/msdownload/update/software/dflt/2008/04/windowsxp-kb936929-sp3-x86-enu_c81472f7eeea2eca421e116cd4c03e2300ebfde4.exe",
+     "sha256": "62e524a552db9f6fd22d469010ea4d7e28ee06fa615a1c34362129f808916654",
+     "dimensione": 331805736,
      "arch": "32"
     }
    ],
    "passi": [
     {
      "fai": "estrai_tmp",
-     "file": "VB6.0-KB290887-X86.exe",
+     "file": "WindowsXP-KB936929-SP3-x86-ENU.exe",
      "membri": [
-      "vbrun60sp6.exe"
+      "i386/msvbvm60.dl_"
      ]
     },
     {
-     "fai": "esegui",
-     "file": "tmp:vbrun60sp6.exe",
-     "argomenti": [
-      "/Q"
-     ],
-     "codici_ok": [
-      0,
-      3010
-     ],
-     "tempo": 600
+     "fai": "estrai_file",
+     "file": "tmp:i386/msvbvm60.dl_",
+     "membro": "msvbvm60.dll",
+     "come": "msvbvm60.dll",
+     "dove": "32"
     }
    ],
    "riconosci": {
@@ -2456,7 +2479,11 @@
    ],
    "nascosto": false,
    "ufficiale": true,
-   "grande": false
+   "grande": true
   }
+ },
+ "note_versioni": {
+  "vcrun2022": "14.44 (aka.ms/vs/17/release, la stessa di winetricks vcrun2022). aka.ms/vc14 porta già alla 2017-2026 (14.5x): si può passare a quella dopo averla provata.",
+  "dotnetdesktop8": "8.0.34, l'ultima del 30/12/2026 (release-metadata di builds.dotnet.microsoft.com)."
  }
 }
