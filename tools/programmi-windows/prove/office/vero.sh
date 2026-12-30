@@ -51,7 +51,7 @@ installa_vero() { # x: il file che si apre con l'app
   prova "il setup.exe di Microsoft è riconosciuto: con poco spazio lo dice" aspetta 60 dopo 'risposta spazio: Annulla'; sleep 3
   risp "ambiente=Programmi"; liberi > "$T/liberi.txt"; ( while sleep 2; do liberi >> "$T/liberi.txt"; done ) & min=$!
   segna; t=$(date +%s); open "$s/$x"
-  while ! dopo "finito $x" && [ $i -lt "$(attesa 4200)" ]; do
+  while ! dopo "finito $x" && [ $i -lt "$([ "${PROVA_GENERALE:-}" = si ] && echo 400 || echo 4200)" ]; do
     sleep 5; i=$(($(date +%s) - t)); p=$(pgrep -f 'setup-office.exe' | head -1)
     if [ -n "$p" ]; then uscito=; elif [ -z "$uscito" ] && [ $i -gt 90 ]; then uscito=$i; echo "  $i s: l'installatore è uscito"; fi
     [ $((i % 120)) -ge 5 ] || echo "  $i s: Office $(du -sm "$F/Program Files/Microsoft Office" 2>/dev/null | cut -f1) MB, liberi $(liberi)"

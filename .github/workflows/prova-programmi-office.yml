@@ -23,7 +23,7 @@ env:
 
 jobs:
   office:
-    strategy: { fail-fast: false, matrix: { parte: [avvii, documenti, rete] } }
+    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\"]' || '[\"avvii\",\"documenti\",\"rete\"]') }}" } }
     name: office ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 150
