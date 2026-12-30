@@ -35,6 +35,17 @@ cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$SRC/tools/ricerca-igpu/diri
 # OpenGL accelerato Intel (facoltativo): lo script (la correzione anathema-media-x86.patch è già copiata con Metal)
 cp "$SRC/tools/ricerca-igpu/opengl-intel.sh" "$I/"
 
+log "Compilo la libreria di compatibilità per Stambha"
+# Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume
+# l'ambiente di build può essere stato creato prima che servisse gcc.
+command -v gcc >/dev/null 2>&1 || apk add --no-progress --quiet gcc >/dev/null \
+	|| die "gcc non disponibile nell'ambiente di build"
+gcc -shared -fPIC -nostdlib -O2 -Wall -Werror \
+	-o "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so" "$SRC/config/glibc-shim.c" \
+	|| die "compilazione di config/glibc-shim.c non riuscita"
+chmod 644 "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so"
+
+# fuori dalle righe dei driver Intel qui sopra, che le prove copiano da sole (prova-metal-live, chiavetta-completa...)
 log "Aggiungo la pagina dell'installatore grafico (tools/installatore-grafico/web)"
 W="$T/usr/local/lib/hackmate-live/installatore-grafico"
 rm -rf "$W"
@@ -45,16 +56,6 @@ else
 	warn "tools/installatore-grafico/web/index.html non c'è: la live non avrà l'installatore grafico"
 	rm -f "$T/usr/local/bin/hml-installatore-grafico"
 fi
-
-log "Compilo la libreria di compatibilità per Stambha"
-# Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume
-# l'ambiente di build può essere stato creato prima che servisse gcc.
-command -v gcc >/dev/null 2>&1 || apk add --no-progress --quiet gcc >/dev/null \
-	|| die "gcc non disponibile nell'ambiente di build"
-gcc -shared -fPIC -nostdlib -O2 -Wall -Werror \
-	-o "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so" "$SRC/config/glibc-shim.c" \
-	|| die "compilazione di config/glibc-shim.c non riuscita"
-chmod 644 "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so"
 
 log "Installo servizio, launcher e configurazioni"
 install -m 755 "$SRC/config/hackmate.initd" "$T/etc/init.d/hackmate"
