@@ -85,7 +85,8 @@ def rifiuti(disco, dici, esito):
     tab = acc.impronta(acc.leggi_tabella(dev))
     hana.sync_scripts()
     g = guida("guarda", dev)
-    prova("senza blocco: la guida non fa scegliere nessun disco", 1 if g.get("dischi") == {} else 0, json.dumps(g, ensure_ascii=False)[-600:])
+    dici("GUIDA senza blocco:", json.dumps(g, ensure_ascii=False)[-2500:])
+    prova("senza blocco: la guida non fa scegliere nessun disco", 1 if g.get("dischi") == {} and "BLOCCATO" in " ".join(g["testi"]) else 0, "")
     tutti("senza blocco", tab)
     for n, che in ((1, "EFI"), (2, "riservata"), (3, "Windows"), (5, "ripristino")):
         prova(f"blocca la {n} ({che})", *carica("blocca", f"{dev}{n}", {3: "Windows", 5: "Ripristino"}.get(n, "ESP")))

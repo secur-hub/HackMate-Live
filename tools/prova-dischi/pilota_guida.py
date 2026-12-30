@@ -53,9 +53,19 @@ async def giro():
     app = guide.Guide()
     async with app.run_test(size=(150, 60)) as pilot:
         await pilot.pause(2)
-        app.push_screen(guide.AnathemaScreen())
+        s = guide.AnathemaScreen()
+        app.push_screen(s)
         await pilot.pause(8)
-        s = app.screen
+        for _ in range(6):                      # le domande che la guida fa da sola all'inizio: Esc
+            if app.screen is s:
+                break
+            visto["testi"].append(f"(chiusa con Esc: {type(app.screen).__name__}) " + testi(app.screen)[:300])
+            if app.screen in (app.screen_stack[0],) or s not in app.screen_stack:
+                s = guide.AnathemaScreen()
+                app.push_screen(s)
+            else:
+                await pilot.press("escape")
+            await pilot.pause(3)
         s._ask_disk({})
         scelta = await aspetta(pilot, lambda: isinstance(app.screen, guide.ChoiceModal), 20)
         visto["testi"].append(testi(app.screen)[-3000:])

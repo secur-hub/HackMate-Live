@@ -499,6 +499,7 @@ class Indirizzo(Base):
         super().setUp()
         import hmlanathema
         self.hana = hmlanathema
+        hmlanathema._accanto().BLOCCO = False       # il blocco è in test_accanto.py
         self.file = self.dir / "x/assistenza.conf"
 
     def scrive(self, url):

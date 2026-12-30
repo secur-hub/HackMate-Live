@@ -124,8 +124,12 @@ def confronta(prima, dopo, bersaglio, mac="", dentro=""):
                             f" (stesso inizio: {v['inizio'] == w['inizio']})")
                 if v["inizio"] != w["inizio"]:
                     errori.append(f"{x} {k}: la partizione di macOS 27 non comincia più dove cominciava")
-                if dentro and w["inizio"] + w["settori"] > v["inizio"] + v["settori"]:
-                    errori.append(f"{x} {k}: macOS è uscito dalla partizione che c'era")
+                if dentro:      # diskutil prende anche lo spazio di nessuno che la segue, mai la partizione dopo
+                    oltre = w["inizio"] + w["settori"] - v["inizio"] - v["settori"]
+                    dopo_di_lei = min((q["inizio"] for j, q in d.items() if j != "tabella" and q["inizio"] > v["inizio"]), default=None)
+                    note.append(f"{x} {k}: oltre la fine di prima: {max(oltre, 0) * 512 / 2**20:g} MiB, di spazio che non era di nessuno")
+                    if dopo_di_lei and w["inizio"] + w["settori"] > dopo_di_lei:
+                        errori.append(f"{x} {k}: macOS è entrato nella partizione che la segue")
                 continue
             if w is None:
                 errori.append(f"{x} {k}: la partizione non c'è più")

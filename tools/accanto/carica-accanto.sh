@@ -157,7 +157,7 @@ EOF
 
 guida() {  # il numero del processo della guida
 	for p in /proc/[0-9]*; do
-		[ "$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" = "python3 /usr/local/lib/hackmate-live/guide.py " ] && { echo "${p#/proc/}"; return 0; }
+		[ "$({ tr '\0' ' ' <"$p/cmdline"; } 2>/dev/null)" = "python3 /usr/local/lib/hackmate-live/guide.py " ] && { echo "${p#/proc/}"; return 0; }
 	done
 	return 1
 }
@@ -167,7 +167,7 @@ riavvia_guida() {
 	g=$(guida) || ferma "la guida non è aperta (forse c'è HackMate o una shell): esci da lì, e quando la guida torna usa già i file nuovi."
 	s=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$g/status")
 	# prima hml-session, che altrimenti mostrerebbe «la guida si è chiusa in modo inatteso»; il servizio riapre tutto da solo
-	case "$(tr '\0' ' ' <"/proc/$s/cmdline" 2>/dev/null)" in *hml-session*) kill -9 "$s" ;; esac
+	case "$({ tr '\0' ' ' <"/proc/$s/cmdline"; } 2>/dev/null)" in *hml-session*) kill -9 "$s" ;; esac
 	kill "$g" 2>/dev/null
 	echo "Riavvio la guida: lo schermo si spegne un momento e torna allo stesso passo."
 	echo "Il controllo completo dell'assistenza si spegne: va richiesto di nuovo, e accettato sul PC."

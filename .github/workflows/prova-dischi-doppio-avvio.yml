@@ -248,12 +248,12 @@ jobs:
           MTOOLS_SKIP_CHECK=1 mcopy -n -i pilota.raw ::/esito.json esito.json || { echo "::error::nessun esito dal pilota"; exit 1; }
       - name: L'elenco dei dischi, l'installazione e la NVRAM
         run: |
-          cd /work; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/esito.py" esito.json "$DISCO" "$MODO" "$LETTERE" | tee esito.txt
+          set -o pipefail; cd /work; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/esito.py" esito.json "$DISCO" "$MODO" "$LETTERE" | tee esito.txt
           echo "== NVRAM di OVMF dopo la live, letta dal file delle variabili (solo per confronto con efibootmgr)"
           python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd | tee nvram-dopo.txt || true
       - name: Impronte di dopo (devono essere identiche)
         run: |
-          cd /work; sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi $LETTERE > impronte-dopo.txt
+          set -o pipefail; cd /work; sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi $LETTERE > impronte-dopo.txt
           grep -v '^JSON' impronte-dopo.txt | grep "^$DISCO " || true
           python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta dischi/impronte-prima.txt impronte-dopo.txt $(case $DISCO:$MODO in G:rifiuti) echo - ;; G:*) echo G p4 dentro ;; *) echo "$DISCO" ;; esac) | tee confronto-live.txt
       - name: Servizio di controllo e accesso automatico, solo in questo disco
@@ -324,7 +324,7 @@ jobs:
       - name: Alla fine, gli altri dischi ancora come prima?
         if: always() && matrix.caso.modo != 'rifiuti' && (contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero')
         run: |
-          cd /work; [ -f impronte-servizio.txt ] || exit 0
+          set -o pipefail; cd /work; [ -f impronte-servizio.txt ] || exit 0
           sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi $LETTERE > impronte-fine.txt
           M=$(python3 -c 'import json; print("p" + str((json.load(open("esito.json")).get("accanto") or {}).get("apfs", "")))')
           python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta impronte-servizio.txt impronte-fine.txt "$DISCO" "$M" | tee confronto-fine.txt
