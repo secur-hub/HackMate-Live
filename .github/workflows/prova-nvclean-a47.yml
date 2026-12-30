@@ -118,9 +118,9 @@ jobs:
         run: |
           mkdir -p /work/ext
           cp -R /work/nvw/NVClean.kext /work/nub/AnathemaMetalNub.kext /work/ext/
-          rc=0
+          # shell predefinita senza pipefail: l'uscita dello script si prende da PIPESTATUS, non da tee
           sh tools/ricerca-nvidia/a47/kc-con-nvclean.sh /work/ana "/work/kdk/k_$K27" /work/ext /work/kc \
-            net.summyt.anathema.nvclean net.summyt.anathema.metalnub 2>&1 | tee /work/rapporto/collegamento.txt || rc=$?
+            net.summyt.anathema.nvclean net.summyt.anathema.metalnub 2>&1 | tee /work/rapporto/collegamento.txt; rc=${PIPESTATUS[0]}
           cp /work/kc/kcbuild.log /work/rapporto/kcbuild.log 2>/dev/null || true
           grep -E '^net\.summyt\.' /work/kc/xkc_raw.bin.map > /work/rapporto/mappa-nostri.txt 2>/dev/null || true
           echo "uscita del collegamento: $rc" | tee -a /work/rapporto/collegamento.txt
