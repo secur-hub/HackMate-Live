@@ -44,6 +44,7 @@ misura() { # fase id scenario ripetizione
   local o f g; o=$("$T/orologio" "$(proc "$2")" 180 -- /usr/bin/open "$AV/$(nome "$2").app"); f=$(awk '$1 == "finestra" {print $2}' <<< "$o"); g=$(awk '$1 == "grande" {print $2}' <<< "$o")
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${f:-niente}" "${g:--}" | tee -a "$RIS"; }
 fine() {
+  [ -n "${FATTO:-}" ] || no "misure interrotte prima della fine"
   chiudi_app; spegni; launchctl unsetenv HML_PROVA
   for f in "$B"/Registri/*.log; do [ ! -f "$f" ] || cp "$f" "$R/$(basename "$f" | tr '?*"<>|: ' '-------_')"; done 2>/dev/null
   python3 -I "$Q/riassunto.py" "$RIS" "$R/riassunto.md" && cat "$R/riassunto.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -81,7 +82,7 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
   aspetta 1200 dopo "finito $f in" || { echo "  $id: l'installatore non finisce, chiudo Wine"; spegni; }
   rm -f "$HOME/Downloads/$f"; nuove=$(comm -13 <(echo "$prima") <(ls "$AV") | sed 's/\.app$//')
   ic=$(echo "$nuove" | grep -E -- "$(icona "$id")" | grep -viE 'safe|reset|uninst|disinst|leggimi|readme|help' | awk '{print length, $0}' | sort -n | cut -d' ' -f2- | head -1)
-  if [ -n "$ic" ]; then printf -v "NOME_$id" '%s' "$ic"; ok "$id $ver installato in $(( $(date +%s) - t )) s, icona «$ic»"; else no "$id: nessuna icona ($(echo "$nuove" | tr '\n' ';'))"; fi
+  if [ -n "$ic" ]; then printf -v "NOME_$id" '%s' "$ic"; ok "$id $ver installato in $(( $(date +%s) - t )) s, icona «${ic}»"; else no "$id: nessuna icona ($(echo "$nuove" | tr '\n' ';'))"; fi
 done 3< "$L"
 spegni
 
@@ -90,7 +91,7 @@ for id in $SCELTI; do [ -n "$(nome "$id")" ] || continue; o=$("$T/orologio" "$(p
 
 giro() { # fase [scenari]
   local f=$1 sc=" ${2:-freddo riapertura purge app-aperta} " id r
-  echo "== giro «$f»: $(cat "$B/impostazioni-avvio.json" 2>/dev/null || echo 'impostazioni di base')"
+  echo "== giro «${f}»: $(cat "$B/impostazioni-avvio.json" 2>/dev/null || echo 'impostazioni di base')"
   for r in $(seq 1 "$REP"); do for id in $SCELTI; do
     [ -n "$(nome "$id")" ] || continue
     case $sc in *" freddo "*) chiudi_app; spegni; sleep 3; misura "$f" "$id" freddo "$r"; sleep 2; chiudi "$id" ;; esac
@@ -116,3 +117,4 @@ chiudi_app; spegni; mv "$B" "$T/ambienti-prima"; mv "$AV" "$T/icone-prima"; mkdi
 if grep -q 'ambiente Giochi copiato dal modello' "$D"; then ok "Giochi copiato dal modello"; else no "Giochi non copiato dal modello"; fi
 du -sm "$B/Modello" "$B/Programmi" "$B/Giochi" 2>/dev/null | sed 's/^/  MB (senza contare la condivisione di APFS): /'
 df -m "$HOME" | tail -1 | awk '{print "  spazio libero adesso: " $4 " MB"}'
+FATTO=1
