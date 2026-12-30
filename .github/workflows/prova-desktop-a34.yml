@@ -357,8 +357,9 @@ jobs:
     with:
       dischi: ${{ inputs.doppio_avvio }}
       modo: ${{ inputs.doppio_modo }}
-      chiavetta_da: ${{ inputs.chiavetta_da }}
-      minuti: ${{ inputs.minuti }}
+      # le scelte di base del PC B85 non vanno bene qui: la chiavetta definitiva della 1.13 e un solo avvio
+      chiavetta_da: ${{ inputs.chiavetta_da != '52224618671' && inputs.chiavetta_da || '52591911176' }}
+      minuti: ${{ inputs.minuti != '45 50' && inputs.minuti || '45' }}
       smp: ${{ inputs.smp }}
       tentativo: ${{ inputs.tentativo }}
     secrets: inherit
