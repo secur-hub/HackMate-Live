@@ -4,7 +4,7 @@
 #   controlla.sh registri CARTELLA    solo testo: niente eseguibili, DLL, cab, msi, caratteri o archivi
 #   controlla.sh repository CARTELLA  nessun eseguibile, DLL, cab, msi o carattere TrueType fra i file di git
 set -uo pipefail
-C=$2; male=0
+C=$2; male=0; [ -d "$C" ] || { echo "::error::$C non c'e'"; exit 1; }
 no() { echo "::error::$1"; male=1; }
 tipo() { # le prime parole magiche dei formati da non pubblicare
   local m; m=$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')
