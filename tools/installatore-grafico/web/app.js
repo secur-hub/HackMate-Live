@@ -344,8 +344,7 @@
     }
     const avvisiPiano = (pi.avvisi || []).map((x) => `<div class="avviso">${ic("attenzione")}<div>${h(x)}</div></div>`).join("");
     return `${schedaPc()}${avvisoBatteria()}${verdetto}${avvisiPiano ? `<div class="avvisi sotto-verdetto">${avvisiPiano}</div>` : ""}
-      ${pi.strada !== "nessuna" ? `<h2 class="titoletto">${h(t("a_scelte"))}</h2>` : `<h2 class="titoletto">${h(t("a_ostacoli"))}</h2>`}
-      <ul class="elenco-comp">${righe}</ul>${extra}
+      ${righe ? `<h2 class="titoletto">${h(t(pi.strada !== "nessuna" ? "a_scelte" : "a_ostacoli"))}</h2><ul class="elenco-comp">${righe}</ul>` : ""}${extra}
       ${pi.strada !== "nessuna" ? `<div class="legenda"><span class="tenue">${h(t("a_cambia_nota"))}</span>
         <button class="collegamento" data-azione="a-esperti">${h(t("a_cambia"))} ${ic("freccia")}</button></div>` : ""}`;
   }
@@ -942,7 +941,7 @@
     if (rap === undefined || (conSalva && D.hardware === undefined)) return caricamento();
     if (!rap) return `<div class="vuoto-stato">${ic("attenzione")}<p>${h(t("errore_servizio"))}</p></div>`;
     const w = rap.worst_level || "ok";
-    const verdetto = `<div class="verdetto ${w === "block" ? "no" : w === "warn" ? "info" : "ok"}">${ic(w === "ok" ? "ok" : w === "block" ? "no" : "attenzione")}
+    const verdetto = `<div class="verdetto ${w === "block" ? "no" : w === "warn" ? "info" : "ok"}">${ic(w === "ok" || w === "info" ? "ok" : w === "block" ? "no" : "attenzione")}
       <div><strong>${h(t("rp_" + w))}</strong><span>${h(t("rp_" + w + "_testo", { n: (rap.checks || []).filter((c) => c.level === "warn").length }))}</span></div></div>`;
     const ordine = { block: 0, warn: 1, info: 2 };
     const sapere = (rap.checks || []).filter((c) => c.level in ordine).sort((a, b) => ordine[a.level] - ordine[b.level]).map((c) => `
