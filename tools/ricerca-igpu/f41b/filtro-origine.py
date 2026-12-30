@@ -481,7 +481,9 @@ def main(argv):
                 for r in simili(cache, sim, img, int(a, 16), int(b, 16)):
                     analizza(cache, sim, md, img, r)
             elif o.startswith("vtabelle:"):
-                vtabelle(cache, sim, img, [int(x, 16) for x in o.split(":")[1:]])
+                corpo, _, altra = o.partition("@")
+                dove = cache.image(altra) if altra else img
+                vtabelle(cache, sim, dove, [int(x, 16) for x in corpo.split(":")[1:]], corte=bool(altra))
             elif o.startswith("vtdi:"):
                 vt_di(cache, sim, img, int(o.split(":")[1], 16))
             elif o.startswith("chiamanti:"):
@@ -553,7 +555,7 @@ def punti_vtabelle(cache, sim, img):
     return punti
 
 
-def vtabelle(cache, sim, img, caselle_):
+def vtabelle(cache, sim, img, caselle_, corte=False):
     """Le tabelle virtuali trovate dai costruttori, con il valore alle caselle chieste (0 in evidenza)."""
     text = next(s for s in img.segments if s.name == "__TEXT")
     punti = punti_vtabelle(cache, sim, img)
@@ -577,13 +579,13 @@ def vtabelle(cache, sim, img, caselle_):
                 zeri = 0
             lung += 1
         lung -= zeri
-        if lung * 8 <= massimo:
+        if lung * 8 <= massimo and not (corte and lung >= 8 and t + massimo + 8 <= limite):
             continue
         n_lunghe += 1
         valori = []
         for c in caselle_:
             v = cache.pointer(t + c)
-            valori.append(f"+{c:#x}=" + (sim.nome(v) or hex(v) if v else "0 <== ZERO"))
+            valori.append(f"+{c:#x}=" + ((sim.nome(v) or hex(v)) if v else "0 <== ZERO") + (" (oltre la fine)" if c >= lung * 8 else ""))
         cos = ", ".join(f"f_{x:x}" for x in sorted(punti[t])[:4])
         print(f"  vt {t - text.vmaddr:#x} ({lung} caselle; costruttori {cos}): " + "; ".join(valori))
     print(f"  ({n_lunghe} tabelle con più di {massimo // 8} caselle)")
