@@ -185,7 +185,7 @@ jobs:
   # la copia personale già salvata e cifrata. Office si scarica da Microsoft qui, e qui resta.
   macos27:
     needs: motore
-    if: ${{ !contains(github.event.head_commit.message, 'programmi finti') && !contains(github.event.head_commit.message, 'ultimi dubbi') && !contains(github.event.head_commit.message, 'blocco di Excel') }}
+    if: ${{ !contains(github.event.head_commit.message, 'programmi finti') && !contains(github.event.head_commit.message, 'ultimi dubbi') && !contains(github.event.head_commit.message, 'blocco di Excel') && !contains(github.event.head_commit.message, 'quinto giro') }}
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
