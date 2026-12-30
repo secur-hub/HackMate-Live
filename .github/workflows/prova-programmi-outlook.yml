@@ -2,7 +2,7 @@ name: prova-programmi-outlook
 
 # Outlook classico dentro l'app «Programmi Windows»: da solo, con un profilo senza posta, e con una casella inventata su un server che gira nello
 # stesso Mac. Nessun account vero, nessun segreto. Sì del proprietario alla licenza d'uso di Office il 30/12/2026, solo per queste prove.
-# Escono solo esiti, il diario dell'app e foto cifrate. «solo controlli» nel messaggio del commit: soltanto compilazione e server, senza Mac.
+# Le funzioni comuni sono in tools/programmi-windows/prove/office/vero.sh. Escono solo esiti, il diario dell'app e foto cifrate. «solo controlli» nel messaggio del commit: soltanto compilazione e server, senza Mac.
 on:
   push:
     branches: [prova/programmi-windows]

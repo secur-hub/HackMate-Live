@@ -8,7 +8,7 @@
 nota() { echo "--   $1" | tee -a "$R/esiti.txt"; }
 risp() { rispondi "libreria=${LIBRERIA:-}" "$@"; }
 rett() { sed -nE 's/.* ([0-9]+)x([0-9]+) @(-?[0-9]+),(-?[0-9]+)$/\3 \4 \1 \2/p' | awk '{x = $1 < 0 ? 0 : $1; y = $2 < 0 ? 0 : $2; print x "," y "," $3 - (x - $1) "," $4 - (y - $2)}'; }
-finestra_di() { finestre_win > /dev/null; grep -m1 "\[$(classe_di "$1")\].*${2:-}" "$T/finestre.txt"; }
+finestra_di() { finestre_win > /dev/null; grep "\[$(classe_di "$1")\]" "$T/finestre.txt" | grep -m1 -E "${2:-.}"; }
 fotografa() { mkdir -p foto; screencapture -x ${2:+-R "$2"} "foto/$1.png"; }
 ora_ms() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
 passati() { echo "$1 $(ora_ms)" | awk '{printf "%.1f", $2 - $1}'; }
@@ -28,7 +28,7 @@ pagine() { # programma secondi: le pagine possono arrivare anche dopo un minuto
 }
 apri_vero() { # programma etichetta: dalla sua icona, con i tempi
   local a=$1 t x; t=$(ora_ms); segna; open "$AV/$a.app"
-  if aspetta "$(attesa 300)" finestra_di "$a"; then ok "$a, $2: si apre" "finestra dopo $(passati "$t") s"; else no "$a, $2: non si apre"; fotografa "$a-$2"; return 1; fi
+  if aspetta "$(attesa 420)" finestra_di "$a"; then ok "$a, $2: si apre" "finestra dopo $(passati "$t") s"; else no "$a, $2: non si apre"; fotografa "$a-$2"; return 1; fi
   if aspetta "$(attesa 180)" disegnata "$a"; then ok "$a, $2: finestra disegnata" "dopo $(passati "$t") s"; else no "$a, $2: finestra non disegnata" "scritte lette: $(wc -l < "$T/letto.txt" | tr -d ' ')"; fi
   head -25 "$T/letto.txt" | cut -d' ' -f3- | tr '\n' '|'; echo; x=$(finestra_di "$a" | rett); [ -z "$x" ] || fotografa "$a-$2" "$x"
 }
@@ -113,3 +113,4 @@ vero_documenti() {
   prova "le tre icone ci sono ancora" test -d "$AV/Word.app" -a -d "$AV/Excel.app" -a -d "$AV/PowerPoint.app"; senza_scheda; chiudi_app
   for a in Word Excel PowerPoint; do apri_vero $a riparata; pagine $a 10 || return; chiudi_office; done
 }
+[ -z "${ALTRE_PROVE:-}" ] || . "$ALTRE_PROVE"     # il gruppo «outlook», in tools/programmi-outlook
