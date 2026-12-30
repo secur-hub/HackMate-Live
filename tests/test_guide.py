@@ -2616,7 +2616,7 @@ class GuideFlow(unittest.TestCase):
                 lst = app.screen.query_one("#choices")
                 self.assertEqual(lst.option_count, 2, "the work area's disk is never offered")
                 note = self._texts(app.screen)
-                self.assertIn("anche un disco pieno o con Windows", note)
+                self.assertIn("anche un disco pieno, con Windows o con macOS", note)
                 self.assertIn("Non disponibili:", note)                 # but it is listed, with the reason
                 self.assertIn("/dev/nvme0n1 Samsung 980: qui c'è l'area di lavoro", note)
                 self.assertIn("interno NVMe", str(lst.get_option_at_index(1).prompt))
@@ -2636,6 +2636,77 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/nvme1n1", False, {"HML_CPUS": "tutti"}), calls)
+
+    def test_anathema_disk_with_open_partitions_and_empty_disks(self):
+        """Segnalazione di un utente: i dischi vuoti, quelli di un Mac e quelli con una partizione aperta devono
+        comparire. Una partizione aperta si chiude dopo un sì (release_disk), e poi si va avanti come sempre."""
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="importa", progress={"finished": True})
+        hana = guide.hana
+        released = []
+        self.addCleanup(setattr, hana, "release_disk", hana.release_disk)
+        hana.release_disk = lambda d: (released.append(d["dev"]), (True, ""))[1]
+        hana.install_targets = lambda: [
+            {"dev": "/dev/sdb", "name": "sdb", "model": "Nuovo", "size": 500 * 10**9, "usb": False, "kind": "sata",
+             "contents": [], "windows": False, "macos": False, "empty": True, "boots": [], "open": [], "ok": True,
+             "why": ""},
+            {"dev": "/dev/sdn", "name": "sdn", "model": "Casa", "size": 500 * 10**9, "usb": True, "kind": "usb",
+             "contents": ["Linux ext4 casa 492 GB"], "windows": False, "macos": False, "empty": False, "boots": [],
+             "open": ["/mnt/casa"], "ok": True, "why": ""},
+            {"dev": "/dev/mmcblk0", "name": "mmcblk0", "model": "", "size": 64 * 10**9, "usb": False, "kind": "mmc",
+             "contents": ["NTFS (Windows) 64 GB"], "windows": True, "macos": False, "empty": False, "boots": [],
+             "open": [], "ok": True, "why": ""},
+            {"dev": "/dev/sda", "name": "sda", "model": "Live", "size": 32 * 10**9, "usb": True, "kind": "usb",
+             "contents": [], "windows": False, "ok": False, "why": "è la chiavetta di HackMate-Live"}]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                await self._login_question(app, pilot)
+                lst = app.screen.query_one("#choices")
+                self.assertEqual(lst.option_count, 3)
+                self.assertIn("vuoto", str(lst.get_option_at_index(0).prompt))
+                self.assertIn("partizioni aperte", str(lst.get_option_at_index(1).prompt))
+                self.assertIn("scheda SD o eMMC", str(lst.get_option_at_index(2).prompt))
+                note = self._texts(app.screen)
+                self.assertIn("/dev/sda Live: è la chiavetta di HackMate-Live", note)
+                self.assertIn("Manca un disco?", note)
+                await pilot.press("down", "enter")
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                self.assertIn("/mnt/casa", self._texts(app.screen))
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+                self.assertEqual(released, ["/dev/sdn"])
+                self.assertIsInstance(app.screen, guide.TypeModal)      # USB: straight to typing its name
+        self._run(go())
+
+    def test_anathema_area_lists_the_disks_that_do_not_fit(self):
+        guide = self.guide
+        self._hana(cands=[
+            {"dev": "/dev/nvme0n1p3", "fstype": "ntfs", "label": "Windows", "model": "Samsung", "size": 800 * 10**9,
+             "free": 300 * 10**9, "ok": True, "why": "", "has_area": False, "usb": False},
+            {"dev": "/dev/sdb", "fstype": "", "label": "", "model": "Nuovo", "size": 500 * 10**9, "free": 0,
+             "ok": False, "why": "disco vuoto, senza partizioni", "has_area": False, "usb": False},
+            {"dev": "/dev/nvme1n1p2", "fstype": "apfs", "label": "", "model": "APPLE SSD", "size": 511 * 10**9,
+             "free": 0, "ok": False, "why": "partizione di un Mac", "has_area": False, "usb": False}])
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("/dev/sdb senza file system Nuovo 500 GB: disco vuoto", text)
+                self.assertIn("/dev/nvme1n1p2 APFS (macOS) APPLE SSD 511 GB: partizione di un Mac", text)
+                self.assertNotIn("Non trovo partizioni adatte", text)
+        self._run(go())
 
     def test_anathema_full_stick(self):
         guide = self.guide
