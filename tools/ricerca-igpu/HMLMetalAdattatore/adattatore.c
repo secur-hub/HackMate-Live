@@ -281,6 +281,7 @@ static int pronto;
 
 extern int dladdr(const void *, void *);
 static void tx_installa(void); /* texture.c (F41d), spento di base */
+static void tx_immagine(const void *);
 static void prova(const void *mh, intptr_t slide)
 {
 	(void)slide;
@@ -293,6 +294,7 @@ static void prova(const void *mh, intptr_t slide)
 			scrivi("  caricata nel compilatore: ", info.fname, "");
 	}
 	trappole();
+	tx_immagine(mh);
 	tx_installa();
 	if (pronto)
 		return;

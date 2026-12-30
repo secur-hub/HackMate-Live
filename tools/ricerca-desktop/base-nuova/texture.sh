@@ -5,7 +5,7 @@
 # Prima delle prove: che cosa dice il file che accende l'adattatore in WindowServer (/usr/local/hackmate/metal-texture).
 echo "HMLBN texture: in WindowServer «$(cat /usr/local/hackmate/metal-texture 2>/dev/null || echo spento)»"
 for m in registro registro,ripiego; do riapri
-  fermo 900 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/env HML_METAL_TEXTURE=$m DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib \
+  fermo 900 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/env HML_METAL_TEXTURE=$m HML_METAL_REGISTRO=/dev/stderr DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib \
     $Q/HMLProvaTexture 2>&1 | grep -v '^$' | p "tex-$m"
   w=$(/usr/bin/pgrep -x WindowServer)
   echo "HMLBN ESITO texture $m: WindowServer $([ -n "$w" ] && echo acceso || echo spento)"

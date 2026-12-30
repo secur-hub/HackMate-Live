@@ -27,6 +27,7 @@ extern void *IOSurfaceCreate(void *);
 static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_val, tx_buf, tx_letto;
 static __thread int tx_da_buffer; /* dentro newTextureWithDescriptor:offset:bytesPerRow: di un buffer, in questo filo */
 static unsigned tx_righe;
+static const void *tx_drv_mh; /* l'immagine del driver Intel, quando è arrivata */
 #define TX_RIGHE 120
 
 /* ---------- testo senza printf ---------- */
@@ -195,6 +196,7 @@ static unsigned long tx_formato_intel(unsigned long f)
 	case 11: return 10;              /* R8Unorm_sRGB -> R8Unorm */
 	case 31: return 30;              /* RG8Unorm_sRGB -> RG8Unorm */
 	case 40: case 41: case 42: case 43: return 30; /* B5G6R5, A1BGR5, ABGR4, BGR5A1 (16 bit) -> RG8Unorm */
+	case 255: return 260;            /* Depth24Unorm_Stencil8 (isDepth24Stencil8PixelFormatSupported = no) -> Depth32Float_Stencil8 */
 	default: return f;
 	}
 }
@@ -208,7 +210,8 @@ static id tx_ripara(id d, int su_superficie)
 	unsigned long nmem = mem, nuso = uso, nco = co, nf = f;
 	if (tx_mem && mem == 3) nmem = 2;
 	if (tx_mem && mem == 0 && !su_superficie) nmem = 1;
-	if (tx_uso && (uso & ~0x37ul)) nuso = uso & 0x37ul;
+	/* bit d'uso che Metal dice sconosciuti (0x8, 0x40-0x8000); quelli alti (0x10000, usato da WindowServer) restano */
+	if (tx_uso && (uso & 0xffc8ul)) nuso = uso & ~0xffc8ul;
 	if (tx_compr && co == 1) nco = 0;
 	if (tx_fmt) nf = tx_formato_intel(f);
 	if (nmem == mem && nuso == uso && nco == co && nf == f) return 0;
@@ -344,14 +347,24 @@ static void tx_trappola(const char *classe, const char *sel, int posto, IMP nuov
 	method_setImplementation(m, nuova);
 }
 
-static void tx_validazione(Class driver);
+static void tx_validazione_su(const void *mh);
+static void *tx_attesa(void *x);
 static void tx_installa(void)
 {
-	static int fatto;
+	static int fatto, attesa;
 	if (fatto) return;
 	tx_leggi();
 	if (!tx_reg && !tx_ripiego()) { fatto = 1; return; }
-	if (!objc_getClass("MTLIGAccelDevice")) return; /* il driver non è ancora caricato */
+	if (!objc_getClass("MTLIGAccelDevice")) {
+		/* il driver non c'è ancora, o c'è ma le sue classi non sono ancora registrate (l'adattatore arriva con il driver):
+		   un filo riprova ogni 5 ms per 10 s, perché dopo il driver un programma può non caricare più niente */
+		if (!attesa && tx_drv_mh) {
+			attesa = 1;
+			char t[16];
+			pthread_create(t, 0, tx_attesa, 0);
+		}
+		return;
+	}
 	fatto = 1;
 	tx_trappola("MTLIGAccelDevice", "newTextureWithDescriptor:", 0, (IMP)tx_a0, "dispositivo");
 	tx_trappola("MTLIGAccelDevice", "newSharedTextureWithDescriptor:", 1, (IMP)tx_a1, "dispositivo condivisa");
@@ -368,7 +381,6 @@ static void tx_installa(void)
 	} else if (tx_buf)
 		scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal NON trovata", "", "");
 	tx_trappola("MTLIGAccelDevice", "newTextureWithSurface:buffer:", 9, (IMP)tx_s9, "superficie IOAccel");
-	tx_validazione(objc_getClass("MTLIGAccelDevice"));
 	scrivi("texture: MTLIGAccelDevice ", tx_orig[9] ? "ha" : "NON ha", " newTextureWithSurface:buffer: (la strada IOAccel di CoreDisplay)");
 	tx_trappola("MTLIGAccelTexture", "newTextureViewWithPixelFormat:", 6, (IMP)tx_v6, "vista");
 	tx_trappola("MTLIGAccelTexture", "newTextureViewWithPixelFormat:textureType:levels:slices:", 7, (IMP)tx_v7, "vista completa");
@@ -448,17 +460,32 @@ static int tx_rattoppa(const void *mh, const void *vero, const void *nuovo)
 	}
 	return fatti;
 }
-static void tx_validazione(Class driver)
+static void tx_validazione_su(const void *mh)
 {
-	if (!tx_val || !driver) return;
-	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
-	void *m = class_getInstanceMethod(driver, sel_registerName("newTextureWithDescriptor:"));
-	void *imp = m ? (void *)method_getImplementation(m) : 0;
-	/* l'implementazione può già essere la nostra trappola: si guarda l'originale */
-	if (tx_orig[0]) imp = (void *)tx_orig[0];
+	static int fatto;
+	if (fatto || !tx_val) return;
+	fatto = 1;
 	void *vero = dlsym(RTLD_DEFAULT, "MTLReportFailureTypeEnabled");
-	if (!imp || !vero || !dladdr(imp, &info) || !info.fbase) { scrivi("texture: validazione: driver o MTLReportFailureTypeEnabled non trovati", "", ""); return; }
-	int n = tx_rattoppa(info.fbase, vero, (const void *)tx_rfte);
+	if (!vero) { scrivi("texture: validazione: MTLReportFailureTypeEnabled non trovata", "", ""); return; }
+	int n = tx_rattoppa(mh, vero, (const void *)tx_rfte);
 	char b1[12];
 	scrivi("texture: validazione: puntatori del driver a MTLReportFailureTypeEnabled cambiati: ", numero(n, b1), n > 0 ? "" : " (NESSUNO: il ripiego non agisce)");
+}
+/* chiamata da prova() per ogni immagine caricata: quando arriva il driver Intel (già legato da dyld, prima che qualcuno
+   possa creare un dispositivo) si cambia subito il suo puntatore, senza aspettare le classi Objective-C */
+static void tx_immagine(const void *mh)
+{
+	if (tx_drv_mh || !mh) return;
+	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
+	if (!dladdr(mh, &info) || !info.fname || !strstr(info.fname, "AppleIntelKBLGraphicsMTLDriver")) return;
+	tx_drv_mh = mh;
+	tx_leggi();
+	tx_validazione_su(mh);
+}
+static void *tx_attesa(void *x)
+{
+	(void)x;
+	for (int i = 0; i < 2000 && !objc_getClass("MTLIGAccelDevice"); i++) usleep(5000);
+	tx_installa();
+	return 0;
 }
