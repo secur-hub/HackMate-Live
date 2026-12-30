@@ -102,7 +102,7 @@ for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(ge
     echo "   wineserver:"; python3 "$qui/profilo.py" "$o/wineserver.txt" 2>&1 | sed -n '/funzioni Unix/,$p' | head -12
     spegni $n
     # le librerie caricate, con il tempo: quante e in quanto, fino alla finestra
-    env $(amb "$n" | tr '\n' ' ') WINEDEBUG=+timestamp,+loaddll "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" > "$o/loaddll.txt" 2>&1
+    rm -f "$o/loaddll.txt"; env $(amb "$n" | tr '\n' ' ') WINEDEBUG=+timestamp,+loaddll CONTA_USCITA="$o/loaddll.txt" "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" > "$o/finestra-loaddll.txt" 2>&1
     sleep 2; spegni $n
     python3 - "$o/loaddll.txt" <<'P'
 import re, sys
@@ -110,6 +110,6 @@ t = [(float(m[1]), m[2]) for m in re.finditer(rb'^(\d+\.\d+):.*Loaded L"([^"]*)"
 if t:
     n = sum(1 for _, k in t if k == b'builtin'); print(f"   librerie caricate: {len(t)} ({n} di Wine) in {t[-1][0] - t[0][0]:.2f} s dalla prima all'ultima")
 P
-    grep -a '^FINESTRA\|^NIENTE' "$o/loaddll.txt" | sed 's/^/   con +loaddll: /'
+    sed 's/^/   con +loaddll: /' "$o/finestra-loaddll.txt"
 done; done
 exit 0

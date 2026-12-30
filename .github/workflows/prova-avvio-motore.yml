@@ -39,7 +39,7 @@ jobs:
       matrix:
         mac: ${{ fromJSON(needs.scelta.outputs.mac) }}
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 200
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
       - name: Rosetta (solo sui Mac con Apple Silicon)
