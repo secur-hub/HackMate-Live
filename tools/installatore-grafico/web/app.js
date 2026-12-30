@@ -1,30 +1,43 @@
-/* Installatore grafico di macOS 27 per HackMate-Live.
-   Pagina singola senza librerie: parla con il servizio locale (API.md) oppure, con «?finto=1», con i dati finti. */
+/* HackMate-Live con la grafica dell'installatore: tutto quello che fa la guida testuale, in pagine.
+   Pagina singola senza librerie: parla con il servizio locale (API.md) oppure, con «?finto=1», con i dati finti.
+
+   Percorsi (S.percorso):
+     null       lingua, poi la pagina iniziale con le due scelte
+     "auto"     installazione automatica: la live decide (piano), la persona sceglie disco, utente e password
+     "esperti"  tutte le opzioni, in pagine ordinate, per la strada scelta (S.strada)
+   Strade: "anathema" (macOS 27 su un disco), "tahoe" (chiavetta OpenCore con HackMate), "stambha", "soloefi".
+   Pagine di servizio (S.servizio), raggiungibili da ogni pagina: rete, rapporto, assistenza, strumenti. */
 "use strict";
 
 (() => {
   const qs = new URLSearchParams(location.search);
   const FINTA = qs.has("finto");
-  const PASSI_APP = ["benvenuto", "computer", "disco", "opzioni", "riepilogo", "installazione", "fine"];
-  const ICONA_PASSO = { benvenuto: "benvenuto", computer: "computer", disco: "disco", opzioni: "opzioni",
-                        riepilogo: "riepilogo", installazione: "installa", fine: "fine" };
+  const ICONA_PAGINA = {
+    lingua: "lingua", home: "benvenuto", analisi: "bacchetta", sistema: "strade", computer: "computer", disco: "disco",
+    grafica: "grafica", "rete-mac": "wifi", accesso: "utente", licenze: "licenza", riepilogo: "riepilogo",
+    installazione: "installa", fine: "fine", internet: "rete", chiavetta: "usb", "riepilogo-t": "riepilogo",
+    strumento: "strumento", dopo: "fine", efi: "cartella", "efi-fine": "fine",
+  };
+  const SERVIZI = [["rete", "wifi"], ["rapporto", "rapporto"], ["assistenza", "assistenza"], ["strumenti", "strumenti"]];
+  const BASE_PW = "Hackmate2026!";
 
   const S = {
     lingua: qs.get("lingua") || localStorage.getItem("hml-lingua") || (navigator.language || "it").slice(0, 2),
     tema: qs.get("tema") || localStorage.getItem("hml-tema") ||
           (matchMedia("(prefers-color-scheme: dark)").matches ? "scuro" : "chiaro"),
-    passo: 0,
-    stato: null, hardware: null, driver: null, dischi: null, utente: null,
-    scelta: { disco: "", modo: "intero", libero: 0, parte: 0 },
-    opzioni: { intel: true, metal: true, opengl: false, wifiNome: "", wifiPass: "", mostra: false, proc: "tutti" },
-    conferma: "",
-    prog: null, timer: 0,
-    dettagli: false,
-    dialogo: null,
-    errore: "",
-    occupato: false,
+    pagina: qs.has("lingua") || localStorage.getItem("hml-lingua") ? "home" : "lingua",
+    percorso: null, sceltaHome: "auto", strada: "", servizio: null,
+    scelta: { disco: "", modo: "intero", libero: 0, parte: 0, toccato: false },
+    opzioni: { intel: true, metal: false, opengl: false, wifiNome: "", wifiPass: "", mostra: false, proc: "tutti",
+               assistMac: true, wifiStessa: false },
+    accesso: { utente: "anathema", password: BASE_PW, mostra: true },
+    licenze: "", usb: "", efi: { cosa: "controlla", dove: "" }, tastiera: "", domandaVista: "",
+    conferma: "", prog: null, timer: 0, dettagli: false, dialogo: null, errore: "", occupato: false,
+    avviso: null,            // {livello, testo} nella pagina corrente (es. dopo un salvataggio)
+    tipoRapporto: "hackmate", salvaSu: "", indirizzo: "",
   };
   if (!TESTI[S.lingua]) S.lingua = "it";
+  const D = {};              // dati del servizio: stato, hardware, driver, dischi, piano, rapporto, rete, wifi, chiavette…
 
   // ------------------------------------------------------------------ utilità
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -52,19 +65,118 @@
     if (!r.ok) throw new Error(`${percorso}: HTTP ${r.status}`);
     return r.json();
   }
+  // carica un dato una volta sola (forza: di nuovo); se la chiamata manca nel servizio resta null
+  async function serve(chiave, via, forza = false) {
+    if (!forza && D[chiave] !== undefined) return D[chiave];
+    try { D[chiave] = await api(via); } catch (e) { console.warn(e); D[chiave] = null; }
+    return D[chiave];
+  }
+  const VIE = { inizio: "/api/inizio", stato: "/api/stato", hardware: "/api/hardware", driver: "/api/driver", dischi: "/api/dischi",
+                piano: "/api/piano", controlli: "/api/controlli", accesso: "/api/accesso", strade: "/api/strade", rete: "/api/rete",
+                dest: "/api/rapporto/destinazioni", dopo: "/api/dopo", assist: "/api/assistenza", processori: "/api/processori/dischi",
+                pause: "/api/pause/dischi", soloefi: "/api/soloefi?tipo=controlla" };
+  const viaUsb = () => "/api/chiavette?strada=" + (strada() === "stambha" ? "stambha" : "hackmate");
+  const viaWifi = () => "/api/wifi/reti?scheda=" + encodeURIComponent((D.reteRaw || {}).wifi || "");
+  const IN_LINGUA = ["inizio", "hardware", "dischi", "piano", "controlli", "accesso", "strade", "reteRaw", "dest", "usb", "dopo", "processori", "pause", "soloefi"];
 
-  // ------------------------------------------------------------------ dati derivati
-  const disco = () => (S.dischi || []).find((d) => d.dev === S.scelta.disco) || null;
+  // ------------------------------------------------------------------ percorsi e pagine
+  // il piano di hmlpiano (API.md di F36b), letto nella forma che usano le pagine
+  function piano() {
+    const r = D.piano;
+    if (r && r.strada !== undefined && r.adatto !== undefined) {
+      const d = D.driver || {}, ctl = D.controlli || {}, m = ctl.macos || {}, ac = D.accesso || {};
+      const rr = r.rete || {};
+      const cavo = !!d.network_id && !!d.network;
+      return {
+        strada: !r.adatto || !r.strada ? "nessuna" : r.strada === "hackmate" ? "tahoe" : r.strada,
+        adatto: r.adatto, perche: [r.strada_perche || ""], avvisi: r.avvisi || [], esperti: r.esperti || [],
+        driver: r.driver || {}, metal: d.metal, metal_sicuro: !!(r.driver || {}).metal, metal_perche: (r.driver || {}).perche || "",
+        rete: { tipo: cavo ? "cavo" : rr.wifi || d.wifi ? "wifi" : "usb", nome: cavo ? (d.network_name || d.network_id) : (d.wifi_name || d.wifi || ""),
+                perche: rr.perche || "", wifi_live: rr.wifi_live || "" },
+        audio: (r.audio || {}).driver ? { nome: d.audio_codec || "HDA", perche: r.audio.perche } : null, portatile: !!d.laptop,
+        processori: (r.processori || {}).valore === "tutti" || !(r.processori || {}).valore ? "tutti" : "1",
+        processori_perche: (r.processori || {}).perche || "", processori_n: (d.cpu || {}).threads,
+        licenze: { servono: (r.chiedi || []).includes("licenze"), voci: r.licenze_voci || [], testo: d.licenze_testo || "" },
+        assistenza_mac: r.assistenza !== false, disco: r.disco || null, installa: r.installa || null,
+        utente: ac.utente || "anathema", password_base: ac.password_proposta || BASE_PW, utente_modificabile: !!ac.utente_modificabile,
+        tahoe: { versione: (m.recommended || {}).name || "macOS", riga: m.position || 1, chiavetta_min: 4e9 },
+        ostacoli: (ctl.controlli || []).filter((c) => c.level === "block").map((c) => ({ titolo: c.title, testo: c.detail, fare: c.fix })),
+      };
+    }
+    // senza /api/piano (servizio di F35b): le stesse regole, decise qui da driver e stato
+    const d = D.driver || {}, st = D.stato || {};
+    if (d.name && st.pronto) {
+      return { strada: "anathema", adatto: true, perche: [], driver: { intel: true, metal: false, opengl: false },
+               metal: d.metal, metal_sicuro: false, rete: d.network_id ? { tipo: "cavo", nome: d.network_name || d.network_id }
+                 : d.wifi ? { tipo: "wifi", nome: d.wifi_name || d.wifi } : { tipo: "usb", nome: "" },
+               audio: d.audio ? { nome: d.audio_codec || "HDA" } : null, portatile: !!d.laptop,
+               processori: ((d.cpu || {}).default || "tutti") === "tutti" ? "tutti" : "1", processori_n: (d.cpu || {}).threads,
+               licenze: { servono: false, voci: [] }, assistenza_mac: true, utente: "anathema", password_base: BASE_PW };
+    }
+    const m = (D.controlli || {}).macos || {};
+    if (["ok", "compromise"].includes(m.status)) {
+      return { strada: "tahoe", adatto: true, perche: [], tahoe: { versione: (m.recommended || {}).name || "macOS", riga: m.position || 1, chiavetta_min: 4e9 } };
+    }
+    return { strada: "nessuna", adatto: false, perche: [], ostacoli: [] };
+  }
+  const strada = () => (S.percorso === "auto" ? piano().strada : S.strada || "anathema");
+  const online = () => !!(rete() && rete().online);
+  // GET /api/rete di F36b, letta come la usano le pagine
+  function rete() {
+    const r = D.reteRaw;
+    if (!r) return r;
+    const net = r.internet, schede = r.schede || [];
+    const attiva = schede.find((x) => x.ip);
+    return { online: net ? !!net.ok : !!attiva, via: attiva && attiva.wifi ? "wifi" : "cavo", ssid: r.collegata || "",
+             stage: net ? net.stage : "", messaggio: net ? net.message : "", orologio_corretto: !!(net && net.clock_fixed),
+             apple: net ? net.apple !== false : true, wifi: { presente: !!r.wifi, spento: !!(r.bloccato || {}).hard },
+             cavo: { presente: schede.some((x) => !x.wifi), collegato: schede.some((x) => !x.wifi && x.carrier) } };
+  }
+  // GET /api/controlli più le righe di /api/hardware: il rapporto hardware
+  function rapporto() {
+    const c = D.controlli;
+    if (!c) return c;
+    return { worst_level: c.esito || "ok", checks: c.controlli || [], summary: (D.hardware || {}).righe || [], macos: c.macos || {},
+             stambha: c.stambha || {}, correzioni: Number(c.correzioni) || 0, errore: c.errore || "" };
+  }
+  const batteria = () => ((D.inizio || {}).batteria || {});
+  function servonoLicenze() {
+    const d = D.driver || {};
+    if (!S.opzioni.intel || !d.name) return false;
+    if (S.opzioni.opengl) return true;
+    const scelta = (d.scelte || []).find((x) => x.id === (S.opzioni.metal ? "metal" : "schermo"));
+    return scelta ? !!scelta.licenze : !!((piano().licenze || {}).servono);
+  }
+  const licenzeOk = () => S.licenze.trim().toUpperCase() === "AGREE";
+
+  function passi() {
+    if (!S.percorso) return ["lingua", "home"];
+    const st = strada();
+    const lic = servonoLicenze() ? ["licenze"] : [];
+    if (S.percorso === "auto") {
+      if (st === "anathema") return ["analisi", "disco", "accesso", ...lic, "riepilogo", "installazione", "fine"];
+      if (st === "tahoe") return ["analisi", ...(online() && S.pagina !== "internet" ? [] : ["internet"]), "chiavetta", "riepilogo-t", "strumento", "dopo"];
+      return ["analisi"];
+    }
+    if (st === "anathema") return ["sistema", "computer", "disco", "grafica", "rete-mac", "accesso", ...lic, "riepilogo", "installazione", "fine"];
+    if (st === "tahoe" || st === "stambha") return ["sistema", "computer", "internet", "chiavetta", "riepilogo-t", "strumento", "dopo"];
+    return ["sistema", "computer", "efi", "efi-fine"];
+  }
+  const indice = () => passi().indexOf(S.pagina);
+  const bloccato = () => ["installazione", "fine", "dopo"].includes(S.pagina) ||
+    (S.pagina === "strumento" && !!D.strumentoAperto);
+
+  // ------------------------------------------------------------------ dischi (come in F35a)
+  const disco = () => (D.dischi || []).find((d) => d.dev === S.scelta.disco) || null;
   const posti = (d) => (d && (d.places || (d.free && !Array.isArray(d.free) ? d.free : null))) || null;
-  const minimo = () => (S.stato && S.stato.spazio_minimo) || 36_507_222_016;
+  const minimo = () => (D.stato && D.stato.spazio_minimo) || 36_507_222_016;
 
   function modiPossibili(d) {
     const p = posti(d);
     const liberi = p && p.gpt ? (p.free || []).filter((x) => x.ok) : [];
-    const parti = p && p.gpt ? (p.parts || []).filter((x) => x.ok) : [];
+    const parti = p && p.gpt && S.percorso !== "auto" ? (p.parts || []).filter((x) => x.ok) : [];
     return { intero: true, libero: liberi.length > 0, partizione: parti.length > 0, liberi, parti, p };
   }
-
   function sceltaDove() {
     const d = disco();
     if (!d) return null;
@@ -73,11 +185,17 @@
     if (S.scelta.modo === "partizione" && m.partizione) return { modo: "partizione", parte: m.parti.find((x) => x.n === S.scelta.parte) || m.parti[0] };
     return { modo: "intero" };
   }
-
+  // il disco consigliato nell'automatica: vuoto, poi con spazio libero (non si cancella niente), poi il primo
+  function discoConsigliato() {
+    const ok = (D.dischi || []).filter((d) => d.ok);
+    return ok.find((d) => d.empty && !d.usb) || ok.find((d) => modiPossibili(d).libero && !d.usb) || ok.find((d) => d.empty) ||
+      ok.find((d) => modiPossibili(d).libero) || ok[0] || null;
+  }
   function testoParte(p) { return [p.dev, p.what, p.label ? `«${p.label}»` : "", misura(p.size)].filter(Boolean).join(" "); }
 
+  // ------------------------------------------------------------------ componenti (il tuo computer)
   function componenti() {
-    const d = S.driver || {}, hw = S.hardware || {};
+    const d = D.driver || {}, hw = D.hardware || {};
     const c = [];
     if (d.name) {
       c.push({ icona: "grafica", titolo: t("c_grafica"), nome: d.name, stato: d.needs_mb ? "sp" : "ok",
@@ -103,33 +221,171 @@
              testo: tutti ? t("p_ok", { n: n || "?" }) : t("p_uno") });
     return c;
   }
+  const STATO_ICONA = { ok: "ok", sp: "attenzione", no: "no", assente: "niente", info: "niente" };
+  const STATO_TESTO = { ok: "s_ok", sp: "s_sperimentale", no: "s_no", assente: "s_assente", info: "s_info" };
+  const LIVELLO = { ok: "ok", warn: "sp", block: "no", info: "info" };
 
-  const STATO_ICONA = { ok: "ok", sp: "attenzione", no: "no", assente: "niente" };
-  const STATO_TESTO = { ok: "s_ok", sp: "s_sperimentale", no: "s_no", assente: "s_assente" };
+  function schedaPc() {
+    const hw = D.hardware || {};
+    return `<div class="scheda-pc">
+        <span class="scheda-pc-icona">${ic("computer")}</span>
+        <div><div class="scheda-pc-nome">${h(hw.modello || "")}</div>
+          <div class="scheda-pc-sotto">${[hw.processore, hw.memoria, hw.grafica].filter(Boolean).map(h).join('<span class="punto">·</span>')}</div></div>
+      </div>`;
+  }
+  function avvisoBatteria() {
+    const b = batteria();
+    if (!b.laptop || b.ac !== false) return "";
+    return `<div class="avviso">${ic("batteria")}<div>${h(t("h_batteria", { pc: b.percent ?? "?" }))}</div></div>`;
+  }
+  function interruttore(chiave, on, disattivo = false) {
+    return `<button class="interruttore" role="switch" aria-checked="${on}" data-opzione="${chiave}" ${disattivo ? "disabled" : ""}>
+      <span class="manopola"></span></button>`;
+  }
+  const caricamento = () => `<div class="vuoto-stato"><span class="ruota grande"></span><p>${h(t("caricamento"))}</p></div>`;
 
-  // ------------------------------------------------------------------ viste dei passi
-  function vistaBenvenuto() {
-    const st = S.stato || {};
-    const pronto = st.pronto;
-    const chip = pronto ? `<span class="pillola verde">${ic("ok")}${h(st.dove === "area" ? t("b_pronto_area") : t("b_pronto"))}` +
-      (st.versione ? `<span class="pillola-sec">${h(st.versione)}</span>` : "") + `</span>`
-      : `<span class="pillola gialla">${ic("attenzione")}${h(t("b_non_pronto"))}</span>`;
+  // ------------------------------------------------------------------ pagine: lingua e inizio
+  function vistaLingua() {
+    const voce = (l, nome, sotto) => `<button class="scelta-grande ${S.lingua === l ? "scelta" : ""}" role="radio" aria-checked="${S.lingua === l}" data-lingua-pag="${l}">
+        <span class="scelta-sigla">${l.toUpperCase()}</span><span class="scelta-testo"><strong>${nome}</strong><span>${sotto}</span></span>
+        <span class="radio" aria-hidden="true"></span></button>`;
+    const tastiere = ((D.inizio || {}).tastiere || []).slice(0, 6);
     return `<div class="eroe">
       <div class="eroe-logo">${ICONE.logo}</div>
-      <h1 class="eroe-titolo" id="titolo" tabindex="-1">${h(t("b_titolo"))}</h1>
-      <p class="eroe-testo">${h(t("b_testo"))}</p>
-      <div class="eroe-stato">${chip}</div>
-      <div class="tessere">
-        <div class="tessera">${ic("tempo", "tinta-blu")}<h3>${h(t("b_tempo_t"))}</h3><p>${h(t("b_tempo"))}</p></div>
-        <div class="tessera">${ic("disco", "tinta-verde")}<h3>${h(t("b_disco_t", { gb: misura(minimo()) }))}</h3><p>${h(t("b_disco"))}</p></div>
-        <div class="tessera">${ic("scudo", "tinta-arancio")}<h3>${h(t("b_dati_t"))}</h3><p>${h(t("b_dati"))}</p></div>
+      <h1 class="eroe-titolo" id="titolo" tabindex="-1">Benvenuto · Welcome</h1>
+      <p class="eroe-testo">${h(t("lg_testo"))}</p>
+      <div class="scelte-lingua" role="radiogroup" aria-label="${h(t("lingua"))}">
+        ${voce("it", "Italiano", "macOS in italiano")}${voce("en", "English", "macOS in English")}
       </div>
-      <p class="nota-legale">${h(t("b_nota"))}</p>
-    </div>`;
+      ${tastiere.length ? `<div class="tastiere"><span class="tastiere-titolo">${h(t("lg_tastiera"))}</span>
+        <div class="segm" role="radiogroup" aria-label="${h(t("lg_tastiera"))}">${tastiere.map(([k, nome]) => `<button class="segm-voce ${S.tastiera === k ? "attiva" : ""}" role="radio" aria-checked="${S.tastiera === k}" data-tastiera="${h(k)}" tabindex="${S.tastiera === k ? 0 : -1}">${h(nome)}</button>`).join("")}</div></div>` : ""}
+      <p class="nota-legale">${h(t("b_nota"))}</p></div>`;
   }
 
+  function vistaHome() {
+    const st = D.stato || {}, re = rete(), b = batteria();
+    const chip = (ok, testo, livello) => `<span class="pillola ${ok ? "verde" : livello || "gialla"}">${ic(ok ? "ok" : "attenzione")}${h(testo)}</span>`;
+    const chips = [
+      st.pronto !== undefined ? chip(st.pronto, st.pronto ? (st.dove === "area" ? t("b_pronto_area") : t("b_pronto")) : t("h_non_pronto")) : "",
+      re ? chip(re.online, re.online ? t(re.via === "wifi" ? "h_rete_wifi" : "h_rete_cavo", { nome: re.ssid || "" }) : t("h_rete_no")) : "",
+      b.laptop && b.ac === false ? chip(false, t("h_batteria_breve", { pc: b.percent ?? "?" })) : "",
+    ].join("");
+    const carta = (k, icona, titolo, punti, etichetta) => `
+      <button class="percorso ${S.sceltaHome === k ? "scelto" : ""}" role="radio" aria-checked="${S.sceltaHome === k}" data-percorso="${k}">
+        <span class="percorso-testa"><span class="percorso-icona tinta-${k === "auto" ? "blu" : "verde"}">${ic(icona)}</span>
+          ${etichetta ? `<span class="etichetta e-verde">${h(etichetta)}</span>` : ""}<span class="radio" aria-hidden="true"></span></span>
+        <strong class="percorso-titolo">${h(titolo)}</strong>
+        <ul class="percorso-punti">${punti.map((p) => `<li>${ic("ok")}<span>${h(p)}</span></li>`).join("")}</ul>
+      </button>`;
+    return `<div class="eroe eroe-home">
+      <h1 class="eroe-titolo piccolo-titolo" id="titolo" tabindex="-1">${h(t("h_titolo"))}</h1>
+      <p class="eroe-testo">${h(t("h_testo"))}</p>
+      <div class="eroe-stato">${chips}</div>
+      <div class="percorsi" role="radiogroup" aria-label="${h(t("h_titolo"))}">
+        ${carta("auto", "bacchetta", t("h_auto"), [t("h_auto_1"), t("h_auto_2"), t("h_auto_3")], t("o_consigliato"))}
+        ${carta("esperti", "esperti", t("h_esperti"), [t("h_esperti_1"), t("h_esperti_2"), t("h_esperti_3")])}
+      </div>
+      <p class="nota-legale">${h(t("h_servizi"))}</p></div>`;
+  }
+
+  // ------------------------------------------------------------------ automatica: il piano
+  function rigaPiano(icona, titolo, valore, perche, stato, et) {
+    return `<li class="comp stato-${stato}"><span class="comp-icona">${ic(icona)}</span>
+      <div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(titolo)}</span><span class="comp-nome">${h(valore)}</span></div>
+      ${perche ? `<p>${h(perche)}</p>` : ""}</div>
+      <span class="distintivo d-${stato}">${ic(STATO_ICONA[stato])}${h(et || t(stato === "ok" ? "a_acceso" : stato === "assente" ? "a_spento" : STATO_TESTO[stato]))}</span></li>`;
+  }
+
+  function vistaAnalisi() {
+    if (!D.hardware || D.piano === undefined || D.driver === undefined) return caricamento();
+    const pi = piano(), d = D.driver || {}, o = S.opzioni;
+    let verdetto, righe = "", extra = "";
+    if (pi.strada === "anathema") {
+      verdetto = `<div class="verdetto ok">${ic("ok")}<div><strong>${h(t("a_v_anathema"))}</strong><span>${h((pi.perche || [])[0] || t("a_v_anathema_testo"))}</span></div></div>`;
+      const rete = pi.rete || {};
+      const reteTesto = rete.tipo === "cavo" ? t("a_rete_cavo", { nome: rete.nome }) : rete.tipo === "wifi"
+        ? (rete.wifi_live ? t("a_rete_wifi_live", { nome: rete.nome, rete: rete.wifi_live }) : t("a_rete_wifi", { nome: rete.nome })) : t("a_rete_usb");
+      const n = pi.processori_n || (d.cpu || {}).threads || "?";
+      righe = [
+        rigaPiano("installa", t("a_sistema"), "macOS 27 · Anathema", (D.stato || {}).versione || "", "ok", t("a_scelto")),
+        rigaPiano("grafica", t("o_intel"), d.name || "", t("o_intel_spiega", { nome: d.name || "" }), "ok"),
+        rigaPiano("grafica", t("o_metal"), o.metal ? t("v_si") : t("v_no"), pi.metal_perche || "", o.metal ? "sp" : "assente"),
+        rigaPiano("grafica", t("o_opengl"), t("v_no"), pi.opengl_perche || t("o_opengl_spiega"), "assente"),
+        rigaPiano(rete.tipo === "wifi" ? "wifi" : "rete", t("a_rete"), rete.nome || "—", reteTesto, rete.tipo === "usb" ? "sp" : "ok", rete.tipo === "usb" ? "" : t("s_ok")),
+        rigaPiano("audio", t("c_audio"), pi.audio ? pi.audio.nome : "—", pi.audio ? t("a_ok", { nome: pi.audio.nome }) : t("a_no_audio"), pi.audio ? "ok" : "assente", pi.audio ? t("s_ok") : t("s_assente")),
+        ...(pi.portatile ? [rigaPiano("batteria", t("a_portatile"), t("v_si"), t("a_portatile_testo"), "ok")] : []),
+        rigaPiano("processore", t("c_processori"), o.proc === "tutti" ? t("r_tutti", { n }) : t("r_uno"), pi.processori_perche || "", o.proc === "tutti" ? "ok" : "sp", t("a_scelto")),
+        rigaPiano("assistenza", t("a_assist_mac"), t("a_assist_mac_val"), t("a_assist_mac_testo"), "ok", t("a_scelto")),
+      ].join("");
+      if (servonoLicenze()) extra = `<div class="avviso tenue">${ic("licenza")}<div>${h(t("a_licenze_dopo"))}</div></div>`;
+    } else if (pi.strada === "tahoe") {
+      const ta = pi.tahoe || {};
+      verdetto = `<div class="verdetto info">${ic("strade")}<div><strong>${h(t("a_v_tahoe", { versione: ta.versione || "macOS" }))}</strong><span>${h((pi.perche || [])[0] || "")}</span></div></div>`;
+      righe = [
+        rigaPiano("installa", t("a_sistema"), `${ta.versione || "macOS"} · OpenCore`, t("a_tahoe_sistema"), "ok", t("a_scelto")),
+        rigaPiano("usb", t("a_tahoe_chiavetta"), t("a_tahoe_chiavetta_val", { gb: misura(ta.chiavetta_min || 4e9) }), t("a_tahoe_chiavetta_testo"), "ok"),
+        rigaPiano("rete", "Internet", online() ? t("v_si") : t("a_serve"), t("a_tahoe_internet"), online() ? "ok" : "sp"),
+        rigaPiano("tempo", t("a_tempo"), t("a_tahoe_tempo_val", { min: ta.minuti || "20–40" }), t("a_tahoe_tempo"), "ok"),
+        rigaPiano("disco", t("a_tahoe_disco"), t("a_tahoe_disco_val"), t("a_tahoe_disco_testo"), "ok"),
+      ].join("");
+    } else {
+      verdetto = `<div class="verdetto no">${ic("no")}<div><strong>${h(t("a_v_nessuna"))}</strong><span>${h((pi.perche || [])[0] || "")}</span></div></div>`;
+      righe = (pi.ostacoli || []).map((x) => `<li class="comp stato-no"><span class="comp-icona">${ic("no")}</span>
+        <div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(x.titolo)}</span></div>${x.testo ? `<p>${h(x.testo)}</p>` : ""}
+        ${x.fare ? `<p class="fare"><strong>${h(t("cosa_fare"))}</strong> ${h(x.fare)}</p>` : ""}</div></li>`).join("");
+      extra = `<div class="bottoni-riga">
+        <button class="bottone" data-servizio="rapporto">${ic("rapporto")}${h(t("a_salva_rapporto"))}</button>
+        <button class="bottone" data-servizio="assistenza">${ic("assistenza")}${h(t("a_chiedi_aiuto"))}</button>
+        <button class="bottone" data-azione="a-esperti">${ic("esperti")}${h(t("a_prova_esperti"))}</button></div>`;
+    }
+    return `${schedaPc()}${avvisoBatteria()}${verdetto}
+      ${pi.strada !== "nessuna" ? `<h2 class="titoletto">${h(t("a_scelte"))}</h2>` : `<h2 class="titoletto">${h(t("a_ostacoli"))}</h2>`}
+      <ul class="elenco-comp">${righe}</ul>${extra}
+      ${pi.strada !== "nessuna" ? `<div class="legenda"><span class="tenue">${h(t("a_cambia_nota"))}</span>
+        <button class="collegamento" data-azione="a-esperti">${h(t("a_cambia"))} ${ic("freccia")}</button></div>` : ""}`;
+  }
+
+  // ------------------------------------------------------------------ esperti: la strada
+  function vistaSistema() {
+    if (D.controlli === undefined || D.strade === undefined) return caricamento();
+    const pi = piano(), rap = rapporto() || {}, st = D.stato || {};
+    const sv = {};
+    ((D.strade || {}).strade || []).forEach((x) => { sv[x.id === "hackmate" ? "tahoe" : x.id] = x; });
+    const tagS = (k) => {
+      const x = sv[k];
+      if (!x) return null;
+      const cls = { consigliata: "e-verde", possibile: "e-vuoto", sperimentale: "e-giallo", non_adatta: "e-rosso" }[x.esito] || "e-vuoto";
+      return `<span class="etichetta ${cls}">${h(t("s_esito_" + x.esito))}</span>`;
+    };
+    const perche = (k, base) => (sv[k] && sv[k].perche) || base;
+    const stv = (rap.stambha || {}).verdict;
+    const m = rap.macos || {};
+    const tag = (ok, testo, cls) => `<span class="etichetta ${cls || (ok ? "e-verde" : "e-giallo")}">${h(testo)}</span>`;
+    const voci0 = [
+      ["anathema", "installa", t("s_anathema"), t("s_anathema_testo"),
+       pi.strada === "anathema" ? tag(true, t("s_adatto")) : !st.pronto ? tag(false, t("h_non_pronto")) : tag(false, t("s_senza_driver"))],
+      ["tahoe", "usb", t("s_tahoe"), t("s_tahoe_testo", { versione: (m.recommended || {}).name || "macOS" }),
+       ["ok", "compromise"].includes(m.status) ? tag(true, t("s_consigliato", { versione: (m.recommended || {}).name || "" })) : tag(false, t("s_non_adatto"), "e-rosso")],
+      ["stambha", "strade", t("s_stambha"), t("s_stambha_testo"),
+       stv === "ok" ? tag(true, t("s_requisiti")) : stv === "experimental" ? tag(false, t("s_grafica_sp")) : tag(false, t("s_non_adatto"), "e-rosso")],
+      ["soloefi", "cartella", t("s_soloefi"), t("s_soloefi_testo"), ""],
+    ];
+    const voci = voci0.map(([k, icona, titolo, testo, et]) => [k, icona, titolo, perche(k, testo), tagS(k) ?? et]);
+    return `<div class="strade" role="radiogroup" aria-label="${h(t("p_sistema"))}">${voci.map(([k, icona, titolo, testo, et]) => `
+      <button class="strada ${S.strada === k ? "scelta" : ""}" role="radio" aria-checked="${S.strada === k}" data-strada="${k}" tabindex="${S.strada === k ? 0 : -1}">
+        <span class="disco-icona">${ic(icona)}</span>
+        <span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(titolo)}</span>${et}</span>
+          <span class="disco-meta">${h(testo)}</span></span><span class="radio" aria-hidden="true"></span></button>`).join("")}</div>
+      ${S.strada === "anathema" && !st.pronto ? `<div class="avvisi"><div class="avviso">${ic("attenzione")}<div>${h(t("s_anathema_prepara"))}
+        <button class="collegamento in-linea" data-esci="anathema">${h(t("s_apri_guida"))}</button></div></div></div>` : ""}
+      ${S.strada === "stambha" && stv === "no" ? `<div class="avvisi"><div class="avviso rosso">${ic("attenzione")}<div>${h(t("s_stambha_no"))}</div></div></div>` : ""}`;
+  }
+
+  // ------------------------------------------------------------------ il tuo computer (esperti)
   function vistaComputer() {
-    const hw = S.hardware || {};
+    if (strada() !== "anathema") return vistaRapporto(false);
+    if (!D.hardware || D.driver === undefined) return caricamento();
+    const hw = D.hardware || {};
     const righe = componenti().map((c) => `
       <li class="comp stato-${c.stato}">
         <span class="comp-icona">${ic(c.icona)}</span>
@@ -140,12 +396,7 @@
         <span class="distintivo d-${c.stato}">${ic(STATO_ICONA[c.stato])}${h(t(STATO_TESTO[c.stato]))}</span>
       </li>`).join("");
     const dettagli = (hw.righe || []).map(([k, v]) => `<div class="dett-riga"><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("");
-    return `
-      <div class="scheda-pc">
-        <span class="scheda-pc-icona">${ic("computer")}</span>
-        <div><div class="scheda-pc-nome">${h(hw.modello || "")}</div>
-          <div class="scheda-pc-sotto">${[hw.processore, hw.memoria, hw.grafica].filter(Boolean).map(h).join('<span class="punto">·</span>')}</div></div>
-      </div>
+    return `${schedaPc()}
       <ul class="elenco-comp">${righe}</ul>
       <div class="legenda">
         <span>${ic("ok", "c-verde")}${h(t("c_legenda_ok"))}</span>
@@ -156,6 +407,7 @@
       ${S.dettagli ? `<dl class="dettagli">${dettagli}</dl>` : ""}`;
   }
 
+  // ------------------------------------------------------------------ disco
   function tipoSegmento(p) {
     const w = (p.what || "").toLowerCase();
     if (/efi|msr|ripristino|recovery|swap/.test(w)) return "sys";
@@ -164,7 +416,6 @@
     if (/ext|btrfs|xfs|linux/.test(w)) return "lin";
     return "alt";
   }
-
   function barra(d) {
     const p = posti(d);
     const dove = sceltaDove();
@@ -178,8 +429,7 @@
     }
     if (dove.modo === "intero") seg = [{ k: "nuovo", nome: t("d_qui"), size: d.size, nuovo: true }];
     const tot = seg.reduce((a, s) => a + s.size, 0) || 1;
-    const minimo = 1.4;
-    let pesi = seg.map((s) => Math.max(minimo, (s.size / tot) * 100));
+    let pesi = seg.map((s) => Math.max(1.4, (s.size / tot) * 100));
     const somma = pesi.reduce((a, b) => a + b, 0);
     pesi = pesi.map((x) => (x / somma) * 100);
     const celle = seg.map((s, i) => {
@@ -194,17 +444,19 @@
     return `<div class="barra" role="img" aria-label="${h(seg.map((s) => s.nome + " " + misura(s.size)).join(", "))}">${celle}</div>
       ${legenda ? `<div class="barra-legenda">${legenda}</div>` : ""}`;
   }
-
   function vistaDisco() {
-    const dischi = S.dischi || [];
+    const dischi = D.dischi;
+    if (!dischi) return caricamento();
     if (!dischi.some((d) => d.ok)) {
       return `<div class="vuoto-stato">${ic("disco")}<p>${h(t("d_nessuno", { gb: misura(minimo()) }))}</p>
         <button class="bottone" data-azione="cerca">${h(t("d_cerca"))}</button></div>`;
     }
+    const cons = S.percorso === "auto" ? discoConsigliato() : null;
     const schede = dischi.map((d) => {
       const icona = d.kind === "usb" ? "usb" : d.kind === "nvme" ? "nvme" : "ssd";
       const sel = d.dev === S.scelta.disco;
       const chips = [];
+      if (cons && cons.dev === d.dev) chips.push(`<span class="etichetta e-verde">${h(t("o_consigliato"))}</span>`);
       if (d.windows) chips.push(`<span class="etichetta e-win">${h(t("d_con_windows"))}</span>`);
       if (d.macos) chips.push(`<span class="etichetta e-mac">${h(t("d_con_macos"))}</span>`);
       if (d.empty) chips.push(`<span class="etichetta e-vuoto">${h(t("d_vuoto"))}</span>`);
@@ -221,15 +473,18 @@
         ${d.ok ? '<span class="radio" aria-hidden="true"></span>' : ""}
       </button>`;
     }).join("");
-    return `<div class="dischi" role="radiogroup" aria-label="${h(t("p_disco"))}">${schede}</div>${pannelloDisco()}`;
+    const pd = S.percorso === "auto" ? piano().disco : null;
+    return `${pd && pd.perche ? `<div class="avviso tenue primo-avviso">${ic("bacchetta")}<div>${h(pd.perche)}</div></div>` : ""}
+      <div class="dischi" role="radiogroup" aria-label="${h(t("p_disco"))}">${schede}</div>${pannelloDisco()}
+      <p class="tenue piccolo nota-sotto">${h(t("d_manca"))}</p>`;
   }
-
   function pannelloDisco() {
     const d = disco();
     if (!d) return "";
     const m = modiPossibili(d);
     const dove = sceltaDove();
-    const segm = ["intero", "libero", "partizione"].map((k) => {
+    const modi = S.percorso === "auto" ? ["intero", "libero"] : ["intero", "libero", "partizione"];
+    const segm = modi.map((k) => {
       const ok = m[k];
       const on = dove.modo === k;
       return `<button class="segm-voce ${on ? "attiva" : ""}" role="radio" aria-checked="${on}" data-modo="${k}"
@@ -256,6 +511,7 @@
         `${d.windows ? ` ${h(t("d_via_windows"))}` : ""}${d.macos ? ` ${h(t("d_via_macos"))}` : ""}` +
         `${(d.contents || []).length ? `<span class="sotto">${h(d.contents.join(" · "))}</span>` : ""}</div></div>`);
       if (p && !p.gpt && p.why && !d.empty) avvisi.push(`<div class="avviso">${ic("attenzione")}<div>${h(t("d_solo_intero", { perche: p.why }))}</div></div>`);
+      if (S.percorso === "auto" && !d.empty && !m.libero) avvisi.push(`<div class="avviso tenue">${ic("esperti")}<div>${h(t("d_auto_partizione"))}</div></div>`);
     } else {
       const resta = (p.keep || []).filter((k) => !(dove.modo === "partizione" && dove.parte && k.startsWith(dove.parte.dev + " ")));
       if (dove.modo === "partizione") {
@@ -265,62 +521,143 @@
       avvisi.push(`<div class="avviso tenue">${ic("chiave")}<div>${h(p.esp ? t("d_efi_usa") : t("d_efi_nuova"))}</div></div>`);
     }
     if ((d.open || []).length) avvisi.push(`<div class="avviso tenue">${ic("attenzione")}<div>${h(t("d_aperte", { cosa: d.open.join(", ") }))}</div></div>`);
-    const nonPuo = [];
-    if (!m.libero && p && p.gpt) nonPuo.push(t("d_non_libero", { gb: misura(p.need_free) }));
     return `<div class="pannello" id="pannello-disco">
       <div class="pannello-testa"><h2>${h(t("d_come"))}</h2>
         <div class="segm" role="radiogroup" aria-label="${h(t("d_come"))}">${segm}</div></div>
-      <p class="spiega">${h(t("d_" + dove.modo + "_spiega"))}${nonPuo.length && dove.modo === "intero" ? "" : ""}</p>
+      <p class="spiega">${h(t("d_" + dove.modo + "_spiega"))}</p>
       ${barra(d)}
       ${scelte}
       <div class="avvisi">${avvisi.join("")}</div>
     </div>`;
   }
 
-  function interruttore(chiave, on, disattivo = false) {
-    return `<button class="interruttore" role="switch" aria-checked="${on}" data-opzione="${chiave}" ${disattivo ? "disabled" : ""}>
-      <span class="manopola"></span></button>`;
+  // ------------------------------------------------------------------ esperti: grafica, rete, avvio e accesso
+  function vistaGrafica() {
+    const d = D.driver || {}, o = S.opzioni, pi = piano();
+    const metalOk = d.name && !["no", "never"].includes(d.metal || "never");
+    if (!d.name) return `<div class="lista-inset"><div class="riga-opz spenta"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_intel"))}</div><p>${h(t("g_no"))}</p></div></div></div>`;
+    const accel = { desktop: t("g_metal_desktop"), shaders: t("g_metal_shaders"), never: t("m_mai") }[d.metal] || t("m_no");
+    return `
+      <section class="gruppo"><h2>${ic("grafica")}${h(t("o_grafica"))} · ${h(d.name)}</h2><div class="lista-inset">
+      <div class="riga-opz"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_intel"))}<span class="etichetta e-verde">${h(t("o_consigliato"))}</span></div>
+        <p>${h(t("o_intel_spiega", { nome: d.name }))} ${h(d.simulated ? t("g_simulatore") : t("g_mai"))}</p></div>${interruttore("intel", o.intel)}</div>
+      <div class="riga-opz ${!o.intel || !metalOk ? "spenta" : ""}"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_metal"))}<span class="etichetta e-giallo">${h(t("o_sperimentale"))}</span>${pi.metal_sicuro ? `<span class="etichetta e-verde">${h(t("g_provato_vero"))}</span>` : ""}</div>
+        <p>${h(accel)}</p></div>${interruttore("metal", o.intel && metalOk && o.metal, !o.intel || !metalOk)}</div>
+      <div class="riga-opz ${!o.intel || !d.opengl ? "spenta" : ""}"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_opengl"))}<span class="etichetta e-giallo">${h(t("o_sperimentale"))}</span></div>
+        <p>${h(d.opengl ? t("g_opengl_lungo") : t("o_non_disponibile"))}</p></div>${interruttore("opengl", o.intel && d.opengl && o.opengl, !o.intel || !d.opengl)}</div>
+      </div></section>
+      <div class="avvisi">
+        <div class="avviso tenue">${ic("computer")}<div>${h(d.laptop ? t("g_dove_portatile") : t("g_dove_fisso"))}</div></div>
+        ${d.needs_mb ? `<div class="avviso">${ic("attenzione")}<div>${h(t("g_memoria", { nome: d.name, mb: d.needs_mb }))}</div></div>` : ""}
+        ${servonoLicenze() ? `<div class="avviso tenue">${ic("licenza")}<div>${h(t("a_licenze_dopo"))}</div></div>` : ""}
+        <div class="avviso tenue">${ic("aggiorna")}<div>${h(t("g_rifare"))}</div></div>
+      </div>`;
   }
 
-  function vistaOpzioni() {
-    const d = S.driver || {}, o = S.opzioni;
-    const cpu = d.cpu || {};
-    const n = cpu.threads || cpu.cores || "?";
-    const metalOk = d.name && !["no", "never"].includes(d.metal || "never");
-    const grafica = d.name ? `
-      <div class="riga-opz"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_intel"))}<span class="etichetta e-verde">${h(t("o_consigliato"))}</span></div>
-        <p>${h(t("o_intel_spiega", { nome: d.name }))}</p></div>${interruttore("intel", o.intel)}</div>
-      <div class="riga-opz ${!o.intel || !metalOk ? "spenta" : ""}"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_metal"))}<span class="etichetta e-giallo">${h(t("o_sperimentale"))}</span></div>
-        <p>${h(metalOk ? t("o_metal_spiega") : d.metal === "no" ? t("m_no") : t("m_mai"))}</p></div>${interruttore("metal", o.intel && metalOk && o.metal, !o.intel || !metalOk)}</div>
-      <div class="riga-opz ${!o.intel || !d.opengl ? "spenta" : ""}"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_opengl"))}<span class="etichetta e-giallo">${h(t("o_sperimentale"))}</span></div>
-        <p>${h(d.opengl ? t("o_opengl_spiega") : t("o_non_disponibile"))}</p></div>${interruttore("opengl", o.intel && d.opengl && o.opengl, !o.intel || !d.opengl)}</div>`
-      : `<div class="riga-opz spenta"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("o_intel"))}</div><p>${h(t("g_no"))}</p></div></div>`;
+  function campiWifi() {
+    const re = rete() || {}, o = S.opzioni, pi = piano(), live = (pi.rete || {}).wifi_live || (re.via === "wifi" ? re.ssid : "");
     const corta = o.wifiPass && o.wifiPass.length < 8;
-    const wifi = d.wifi ? `
-      <p class="gruppo-nota">${h(t("o_wifi_spiega"))}</p>
+    const stessa = live ? `<div class="riga-opz pad0"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("w_stessa", { rete: live }))}</div>
+        <p>${h(t("w_stessa_testo"))}</p></div>${interruttore("wifiStessa", o.wifiStessa)}</div>` : "";
+    if (live && o.wifiStessa) return stessa;
+    return `${stessa}
       <div class="campi">
         <label class="campo"><span>${h(t("o_wifi_nome"))}</span><input id="wifi-nome" type="text" autocomplete="off" spellcheck="false" value="${h(o.wifiNome)}" maxlength="32"></label>
         <label class="campo"><span>${h(t("o_wifi_password"))}</span>
           <span class="campo-pw"><input id="wifi-pass" type="${o.mostra ? "text" : "password"}" autocomplete="off" spellcheck="false" value="${h(o.wifiPass)}" maxlength="63" ${corta ? 'aria-invalid="true"' : ""}>
           <button class="occhio" data-azione="mostra" aria-pressed="${o.mostra}" aria-label="${h(t("o_wifi_mostra"))}" title="${h(t("o_wifi_mostra"))}">${ic("occhio")}</button></span></label>
       </div>
-      <p class="errore-campo" id="wifi-errore">${corta ? h(t("o_wifi_corta")) : ""}</p>`
-      : `<p class="gruppo-nota">${h(t("o_wifi_no"))}</p>`;
-    const proc = `
-      <div class="segm largo" role="radiogroup" aria-label="${h(t("o_proc"))}">
-        ${["tutti", "1"].map((k) => `<button class="segm-voce ${o.proc === k ? "attiva" : ""}" role="radio" aria-checked="${o.proc === k}" data-proc="${k}" tabindex="${o.proc === k ? 0 : -1}">${h(k === "tutti" ? t("o_proc_tutti", { n }) : t("o_proc_uno"))}</button>`).join("")}
-      </div>
-      <p class="gruppo-nota">${h(o.proc === "tutti" ? t("o_proc_spiega_tutti") : t("o_proc_spiega_uno"))}</p>`;
+      <p class="errore-campo" id="wifi-errore">${corta ? h(t("o_wifi_corta")) : ""}</p>`;
+  }
+
+  function vistaReteMac() {
+    const d = D.driver || {};
+    const comps = componenti().filter((c) => ["rete", "wifi", "audio"].includes(c.icona)).map((c) => `
+      <li class="comp stato-${c.stato}"><span class="comp-icona">${ic(c.icona)}</span>
+        <div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(c.titolo)}</span><span class="comp-nome">${h(c.nome)}</span></div><p>${h(c.testo)}</p></div>
+        <span class="distintivo d-${c.stato}">${ic(STATO_ICONA[c.stato])}${h(t(STATO_TESTO[c.stato]))}</span></li>`).join("");
+    return `<ul class="elenco-comp">${comps}</ul>
+      ${!d.network_id ? `<div class="avvisi"><div class="avviso tenue">${ic("usb")}<div>${h(t("rm_usb"))}</div></div></div>` : ""}
+      ${d.laptop ? `<div class="avvisi"><div class="avviso tenue">${ic("batteria")}<div>${h(t("a_portatile_testo"))}</div></div></div>` : ""}
+      <section class="gruppo spazio-su"><h2>${ic("wifi")}${h(t("rm_wifi"))}</h2><div class="lista-inset pad">
+        ${d.wifi ? `<p class="gruppo-nota">${h(t("rm_wifi_spiega"))}</p>${campiWifi()}` : `<p class="gruppo-nota">${h(t("o_wifi_no"))}</p>`}
+      </div></section>`;
+  }
+
+  function erroreUtente(nome) {
+    if (!/^[a-z][a-z0-9]{0,30}$/.test(nome)) return t("u_errore_nome");
+    return "";
+  }
+  function errorePassword(pw) {
+    if (!/^[\x20-\x7e]*$/.test(pw)) return t("u_errore_segni");
+    if (pw !== pw.trim()) return t("u_errore_spazi");
+    if (pw.length < 8 || pw.length > 64) return t("u_errore_lunga");
+    return "";
+  }
+  function tastiCheCambiano(pw) {
+    const it = S.lingua === "it";
+    const set = new Set([...pw].filter((c) => (it ? "\\|<>~`{}".includes(c) : !/[A-Za-z0-9]/.test(c) && !"!$%,.".includes(c))));
+    return [...set].sort().join(" ");
+  }
+  function accessoOk() { return !erroreUtente(S.accesso.utente) && !errorePassword(S.accesso.password); }
+
+  function vistaAccesso() {
+    const a = S.accesso, o = S.opzioni, d = D.driver || {}, pi = piano();
+    const eu = erroreUtente(a.utente), ep = errorePassword(a.password), cambia = ep ? "" : tastiCheCambiano(a.password);
+    const base = a.password === (pi.password_base || BASE_PW);
+    const n = (d.cpu || {}).threads || (d.cpu || {}).cores || "?";
+    const proc = S.percorso === "esperti" ? `
+      <section class="gruppo"><h2>${ic("processore")}${h(t("o_proc"))}</h2><div class="lista-inset pad">
+        <div class="segm largo" role="radiogroup" aria-label="${h(t("o_proc"))}">
+          ${["tutti", "1"].map((k) => `<button class="segm-voce ${o.proc === k ? "attiva" : ""}" role="radio" aria-checked="${o.proc === k}" data-proc="${k}" tabindex="${o.proc === k ? 0 : -1}">${h(k === "tutti" ? t("o_proc_tutti", { n }) : t("o_proc_uno"))}</button>`).join("")}
+        </div>
+        <p class="gruppo-nota">${h(o.proc === "tutti" ? t("o_proc_spiega_tutti") : t("o_proc_spiega_uno"))} ${h(t("u_proc_salva"))}</p></div></section>` : "";
+    const wifiAuto = S.percorso === "auto" && (pi.rete || {}).tipo === "wifi" && d.wifi ? `
+      <section class="gruppo"><h2>${ic("wifi")}${h(t("rm_wifi"))}</h2><div class="lista-inset pad">
+        <p class="gruppo-nota">${h(t("u_wifi_auto"))}</p>${campiWifi()}</div></section>` : "";
+    const assistE = S.percorso === "esperti" ? `<div class="lista-inset spazio-su"><div class="riga-opz"><div class="riga-opz-testo">
+        <div class="riga-opz-titolo">${h(t("a_assist_mac"))}<span class="etichetta e-verde">${h(t("o_consigliato"))}</span></div>
+        <p>${h(t("a_assist_mac_testo"))}</p></div>${interruttore("assistMac", o.assistMac)}</div></div>` : "";
     return `
-      <section class="gruppo"><h2>${ic("grafica")}${h(t("o_grafica"))}</h2><div class="lista-inset">${grafica}</div></section>
-      <div class="due-colonne">
-        <section class="gruppo"><h2>${ic("wifi")}${h(t("o_wifi"))}</h2><div class="lista-inset pad">${wifi}</div></section>
-        <section class="gruppo"><h2>${ic("processore")}${h(t("o_proc"))}</h2><div class="lista-inset pad">${proc}</div></section>
+      <section class="gruppo"><h2>${ic("utente")}${h(t("u_entrare"))}</h2><div class="lista-inset pad">
+        <div class="campi">
+          <label class="campo"><span>${h(t("u_nome"))}</span><input id="utente" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(a.utente)}" maxlength="31" ${eu ? 'aria-invalid="true"' : ""}></label>
+          <label class="campo"><span>${h(t("u_password"))}</span>
+            <span class="campo-pw"><input id="password" class="mono" type="${a.mostra ? "text" : "password"}" autocomplete="off" spellcheck="false" value="${h(a.password)}" maxlength="64" ${ep ? 'aria-invalid="true"' : ""}>
+            <button class="occhio" data-azione="mostra-pw" aria-pressed="${a.mostra}" aria-label="${h(t("o_wifi_mostra"))}" title="${h(t("o_wifi_mostra"))}">${ic("occhio")}</button></span></label>
+        </div>
+        <p class="errore-campo" id="accesso-errore">${h(eu || ep)}</p>
+        <div id="accesso-note">${noteAccesso(base, cambia)}</div>
+      </div></section>
+      ${wifiAuto}${proc}${assistE}`;
+  }
+  function noteAccesso(base, cambia) {
+    return `${base ? `<div class="avviso spazio-su-p">${ic("attenzione")}<div>${h(t("u_base"))}</div></div>`
+      : `<div class="avviso verde spazio-su-p">${ic("scudo")}<div>${h(t("u_tua"))} <button class="collegamento in-linea" data-azione="pw-base">${h(t("u_usa_base"))}</button></div></div>`}
+      ${cambia ? `<div class="avviso tenue spazio-su-p">${ic("attenzione")}<div>${h(t("u_tasti", { segni: cambia }))}</div></div>` : ""}
+      <p class="gruppo-nota spazio-su-p">${h(t("u_admin"))}</p>`;
+  }
+
+  function vistaLicenze() {
+    const lic = piano().licenze || {};
+    const voci = (lic.voci || []).map((v) => `<li class="comp"><span class="comp-icona">${ic("licenza")}</span><div class="comp-testo">
+        <div class="comp-riga"><span class="comp-titolo">${h(v.nome)}</span>${v.dimensione ? `<span class="comp-nome">${h(misura(v.dimensione))}</span>` : ""}</div></div></li>`);
+    if (S.opzioni.opengl) voci.push(`<li class="comp"><span class="comp-icona">${ic("licenza")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("l_tahoe"))}</span><span class="comp-nome">1,7 GB</span></div></div></li>`);
+    const giusto = licenzeOk();
+    return `<p class="testo-lungo">${h(lic.testo || t("l_testo_base"))}</p>
+      <ul class="elenco-comp">${voci.join("")}</ul>
+      <div class="avvisi"><div class="avviso tenue">${ic("scudo")}<div>${h(t("l_regole"))}</div></div></div>
+      <div class="conferma ${giusto ? "giusta" : ""}">
+        <label for="licenze">${h(t("l_scrivi"))}<span class="mono nome-disco">AGREE</span></label>
+        <div class="conferma-riga"><input id="licenze" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(S.licenze)}" placeholder="AGREE">
+          <span class="conferma-ok">${giusto ? ic("ok") + h(t("l_accettate")) : ""}</span></div>
+        <p class="tenue piccolo">${h(t("l_oppure"))} <button class="collegamento in-linea" data-azione="senza-driver">${h(t("l_senza"))}</button></p>
       </div>`;
   }
 
+  // ------------------------------------------------------------------ riepilogo e installazione
   function riepilogo() {
-    const d = disco(), dove = sceltaDove(), o = S.opzioni, drv = S.driver || {};
+    const d = disco(), dove = sceltaDove(), o = S.opzioni, drv = D.driver || {};
     const p = posti(d) || {};
     let doveTesto, resta = [], via = [];
     if (dove.modo === "intero") {
@@ -334,19 +671,20 @@
       via = [testoParte(dove.parte)];
       resta = (p.keep || []).filter((k) => !k.startsWith(dove.parte.dev + " "));
     }
+    const metalOn = o.intel && o.metal && !["no", "never"].includes(drv.metal);
     const graf = !drv.name ? t("g_no") : !o.intel ? `${t("o_intel")}: ${t("r_ok_spento")}` :
-      [t("o_intel"), `Metal${o.metal && !["no", "never"].includes(drv.metal) ? "" : ": " + t("r_ok_spento")}`,
-       `OpenGL${o.opengl && drv.opengl ? "" : ": " + t("r_ok_spento")}`].join(" · ");
+      [t("o_intel"), `Metal${metalOn ? "" : ": " + t("r_ok_spento")}`, `OpenGL${o.opengl && drv.opengl ? "" : ": " + t("r_ok_spento")}`].join(" · ");
     const n = (drv.cpu || {}).threads || (drv.cpu || {}).cores || "?";
-    return { d, dove, doveTesto, resta, via, graf, wifi: drv.wifi && o.wifiNome ? o.wifiNome : t("r_wifi_no"),
-             proc: o.proc === "tutti" ? t("r_tutti", { n }) : t("r_uno") };
+    const live = (piano().rete || {}).wifi_live;
+    const wifi = !drv.wifi ? t("r_wifi_no") : live && o.wifiStessa ? t("r_wifi_stessa", { rete: live }) : o.wifiNome ? o.wifiNome : t("r_wifi_no");
+    return { d, dove, doveTesto, resta, via, graf, wifi, proc: o.proc === "tutti" ? t("r_tutti", { n }) : t("r_uno") };
   }
-
   function vistaRiepilogo() {
-    const r = riepilogo();
+    const r = riepilogo(), a = S.accesso;
     const giusto = S.conferma.trim() === r.d.name;
     const riga = (icona, etichetta, valore, cls = "") => `<div class="rie-riga ${cls}">${ic(icona)}<dt>${h(etichetta)}</dt><dd>${valore}</dd></div>`;
     const elenco = (xs, vuoto) => (xs.length ? `<ul>${xs.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : `<span class="tenue">${h(vuoto)}</span>`);
+    const base = a.password === (piano().password_base || BASE_PW);
     return `
       <dl class="riepilogo">
         ${riga("disco", t("r_disco"), `<strong>${h(r.d.model)}</strong> <span class="tenue">${h(misura(r.d.size))} · <span class="mono">${h(r.d.dev)}</span></span>`)}
@@ -356,6 +694,9 @@
         ${riga("grafica", t("r_driver"), h(r.graf))}
         ${riga("wifi", t("r_wifi"), h(r.wifi))}
         ${riga("processore", t("r_proc"), h(r.proc))}
+        ${riga("utente", t("r_accesso"), `<span class="mono">${h(a.utente)}</span> · ${h(base ? t("r_pw_base") : t("r_pw_tua"))}`)}
+        ${riga("assistenza", t("a_assist_mac"), h(S.opzioni.assistMac ? t("a_assist_mac_val") : t("r_ok_spento")))}
+        ${servonoLicenze() ? riga("licenza", t("r_licenze"), h(t("r_licenze_ok"))) : ""}
       </dl>
       <div class="conferma ${giusto ? "giusta" : ""}">
         <label for="conferma">${h(t("r_conferma", { nome: "" }))}<span class="mono nome-disco">${h(r.d.name)}</span></label>
@@ -364,13 +705,11 @@
         <p class="tenue piccolo" id="conferma-nota">${h(t("r_conferma_hint"))}</p>
       </div>`;
   }
-
   function nomePasso(id) {
     const n = (S.prog && S.prog.etichette && S.prog.etichette[id]) || PASSI[id];
     if (!n) return id;
     return Array.isArray(n) ? n[S.lingua === "en" ? 1 : 0] : n;
   }
-
   function contiAvanzamento() {
     const pr = S.prog || {};
     const previsti = pr.previsti || [];
@@ -382,11 +721,10 @@
     const perc = pr.finished ? 100 : Math.min(99, Math.round(((fattiMin + (corrente ? corrente[1] * 0.35 : 0)) / tot) * 100));
     return { previsti, fatti, tot, restano: Math.max(0, tot - fattiMin), perc };
   }
-
   function vistaInstallazione() {
     const pr = S.prog || {};
     const c = contiAvanzamento();
-    const passi = c.previsti.map(([id, m]) => {
+    const passiI = c.previsti.map(([id, m]) => {
       const f = c.fatti.get(id);
       const stato = pr.failed === id ? "errore" : f ? "fatto" : pr.current === id ? "corrente" : "attesa";
       const segno = stato === "fatto" ? ic("ok") : stato === "errore" ? ic("no") : stato === "corrente" ? '<span class="ruota"></span>' : '<span class="cerchietto"></span>';
@@ -401,15 +739,13 @@
         <div class="avanz-barra ${pr.failed ? "ferma" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${c.perc}" aria-label="${h(t("i_titolo"))}"><div class="avanz-pieno" data-larghezza="${c.perc}"></div></div>
       </div>
       ${errore}
-      <ol class="passi-i">${passi}</ol>`;
+      <ol class="passi-i">${passiI}</ol>`;
   }
-
   function vistaFine() {
-    const u = S.utente || {};
+    const u = D.utente || {};
     const d = disco();
-    const voce = d && d.usb ? (S.lingua === "en" ? "UEFI: " : "UEFI: ") + (d.model || d.name) : t("f_voce_interno");
+    const voce = d && d.usb ? "UEFI: " + (d.model || d.name) : t("f_voce_interno");
     return `
-      <div class="fine-testa"><span class="fine-segno">${ic("ok")}</span></div>
       <div class="credenziali">
         <div class="cred"><span class="cred-etichetta">${h(t("f_utente"))}</span><span class="cred-valore mono">${h(u.utente || "")}</span></div>
         <div class="cred"><span class="cred-etichetta">${h(t("f_password"))}</span><span class="cred-valore mono">${h(u.password || "")}</span></div>
@@ -420,21 +756,303 @@
           <li>${h(t("f_1"))}</li><li>${h(t("f_2"))}</li>
           <li>${h(t("f_3", { voce }))}</li><li>${h(t("f_4"))}</li>
         </ol></section>
+      <div class="avvisi"><div class="avviso tenue">${ic("strumenti")}<div>${h(t("f_se_non_parte"))}</div></div></div>
       <p class="tenue piccolo">${h(t("f_rapporto"))}</p>`;
+  }
+
+  // ------------------------------------------------------------------ Tahoe e Stambha: chiavetta, HackMate, dopo
+  const nomeStrumento = () => (strada() === "stambha" ? "Stambha" : "HackMate");
+  const minimoUsb = () => (strada() === "stambha" ? 8e9 : (piano().tahoe || {}).chiavetta_min || 4e9);
+  const usbElenco = () => ((D.usb || {}).chiavette || []);
+  const usbScelta = () => usbElenco().find((x) => x.name === S.usb) || {};
+  function usbUsabile(u) { return u.ok !== false && (u.size || 0) >= minimoUsb(); }
+  function vistaChiavetta() {
+    if (!D.usb) return caricamento();
+    const us = usbElenco();
+    if (!us.length) return `<div class="vuoto-stato">${ic("usb")}<p>${h(t("k_nessuna"))}</p></div>`;
+    const ord = [...us].sort((a, b) => (usbUsabile(b) - usbUsabile(a)) || (a.boot - b.boot));
+    return `<p class="testo-lungo">${h(t("k_testo"))} ${h(D.usb.spiegazione || "")}</p>
+      <div class="dischi" role="radiogroup" aria-label="${h(t("p_chiavetta"))}">${ord.map((u) => {
+        const ok = usbUsabile(u), sel = S.usb === u.name;
+        const why = !ok ? (u.why || t("k_piccola", { gb: misura(minimoUsb()) })) : u.boot ? (u.avviso || t("k_live")) : u.contenuto;
+        return `<button class="disco ${sel ? "scelto" : ""} ${ok ? "" : "spento"}" role="radio" aria-checked="${sel}" ${ok ? `data-usb="${h(u.name)}" tabindex="${sel ? 0 : -1}"` : "disabled"}>
+          <span class="disco-icona">${ic("usb")}</span>
+          <span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(u.model)}</span>
+            ${u.boot ? `<span class="etichetta e-giallo">${h(t("k_avvio"))}</span>` : ""}${!ok ? `<span class="etichetta e-no">${ic("lucchetto")}${h(t("d_non_disponibile"))}</span>` : ""}</span>
+            <span class="disco-meta">${h(misura(u.size))}<span class="punto">·</span><span class="mono">${h(u.dev)}</span></span>
+            ${why ? `<span class="disco-sotto ${ok ? "" : "perche"}">${h(why)}</span>` : ""}</span>
+          ${ok ? '<span class="radio" aria-hidden="true"></span>' : ""}</button>`;
+      }).join("")}</div>
+      ${S.usb ? `<div class="avvisi"><div class="avviso rosso">${ic("cestino")}<div><strong>${h(t("k_via"))}</strong></div></div></div>` : ""}
+      <p class="tenue piccolo nota-sotto">${h(t("k_sd"))}</p>`;
+  }
+  function vistaRiepilogoT() {
+    const u = usbScelta(), ta = piano().tahoe || {}, rap = rapporto() || {};
+    const vers = ((rap.macos || {}).recommended || {}).name || ta.versione || "macOS";
+    const riga = (icona, etichetta, valore, cls = "") => `<div class="rie-riga ${cls}">${ic(icona)}<dt>${h(etichetta)}</dt><dd>${valore}</dd></div>`;
+    return `<dl class="riepilogo">
+      ${riga("usb", t("k_chiavetta"), `<strong>${h(u.model || "")}</strong> <span class="tenue">${h(misura(u.size))} · <span class="mono">${h(u.dev || "")}</span></span>`)}
+      ${riga("cestino", t("r_cancella"), `<ul><li>${h(t("k_tutta", { cosa: u.contenuto || "" }))}</li></ul>`, "rossa")}
+      ${riga("installa", t("a_sistema"), strada() === "stambha" ? h(t("t_stambha_sistema")) : h(`${vers} · OpenCore · ${t("t_riga", { n: ta.riga || (rap.macos || {}).position || 1 })}`))}
+      ${riga("rete", "Internet", h(online() ? t("t_internet_ok") : t("t_internet_no")), online() ? "verde" : "rossa")}
+      ${riga("tempo", t("a_tempo"), h(t("a_tahoe_tempo_val", { min: ta.minuti || "20–40" })))}
+      ${riga("disco", t("a_tahoe_disco"), h(t("a_tahoe_disco_testo")), "verde")}
+    </dl>
+    <div class="avvisi"><div class="avviso tenue">${ic("terminale")}<div>${h(t("t_inglese", { nome: nomeStrumento() }))}</div></div></div>`;
+  }
+  function vistaStrumento() {
+    const u = usbScelta(), nome = nomeStrumento();
+    const vers = (((rapporto() || {}).macos || {}).recommended || {}).name || (piano().tahoe || {}).versione || "macOS";
+    if (D.strumentoAperto) {
+      return `<div class="vuoto-stato">${ic("terminale")}<span class="ruota grande"></span><p><strong>${h(t("t_aperto", { nome }))}</strong></p><p>${h(t("t_aperto_testo", { nome }))}</p></div>`;
+    }
+    const passiS = strada() === "stambha" ? [t("t_s1"), t("t_s2", { dev: u.dev || "" }), t("t_s3")] :
+      [t("t_h1"), t("t_h2"), t("t_h3", { versione: vers }), t("t_h4", { dev: u.dev || "", nome: u.model || "" }), t("t_h5"), t("t_h6", { dev: u.dev || "" }), t("t_h7")];
+    return `<section class="gruppo"><h2>${ic("strumento")}${h(t("t_schermate"))}</h2>
+      <ol class="numerata">${passiS.map((p) => `<li>${h(p)}</li>`).join("")}</ol></section>
+      <p class="tenue piccolo">${h(t("t_uscire", { nome }))}</p>`;
+  }
+  // GET /api/dopo: verify_stick della guida, in sola lettura
+  function controlliDopo() {
+    const ch = (D.dopo || {}).chiavetta || {};
+    const kexts = (ch.kexts || []).map((k) => String(k).replace(/\.kext$/, ""));
+    const righe = [
+      { livello: ch.found ? "ok" : "block", testo: ch.found ? t("dp_trovata", { part: ch.part || "" }) : t("dp_non_trovata") },
+      ...(ch.found ? [
+        { livello: ch.opencore ? "ok" : "block", testo: t(ch.opencore ? "dp_opencore" : "dp_opencore_no") },
+        { livello: ch.config ? "ok" : "block", testo: t(ch.config ? "dp_config" : "dp_config_no") },
+        { livello: ch.recovery ? "ok" : "block", testo: t(ch.recovery ? "dp_recovery" : "dp_recovery_no") },
+        ...(kexts.length ? [{ livello: "info", testo: t("dp_driver", { elenco: kexts.join(", ") }) }] : []),
+      ] : []),
+    ];
+    const buono = !!(ch.found && ch.opencore && ch.config && ch.recovery) || ch.ok === true;
+    return { righe, buono, part: ch.part || "" };
+  }
+  function vistaDopo() {
+    if (!D.dopo) return caricamento();
+    const c = controlliDopo(), u = usbScelta();
+    const bios = TESTI_BIOS[S.lingua] || TESTI_BIOS.it;
+    const perPc = ((rapporto() || {}).checks || []).filter((x) => ["warn", "block"].includes(x.level) && x.fix);
+    const righe = c.righe.map((x) => `<li class="comp stato-${LIVELLO[x.livello] || "info"}"><span class="comp-icona">${ic(STATO_ICONA[LIVELLO[x.livello] || "info"])}</span>
+      <div class="comp-testo"><p class="forte">${h(x.testo)}</p></div></li>`).join("");
+    return `<div class="verdetto ${c.buono ? "ok" : "no"}">${ic(c.buono ? "ok" : "attenzione")}
+        <div><strong>${h(t(c.buono ? "dp_ok" : "dp_no"))}</strong><span>${h(u.model || "")} · <span class="mono">${h(u.dev || c.part)}</span></span></div></div>
+      <ul class="elenco-comp">${righe}</ul>
+      <div class="due-colonne spazio-su">
+        <section class="gruppo"><h2>${ic("strumenti")}${h(t("dp_bios"))}</h2><div class="lista-inset">
+          ${perPc.map((b) => `<div class="riga-bios evid"><span>${h(b.title)}</span><strong>${h(b.fix)}</strong></div>`).join("")}
+          ${bios.map(([k, v]) => `<div class="riga-bios"><span>${h(k)}</span><strong>${h(v)}</strong></div>`).join("")}</div>
+          <p class="tenue piccolo">${h(t("dp_bios_nota"))}</p></section>
+        <section class="gruppo"><h2>${ic("riavvia")}${h(t("dp_poi"))}</h2>
+          <ol class="numerata"><li>${h(t("dp_1"))}</li><li>${h(t("dp_2"))}</li><li>${h(t("dp_3"))}</li><li>${h(t("dp_4"))}</li></ol></section>
+      </div>`;
+  }
+
+  // ------------------------------------------------------------------ solo EFI
+  function vistaEfi() {
+    const e = S.efi;
+    const segm = ["controlla", "prepara"].map((k) => `<button class="segm-voce ${e.cosa === k ? "attiva" : ""}" role="radio" aria-checked="${e.cosa === k}" data-efi-cosa="${k}" tabindex="${e.cosa === k ? 0 : -1}">${h(t("e_" + k))}</button>`).join("");
+    let sotto = "";
+    if (e.cosa === "controlla") {
+      const dest = D.soloefi;
+      sotto = !dest ? caricamento() : !dest.length ? `<p class="tenue">${h(t("e_nessuna"))}</p>` : `<h2 class="titoletto">${h(t("e_dove"))}</h2>
+        <div class="dischi" role="radiogroup">${dest.map((x) => {
+          const sel = e.dove === x.part;
+          return `<button class="disco ${sel ? "scelto" : ""}" role="radio" aria-checked="${sel}" data-efi-dove="${h(x.part)}" tabindex="${sel ? 0 : -1}">
+            <span class="disco-icona">${ic(x.usb ? "usb" : "cartella")}</span><span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(x.model || x.part)}</span>
+            ${x.esp ? `<span class="etichetta e-verde">${h(t("e_ha_efi"))}</span>` : ""}${x.label ? `<span class="etichetta e-vuoto">${h(x.label)}</span>` : ""}</span>
+            <span class="disco-meta"><span class="mono">${h(x.part)}</span><span class="punto">·</span>${h(x.fstype === "vfat" ? "FAT32" : x.fstype || "")} ${h(misura(x.size))}</span></span>
+            <span class="radio"></span></button>`;
+        }).join("")}</div>
+        <div class="avvisi"><div class="avviso tenue">${ic("scudo")}<div>${h(t("e_sola_lettura"))}</div></div></div>`;
+    } else {
+      sotto = `<div class="avvisi"><div class="avviso tenue">${ic("terminale")}<div>${h(t("e_prepara_guida"))}</div></div>
+        <div class="avviso tenue">${ic("scudo")}<div>${h(t("e_niente_via"))}</div></div></div>`;
+    }
+    return `<div class="pannello primo">
+        <div class="pannello-testa"><h2>${h(t("e_cosa"))}</h2><div class="segm" role="radiogroup">${segm}</div></div>
+        <p class="spiega">${h(t("e_" + e.cosa + "_spiega"))}</p></div>${sotto}`;
+  }
+  // POST /api/soloefi/controlla: check_existing della guida
+  function vistaEfiFine() {
+    const r = D.efiEsito || {};
+    const problemi = [];
+    Object.values(r.doctor || {}).forEach((v) => { if (Array.isArray(v)) v.forEach((x) => problemi.push(typeof x === "string" ? x : x.testo || x.title || JSON.stringify(x))); });
+    const kexts = (r.kexts || []).map((k) => String(k).replace(/\.kext$/, ""));
+    const righe = [
+      ...(r.error ? [{ livello: "block", testo: r.error }] : []),
+      ...(r.efi !== undefined && !r.error ? [{ livello: r.opencore ? "ok" : "block", testo: r.opencore ? t("e_r_opencore", { efi: r.efi || "\\EFI" }) : t("e_r_no_opencore") }] : []),
+      ...(r.model ? [{ livello: "info", testo: t("e_r_modello", { modello: r.model }) }] : []),
+      ...(kexts.length ? [{ livello: "ok", testo: t("e_r_kexts", { n: kexts.length, elenco: kexts.join(", ") }) }] : []),
+      ...problemi.map((x) => ({ livello: "warn", testo: x })),
+    ];
+    const buono = r.ok && !problemi.length;
+    return `<div class="verdetto ${buono ? "ok" : r.ok ? "info" : "no"}">${ic(buono ? "ok" : r.ok ? "attenzione" : "no")}<div><strong>${h(t(buono ? "e_r_bene" : r.ok ? "e_r_problemi" : "e_r_errore"))}</strong><span class="mono">${h(r.part || "")}</span></div></div>
+      <ul class="elenco-comp">${righe.map((x) => `<li class="comp stato-${LIVELLO[x.livello] || "info"}"><span class="comp-icona">${ic(STATO_ICONA[LIVELLO[x.livello] || "info"])}</span><div class="comp-testo"><p class="forte">${h(x.testo)}</p></div></li>`).join("")}</ul>
+      <p class="tenue piccolo">${h(t("e_dopo"))}</p>`;
+  }
+
+  // ------------------------------------------------------------------ servizi: rete
+  function barre(dbm, tacche) {
+    const n = tacche || (dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm >= -75 ? 2 : 1);
+    return `<span class="barre" aria-label="${n}/4">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
+  }
+  function vistaRete() {
+    const re = rete();
+    if (!re) return re === null ? `<div class="vuoto-stato">${ic("attenzione")}<p>${h(t("errore_servizio"))}</p></div>` : caricamento();
+    const note = [];
+    if (re.online && re.orologio_corretto) note.push(`<div class="avviso tenue">${ic("tempo")}<div>${h(t("n_orologio"))}</div></div>`);
+    if (re.online && re.apple === false) note.push(`<div class="avviso">${ic("attenzione")}<div>${h(t("n_apple"))}</div></div>`);
+    const stato = re.online
+      ? `<div class="verdetto ok">${ic("ok")}<div><strong>${h(t("n_ok"))}</strong><span>${h(re.via === "wifi" ? t("n_via_wifi", { rete: re.ssid }) : t("n_via_cavo"))}</span></div></div>`
+      : `<div class="verdetto info">${ic(re.stage === "noip" ? "tempo" : "attenzione")}<div><strong>${h(t("n_no"))}</strong><span>${h(re.messaggio || "")}</span></div></div>`;
+    const consigli = re.online ? "" : `<ul class="elenco-comp">
+      ${re.cavo && re.cavo.presente ? `<li class="comp"><span class="comp-icona">${ic("rete")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("n_cavo_t"))}</span></div><p>${h(t("n_cavo"))}</p></div></li>` : ""}
+      ${re.wifi && re.wifi.spento ? `<li class="comp stato-sp"><span class="comp-icona">${ic("wifi")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("n_spento_t"))}</span></div><p>${h(t("n_spento"))}</p></div></li>` : ""}
+      ${re.wifi && !re.wifi.presente ? `<li class="comp"><span class="comp-icona">${ic("wifi")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">Wi-Fi</span></div><p>${h(t("n_nessun_wifi"))}</p></div></li>` : ""}
+      <li class="comp"><span class="comp-icona">${ic("usb")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("n_telefono_t"))}</span></div><p>${h(t("n_telefono"))}</p></div></li>
+    </ul>`;
+    let wifi = "";
+    if (re.wifi && re.wifi.presente && !re.wifi.spento) {
+      const reti = Array.isArray(D.wifi) ? D.wifi : D.wifi && D.wifi.reti;
+      const tipi = { open: t("n_aperta"), psk: t("n_password"), sae: t("n_password") + " (WPA3)", wep: t("n_password") + " (WEP)", eap: t("n_aziendale"), owe: t("n_aperta_cifrata") };
+      wifi = `<section class="gruppo spazio-su"><div class="gruppo-testa"><h2>${ic("wifi")}${h(t("n_reti"))}</h2>
+        <button class="collegamento" data-azione="cerca-reti">${ic("aggiorna")}${h(t("n_cerca"))}</button></div>
+        ${!reti ? caricamento() : !reti.length ? `<p class="tenue">${h(t("n_nessuna"))}</p>` : `<div class="lista-inset">${reti.slice(0, 12).map((n, i) => {
+          const no = n.security === "eap", qui = re.online && re.via === "wifi" && re.ssid === n.ssid;
+          return `<button class="riga-rete ${qui ? "attuale" : ""}" data-rete="${i}" ${no ? "disabled" : ""}>${barre(n.signal, n.tacche)}
+            <span class="riga-rete-nome">${h(n.ssid)}</span><span class="riga-rete-sotto">${h(tipi[n.security] || "")} · ${n.freq > 4000 ? "5 GHz" : t("n_24")}</span>
+            ${qui ? `<span class="etichetta e-verde">${h(t("n_collegata"))}</span>` : n.security !== "open" && n.security !== "owe" ? ic("lucchetto", "tenue") : ""}</button>`;
+        }).join("")}</div>`}</section>`;
+    }
+    return `${stato}${note.length ? `<div class="avvisi">${note.join("")}</div>` : ""}${consigli}${wifi}
+      ${S.avviso ? `<div class="avvisi"><div class="avviso ${S.avviso.livello}">${ic(S.avviso.livello === "verde" ? "ok" : "attenzione")}<div>${h(S.avviso.testo)}</div></div></div>` : ""}
+      <p class="tenue piccolo nota-sotto">${h(t("n_ricontrollo"))}</p>`;
+  }
+
+  // ------------------------------------------------------------------ servizi: rapporto hardware
+  function vistaRapporto(conSalva = true) {
+    const rap = rapporto();
+    if (rap === undefined || (conSalva && D.hardware === undefined)) return caricamento();
+    if (!rap) return `<div class="vuoto-stato">${ic("attenzione")}<p>${h(t("errore_servizio"))}</p></div>`;
+    const w = rap.worst_level || "ok";
+    const verdetto = `<div class="verdetto ${w === "block" ? "no" : w === "warn" ? "info" : "ok"}">${ic(w === "ok" ? "ok" : w === "block" ? "no" : "attenzione")}
+      <div><strong>${h(t("rp_" + w))}</strong><span>${h(t("rp_" + w + "_testo", { n: (rap.checks || []).filter((c) => c.level === "warn").length }))}</span></div></div>`;
+    const ordine = { block: 0, warn: 1, info: 2 };
+    const sapere = (rap.checks || []).filter((c) => c.level in ordine).sort((a, b) => ordine[a.level] - ordine[b.level]).map((c) => `
+      <li class="comp stato-${LIVELLO[c.level]}"><span class="comp-icona">${ic(STATO_ICONA[LIVELLO[c.level]])}</span>
+      <div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(c.title)}</span></div>${c.detail ? `<p>${h(c.detail)}</p>` : ""}
+      ${c.fix ? `<p class="fare"><strong>${h(t("cosa_fare"))}</strong> ${h(c.fix)}</p>` : ""}</div></li>`).join("");
+    const aPosto = (rap.checks || []).filter((c) => c.level === "ok").map((c) => `<span class="pillola-ok">${ic("ok")}${h(c.title)}</span>`).join("");
+    const m = rap.macos || {};
+    const mac = m.status === "blocked" ? t("rp_mac_bloccato") : (m.recommended || {}).name
+      ? t(m.position > 1 ? "rp_mac_riga" : "rp_mac_prima", { nome: m.recommended.name, n: m.position, tot: (m.available || []).length }) : t("rp_mac_niente");
+    const sv = (rap.stambha || {}).verdict;
+    const pi = piano();
+    const righe = (rap.summary || []).map(([k, v]) => `<div class="dett-riga"><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("");
+    const strade = `<ul class="elenco-comp">
+      <li class="comp stato-${pi.strada === "anathema" ? "ok" : "assente"}"><span class="comp-icona">${ic("installa")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">macOS 27 · Anathema</span></div><p>${h(pi.strada === "anathema" ? t("rp_ana_si") : t("rp_ana_no"))}</p></div></li>
+      <li class="comp stato-${m.status === "ok" ? "ok" : m.status === "compromise" ? "sp" : "no"}"><span class="comp-icona">${ic("usb")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("rp_tahoe"))}</span></div><p>${h(mac)}</p></div></li>
+      <li class="comp stato-${sv === "ok" ? "ok" : sv === "experimental" ? "sp" : "no"}"><span class="comp-icona">${ic("strade")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">macOS 27 · Stambha</span></div><p>${h(t("rp_stambha_" + (sv || "unknown")))}</p></div></li></ul>`;
+    let salva = "";
+    if (conSalva) {
+      const ch = D.dest ? (D.dest.chiavette || []).map((c) => ({ ...c, ok: c.ok !== false })) : D.dest;
+      const elenco = !ch ? caricamento() : !ch.length ? `<p class="tenue">${h(t("rp_nessuna"))}</p>` : `<div class="dischi" role="radiogroup">${ch.map((c) => {
+        const sel = S.salvaSu === c.part && c.ok;
+        return `<button class="disco compatto ${sel ? "scelto" : ""} ${c.ok ? "" : "spento"}" role="radio" aria-checked="${sel}" ${c.ok ? `data-salva="${h(c.part)}" tabindex="${sel ? 0 : -1}"` : "disabled"}>
+          <span class="disco-icona">${ic("usb")}</span><span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(c.model)}</span>
+          ${c.label ? `<span class="etichetta e-vuoto">${h(c.label)}</span>` : ""}${c.live ? `<span class="etichetta e-giallo">${h(t("rp_live"))}</span>` : ""}</span>
+          <span class="disco-meta">${c.part ? `<span class="mono">${h(c.part)}</span><span class="punto">·</span>` : ""}${h((c.fstype || "").toUpperCase())} ${h(misura(c.size))}</span>
+          ${!c.ok ? `<span class="disco-sotto perche">${h(c.why)}. ${h(c.todo)}</span>` : ""}</span>${c.ok ? '<span class="radio"></span>' : ""}</button>`;
+      }).join("")}</div>`;
+      salva = `<section class="gruppo spazio-su" id="salva-rapporto"><div class="gruppo-testa"><h2>${ic("salva")}${h(t("rp_salva_t"))}</h2>
+          <button class="collegamento" data-azione="cerca-chiavette">${ic("aggiorna")}${h(t("rp_cerca"))}</button></div>
+        <p class="gruppo-nota">${h(t("rp_salva_testo"))}</p>
+        <div class="segm" role="radiogroup">${["hackmate", "anathema"].map((k) => `<button class="segm-voce ${S.tipoRapporto === k ? "attiva" : ""}" role="radio" aria-checked="${S.tipoRapporto === k}" data-tipo-rapporto="${k}" tabindex="${S.tipoRapporto === k ? 0 : -1}">${h(t("rp_tipo_" + k))}</button>`).join("")}</div>
+        <div class="spazio-su-p">${elenco}</div>
+        ${S.avviso ? `<div class="avvisi"><div class="avviso ${S.avviso.livello}">${ic(S.avviso.livello === "verde" ? "ok" : "attenzione")}<div>${h(S.avviso.testo)}</div></div></div>` : ""}
+        <p class="tenue piccolo nota-sotto">${h(t("rp_privato"))}</p></section>`;
+    }
+    return `${conSalva ? schedaPc() : ""}${verdetto}
+      <div class="due-colonne larghe">
+        <div>${sapere ? `<h2 class="titoletto">${h(t("rp_sapere"))}</h2><ul class="elenco-comp">${sapere}</ul>` : ""}
+          ${aPosto ? `<h2 class="titoletto">${h(t("rp_a_posto"))}</h2><div class="pillole-ok">${aPosto}</div>` : ""}</div>
+        <div><h2 class="titoletto">${h(t("rp_strade"))}</h2>${strade}
+          ${rap.correzioni ? `<p class="tenue piccolo">${h(t("rp_correzioni", { n: rap.correzioni }))}</p>` : ""}</div>
+      </div>
+      <div class="legenda"><button class="collegamento" data-azione="dettagli" aria-expanded="${S.dettagli}">${h(t("c_dettagli"))} ${ic("freccia", S.dettagli ? "giu" : "")}</button></div>
+      ${S.dettagli ? `<dl class="dettagli">${righe}</dl>` : ""}${salva}`;
+  }
+
+  // ------------------------------------------------------------------ servizi: assistenza da remoto
+  function vistaAssistenza() {
+    const as = D.assist;
+    if (as === undefined) return caricamento();
+    if (!as) return `<div class="vuoto-stato">${ic("attenzione")}<p>${h(t("errore_servizio"))}</p></div>`;
+    if (!as.attiva) {
+      return `<div class="verdetto spento">${ic("assistenza")}<div><strong>${h(t("as_spenta"))}</strong><span>${h(t("as_solo_fiducia"))}</span></div></div>
+        <ul class="elenco-comp">${["as_1", "as_2", "as_3", "as_4", "as_5", "as_6"].map((k, i) => `<li class="comp"><span class="comp-icona">${ic(["chiave", "rapporto", "strade", "lucchetto", "scudo", "spegni"][i])}</span><div class="comp-testo"><p class="forte">${h(t(k))}</p></div></li>`).join("")}</ul>
+        <section class="gruppo spazio-su"><div class="lista-inset pad"><label class="campo"><span>${h(t("as_indirizzo"))}</span>
+          <input id="indirizzo" type="url" autocomplete="off" spellcheck="false" placeholder="https://" value="${h(S.indirizzo || as.indirizzo || "")}"></label>
+          <p class="gruppo-nota spazio-su-p">${h(t("as_indirizzo_testo"))}</p></div></section>
+        ${S.avviso ? `<div class="avvisi"><div class="avviso ${S.avviso.livello}">${ic("attenzione")}<div>${h(S.avviso.testo)}</div></div></div>` : ""}`;
+    }
+    const coll = as.fase === "collegato";
+    return `<div class="verdetto ${as.errore ? "info" : coll ? "ok" : "attesa"}">${coll ? ic("ok") : '<span class="ruota"></span>'}
+        <div><strong>${h(as.errore ? t("as_errore") : coll ? t("as_collegato", { chi: as.chi || "" }) : t("as_attesa"))}</strong><span>${h(as.errore || as.indirizzo || "")}</span></div></div>
+      ${!coll ? `<div class="codice"><span class="cred-etichetta">${h(t("as_codice"))}</span><span class="codice-valore mono">${h(as.codice || "")}</span>
+        <span class="tenue piccolo">${h(t("as_codice_testo"))}</span></div>` : ""}
+      ${as.domanda ? `<div class="pannello primo domanda"><p><strong>${h(t("as_domanda", { chi: as.chi || "" }))}</strong></p><p>${h(as.domanda.testo)}</p>
+        <div class="bottoni-riga"><button class="bottone" data-rispondi="no">${h(t("as_no"))}</button><button class="bottone primario" data-rispondi="si">${h(t("as_si"))}</button></div></div>` : ""}
+      ${(as.messaggi || []).length ? `<h2 class="titoletto">${h(t("as_messaggi"))}</h2><div class="lista-inset pad messaggi">${as.messaggi.slice(-5).map((m) => `<p>${h(m.testo)}</p>`).join("")}</div>` : ""}
+      ${(as.fatti || []).length ? `<h2 class="titoletto">${h(t("as_fatti"))}</h2><ul class="elenco-comp">${as.fatti.slice(-12).map((x) => `<li class="comp"><span class="comp-icona">${ic("ok")}</span><div class="comp-testo"><p class="forte">${h(x)}</p></div></li>`).join("")}</ul>` : ""}
+      <p class="tenue piccolo nota-sotto">${h(t("as_interrompi_nota"))} ${h(t("as_completo"))}</p>`;
+  }
+
+  // ------------------------------------------------------------------ servizi: strumenti (il menu F9)
+  function vistaStrumenti() {
+    const voci = [
+      ["processori", "processore", t("st_processori"), t("st_processori_testo")],
+      ["pause", "tempo", t("st_pause"), t("st_pause_testo")],
+      ["assistenza-mac", "assistenza", t("st_assist_mac"), t("st_assist_mac_testo")],
+      ["ricomincia", "aggiorna", t("st_ricomincia"), t("st_ricomincia_testo")],
+      ["guida", "terminale", t("st_guida"), t("st_guida_testo")],
+      ["riavvia", "riavvia", t("st_riavvia"), ""],
+      ["spegni", "spegni", t("st_spegni"), ""],
+    ];
+    return `<div class="lista-inset">${voci.map(([k, icona, titolo, testo]) => `
+      <button class="riga-strumento" data-strumento="${k}"><span class="comp-icona">${ic(icona)}</span>
+        <span class="riga-opz-testo"><span class="riga-opz-titolo">${h(titolo)}</span>${testo ? `<p>${h(testo)}</p>` : ""}</span>${ic("freccia", "tenue")}</button>`).join("")}</div>
+      ${S.avviso ? `<div class="avvisi"><div class="avviso ${S.avviso.livello}">${ic(S.avviso.livello === "verde" ? "ok" : "attenzione")}<div>${h(S.avviso.testo)}</div></div></div>` : ""}`;
   }
 
   // ------------------------------------------------------------------ cornice: barra laterale, testa, piede
   function vistaLaterale() {
-    const voci = PASSI_APP.map((id, i) => {
-      const stato = i < S.passo ? "fatto" : i === S.passo ? "attivo" : "dopo";
-      const cliccabile = i < S.passo && S.passo <= 4;
-      return `<li><button class="voce ${stato}" ${cliccabile ? `data-vai="${i}"` : "disabled"} ${stato === "attivo" ? 'aria-current="step"' : ""}>
-        <span class="voce-icona">${i < S.passo ? ICONE.ok : ICONE[ICONA_PASSO[id]]}</span><span>${h(t("p_" + id))}</span></button></li>`;
+    const lista = passi();
+    const i0 = indice();
+    const voci = (S.percorso ? ["home", ...lista] : lista).map((id) => {
+      const i = lista.indexOf(id);
+      const qui = !S.servizio && id === S.pagina;
+      const fatto = S.percorso ? (id === "home" || (i >= 0 && i < i0)) : i < i0;
+      const stato = qui ? "attivo" : fatto ? "fatto" : "dopo";
+      const cliccabile = !qui && fatto && !bloccato() && !(S.occupato);
+      const etichetta = id === "home" ? t(!S.percorso ? "p_home" : S.percorso === "auto" ? "p_home_auto" : "p_home_esperti") : t("p_" + id);
+      const sotto = S.servizio && id === S.pagina ? "qui-sotto" : "";
+      return `<li><button class="voce ${stato} ${sotto}" ${cliccabile || (S.servizio && id === S.pagina) ? `data-vai="${id}"` : "disabled"} ${qui ? 'aria-current="step"' : ""}>
+        <span class="voce-icona">${fatto ? ICONE.ok : ICONE[ICONA_PAGINA[id]]}</span><span>${h(etichetta)}</span></button></li>`;
+    }).join("");
+    const as = D.assist && D.assist.attiva;
+    const servizi = SERVIZI.map(([k, icona]) => {
+      const punto = k === "assistenza" && as ? '<i class="punto-stato verde"></i>' : k === "rete" && rete() ? `<i class="punto-stato ${online() ? "verde" : "giallo"}"></i>` : "";
+      return `<li><button class="voce servizio ${S.servizio === k ? "attivo" : ""}" data-servizio="${k}" ${S.servizio === k ? 'aria-current="page"' : ""}>
+        <span class="voce-icona">${ICONE[icona]}</span><span>${h(t("sv_" + k))}</span>${punto}</button></li>`;
     }).join("");
     return `
       <div class="marchio"><span class="marchio-logo">${ICONE.logo}</span>
         <span class="marchio-testo"><strong>${h(t("prodotto"))}</strong><span>${h(t("titolo"))}</span></span></div>
-      <nav aria-label="${h(t("passo_di", { n: S.passo + 1, tot: PASSI_APP.length }))}"><ol class="voci">${voci}</ol></nav>
+      <nav aria-label="${h(t("passi"))}"><ol class="voci">${voci}</ol></nav>
+      <nav class="servizi" aria-label="${h(t("servizi"))}"><div class="servizi-titolo">${h(t("servizi"))}</div><ul class="voci">${servizi}
+        <li><button class="voce servizio" data-azione="guida"><span class="voce-icona">${ICONE.terminale}</span><span>${h(t("sv_guida"))}</span></button></li></ul></nav>
       <div class="laterale-piede">
         <div class="mini-segm" role="radiogroup" aria-label="${h(t("lingua"))}">
           ${["it", "en"].map((l) => `<button role="radio" aria-checked="${S.lingua === l}" class="${S.lingua === l ? "attiva" : ""}" data-lingua="${l}" title="${l === "it" ? "Italiano" : "English"}">${l.toUpperCase()}</button>`).join("")}
@@ -445,235 +1063,514 @@
       </div>`;
   }
 
-  const TITOLI = { computer: ["c_titolo", "c_testo"], disco: ["d_titolo", "d_testo"], opzioni: ["o_titolo", "o_testo"],
-                   riepilogo: ["r_titolo", "r_testo"], installazione: ["i_titolo", "i_testo"], fine: ["f_titolo", "f_testo"] };
-
+  const TITOLI = {
+    analisi: ["a_titolo", "a_testo"], sistema: ["s_titolo", "s_testo"], computer: ["c_titolo", "c_testo"], disco: ["d_titolo", "d_testo"],
+    grafica: ["g_titolo", "g_testo"], "rete-mac": ["rm_titolo", "rm_testo"], accesso: ["u_titolo", "u_testo"], licenze: ["l_titolo", "l_testo"],
+    riepilogo: ["r_titolo", "r_testo"], installazione: ["i_titolo", "i_testo"], fine: ["f_titolo", "f_testo"],
+    internet: ["n_titolo", "n_testo"], chiavetta: ["k_titolo", "k_testo_breve"], "riepilogo-t": ["r_titolo", "t_r_testo"],
+    strumento: ["t_titolo", "t_testo"], dopo: ["dp_titolo", "dp_testo"], efi: ["e_titolo", "e_testo"], "efi-fine": ["e_fine_titolo", "e_fine_testo"],
+    rete: ["n_titolo_s", "n_testo_s"], rapporto: ["rp_titolo", "rp_testo"], assistenza: ["as_titolo", "as_testo"], strumenti: ["st_titolo", "st_testo"],
+  };
   function vistaTesta() {
-    const id = PASSI_APP[S.passo];
-    if (id === "benvenuto") return "";
-    const [a, b] = TITOLI[id];
-    const segno = id === "fine" ? `<span class="testa-segno">${ICONE.ok}</span>` : "";
-    return `<div class="testa-passo">${h(t("passo_di", { n: S.passo + 1, tot: PASSI_APP.length }))}</div>
-      <h1 id="titolo" tabindex="-1">${segno}${h(t(a))}</h1><p>${h(t(b))}</p>`;
+    const id = S.servizio || S.pagina;
+    if (!S.servizio && (id === "lingua" || id === "home")) return "";
+    let [a, b] = TITOLI[id];
+    if (id === "disco" && S.percorso === "auto" && !S.servizio) b = "d_testo_auto";
+    const nome = { nome: nomeStrumento() };
+    const segno = ["fine", "dopo"].includes(id) && !S.servizio ? `<span class="testa-segno">${ICONE.ok}</span>` : "";
+    const sopra = S.servizio ? t("servizi") : t(S.percorso === "auto" ? "p_home_auto" : "p_home_esperti") + " · " + t("passo_di", { n: indice() + 1, tot: passi().length });
+    return `<div class="testa-passo">${h(sopra)}</div>
+      <h1 id="titolo" tabindex="-1">${segno}${h(t(a, nome))}</h1><p>${h(t(b, nome))}</p>`;
   }
 
   function puoContinuare() {
-    const id = PASSI_APP[S.passo];
+    const id = S.pagina;
     if (S.occupato) return false;
-    if (id === "benvenuto") return !!(S.stato && S.stato.pronto);
+    if (id === "lingua") return true;
+    if (id === "home") return !!S.sceltaHome;
+    if (id === "analisi") return !!D.hardware && piano().strada !== "nessuna";
+    if (id === "sistema") return !!S.strada;
     if (id === "disco") return !!disco();
-    if (id === "opzioni") return !(S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8);
+    if (id === "grafica") return true;
+    if (id === "rete-mac") return !(S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8 && !S.opzioni.wifiStessa);
+    if (id === "accesso") return accessoOk() && !(S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8 && !S.opzioni.wifiStessa);
+    if (id === "licenze") return licenzeOk();
     if (id === "riepilogo") return disco() && S.conferma.trim() === disco().name;
     if (id === "installazione") return !!(S.prog && S.prog.finished && !S.prog.failed);
+    if (id === "internet") return online();
+    if (id === "chiavetta") return !!S.usb;
+    if (id === "riepilogo-t") return online();
+    if (id === "strumento") return !D.strumentoAperto;
+    if (id === "efi") return S.efi.cosa === "prepara" || !!S.efi.dove;
     return true;
   }
 
   function vistaPiede() {
-    const id = PASSI_APP[S.passo];
-    const indietro = S.passo > 0 && S.passo <= 4;
-    let primario = t("continua"), cls = "";
-    if (id === "benvenuto") primario = t("inizia");
-    if (id === "riepilogo") {
-      const r = riepilogo();
-      primario = r.via.length ? t("cancella_installa") : t("installa");
-      cls = r.via.length ? "pericolo" : "";
+    if (S.servizio) {
+      const sx = `<button class="bottone" data-azione="chiudi-servizio" data-nav>${ic("indietro")}${h(t("sv_torna"))}</button>`;
+      let dx = "";
+      if (S.servizio === "rapporto") dx = `<button class="bottone primario" data-azione="salva-rapporto" data-nav ${S.salvaSu && !S.occupato ? "" : "disabled"}>${ic("salva")}${h(t("rp_salva"))}</button>`;
+      if (S.servizio === "assistenza" && D.assist) dx = D.assist.attiva
+        ? `<button class="bottone primario pericolo" data-azione="assist-ferma" data-nav>${h(t("as_ferma"))}</button>`
+        : `<button class="bottone primario" data-azione="assist-avvia" data-nav ${S.occupato ? "disabled" : ""}>${h(t("as_avvia"))}</button>`;
+      if (S.servizio === "rete") dx = `<button class="bottone" data-azione="ricontrolla" data-nav>${ic("aggiorna")}${h(t("n_ricontrolla"))}</button>`;
+      return `<div class="piede-tasti">${h(t("tasti_servizio"))}</div><div class="piede-bottoni">${sx}<div class="destra">${dx}</div></div>`;
     }
+    const id = S.pagina;
+    const indietroOk = id !== "lingua" && !bloccato();
+    let primario = t("continua"), cls = "";
+    if (id === "lingua") primario = S.lingua === "en" ? "Continue" : "Continua";
+    if (id === "home") primario = t("inizia");
+    if (id === "riepilogo") { const r = riepilogo(); primario = r.via.length ? t("cancella_installa") : t("installa"); cls = r.via.length ? "pericolo" : ""; }
+    if (id === "strumento") primario = t("t_avvia", { nome: nomeStrumento() });
+    if (id === "efi") primario = t(S.efi.cosa === "prepara" ? "e_prepara_b" : "e_controlla_b");
+    if (id === "licenze") primario = t("l_accetto");
     const sinistra = id === "installazione" && S.prog && S.prog.running
       ? `<button class="bottone" data-azione="annulla" data-nav>${h(t("annulla"))}</button>`
-      : indietro ? `<button class="bottone" data-azione="indietro" data-nav>${ic("indietro")}${h(t("indietro"))}</button>` : "<span></span>";
+      : indietroOk ? `<button class="bottone" data-azione="indietro" data-nav>${ic("indietro")}${h(t("indietro"))}</button>` : "<span></span>";
     let destra;
-    if (id === "fine") {
+    if (id === "fine" || id === "dopo" || id === "efi-fine") {
       destra = `<button class="bottone" data-azione="esci" data-nav>${h(t("f_esci"))}</button>
+        ${id === "dopo" ? `<button class="bottone" data-azione="spegni" data-nav>${ic("spegni")}${h(t("st_spegni"))}</button>` : ""}
         <button class="bottone primario" data-azione="riavvia" data-nav>${ic("riavvia")}${h(t("f_riavvia"))}</button>`;
     } else if (id === "installazione" && !(S.prog && S.prog.finished)) {
       destra = S.prog && (S.prog.failed || S.prog.fermata) ? `<button class="bottone primario" data-azione="ricomincia" data-nav>${h(t("indietro"))}</button>` : "";
+    } else if (id === "internet" && !online()) {
+      destra = `<button class="bottone" data-azione="salta" data-nav>${h(t("n_salta"))}</button>
+        <button class="bottone primario" data-azione="avanti" data-nav disabled>${h(primario)}</button>`;
+    } else if (id === "analisi" && piano().strada === "nessuna") {
+      destra = "";
     } else {
       destra = `<button class="bottone primario ${cls}" data-azione="avanti" data-nav ${puoContinuare() ? "" : "disabled"}>${h(primario)}</button>`;
     }
-    const tasti = S.passo <= 4 ? t("tasti") : id === "installazione" && S.prog && S.prog.running ? t("tasti_install") : "";
+    const tasti = !bloccato() ? t("tasti") : id === "installazione" && S.prog && S.prog.running ? t("tasti_install") : "";
     return `<div class="piede-tasti">${h(tasti)}</div><div class="piede-bottoni">${sinistra}<div class="destra">${destra}</div></div>`;
   }
 
+  const VISTE = {
+    lingua: vistaLingua, home: vistaHome, analisi: vistaAnalisi, sistema: vistaSistema, computer: vistaComputer, disco: vistaDisco,
+    grafica: vistaGrafica, "rete-mac": vistaReteMac, accesso: vistaAccesso, licenze: vistaLicenze, riepilogo: vistaRiepilogo,
+    installazione: vistaInstallazione, fine: vistaFine, internet: vistaRete, chiavetta: vistaChiavetta, "riepilogo-t": vistaRiepilogoT,
+    strumento: vistaStrumento, dopo: vistaDopo, efi: vistaEfi, "efi-fine": vistaEfiFine,
+    rete: vistaRete, rapporto: () => vistaRapporto(true), assistenza: vistaAssistenza, strumenti: vistaStrumenti,
+  };
   function vistaCorpo() {
     if (S.errore) return `<div class="vuoto-stato">${ic("attenzione")}<p>${h(S.errore)}</p><button class="bottone" data-azione="ricarica">${h(t("riprova"))}</button></div>`;
-    const id = PASSI_APP[S.passo];
-    const serve = { computer: S.driver && S.hardware, disco: S.dischi, benvenuto: S.stato }[id];
-    if (serve === null || serve === undefined) {
-      if (["computer", "disco", "benvenuto"].includes(id)) return `<div class="vuoto-stato"><span class="ruota grande"></span><p>${h(t("caricamento"))}</p></div>`;
-    }
-    return { benvenuto: vistaBenvenuto, computer: vistaComputer, disco: vistaDisco, opzioni: vistaOpzioni,
-             riepilogo: vistaRiepilogo, installazione: vistaInstallazione, fine: vistaFine }[id]();
+    return VISTE[S.servizio || S.pagina]();
   }
 
   // ------------------------------------------------------------------ disegno
-  let ultimoPasso = -1;
+  let ultimaVista = "";
   function disegna(opz = {}) {
     const root = document.documentElement;
     root.lang = S.lingua;
     root.dataset.tema = S.tema;
     document.title = `${t("titolo")} — ${t("prodotto")}`;
+    const vista = S.servizio || S.pagina;
     const attivo = document.activeElement;
     const chiaveFuoco = attivo && attivo !== document.body ? chiaveDi(attivo) : null;
     const selezione = attivo && attivo.tagName === "INPUT" ? [attivo.selectionStart, attivo.selectionEnd] : null;
-    $("#laterale").innerHTML = vistaLaterale();
-    $("#barra-titolo").textContent = `${t("titolo")} — ${t("prodotto")}`;
-    $("#testa").innerHTML = vistaTesta();
-    $("#testa").hidden = PASSI_APP[S.passo] === "benvenuto";
     const corpo = $("#corpo");
-    corpo.innerHTML = `<div class="vista ${ultimoPasso !== S.passo ? "entra" : ""}" data-passo="${PASSI_APP[S.passo]}">${vistaCorpo()}</div>`;
-    corpo.className = "corpo corpo-" + PASSI_APP[S.passo];
+    const scorri = ultimaVista === vista ? corpo.scrollTop : 0;
+    $("#laterale").innerHTML = vistaLaterale();
+    const as = D.assist && D.assist.attiva;
+    $("#barra-titolo").innerHTML = `${h(t("titolo"))} — ${h(t("prodotto"))}${as ? `<button class="pillola-assist" data-servizio="assistenza">${ic("assistenza")}${h(t(D.assist.fase === "collegato" ? "as_pillola_on" : "as_pillola_attesa", { codice: D.assist.codice || "" }))}</button>` : ""}`;
+    $("#testa").innerHTML = vistaTesta();
+    $("#testa").hidden = !$("#testa").innerHTML.trim();
+    corpo.innerHTML = `<div class="vista ${ultimaVista !== vista ? "entra" : ""}" data-passo="${vista}">${vistaCorpo()}</div>`;
+    corpo.className = "corpo corpo-" + vista;
     $("#piede").innerHTML = vistaPiede();
-    // misure calcolate: con lo stile in linea vietato dalla CSP si mettono da qui
     corpo.querySelectorAll("[data-base]").forEach((el) => { el.style.flexBasis = el.dataset.base + "%"; });
     corpo.querySelectorAll("[data-larghezza]").forEach((el) => { el.style.width = el.dataset.larghezza + "%"; });
-    if (ultimoPasso !== S.passo) {
+    if (ultimaVista !== vista) {
       corpo.scrollTop = 0;
-      ultimoPasso = S.passo;
+      ultimaVista = vista;
       const tit = $("#titolo");
       if (tit && !opz.senzaFuoco) tit.focus({ preventScroll: true });
       annuncia(tit ? tit.textContent : "");
-    } else if (chiaveFuoco) {
-      const el = document.querySelector(chiaveFuoco);
-      if (el) {
-        el.focus({ preventScroll: true });
-        if (selezione && el.setSelectionRange) try { el.setSelectionRange(...selezione); } catch (_) { /* tipo senza selezione */ }
+    } else {
+      corpo.scrollTop = scorri;
+      if (chiaveFuoco) {
+        const el = document.querySelector(chiaveFuoco);
+        if (el) {
+          el.focus({ preventScroll: true });
+          if (selezione && el.setSelectionRange) try { el.setSelectionRange(...selezione); } catch (_) { /* tipo senza selezione */ }
+        }
       }
     }
   }
-
+  const CHIAVI = ["data-disco", "data-modo", "data-parte", "data-libero", "data-opzione", "data-proc", "data-lingua", "data-tema", "data-azione",
+                  "data-vai", "data-percorso", "data-strada", "data-usb", "data-servizio", "data-salva", "data-tipo-rapporto", "data-rete",
+                  "data-strumento", "data-lingua-pag", "data-efi-cosa", "data-efi-dove", "data-tastiera", "data-rispondi", "data-esci"];
   function chiaveDi(el) {
     if (el.id) return "#" + CSS.escape(el.id);
-    for (const a of ["data-disco", "data-modo", "data-parte", "data-libero", "data-opzione", "data-proc", "data-lingua", "data-tema", "data-azione", "data-vai"]) {
-      if (el.hasAttribute(a)) return `[${a}="${CSS.escape(el.getAttribute(a))}"]`;
-    }
+    for (const a of CHIAVI) if (el.hasAttribute(a)) return `[${a}="${CSS.escape(el.getAttribute(a))}"]`;
     return null;
   }
 
-  // ------------------------------------------------------------------ dialogo
-  function dialogo({ titolo, testo, si, no, pericolo }) {
+  // ------------------------------------------------------------------ dialogo (sì/no, con un campo o con delle scelte)
+  function dialogo({ titolo, testo, si, no, pericolo, campo, scelte }) {
     return new Promise((fine) => {
       const velo = $("#velo");
       velo.hidden = false;
+      const campoHtml = campo ? `<label class="campo dlg-campo"><span>${h(campo.etichetta)}</span>
+        <input id="dlg-campo" type="${campo.tipo || "text"}" autocomplete="off" spellcheck="false" value="${h(campo.valore || "")}"></label>` : "";
+      const scelteHtml = scelte ? `<div class="righe-scelta dlg-scelte">${scelte.map((s, i) => `<button class="riga-scelta" data-r="s${i}"><span class="riga-scelta-testo"><span>${h(s.testo)}</span>${s.sotto ? `<small>${h(s.sotto)}</small>` : ""}</span></button>`).join("")}</div>` : "";
       velo.innerHTML = `<div class="dialogo" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" aria-describedby="dlg-p">
-        <h2 id="dlg-t">${h(titolo)}</h2><p id="dlg-p">${h(testo)}</p>
-        <div class="dialogo-bottoni"><button class="bottone" data-r="no">${h(no)}</button>
-        <button class="bottone primario ${pericolo ? "pericolo" : ""}" data-r="si">${h(si)}</button></div></div>`;
+        <h2 id="dlg-t">${h(titolo)}</h2><p id="dlg-p">${h(testo || "")}</p>${campoHtml}${scelteHtml}
+        <div class="dialogo-bottoni">${no ? `<button class="bottone" data-r="no">${h(no)}</button>` : ""}
+        ${si ? `<button class="bottone primario ${pericolo ? "pericolo" : ""}" data-r="si">${h(si)}</button>` : ""}</div></div>`;
       const prima = document.activeElement;
-      S.dialogo = (r) => { velo.hidden = true; velo.innerHTML = ""; S.dialogo = null; if (prima) prima.focus(); fine(r); };
-      velo.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => S.dialogo(b.dataset.r === "si")));
-      $('[data-r="no"]', velo).focus();
+      S.dialogo = (r) => {
+        const v = campo && r === "si" ? $("#dlg-campo").value : null;
+        velo.hidden = true; velo.innerHTML = ""; S.dialogo = null; if (prima && prima.isConnected) prima.focus();
+        if (campo) fine(r === "si" ? v : null);
+        else if (scelte) fine(typeof r === "string" && r.startsWith("s") ? scelte[Number(r.slice(1))].k : null);
+        else fine(r === "si");
+      };
+      velo.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => S.dialogo(b.dataset.r)));
+      (campo ? $("#dlg-campo") : $(scelte ? ".dlg-scelte button" : '[data-r="no"]', velo) || $("button", velo)).focus();
     });
   }
+  const ok = (titolo, testo) => dialogo({ titolo, testo, si: t("ho_capito") });
 
-  // ------------------------------------------------------------------ azioni
-  async function carica() {
-    S.errore = "";
-    try {
-      const [stato, hardware, driver] = await Promise.all([api("/api/stato"), api("/api/hardware"), api("/api/driver")]);
-      Object.assign(S, { stato, hardware, driver });
-      const cpu = (driver && driver.cpu) || {};
-      S.opzioni.proc = (cpu.default || "tutti") === "tutti" ? "tutti" : "1";
-      S.opzioni.metal = !!driver.name && !["no", "never"].includes(driver.metal || "never");
-      S.opzioni.opengl = false;
-      if (stato && stato.fase === "installazione") { S.passo = 5; segui(); }
-    } catch (e) {
-      console.warn(e);
-      S.errore = t("errore_servizio");
-      setTimeout(() => { if (S.errore) carica().then(disegna); }, 4000);
+  // ------------------------------------------------------------------ caricamento dei dati per ogni pagina
+  const PIANO_DATI = () => [serve("stato", VIE.stato), serve("hardware", VIE.hardware), serve("driver", VIE.driver), serve("piano", VIE.piano),
+                            serve("controlli", VIE.controlli), serve("accesso", VIE.accesso), serve("reteRaw", VIE.rete)];
+  async function entra() {
+    const v = S.servizio || S.pagina;
+    const prima = [];
+    if (["home", "lingua"].includes(v)) prima.push(serve("inizio", VIE.inizio), serve("stato", VIE.stato), serve("reteRaw", VIE.rete));
+    if (["analisi", "sistema", "computer", "grafica", "rete-mac", "accesso", "licenze", "riepilogo"].includes(v)) prima.push(...PIANO_DATI());
+    if (v === "sistema") prima.push(serve("strade", VIE.strade));
+    if (v === "disco" || v === "riepilogo") prima.push(serve("dischi", VIE.dischi));
+    if (v === "internet" || v === "rete") prima.push(serve("reteRaw", VIE.rete, true));
+    if (v === "chiavetta") prima.push(serve("usb", viaUsb(), true));
+    if (v === "riepilogo-t" || v === "strumento" || v === "dopo") prima.push(serve("usb", viaUsb()), serve("controlli", VIE.controlli), serve("reteRaw", VIE.rete));
+    if (v === "rapporto") prima.push(serve("controlli", VIE.controlli), serve("dest", VIE.dest, true), serve("hardware", VIE.hardware), serve("driver", VIE.driver), serve("piano", VIE.piano));
+    if (v === "assistenza") prima.push(serve("assist", VIE.assist, true));
+    if (v === "dopo") prima.push(serve("dopo", VIE.dopo, true));
+    if (v === "efi") prima.push(serve("soloefi", VIE.soloefi));
+    await Promise.all(prima);
+    if (v === "disco") sistemaDisco();
+    if ((v === "internet" || v === "rete") && rete() && rete().wifi.presente && D.wifi === undefined) serve("wifi", viaWifi()).then(() => disegna());
+    disegna();
+    ripeti();
+  }
+  // controlli che si ripetono da soli mentre la pagina è aperta
+  let ripetiT = 0;
+  function ripeti() {
+    clearTimeout(ripetiT);
+    const v = S.servizio || S.pagina;
+    const ogni = { internet: 4000, rete: 4000, chiavetta: 2000, assistenza: 1000, strumento: 1000, rapporto: 5000 }[v];
+    if (!ogni) return;
+    ripetiT = setTimeout(async () => {
+      if ((S.servizio || S.pagina) !== v || S.dialogo) return ripeti();
+      if (v === "internet" || v === "rete") { await serve("reteRaw", VIE.rete, true); if (online() && v === "internet" && !S.servizio) annunciaUnaVolta(t("n_ok")); }
+      if (v === "chiavetta") await serve("usb", viaUsb(), true);
+      if (v === "assistenza") await serve("assist", VIE.assist, true);
+      if (v === "rapporto") await serve("dest", VIE.dest, true);
+      if (v === "strumento" && D.strumentoAperto) {
+        // nella live la pagina si chiude mentre HackMate o Stambha lavorano; si riapre con dopo_strumento
+        const ini = await api(VIE.inizio).catch(() => null);
+        if (ini && ini.dopo_strumento) { D.strumentoAperto = false; S.pagina = "dopo"; return entra(); }
+      }
+      if (!document.activeElement || document.activeElement.tagName !== "INPUT") disegna();
+      ripeti();
+    }, ogni);
+  }
+  let annunciato = "";
+  function annunciaUnaVolta(x) { if (annunciato !== x) { annunciato = x; annuncia(x); } }
+  // l'assistenza si vede da ogni pagina (pillola in alto, domande di chi assiste): si controlla finché il servizio risponde
+  async function assistenzaSempre() {
+    if (D.assist !== null) {
+      try { D.assist = await api(VIE.assist); } catch (e) { D.assist = null; }
+      if (!S.dialogo && (!document.activeElement || document.activeElement.tagName !== "INPUT")) disegna({ senzaFuoco: true });
+      const dm = D.assist && D.assist.domanda;
+      if (dm && dm.rid !== S.domandaVista && !S.dialogo) { S.domandaVista = dm.rid; rispondiAssistenza(dm); }
     }
+    if (D.assist !== null) setTimeout(assistenzaSempre, FINTA ? 1500 : 3000);
+  }
+  async function rispondiAssistenza(dm, si) {
+    if (si === undefined) si = await dialogo({ titolo: t("as_domanda", { chi: (D.assist || {}).chi || "" }), testo: dm.testo, si: t("as_si"), no: t("as_no") });
+    S.domandaVista = dm.rid;
+    const r = await api("/api/assistenza/rispondi", { rid: dm.rid, si: !!si }).catch(() => ({}));
+    await serve("assist", VIE.assist, true);
+    const vai = { "vai-internet": () => { S.servizio = "rete"; }, "vai-computer": () => { S.servizio = "rapporto"; },
+                  "vai-chiavetta": () => { if (passi().includes("chiavetta")) { S.servizio = null; S.pagina = "chiavetta"; } },
+                  "vai-pronti": () => { if (passi().includes("riepilogo")) { S.servizio = null; S.pagina = "riepilogo"; } } }[r && r.vai];
+    if (vai && !bloccato()) { vai(); S.avviso = null; disegna(); return entra(); }
+    disegna();
   }
 
-  async function caricaDischi() {
-    S.dischi = null;
-    disegna();
-    try {
-      S.dischi = await api("/api/dischi");
-    } catch (e) {
-      console.warn(e);
-      S.errore = t("errore_servizio");
+  function sistemaDisco() {
+    const usabili = (D.dischi || []).filter((d) => d.ok);
+    if (usabili.some((d) => d.dev === S.scelta.disco)) return;
+    const pd = piano().disco;
+    // nell'automatica: il disco proposto dal piano (hmlpiano), con il suo modo; poi le nostre regole
+    if (S.percorso === "auto" && pd && usabili.some((d) => d.dev === pd.dev)) {
+      S.scelta.disco = pd.dev;
+      impostaModo(pd.modo === "libero" ? "libero" : "intero");
+      return;
     }
-    const usabili = (S.dischi || []).filter((d) => d.ok);
-    if (!usabili.some((d) => d.dev === S.scelta.disco)) {
-      S.scelta.disco = usabili.length ? usabili[0].dev : "";
-      impostaModo();
-    }
-    disegna();
+    const c = S.percorso === "auto" ? discoConsigliato() : usabili[0];
+    S.scelta.disco = c ? c.dev : "";
+    impostaModo();
   }
-
   function impostaModo(modo) {
     const d = disco();
     if (!d) return;
     const m = modiPossibili(d);
-    // di base: se c'è uno spazio libero abbastanza grande si propone quello (non si cancella niente)
-    S.scelta.modo = modo || (m.libero ? "libero" : "intero");
+    S.scelta.modo = modo === "libero" && !m.libero ? "intero" : modo || (m.libero ? "libero" : "intero");
     if (S.scelta.modo === "partizione") S.scelta.parte = (m.parti[0] || {}).n || 0;
     S.scelta.libero = 0;
     S.conferma = "";
   }
+  // le scelte consigliate, uguali per i due percorsi: la persona esperta parte da queste
+  function applicaPiano() {
+    const pi = piano(), d = D.driver || {};
+    S.opzioni.intel = !!d.name && (pi.driver ? pi.driver.intel !== false : true);
+    S.opzioni.metal = !!(pi.driver && pi.driver.metal);
+    S.opzioni.opengl = false;
+    S.opzioni.proc = pi.processori || (((d.cpu || {}).default || "tutti") === "tutti" ? "tutti" : "1");
+    S.opzioni.assistMac = pi.assistenza_mac !== false;
+    S.opzioni.wifiStessa = !!((pi.rete || {}).wifi_live);
+    S.accesso.utente = pi.utente || S.accesso.utente;
+    S.accesso.password = pi.password_base || BASE_PW;
+    if (!S.strada) S.strada = pi.strada === "nessuna" ? "anathema" : pi.strada;
+  }
+  // una risposta {"ok": false, "codice": "conferma", "domanda": …}: si chiede e si rimanda con la conferma
+  async function conConferma(via, corpo, campo = "conferma", valore = true, testi = {}) {
+    let r = await api(via, corpo).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    if (!r.ok && r.codice === "conferma") {
+      const si = await dialogo({ titolo: r.errore || testi.titolo || t("conferma_t"), testo: r.domanda || "", si: testi.si || t("continua"), no: t("annulla"), pericolo: testi.pericolo });
+      if (!si) return { ok: false, annullata: true };
+      r = await api(via, { ...corpo, [campo]: valore }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    }
+    return r;
+  }
+  const errore = (r) => r.errore || r.messaggio || "";
+
+  // ------------------------------------------------------------------ navigazione
+  async function vai(pagina) { S.pagina = pagina; S.servizio = null; S.avviso = null; disegna(); await entra(); }
 
   async function avanti() {
     if (!puoContinuare()) return;
-    const id = PASSI_APP[S.passo];
-    if (id === "riepilogo") return installa();
-    if (id === "installazione") {
-      S.utente = await api("/api/utente").catch(() => ({}));
+    const id = S.pagina;
+    if (id === "lingua") return vai("home");
+    if (id === "home") {
+      S.percorso = S.sceltaHome;
+      api("/api/modo", { modo: S.percorso === "auto" ? "automatico" : "esperti" }).catch(() => {});
+      S.pagina = S.percorso === "auto" ? "analisi" : "sistema";
+      disegna();
+      await Promise.all(PIANO_DATI());
+      applicaPiano();
+      return entra();
     }
-    S.passo += 1;
-    if (PASSI_APP[S.passo] === "disco" && !S.dischi) { disegna(); return caricaDischi(); }
-    disegna();
+    if (id === "sistema") {
+      const r = await conConferma("/api/strada", { strada: S.strada === "tahoe" ? "hackmate" : S.strada }, "anche_se_non_adatta", true, { si: t("s_lo_stesso") });
+      if (r.annullata) return;
+      if (!r.ok && errore(r)) { await ok(t("i_errore"), errore(r)); return; }
+      delete D.usb;
+    }
+    if (id === "accesso") {
+      const r = await api("/api/accesso/controlla", { password: S.accesso.password }).catch(() => ({ ok: true }));
+      if (r.ok === false) { await ok(t("u_password"), errore(r)); return; }
+    }
+    if (id === "chiavetta") {
+      const u = usbScelta();
+      const r = await conConferma("/api/chiavetta", { dev: u.dev }, "conferma", true, { si: t("k_usa"), pericolo: true });
+      if (r.annullata) return;
+      if (!r.ok) { await ok(t("i_errore"), errore(r)); return; }
+      if ((r.altri_usb || []).length) await ok(t("k_altri_t"), t("k_altri", { elenco: r.altri_usb.join(", ") }));
+    }
+    if (id === "riepilogo") return installa();
+    if (id === "strumento") return avviaStrumento();
+    if (id === "efi") return preparaEfi();
+    if (id === "installazione") D.utente = await api("/api/utente").catch(() => ({}));
+    const lista = passi();
+    const dopo = lista[lista.indexOf(id) + 1];
+    if (dopo) return vai(dopo);
   }
-
   function indietro() {
-    if (S.passo > 0 && S.passo <= 4) { S.passo -= 1; disegna(); }
+    if (S.servizio) { S.servizio = null; S.avviso = null; disegna(); return entra(); }
+    if (bloccato() || S.pagina === "lingua") return;
+    if (S.pagina === "home") return vai("lingua");
+    const lista = passi(), i = lista.indexOf(S.pagina);
+    if (i <= 0) { S.percorso = null; return vai("home"); }
+    return vai(lista[i - 1]);
+  }
+  async function aEsperti() {
+    // dal percorso automatico a quello per esperti, con le stesse scelte già fatte
+    S.percorso = "esperti"; S.sceltaHome = "esperti";
+    api("/api/modo", { modo: "esperti" }).catch(() => {});
+    if (!S.strada) S.strada = piano().strada === "nessuna" ? "anathema" : piano().strada;
+    return vai("sistema");
   }
 
   async function installa() {
-    const r = riepilogo(), o = S.opzioni, drv = S.driver || {};
-    const corpo = {
-      disco: r.d.dev, nome: S.conferma.trim(), modo: r.dove.modo,
+    const r = riepilogo(), o = S.opzioni, drv = D.driver || {}, live = (piano().rete || {}).wifi_live;
+    const base = S.percorso === "auto" && piano().installa ? { ...piano().installa } : {};
+    const corpo = Object.assign(base, {
+      disco: r.d.dev, nome: S.conferma.trim(), modo: r.dove.modo, identita: r.d.identita || r.d.identity || undefined,
       tabella: (posti(r.d) || {}).table || "",
       driver: { intel: !!(drv.name && o.intel), metal: !!(drv.name && o.intel && o.metal && !["no", "never"].includes(drv.metal)),
                 opengl: !!(drv.name && o.intel && o.opengl && drv.opengl) },
-      wifi: drv.wifi && o.wifiNome ? { nome: o.wifiNome, password: o.wifiPass } : null,
+      wifi: !drv.wifi ? null : live && o.wifiStessa ? { stessa_della_live: true, nome: live } : o.wifiNome ? { nome: o.wifiNome, password: o.wifiPass } : null,
       processori: o.proc, chiudi_aperte: (r.d.open || []).length > 0,
-    };
+      password: S.accesso.password, accesso: { utente: S.accesso.utente, password: S.accesso.password },
+      licenze: servonoLicenze() && licenzeOk() ? "AGREE" : null, licenze_servono: servonoLicenze(),
+      assistenza: !!o.assistMac,
+    });
     if (r.dove.modo === "libero") Object.assign(corpo, { inizio: r.dove.spazio.start, fine: r.dove.spazio.end });
-    if (r.dove.modo === "partizione") corpo.partizione = r.dove.parte.n;
+    else { delete corpo.inizio; delete corpo.fine; }
+    if (r.dove.modo === "partizione") corpo.partizione = r.dove.parte.n; else delete corpo.partizione;
     S.occupato = true;
     disegna();
     let risposta;
     try { risposta = await api("/api/installa", corpo); } catch (e) { risposta = { ok: false, errore: String(e.message || e) }; }
     S.occupato = false;
     if (!risposta.ok) {
-      await dialogo({ titolo: t("i_errore"), testo: risposta.errore || "", si: t("chiudi"), no: t("indietro") });
+      await dialogo({ titolo: t("i_errore"), testo: errore(risposta), si: t("chiudi") });
       disegna();
       return;
     }
-    S.passo = 5;
+    S.pagina = "installazione";
     S.prog = { previsti: [], done: [], running: true };
     disegna();
     segui();
   }
-
   async function segui() {
     clearTimeout(S.timer);
-    try {
-      S.prog = await api("/api/avanzamento");
-    } catch (e) { console.warn(e); }
-    if (PASSI_APP[S.passo] !== "installazione") return;
-    disegna();
+    try { S.prog = await api("/api/avanzamento"); } catch (e) { console.warn(e); }
+    if (S.pagina !== "installazione") return;
+    if (!S.servizio) disegna({ senzaFuoco: true });
     if (S.prog && S.prog.finished && !S.prog.failed) {
-      S.timer = setTimeout(() => { if (PASSI_APP[S.passo] === "installazione") avanti(); }, 1200);
+      S.timer = setTimeout(() => { if (S.pagina === "installazione" && !S.servizio) avanti(); else segui(); }, 1200);
       return;
     }
     if (S.prog && (S.prog.running || !S.prog.previsti || !S.prog.previsti.length)) S.timer = setTimeout(segui, 1000);
   }
-
   async function annulla() {
     const si = await dialogo({ titolo: t("i_annulla_t"), testo: t("i_annulla"), si: t("i_ferma"), no: t("i_continua"), pericolo: true });
     if (!si) return;
     await api("/api/annulla", {}).catch(() => {});
     segui();
+  }
+  // HackMate o Stambha: la guida li avvia con la chiavetta scelta (POST /api/esci {"verso": …}); l'installatore si chiude
+  async function avviaStrumento() {
+    S.occupato = true; disegna();
+    const r = await api("/api/esci", { verso: strada() === "stambha" ? "stambha" : "hackmate" }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    S.occupato = false;
+    if (!r.ok) { await ok(t("i_errore"), errore(r)); return disegna(); }
+    D.strumentoAperto = true;
+    disegna(); ripeti();
+  }
+  async function preparaEfi() {
+    if (S.efi.cosa === "prepara") return esci("soloefi");
+    S.occupato = true; disegna();
+    const r = await api("/api/soloefi/controlla", { part: S.efi.dove }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    S.occupato = false;
+    D.efiEsito = r;
+    return vai("efi-fine");
+  }
+  async function salvaRapporto() {
+    S.occupato = true; S.avviso = null; disegna();
+    const r = await api("/api/rapporto/salva", { part: S.salvaSu, cosa: S.tipoRapporto }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    S.occupato = false;
+    S.avviso = { livello: r.ok ? "verde" : "rosso", testo: errore(r) };
+    disegna();
+  }
+  async function collegaWifi(n) {
+    let pw = "";
+    if (!["open", "owe"].includes(n.security)) {
+      pw = await dialogo({ titolo: t("n_pw_titolo", { rete: n.ssid }), testo: t("n_pw_testo"), campo: { etichetta: t("o_wifi_password"), tipo: "password" }, si: t("n_collega"), no: t("annulla") });
+      if (pw === null) return;
+    }
+    S.avviso = { livello: "tenue", testo: t("n_mi_collego", { rete: n.ssid }) };
+    disegna();
+    const r = await api("/api/wifi/collega", { scheda: (D.reteRaw || {}).wifi || "", ssid: n.ssid, password: pw, security: n.security })
+      .catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    S.avviso = { livello: r.ok ? "verde" : "rosso", testo: errore(r) };
+    await serve("reteRaw", VIE.rete, true);
+    if (r.ok) delete D.piano;          // il piano può usare la stessa rete per macOS
+    disegna();
+  }
+  async function strumento(k) {
+    S.avviso = null;
+    if (k === "ricomincia") {
+      if (S.prog && S.prog.running) return ok(t("st_ricomincia"), t("st_occupato"));
+      if (!await dialogo({ titolo: t("st_ricomincia"), testo: t("st_ricomincia_testo"), si: t("st_ricomincia"), no: t("annulla") })) return;
+      Object.assign(S, { percorso: null, strada: "", servizio: null, prog: null, conferma: "", licenze: "", usb: "" });
+      D.strumentoAperto = false;
+      return vai("home");
+    }
+    if (k === "guida") return esci("guida");
+    if (k === "riavvia" || k === "spegni") return energia(k);
+    if (k === "assistenza-mac") {
+      const dest = await serve("dest", VIE.dest, true) || {};
+      const ch = (dest.chiavette || []).filter((c) => c.ok !== false && !c.live);
+      if (!ch.length) return ok(t("st_assist_mac"), t("rp_nessuna"));
+      const part = await dialogo({ titolo: t("st_assist_mac"), testo: t("st_assist_mac_dove"), scelte: ch.map((c) => ({ k: c.part, testo: c.model, sotto: `${c.part} · ${(c.fstype || "").toUpperCase()} ${misura(c.size)}` })), no: t("annulla") });
+      if (!part) return;
+      const r = await api("/api/assistenza/copia", { part }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+      S.avviso = { livello: r.ok ? "verde" : "rosso", testo: errore(r) };
+      return disegna();
+    }
+    // processori e pause: si sceglie il disco con macOS 27 (cpu_disks / wait_disks della guida)
+    const dischi = await serve(k, k === "processori" ? VIE.processori : VIE.pause, true) || [];
+    const elenco = (Array.isArray(dischi) ? dischi : dischi.dischi || []).filter((d) => k !== "pause" || ["corretta", "originale"].includes(d.attesa));
+    const titolo = t(k === "processori" ? "st_processori" : "st_pause");
+    if (!elenco.length) return ok(titolo, t("st_nessun_macos"));
+    const dev = elenco.length === 1 ? elenco[0].dev : await dialogo({ titolo, testo: t("st_quale_disco"), no: t("annulla"),
+      scelte: elenco.map((d) => ({ k: d.dev, testo: `${d.model || d.dev} · ${misura(d.size)}`, sotto: d.dev })) });
+    if (!dev) return;
+    const d = elenco.find((x) => x.dev === dev);
+    const nome = `${d.model || ""} (${d.dev})`;
+    const testo = k === "processori" ? t("st_processori_conferma", { disco: nome }) : t(d.attesa === "corretta" ? "st_pause_togli" : "st_pause_rimetti", { disco: nome });
+    if (!await dialogo({ titolo, testo, si: k === "processori" ? t("st_un_processore") : t(d.attesa === "corretta" ? "st_togli" : "st_rimetti"), no: t("annulla") })) return;
+    const r = await api(`/api/${k}`, k === "processori" ? { azione: "indietro", dev, valore: "1" } : { dev, vuoi: d.attesa === "corretta" ? "originale" : "corretta", conferma: true })
+      .catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    S.avviso = { livello: r.ok ? "verde" : "rosso", testo: errore(r) };
+    disegna();
+  }
+  async function energia(k) {
+    if (S.prog && S.prog.running) return ok(t("st_" + k), t("st_occupato"));
+    if (!await dialogo({ titolo: t("st_" + k), testo: t("st_" + k + "_testo"), si: t("st_" + k), no: t("annulla"), pericolo: k === "spegni" })) return;
+    api("/api/esci", { verso: k }).catch(() => {});
+  }
+  // chiude la pagina e passa alla guida testuale (o a una sua schermata)
+  async function esci(verso = "guida") {
+    const testo = t(verso === "soloefi" ? "g_esci_soloefi" : verso === "anathema" ? "g_esci_anathema" : S.prog && S.prog.running ? "g_esci_installa" : "g_esci_testo");
+    if (!await dialogo({ titolo: t("sv_guida"), testo, si: t("g_esci_si"), no: t("annulla") })) return;
+    api("/api/esci", { verso }).catch(() => {});
+  }
+  async function assistAvvia() {
+    const ind = (S.indirizzo || (D.assist || {}).indirizzo || "").trim();
+    if (!/^https:\/\/\S+$/.test(ind)) { S.avviso = { livello: "rosso", testo: t("as_indirizzo_no") }; return disegna(); }
+    S.occupato = true; S.avviso = null; disegna();
+    const r = await api("/api/assistenza", { azione: "avvia", indirizzo: ind }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    S.occupato = false;
+    if (!r.ok) S.avviso = { livello: "rosso", testo: errore(r) };
+    await serve("assist", VIE.assist, true);
+    disegna(); ripeti();
+  }
+  async function assistFerma() {
+    if (!await dialogo({ titolo: t("as_ferma"), testo: t("as_ferma_testo"), si: t("as_ferma"), no: t("annulla"), pericolo: true })) return;
+    await api("/api/assistenza", { azione: "ferma" }).catch(() => {});
+    await serve("assist", VIE.assist, true);
+    disegna();
+  }
+  async function cambiaLingua(l) {
+    S.lingua = l; localStorage.setItem("hml-lingua", l);
+    api("/api/lingua", { lingua: l }).catch(() => {});
+    IN_LINGUA.forEach((k) => { if (D[k] !== undefined && D[k] !== null) delete D[k]; });
+    disegna();
+    const sc = { ...S.scelta };
+    await entra();
+    if (S.percorso) await Promise.all(PIANO_DATI());
+    S.scelta = sc;
+    disegna();
   }
 
   // ------------------------------------------------------------------ eventi
@@ -681,38 +1578,72 @@
     const b = ev.target.closest("button");
     if (!b || b.disabled || S.dialogo) return;
     const ds = b.dataset;
-    if (ds.lingua) { S.lingua = ds.lingua; localStorage.setItem("hml-lingua", S.lingua); disegna();
-      if (S.dischi) { const dev = S.scelta.disco, sc = { ...S.scelta }; S.dischi = await api("/api/dischi"); S.scelta = sc; S.scelta.disco = dev; }
-      const [hw] = await Promise.all([api("/api/hardware")]); S.hardware = hw; disegna(); return; }
+    if (ds.lingua) return cambiaLingua(ds.lingua);
+    if (ds.linguaPag) { await cambiaLingua(ds.linguaPag); return; }
     if (ds.tema) { S.tema = ds.tema; localStorage.setItem("hml-tema", S.tema); disegna(); return; }
-    if (ds.vai !== undefined) { S.passo = Number(ds.vai); disegna(); return; }
+    if (ds.servizio) { if (S.servizio === ds.servizio) return; S.servizio = ds.servizio; S.avviso = null; S.dettagli = false; disegna(); return entra(); }
+    if (ds.vai !== undefined) { if (ds.vai === "home") { if (bloccato()) return; S.percorso = null; return vai("home"); } return vai(ds.vai); }
+    if (ds.percorso) { S.sceltaHome = ds.percorso; disegna(); return; }
+    if (ds.strada) { S.strada = ds.strada; disegna(); return; }
     if (ds.disco) { if (S.scelta.disco !== ds.disco) { S.scelta.disco = ds.disco; impostaModo(); } disegna(); return; }
     if (ds.modo) { impostaModo(ds.modo); disegna(); return; }
     if (ds.libero !== undefined) { S.scelta.libero = Number(ds.libero); S.conferma = ""; disegna(); return; }
     if (ds.parte !== undefined) { S.scelta.parte = Number(ds.parte); S.conferma = ""; disegna(); return; }
-    if (ds.opzione) { S.opzioni[ds.opzione] = !(b.getAttribute("aria-checked") === "true"); disegna(); return; }
+    if (ds.opzione) { S.opzioni[ds.opzione] = !(b.getAttribute("aria-checked") === "true"); if (ds.opzione === "opengl" || ds.opzione === "intel") S.licenze = ""; disegna(); return; }
     if (ds.proc) { S.opzioni.proc = ds.proc; disegna(); return; }
+    if (ds.usb) { S.usb = ds.usb; disegna(); return; }
+    if (ds.salva) { S.salvaSu = ds.salva; S.avviso = null; disegna(); return; }
+    if (ds.tipoRapporto) { S.tipoRapporto = ds.tipoRapporto; disegna(); return; }
+    if (ds.rete !== undefined) { const n = (Array.isArray(D.wifi) ? D.wifi : [])[Number(ds.rete)]; if (n) collegaWifi(n); return; }
+    if (ds.esci) return esci(ds.esci);
+    if (ds.rispondi) { const dm = (D.assist || {}).domanda; if (dm) rispondiAssistenza(dm, ds.rispondi === "si"); return; }
+    if (ds.tastiera) { S.tastiera = ds.tastiera; api("/api/tastiera", { codice: ds.tastiera }).catch(() => {}); disegna(); return; }
+    if (ds.strumento) return strumento(ds.strumento);
+    if (ds.efiCosa) { S.efi.cosa = ds.efiCosa; S.efi.dove = ""; disegna(); return; }
+    if (ds.efiDove) { S.efi.dove = ds.efiDove; disegna(); return; }
     switch (ds.azione) {
       case "avanti": return avanti();
       case "indietro": return indietro();
+      case "chiudi-servizio": return indietro();
       case "dettagli": S.dettagli = !S.dettagli; return disegna();
       case "mostra": S.opzioni.mostra = !S.opzioni.mostra; return disegna();
-      case "cerca": return caricaDischi();
+      case "mostra-pw": S.accesso.mostra = !S.accesso.mostra; return disegna();
+      case "pw-base": S.accesso.password = piano().password_base || BASE_PW; return disegna();
+      case "cerca": D.dischi = undefined; disegna(); return entra();
+      case "cerca-reti": D.wifi = undefined; disegna(); await serve("wifi", viaWifi(), true); return disegna();
+      case "cerca-chiavette": await serve("dest", VIE.dest, true); return disegna();
+      case "ricontrolla": await serve("reteRaw", VIE.rete, true); return disegna();
+      case "salta":
+        if (await dialogo({ titolo: t("n_salta_t"), testo: t("n_salta_testo", { nome: nomeStrumento() }), si: t("n_salta_si"), no: t("n_resta") })) {
+          const lista = passi(); return vai(lista[lista.indexOf("internet") + 1]);
+        }
+        return;
+      case "a-esperti": return aEsperti();
+      case "senza-driver":
+        if (await dialogo({ titolo: t("l_senza"), testo: t("l_senza_testo"), si: t("l_senza"), no: t("annulla") })) {
+          S.opzioni.intel = false; S.opzioni.metal = false; S.opzioni.opengl = false; return vai("riepilogo");
+        }
+        return;
+      case "salva-rapporto": return salvaRapporto();
+      case "assist-avvia": return assistAvvia();
+      case "assist-ferma": return assistFerma();
       case "annulla": return annulla();
-      case "ricomincia": S.passo = 4; S.prog = null; S.conferma = ""; return disegna();
-      case "ricarica": await carica(); return disegna();
-      case "riavvia": api("/api/riavvia", {}).catch(() => {}); return;
-      case "esci": api("/api/esci", {}).catch(() => {}); return;
+      case "ricomincia": S.pagina = "riepilogo"; S.prog = null; S.conferma = ""; return disegna();
+      case "ricarica": S.errore = ""; return entra();
+      case "riavvia": return energia("riavvia");
+      case "spegni": return energia("spegni");
+      case "esci": case "guida": return esci();
       default:
     }
   });
 
   document.addEventListener("input", (ev) => {
     const el = ev.target;
-    if (el.id === "wifi-nome") S.opzioni.wifiNome = el.value;
-    else if (el.id === "wifi-pass") S.opzioni.wifiPass = el.value;
-    else if (el.id === "conferma") S.conferma = el.value;
-    else return;
+    const campi = { "wifi-nome": () => { S.opzioni.wifiNome = el.value; }, "wifi-pass": () => { S.opzioni.wifiPass = el.value; },
+                    conferma: () => { S.conferma = el.value; }, utente: () => { S.accesso.utente = el.value; },
+                    password: () => { S.accesso.password = el.value; }, licenze: () => { S.licenze = el.value; }, indirizzo: () => { S.indirizzo = el.value; } };
+    if (!campi[el.id]) return;
+    campi[el.id]();
     // solo le parti che cambiano: niente ridisegno completo mentre si scrive (il cursore resta dov'è)
     if (el.id === "wifi-pass") {
       const corta = S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8;
@@ -721,9 +1652,19 @@
     }
     if (el.id === "conferma") {
       const giusto = S.conferma.trim() === disco().name;
-      const box = $(".conferma");
-      box.classList.toggle("giusta", giusto);
+      $(".conferma").classList.toggle("giusta", giusto);
       $(".conferma-ok").innerHTML = giusto ? ic("ok") + h(t("r_conferma_ok")) : "";
+    }
+    if (el.id === "licenze") {
+      $(".conferma").classList.toggle("giusta", licenzeOk());
+      $(".conferma-ok").innerHTML = licenzeOk() ? ic("ok") + h(t("l_accettate")) : "";
+    }
+    if (el.id === "utente" || el.id === "password") {
+      const eu = erroreUtente(S.accesso.utente), ep = errorePassword(S.accesso.password);
+      $("#accesso-errore").textContent = eu || ep;
+      $("#utente").toggleAttribute("aria-invalid", !!eu);
+      $("#password").toggleAttribute("aria-invalid", !!ep);
+      $("#accesso-note").innerHTML = noteAccesso(S.accesso.password === (piano().password_base || BASE_PW), ep ? "" : tastiCheCambiano(S.accesso.password));
     }
     $("#piede").innerHTML = vistaPiede();
   });
@@ -731,9 +1672,10 @@
   document.addEventListener("keydown", (ev) => {
     if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (S.dialogo) {
-      if (ev.key === "Escape") { ev.preventDefault(); S.dialogo(false); }
+      if (ev.key === "Escape") { ev.preventDefault(); S.dialogo("no"); }
+      if (ev.key === "Enter" && ev.target.id === "dlg-campo") { ev.preventDefault(); S.dialogo("si"); }
       if (ev.key === "Tab") {         // il fuoco resta nel dialogo
-        const bs = [...document.querySelectorAll("#velo button")];
+        const bs = [...document.querySelectorAll("#velo button, #velo input")];
         const i = bs.indexOf(document.activeElement);
         ev.preventDefault();
         bs[(i + (ev.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
@@ -743,17 +1685,17 @@
     const el = ev.target;
     if (ev.key === "Enter") {
       if (el.closest && el.closest("[data-nav]")) return;                    // i bottoni in basso fanno il loro
-      if (el.tagName === "BUTTON" && !el.closest("[role=radiogroup]") && el.getAttribute("role") !== "switch" && !el.dataset.disco) return;
+      if (el.tagName === "BUTTON" && !el.closest("[role=radiogroup]") && el.getAttribute("role") !== "switch") return;
       ev.preventDefault();
-      if (el.dataset && (el.dataset.disco || el.dataset.modo || el.dataset.parte || el.dataset.libero || el.dataset.proc)) el.click();
-      const id = PASSI_APP[S.passo];
-      if (id === "installazione" || id === "fine") return;
+      if (el.tagName === "BUTTON" && el.closest("[role=radiogroup]")) el.click();
+      if (S.servizio) { if (S.servizio === "assistenza" && el.id === "indirizzo") assistAvvia(); return; }
+      if (["installazione", "fine", "dopo", "efi-fine"].includes(S.pagina)) return;
       avanti();
       return;
     }
     if (ev.key === "Escape") {
       ev.preventDefault();
-      if (PASSI_APP[S.passo] === "installazione" && S.prog && S.prog.running) annulla();
+      if (S.pagina === "installazione" && S.prog && S.prog.running && !S.servizio) annulla();
       else indietro();
       return;
     }
@@ -767,13 +1709,37 @@
       const j = (i + (ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : -1) + voci.length) % voci.length;
       voci[j].click();
       const chiave = chiaveDi(voci[j]);
-      requestAnimationFrame(() => { const n = chiave && document.querySelector(chiave); if (n) n.focus(); });
+      setTimeout(() => { const n = chiave && document.querySelector(chiave); if (n) n.focus(); }, 30);
     }
   });
 
   // per le prove e le immagini dello schermo
-  window.HML = { S, disegna, avanti, indietro, caricaDischi };
+  window.HML = { S, D, disegna, avanti, indietro, vai, passi, entra };
 
-  disegna();
-  carica().then(() => disegna());
+  async function avvio() {
+    disegna();
+    const ini = await serve("inizio", VIE.inizio);
+    if (ini) {
+      // la lingua scelta nella guida vale anche qui; se è già scelta non si richiede
+      if (!qs.has("lingua") && ini.lingua && TESTI[ini.lingua]) S.lingua = ini.lingua;
+      if (ini.lingua_scelta && S.pagina === "lingua") S.pagina = "home";
+      S.tastiera = ini.tastiera || "";
+      if (ini.dopo_strumento) {
+        S.percorso = ini.modo === "automatico" ? "auto" : "esperti";
+        S.strada = ini.dopo_strumento === "stambha" ? "stambha" : "tahoe";
+        await Promise.all(PIANO_DATI());
+        S.pagina = "dopo";
+      }
+    }
+    await entra();
+    const st = D.stato || await serve("stato", VIE.stato);
+    if (!st) { S.errore = t("errore_servizio"); disegna(); setTimeout(() => { S.errore = ""; delete D.stato; avvio(); }, 4000); return; }
+    // una scrittura già in corso (la pagina è stata riaperta): si torna lì
+    if (st.fase === "installazione" || st.fase === "finito") {
+      await Promise.all([serve("dischi", VIE.dischi), serve("driver", VIE.driver), serve("piano", VIE.piano)]);
+      S.percorso = "esperti"; S.strada = "anathema"; S.pagina = "installazione"; disegna(); segui();
+    }
+    assistenzaSempre();
+  }
+  avvio();
 })();
