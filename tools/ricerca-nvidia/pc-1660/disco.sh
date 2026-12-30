@@ -6,6 +6,10 @@
 set -euo pipefail
 I=$1; H=$PWD/rootfs-overlay/usr/local/lib/hackmate-live; export MTOOLS_SKIP_CHECK=1
 alpine() { docker run --rm -i -e ANATHEMA_REV "$@"; }
+# anathema-media serve a «scrivi» per la password, il Cestino e la lingua: nella copia non c'è, si compila dai sorgenti
+if [ ! -x /work/metal/anathema-media ]; then
+	mkdir -p /work/metal; alpine -v /work/metal:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" alpine:3.25 sh /b/attrezzi.sh </dev/null | tail -4; fi
+[ -x /work/metal/anathema-media ] || { echo "manca anathema-media"; exit 2; }
 n=$(alpine -v /work:/work alpine:3.25 sh -c 'apk add -q --no-cache qemu-img >/dev/null && qemu-img info /work/m27/deb/pipe273.target.qcow2' | sed -n 's/.*virtual size.*(\([0-9]*\) bytes).*/\1/p')
 rm -f "$I"; truncate -s "$(((n + 1048575) / 1048576 * 1048576))" "$I"; L=$(losetup --find --show "$I"); trap 'losetup -d $L 2>/dev/null || true' EXIT
 sed -n 's/^LOGIN_BASE = "\(.*\)"$/\1/p' "$H/hmlanathema.py" | alpine --privileged -v /dev:/dev -e HML_DISCO_INTERO=0 -e HML_ACCESSO=base \

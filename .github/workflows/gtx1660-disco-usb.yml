@@ -74,12 +74,11 @@ jobs:
           python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/nvidia/collezione.json /work/stabile.bin >/work/nvidia/manifesto.json
       - name: Chiavetta della prova
         run: |
-          D=/work/dati/alpine; mkdir -p "$D" /work/foglio /work/uscita-am
-          docker run --rm -e ANATHEMA_REV -v /work/uscita-am:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" alpine:3.25 sh /b/attrezzi.sh | tail -4
+          D=/work/dati/alpine; mkdir -p "$D" /work/foglio
           printf 'FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc\n' | docker build -q -t attrezzi -
           docker export "$(docker create attrezzi true)" | sudo tar -x -C "$D"
           sudo mkdir -p "$D/work/metal" "$D/work/nvidia"
-          sudo cp /work/uscita-am/anathema-media "$D/work/metal/"; sudo cp /work/nvidia/xkc-nvclean.bin /work/nvidia/manifesto.json "$D/work/nvidia/"
+          sudo cp /work/metal/anathema-media "$D/work/metal/"; sudo cp /work/nvidia/xkc-nvclean.bin /work/nvidia/manifesto.json "$D/work/nvidia/"
           cp tools/ricerca-nvidia/pc-1660/PER-CHI-STA-AL-PC.md /work/foglio/LEGGIMI-PROVA.txt
           sudo sh tools/ricerca-nvidia/pc-1660/chiavetta-prova.sh "$RUNNER_TEMP/iso/live.iso" /work/dati /work/foglio /work/uscita/chiavetta-gtx1660.img
       - name: Archivio cifrato
