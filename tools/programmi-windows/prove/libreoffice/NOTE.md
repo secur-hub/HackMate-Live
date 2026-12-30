@@ -119,12 +119,14 @@ PDF da un nostro .odt con `soffice --headless --convert-to pdf`, profilo nuovo a
 | win7, win11 | cade | si blocca | cade |
 | SAL_DISABLEGL, SAL_SKIA=raster, --nologo..., un solo filo | cade | si blocca | si blocca |
 | .docx, .html, .csv con le librerie di LO | **PDF** | **PDF** | **PDF** |
-| regola nel registro `AppDefaults\soffice.bin` e `soffice.exe` | **PDF** (.odt e .docx) | **PDF** (.odt e .docx) | aggiornamento di LO in corso (uscita 53) |
-| finestra di Writer con le librerie di LO | **«prova.odt — LibreOffice Writer» aperta** | da rifare | si apre l'aggiornamento di LO |
+| regola nel registro `AppDefaults\soffice.bin` e `soffice.exe` | **PDF** (.odt e .docx) | **PDF** (.odt e .docx) | **PDF** (.odt e .docx), anche con Wine originale |
+| finestra di Writer con le librerie di LO o con la regola | **«prova.odt — LibreOffice Writer» aperta** | **«prova-finestra.odt — LibreOffice Writer» aperta** (con la regola) | si apre l'aggiornamento di LO (`updater.exe`), anche con `ISCHECKFORPRODUCTUPDATES=0` |
 | finestra di Writer senza | finestra «Error / Application Error» o niente | «Application Error» | «Application Error» |
 
-Nota: LibreOffice 25.8.7 dopo il primo avvio parte da solo con l'aggiornamento («Please wait while we update your
-installation»): conviene installarlo con `ISCHECKFORPRODUCTUPDATES=0`. Le versioni vecchie (25.2, 24.8, 7.6) non si sono
+Giro 52725532160 (regola, finestra) confermato. Nota: LibreOffice 25.8.7 al primo avvio con finestre apre `updater.exe`
+(«Please wait while we update your installation»), anche installato con `ISCHECKFORPRODUCTUPDATES=0`: non è Wine, da capire
+(con 26.8.4 non succede). In un giro (52720330237, wine-unito 26.8.4) alcune prove sono uscite con codice 1 in 9 s senza
+messaggi; nel giro dopo le stesse sono andate: probabilmente un processo del giro prima non ancora chiuso. Le versioni vecchie (25.2, 24.8, 7.6) non si sono
 potute provare: l'archivio downloadarchive.documentfoundation.org risponde 503 ai computer di GitHub.
 
 ### La regola da mettere nell'app (nessun file nostro, nessun componente da scaricare, niente AGREE)
