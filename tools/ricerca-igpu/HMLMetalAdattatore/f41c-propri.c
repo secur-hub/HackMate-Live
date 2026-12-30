@@ -102,3 +102,55 @@ __attribute__((unused)) static f41c_ul f41c_allineamento(id self, SEL cmd, f41c_
 	}
 	return a > b ? a : b;
 }
+
+/* Domande di capacità senza argomenti sul dispositivo (supportsExtendedXR10Formats, ...): si chiede alla classe madre e
+   si scrive la risposta vera la prima volta; con HMLMetalAdattatoreF41cNo=selettore,selettore (o «tutti») la risposta
+   diventa NO per quei selettori, per tenere Core Animation lontano da un ramo che il driver di Tahoe non sa fare. */
+static int f41c_no_per(const char *sel)
+{
+	const char *e = getenv("HMLMetalAdattatoreF41cNo");
+#ifdef HML_F41C_NO
+	if (!e) e = HML_F41C_NO; /* build.sh con HML_F41C_NO=..., solo per le prove */
+#endif
+	if (!e || !*e) return 0;
+	if (nome_uguale(e, "tutti")) return 1;
+	size_t n = strlen(sel);
+	for (const char *p = e; *p;) {
+		const char *q = p;
+		while (*q && *q != ',') q++;
+		if ((size_t)(q - p) == n) {
+			size_t i = 0;
+			while (i < n && p[i] == sel[i]) i++;
+			if (i == n) return 1;
+		}
+		p = *q ? q + 1 : q;
+	}
+	return 0;
+}
+static uint64_t f41c_domanda(id self, SEL cmd)
+{
+	enum { MAXD = 8 };
+	static SEL visti[MAXD];
+	static IMP madri[MAXD];
+	static signed char no[MAXD];
+	int k = 0;
+	for (; k < MAXD && visti[k] && visti[k] != cmd; k++) {}
+	if (k == MAXD) return 0;
+	if (!visti[k]) {
+		Class c = objc_getClass("MTLIGAccelDevice");
+		void *m = c ? class_getInstanceMethod(class_getSuperclass(c), cmd) : 0;
+		madri[k] = m ? method_getImplementation(m) : 0;
+		no[k] = (signed char)f41c_no_per(sel_getName(cmd));
+		visti[k] = cmd;
+	}
+	uint64_t v = madri[k] ? ((uint64_t (*)(id, SEL))madri[k])(self, cmd) & 0xff : 0;
+	f41c_conta(cmd);
+	static unsigned detti;
+	if (!(detti & (1u << k))) {
+		detti |= 1u << k;
+		char b[12];
+		scrivi("F41c: domanda ", sel_getName(cmd), "");
+		scrivi("F41c:   risposta di macOS 27 ", numero((int)v, b), no[k] ? ", data NO (HMLMetalAdattatoreF41cNo)" : "");
+	}
+	return no[k] ? 0 : v;
+}

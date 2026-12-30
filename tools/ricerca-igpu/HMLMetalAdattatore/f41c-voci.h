@@ -9,6 +9,16 @@ static const struct f41c_voce F41C_VOCI[] = {
 	   requiredLinearTextureBytesPerRowForDescriptor:, minLinearTexturePitchAlignmentForDescriptor:mustMatchExactly:)
 	   chiedono al driver il suo minLinearTextureAlignmentForPixelFormat: (run 52819771312): Metal dichiara lo stesso
 	   allineamento che il driver controlla. f41c_allineamento resta in f41c-propri.c, non usato (solo il registro). */
+	/* domande di capacità di QuartzCore a cui risponde _MTLDevice di macOS 27: si scrive la risposta e, con
+	   HMLMetalAdattatoreF41cNo=..., si può dare NO (formati a 10 bit e XR, per lo schermo a 30 bit del NUC8) */
+	{"MTLIGAccelDevice", "supportsExtendedXR10Formats", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsYCBCRFormats12", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsYCBCRPackedFormats12", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsLossyCompression", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsBufferlessClientStorageTexture", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsMemorylessRenderTargets", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsTileShaders", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	{"MTLIGAccelDevice", "supportsRasterOrderGroups", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
 	/* QuartzCore (1 uso ciascuno) */
 	{"MTLIGAccelDevice", "newTextureWithBytesNoCopy:length:descriptor:deallocator:", "@48@0:8^v16Q24@32@?40", F41C_PROPRIO, 0, 4,
 	 (IMP)f41c_texture_da_byte, 0},

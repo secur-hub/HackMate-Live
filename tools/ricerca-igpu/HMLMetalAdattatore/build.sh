@@ -7,7 +7,10 @@ cd "$(dirname "$0")"
 out=${1:-.}
 mkdir -p "$out"
 # HML_F41C=1: i ripieghi F41c (f41c.c) accesi di base (solo per le prove); altrimenti servono HMLMetalAdattatoreF41c=1
+# HML_F41C_NO=sel,sel: le domande di capacità a cui rispondere NO se manca HMLMetalAdattatoreF41cNo (solo per le prove)
+case ${HML_F41C_NO:-} in *[!A-Za-z0-9:,]*) echo "HML_F41C_NO non valido"; exit 1 ;; esac
 clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -fblocks $([ "${HML_F41C:-0}" = 1 ] && echo -DHML_F41C) \
+	${HML_F41C_NO:+"-DHML_F41C_NO=\"$HML_F41C_NO\""} \
 	-c adattatore.c -o "$out/adattatore.o"
 # schermo.c: la diagnosi HML_SCHERMO=1 (acceleratore dello schermo e compositore), un file a parte
 clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -fno-builtin -Wall -c schermo.c -o "$out/schermo.o"
