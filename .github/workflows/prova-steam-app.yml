@@ -1,0 +1,72 @@
+name: prova-steam-app
+
+# Steam per Windows installato e aperto dentro l'app «Programmi Windows» già costruita dal giro APP_DA. Sì del proprietario il 30/12/2026: Steam si scarica
+# da Valve dentro la corsa, solo su questi Mac che poi si cancellano. Ci si ferma alla pagina di accesso: nessun account, nessun gioco.
+# Di Steam non esce niente: solo esiti, il diario dell'app e foto cifrate. Nel messaggio del commit: «solo controlli» non usa Mac.
+on:
+  push:
+    branches: [prova/steam-app]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-steam-app
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  APP_DA: "52750852776"
+
+jobs:
+  controlli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script
+        run: |
+          shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh
+          shellcheck -s bash -S warning -e SC2034,SC2154,SC2064 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh tools/programmi-windows/prove/steam/*.sh
+      - name: Regole e lettura degli elenchi
+        if: always()
+        run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
+      - name: Programmi e installatori di prova
+        if: always()
+        run: |
+          sudo dpkg --add-architecture i386; sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl wine wine64 wine32:i386 xvfb > /dev/null
+          bash tools/programmi-windows/prove/compila.sh nostri; mkdir nostri/steam; Q=tools/programmi-windows/prove; G=x86_64-w64-mingw32
+          $G-gcc -municode -O2 -Wall -Wextra -Werror -s -o nostri/steam/tocca.exe $Q/steam/tocca.c -luser32
+          $G-gcc -municode -mwindows -O2 -Wall -Wno-cast-function-type -s '-DCOLORE=RGB(0,0,255)' '-DPOSTO=40,60' -o finto-steam.exe $Q/prova.c -luser32 -lgdi32 -lshell32
+          makensis -V2 "-DEXE=$PWD/finto-steam.exe" "-DUSCITA=$PWD/nostri/steam/SteamSetup-finto.exe" $Q/steam/finto.nsi
+      - name: Le pagine di un installatore finto, con il Wine di Linux
+        run: xvfb-run -a -s "-screen 0 1280x800x24" bash tools/programmi-windows/prove/steam/prova-linux.sh nostri
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-steam, path: nostri, retention-days: 7 }
+
+  steam:
+    needs: controlli
+    if: "!contains(github.event.head_commit.message, 'solo controlli')"
+    strategy: { fail-fast: false, matrix: { parte: [com-e, corretta] } }
+    name: steam ${{ matrix.parte }}
+    runs-on: macos-15-intel
+    timeout-minutes: 100
+    env: { PARTE: "${{ matrix.parte }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-steam, path: nostri }
+      - name: L'app
+        run: gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; shasum -a 256 app/*
+      - name: SteamSetup.exe dal sito di Valve
+        run: bash tools/programmi-windows/prove/steam/scarica.sh "$RUNNER_TEMP/steam"
+      - name: Prova
+        run: STEAM_SETUP="$RUNNER_TEMP/steam/SteamSetup.exe" ALTRE_PROVE="$PWD/tools/programmi-windows/prove/steam/steam.sh" bash tools/programmi-windows/prove/prova.sh steam_app app/*.dmg nostri
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4      # solo esiti, diario dell'app e foto cifrate: niente di Steam
+        if: always()
+        with: { name: "registri-steam-${{ matrix.parte }}", path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 7, if-no-files-found: ignore }
