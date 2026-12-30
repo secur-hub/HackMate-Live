@@ -2,7 +2,7 @@
 # driver AMD da far partire a mano per UN avvio (tools/ricerca-amd/pc-b85/costruisci.sh dice che cosa c'è dentro). Non è la
 # chiavetta della 1.13, non la tocca e non va nella 1.13.
 #
-# SCRITTO E MAI LANCIATO. Prima serve un sì nuovo del proprietario: il sì del 29/12 vale solo per le prove nel simulatore.
+# Il proprietario ha accettato le licenze Apple per questo disco il 30/12/2026. Il sì del 29/12 valeva solo per il simulatore.
 # Da Apple si scaricano: KDK di macOS 27.3 (26C60), KDK di Tahoe 26.7.3 (25G342), le intestazioni del kernel dall'SDK, e
 # dall'installatore di Tahoe 26.7.3 la licenza, System/Library/Extensions e la cache dyld x86_64h (circa 1,6 GB a pezzi).
 # Sono le stesse cose di prova-amd-metal, ma qui finiscono su un disco che esce dal runner, cifrato, per un PC vero.
@@ -10,8 +10,7 @@
 # Esce un solo archivio 7z, cifrato con CHIAVE_PERSONALE, che resta 14 giorni. Contiene software Apple: solo per uso personale.
 # La ROM della scheda qui non serve e non c'è: il segreto ROM_RX570 non è nominato in nessun passo.
 #
-# Questo file sta fuori da main: GitHub lo mostra fra i workflow solo dopo un push che lo fa partire, quindi oggi non si può
-# lanciare nemmeno per sbaglio. Per registrarlo serve UN push senza [skip ci]: il lavoro parte comunque solo a mano.
+# Il push serve solo a far conoscere il workflow a GitHub: il lavoro parte soltanto a mano, con AGREE.
 name: chiavetta-rx570-b85
 
 on:
