@@ -16,7 +16,7 @@ aspetta() { local t=$1 i=0; shift; while ! "$@" > /dev/null 2>&1; do sleep 1; i=
 prova() { local n=$1; shift; if "$@"; then ok "$n"; else no "$n"; fi; }
 rispondi() { printf '%s\n' "$@" > "$P/risposte.txt"; }
 fine() { echo "== esiti"; cat "$E"; { echo "### riconoscimento automatico"; echo '```'; cat "$E"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  grep -E 'riconosciuto|licenza|installato da solo|componenti|guaio' "$D" | tail -40 | sed 's/^/  diario /'
+  grep -E 'riconosciuto|licenza|installato da solo|component[ei]|guaio' "$D" | tail -40 | sed 's/^/  diario /'
   for f in "$B"/Registri/*.log "$B"/Programmi/hackmate-componenti/registri/*.log; do [ ! -f "$f" ] || cp "$f" "$R/$(basename "$f" | tr '?*"<>|:' -)"; done
   # i registri delle installazioni fatte dall'app: le righe che dicono com'è andata
   grep -ahE '^(ERRORE|FATTO)|^uscita |^fermato|^-- |err:' "$R"/*.log 2>/dev/null | tail -40 | cut -c1-300 | sed 's/^/  registro /'

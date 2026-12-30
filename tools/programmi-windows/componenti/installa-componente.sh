@@ -164,6 +164,9 @@ done
 if [ $SOLO_SCARICA = 1 ]; then for id in "${DA_FARE[@]}"; do echo "SCARICATO $id"; done; exit 0; fi
 
 # --- Wine, come lo avvia l'app
+# prima si tolgono le variabili di Wine che arrivano da fuori (l'app passa anche WINE e WINESERVER): se si toglievano
+# dopo, sparivano anche WINE e WINESERVER di questo script, rimasti esportati, e il primo passo con Wine si fermava
+for v in $(env | grep -E '^(WINE|DYLD_|DXMT|ARRACK)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$v"; done
 if [ -n "${PW_WINE:-}" ]; then WINE=$PW_WINE
 elif [ -x "$QUI/../motore/bin/wine" ]; then WINE="$QUI/../motore/bin/wine"
 else WINE="/Applications/Programmi Windows.app/Contents/Resources/motore/bin/wine"; fi
@@ -172,7 +175,6 @@ WINESERVER="$(dirname "$WINE")/wineserver"
 # strumento.exe dell'app (nostro): apre i .cab che bsdtar non sa leggere
 STRUMENTO=${PW_STRUMENTO:-}
 for x in "$QUI/../strumento.exe" "$(dirname "$(dirname "$(dirname "$WINE")")")/strumento.exe"; do [ -n "$STRUMENTO" ] || [ ! -f "$x" ] || STRUMENTO=$x; done
-for v in $(env | grep -E '^(WINE|DYLD_|DXMT|ARRACK)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$v"; done
 export WINEPREFIX="$AMB" WINEDEBUG="${PW_WINEDEBUG:--all}" WINEMSYNC=1
 BASE_OVERRIDES="winemenubuilder.exe=d"
 TIPO=${PW_AMBIENTE:-$(basename "$AMB")}

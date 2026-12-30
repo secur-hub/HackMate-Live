@@ -122,6 +122,11 @@ ls "$T/ambienti/Registri"/*.log > /dev/null 2>&1 && ok "registro nella cartella 
 [ ! -d "$A/.componenti-in-corso" ] && ok "serratura tolta" || no "serratura rimasta"
 [ -z "$(find "$A/drive_c/windows" -maxdepth 2 -name 'hackmate-componenti-*')" ] && ok "file temporanei tolti" || no "file temporanei rimasti"
 
+# come la lancia l'app: WINE e WINESERVER nell'ambiente (prima lo script li perdeva e si fermava al primo passo con Wine)
+rm -f "$A/drive_c/windows/base.ok"
+WINE=/non/esiste WINESERVER=/non/esiste esegui 0 "con WINE e WINESERVER nell'ambiente, come dall'app" "$A" base --accetto-licenza
+[ -f "$A/drive_c/windows/base.ok" ] && ok "installato con il Wine di PW_WINE" || no "con WINE nell'ambiente"
+
 echo "== già installato: si salta subito"
 : > "$A/finto-wine.log"
 esegui 0 "una seconda volta" "$A" ok --accetto-licenza
