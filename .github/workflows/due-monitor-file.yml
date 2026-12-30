@@ -3,6 +3,7 @@
 # due-monitor.py. Si parte dalla nostra chiavetta (artifact cifrato) e ci si ferma se kernel e collezione non sono quelli del
 # PC. Da Apple solo i KDK e le intestazioni dell'SDK che servono a quella collezione (licenze_apple=AGREE). L'uscita è un 7z
 # cifrato con CHIAVE_PERSONALE. Poi un avvio per file nel simulatore, senza scaricare altro. Vedi tools/due-monitor-file.
+# Parte solo a mano: nessun push la lancia.
 name: due-monitor-file
 
 on:
