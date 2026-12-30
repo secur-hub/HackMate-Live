@@ -1,7 +1,8 @@
-/* Le finestre di Windows che si vedono: programma, tipo, titolo e misure. Di quelle dentro, le prime 25.
+/* Le finestre di Windows che si vedono: programma, tipo, titolo e misure. Di quelle dentro, le prime 25 (finestre.exe tutte: 90).
    finestre.exe scosta: porta le finestre di dialogo di Office sul bordo destro, senza rispondere e senza chiuderle. */
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 static void nome( DWORD pid, WCHAR *b, DWORD n )
 {
@@ -18,9 +19,10 @@ static void stampa( const char *prima, HWND h, const WCHAR *programma )
     for (q = w; *q; q++) if (*q == '\n' || *q == '\r') *q = ' ';
     WideCharToMultiByte( CP_UTF8, 0, w, -1, u, sizeof(u), 0, 0 ); printf( "%s%s\n", prima, u );
 }
+static int limite = 25;
 static BOOL CALLBACK figlia( HWND h, LPARAM l )
 {
-    if (IsWindowVisible( h ) && ++*(int *)l <= 25) stampa( "     ", h, L"" );
+    if (IsWindowVisible( h ) && ++*(int *)l <= limite) stampa( "     ", h, L"" );
     return TRUE;
 }
 static BOOL CALLBACK una( HWND h, LPARAM l )
@@ -46,7 +48,8 @@ static BOOL CALLBACK scosta( HWND h, LPARAM l )
 int main( int c, char **v )
 {
     int n = 0;
-    if (c > 1) { EnumWindows( scosta, (LPARAM)&n ); printf( "scostate: %d\n", n ); return 0; }
+    if (c > 1 && !strcmp( v[1], "tutte" )) limite = 90;
+    else if (c > 1) { EnumWindows( scosta, (LPARAM)&n ); printf( "scostate: %d\n", n ); return 0; }
     EnumWindows( una, (LPARAM)&n ); printf( "finestre di Windows: %d, schermo %d\n", n, GetSystemMetrics( SM_CXSCREEN ) );
     return 0;
 }

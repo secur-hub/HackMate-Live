@@ -40,7 +40,7 @@ int main(int c, char **v) { @autoreleasepool {
                     for (int q = 0; q < 3; q++) d = MAX(d, abs(f[0][4 * (yy * W + xx) + q] - f[1][4 * (yy * W + xx) + q])); nd += d > 32; }
                 BOOL piatto[2] = { hi[0] - lo[0] < 24, hi[1] - lo[1] < 24 }, vivo[2] = { hi[0] - lo[0] > 120, hi[1] - lo[1] > 120 };
                 BOOL m0 = piatto[0] && vivo[1], m1 = piatto[1] && vivo[0], dd = nd > 0.1 * lx * ly; manca[0] += m0; manca[1] += m1; diversi += dd;
-                if ((m0 || m1 || dd) && scritti++ < 14) [dove appendFormat:@" %.0f,%.0f", x / k, y / k]; }
+                if ((m0 || m1 || dd) && scritti++ < 40) [dove appendFormat:@" %.0f,%.0f", x / k, y / k]; }
             printf("  %s: punti diversi %.2f%%, molto diversi %.2f%%, scarto massimo %d; colori %lu e %lu; tinta media %.1f,%.1f,%.1f e %.1f,%.1f,%.1f; riquadri %d, diversi %d, vuoti solo nella prima %d, solo nella seconda %d;%s\n", nomi[z], 100 * lievi / n, 100 * forti / n, massimo,
                 (unsigned long)colori[0].count, (unsigned long)colori[1].count, media[0][0] / n, media[0][1] / n, media[0][2] / n, media[1][0] / n, media[1][1] / n, media[1][2] / n, riquadri, diversi, manca[0], manca[1], dove.UTF8String); }
         return 0; }

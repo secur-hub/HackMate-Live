@@ -22,12 +22,16 @@ static std::string num(long long n) { char b[40]; sprintf(b, "%lld", n); return 
 
 // --- automazione
 static std::string errore;
+// Ogni oggetto ricevuto resta in questo elenco e si rilascia prima di uscire: un riferimento lasciato in giro tiene acceso il programma di Office
+static std::vector<IUnknown *> tenuti; static int rilasciati;
+static void lascia_fino(size_t n) { ULONG k = 0; bool uno = tenuti.size() > n; while (tenuti.size() > n) { k = tenuti.back()->Release(); tenuti.pop_back(); rilasciati++; } if (uno && !n) { printf("RIFERIMENTI rilasciati: %d, all'ultimo ne restano %lu\n", rilasciati, (unsigned long)k); fflush(stdout); } }
+static void pulisci(Lista &a) { for (size_t i = 0; i < a.size(); i++) VariantClear(&a[i]); }
 static VARIANT V(const WCHAR *s) { VARIANT v; VariantInit(&v); v.vt = VT_BSTR; v.bstrVal = SysAllocString(s); return v; }
 static VARIANT V(long n) { VARIANT v; VariantInit(&v); v.vt = VT_I4; v.lVal = n; return v; }
 static bool chiama(IDispatch *d, WORD tipo, const WCHAR *nome, Lista a, VARIANT *esce)
 {
     VARIANT tmp; VariantInit(&tmp); if (esce) VariantInit(esce); errore = "";
-    if (!d) { errore = "oggetto mancante"; return false; }
+    if (!d) { errore = "oggetto mancante"; pulisci(a); return false; }
     DISPID id, metti = DISPID_PROPERTYPUT; LPOLESTR n = (LPOLESTR)nome; HRESULT hr = d->GetIDsOfNames(IID_NULL, &n, 1, LOCALE_USER_DEFAULT, &id);
     if (SUCCEEDED(hr))
     {
@@ -40,24 +44,26 @@ static bool chiama(IDispatch *d, WORD tipo, const WCHAR *nome, Lista a, VARIANT 
             Sleep(500);
         }
         if (hr == DISP_E_EXCEPTION) { if (e.pfnDeferredFillIn) e.pfnDeferredFillIn(&e); errore = utf(e.bstrDescription).substr(0, 160) + " "; if (e.scode) hr = e.scode; }
+        SysFreeString(e.bstrDescription); SysFreeString(e.bstrSource); SysFreeString(e.bstrHelpFile);
     }
-    if (FAILED(hr)) { char b[20]; sprintf(b, "0x%08lx", (unsigned long)hr); errore += b; return false; }
+    pulisci(a);
+    if (FAILED(hr)) { char b[20]; sprintf(b, "0x%08lx", (unsigned long)hr); errore += b; VariantClear(&tmp); return false; }
     if (esce) *esce = tmp; else VariantClear(&tmp);
     return true;
 }
 static IDispatch *ogg(IDispatch *d, const WCHAR *nome, Lista a = Lista())
 {
     VARIANT v; if (!chiama(d, DISPATCH_PROPERTYGET | DISPATCH_METHOD, nome, a, &v)) return NULL;
-    if (v.vt == VT_DISPATCH) return v.pdispVal;
-    errore = "non è un oggetto"; return NULL;
+    if (v.vt == VT_DISPATCH && v.pdispVal) { tenuti.push_back(v.pdispVal); return v.pdispVal; }
+    VariantClear(&v); errore = "non è un oggetto"; return NULL;
 }
 static bool fai(IDispatch *d, const WCHAR *nome, Lista a = Lista()) { return chiama(d, DISPATCH_METHOD, nome, a, NULL); }
 static bool metti(IDispatch *d, const WCHAR *nome, VARIANT v) { return chiama(d, DISPATCH_PROPERTYPUT, nome, Lista(1, v), NULL); }
 static std::wstring testo(IDispatch *d, const WCHAR *nome)
 {
     VARIANT v, s; VariantInit(&s); if (!chiama(d, DISPATCH_PROPERTYGET | DISPATCH_METHOD, nome, Lista(), &v)) return L"";
-    if (FAILED(VariantChangeType(&s, &v, 0, VT_BSTR)) || !s.bstrVal) return L"";
-    return s.bstrVal;
+    std::wstring r; if (SUCCEEDED(VariantChangeType(&s, &v, 0, VT_BSTR)) && s.bstrVal) r = s.bstrVal;
+    VariantClear(&s); VariantClear(&v); return r;
 }
 static void creato(const char *cosa, bool ok, const WCHAR *file)
 {
@@ -65,7 +71,7 @@ static void creato(const char *cosa, bool ok, const WCHAR *file)
     dice(cosa, ok && c, c ? num(a.nFileSizeLow) + " byte" : (e.empty() ? "file non creato" : e));
 }
 static IDispatch *finta(const WCHAR *prog);
-static IDispatch *avvia(const WCHAR *prog)
+static IDispatch *avvia_uno(const WCHAR *prog)
 {
     if (getenv("HMLFINTO")) return finta(prog);
     CLSID c; HRESULT hr = CLSIDFromProgID(prog, &c); IDispatch *d = NULL; DWORD t = GetTickCount();
@@ -81,10 +87,15 @@ static IDispatch *avvia(const WCHAR *prog)
         std::wstring r = std::wstring(L"\"C:\\Program Files\\Microsoft Office\\root\\Office16\\") + noti[i].e + L"\""; STARTUPINFOW s = {}; s.cb = sizeof(s); PROCESS_INFORMATION q; IUnknown *u = NULL;
         if (!CreateProcessW(NULL, &r[0], NULL, NULL, FALSE, 0, NULL, NULL, &s, &q)) break;
         for (int j = 0; j < 60 && !u; j++) { Sleep(2000); GetActiveObject(noti[i].c, NULL, &u); }
-        if (u) u->QueryInterface(IID_IDispatch, (void **)&d);
+        CloseHandle(q.hThread); CloseHandle(q.hProcess); if (u) { u->QueryInterface(IID_IDispatch, (void **)&d); u->Release(); }
         dice("avvio normale e poi automazione", d != NULL);
     }
     return d;
+}
+static IDispatch *avvia(const WCHAR *prog) { IDispatch *d = avvia_uno(prog); if (d) tenuti.push_back(d); return d; }     // il primo dell'elenco e' sempre il programma
+static void quit(IDispatch *app, Lista a = Lista())      // prima si lasciano documenti e celle, poi si chiede di chiudere, poi si lascia il programma
+{
+    lascia_fino(1); bool ok = fai(app, L"Quit", a); dice("chiusura", ok, errore); lascia_fino(0); printf("CHIUSURA chiesta e riferimenti lasciati alle %.1f\n", ora()); fflush(stdout);
 }
 static void aspetta_file(const WCHAR *f, int secondi) { for (int i = 0; i < secondi && GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES; i++) Sleep(1000); }
 static int word()
@@ -102,7 +113,7 @@ static int word()
     ok = fai(sel, L"TypeText", Lista(1, V(L"scrivo io"))); e = errore; t = testo(ogg(d2, L"Content"), L"Text"); dice("scrivere nel documento", ok && t.find(L"scrivo io") != std::wstring::npos, e);
     puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);      // adesso si provano menu e finestre con il mouse
     { Lista a; a.push_back(V(L"C:\\uso2.docx")); a.push_back(V(12L)); ok = fai(d1, L"SaveAs2", a); creato("salva con nome alla fine", ok, L"C:\\uso2.docx"); }
-    dice("chiusura", fai(app, L"Quit", Lista(1, V(0L))), errore); return 0;
+    quit(app, Lista(1, V(0L))); return 0;
 }
 static int excel()
 {
@@ -119,7 +130,7 @@ static int excel()
     c = ogg(f, L"Range", Lista(1, V(L"D7"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore; dice("incolla dal Mac in Excel alla fine", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
     { Lista a; a.push_back(V(L"C:\\uso2.xlsx")); a.push_back(V(51L)); ok = fai(l, L"SaveAs", a); creato("salva con nome alla fine", ok, L"C:\\uso2.xlsx"); }
     if (l2) fai(l2, L"Close", Lista(1, V(0L)));
-    fai(l, L"Close", Lista(1, V(0L))); dice("chiusura", fai(app, L"Quit"), errore); return 0;
+    fai(l, L"Close", Lista(1, V(0L))); quit(app); return 0;
 }
 static int powerpoint()
 {
@@ -143,7 +154,7 @@ static int powerpoint()
     { Lista a; a.push_back(V(L"C:\\usop2.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF alla fine", ok, L"C:\\usop2.pdf"); }
     if (!p2) { p2 = ogg(tutte, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); e = errore; dice("due documenti insieme alla fine", p2 && testo(tutte, L"Count") == L"2", e); }
     if (p2) fai(p2, L"Close");
-    fai(p, L"Close"); dice("chiusura", fai(app, L"Quit"), errore); return 0;
+    fai(p, L"Close"); quit(app); return 0;
 }
 
 // Il dubbio su PowerPoint: la stessa presentazione salvata subito e piu' tardi. Una nuova senza finestra (pronta in pochi secondi) e un documento aperto
@@ -182,7 +193,39 @@ static int powerpoint_dubbi(bool presto)
     }
     comandi(app); salva(n, "nuova tardi", L"nuova2"); salva(p, "documento tardi", L"documento2");
     inizio("secondo"); IDispatch *q = ogg(tutte, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); dice("secondo documento tardi", q != NULL, errore); guarda_dialogo();
-    puts("FINITO"); fflush(stdout); Sleep(20000); return 0;
+    puts("FINITO"); fflush(stdout); Sleep(20000); lascia_fino(0); return 0;
+}
+// La licenza o la libreria? Ogni 3 secondi: «Salva con nome» e' acceso? Una presentazione nuova si salva, e in PDF? Il comando si legge prima e dopo.
+static int acceso(IDispatch *app, const WCHAR *n) { VARIANT v; return !chiama(ogg(app, L"CommandBars"), DISPATCH_METHOD, L"GetEnabledMso", Lista(1, V(n)), &v) ? -1 : v.vt == VT_BOOL && v.boolVal; }
+static std::string prova_salva(IDispatch *p, const std::wstring &f, long tipo, bool &ok)
+{
+    DWORD t = GetTickCount(); DeleteFileW(f.c_str()); Lista a; a.push_back(V(f.c_str())); a.push_back(V(tipo)); ok = fai(p, L"SaveAs", a); std::string e = errore; char b[400];
+    WIN32_FILE_ATTRIBUTE_DATA d = {}; bool c = GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &d) && d.nFileSizeLow > 0; ok = ok && c;
+    snprintf(b, 400, "%s, %lu byte, %lu ms%s%s", ok ? "si" : "no", (unsigned long)d.nFileSizeLow, (unsigned long)(GetTickCount() - t), e.empty() ? "" : ", ", e.c_str()); return b;
+}
+static HWND cerca(const WCHAR *classe, int *n = NULL);
+static int powerpoint_licenza(int secondi, const std::wstring &k)
+{
+    static const char *st[] = { "non si legge", "spento", "acceso" }; int conto[3][2][2] = {}, cambi = 0; std::string prima = "?";
+    IDispatch *app = avvia(L"PowerPoint.Application"), *tutte, *n; if (!app) return 1;
+    metti(app, L"Visible", V(-1L)); tutte = ogg(app, L"Presentations"); n = ogg(tutte, L"Add", Lista(1, V(-1L))); std::string e = errore;
+    { Lista a; a.push_back(V(1L)); a.push_back(V(1L)); IDispatch *d = ogg(ogg(n, L"Slides"), L"Add", a); dice("presentazione aperta con una diapositiva", d != NULL, n ? errore : e); }     // resta aperta: senza niente di aperto il comando sarebbe spento comunque
+    for (int i = 1; GetTickCount() - partenza < 1000u * secondi && GetFileAttributesW(L"C:\\ferma.txt") == INVALID_FILE_ATTRIBUTES; i++)
+    {
+        size_t m = tenuti.size(); DWORD t = GetTickCount(); bool x = false, y = false; WCHAR w[300] = L""; HWND h = cerca(L"PPTFrameClass"), q = cerca(L"NUIDialog");
+        if (h) InternalGetWindowText(h, w, 300); if (utf(w) != prima) { prima = utf(w); printf("TITOLO a %.1f s: '%s'\n", (t - partenza) / 1000.0, prima.c_str()); }
+        w[0] = 0; if (q) InternalGetWindowText(q, w, 300);
+        int a = acceso(app, L"FileSaveAs"); IDispatch *p = ogg(tutte, L"Add", Lista(1, V(0L))), *d; std::string np = p ? "si" : "no, " + errore;
+        { Lista b; b.push_back(V(1L)); b.push_back(V(1L)); d = ogg(ogg(p, L"Slides"), L"Add", b); if (p && !d) np += ", senza diapositiva: " + errore; }
+        metti(ogg(ogg(ogg(ogg(d, L"Shapes"), L"Item", Lista(1, V(1L))), L"TextFrame"), L"TextRange"), L"Text", V(L"Prova di HackMate"));
+        std::wstring f = L"C:\\lic-" + k + L"-" + std::to_wstring(i); std::string s1 = prova_salva(p, f + L".pptx", 24, x), s2 = prova_salva(p, f + L".pdf", 32, y);
+        int b = acceso(app, L"FileSaveAs"); if (p) { metti(p, L"Saved", V(-1L)); fai(p, L"Close"); } lascia_fino(m); DeleteFileW((f + L".pptx").c_str()); DeleteFileW((f + L".pdf").c_str());
+        printf("GIRO licenza %d a %.1f s: Salva con nome %s, dopo %s; presentazione nuova %s; pptx %s; pdf %s%s%s%s\n", i, (t - partenza) / 1000.0, st[a + 1], st[b + 1], np.c_str(), s1.c_str(), s2.c_str(), q ? "; finestra di dialogo '" : "", q ? utf(w).c_str() : "", q ? "'" : ""); fflush(stdout);
+        if (a != b) cambi++; else { conto[a + 1][0][x]++; conto[a + 1][1][y]++; }
+        while (GetTickCount() - t < 3000) Sleep(50);
+    }
+    for (int a = 2; a >= 0; a--) printf("CONTO %s: pptx salvati %d, rifiutati %d; pdf salvati %d, rifiutati %d\n", st[a], conto[a][0][1], conto[a][0][0], conto[a][1][1], conto[a][1][0]);
+    printf("CONTO comando cambiato durante la prova: %d\n", cambi); if (n) { metti(n, L"Saved", V(-1L)); fai(n, L"Close"); } quit(app); return 0;
 }
 
 // --- finestre, mouse e tastiera
@@ -193,7 +236,7 @@ static BOOL CALLBACK trova(HWND h, LPARAM l)
     if (IsWindowVisible(h) && !lstrcmpiW(k, c->classe)) { if (!c->h) c->h = h; c->n++; }
     return TRUE;
 }
-static HWND cerca(const WCHAR *classe, int *n = NULL) { Cerca c = { classe, NULL, 0 }; EnumWindows(trova, (LPARAM)&c); if (n) *n = c.n; return c.h; }
+static HWND cerca(const WCHAR *classe, int *n) { Cerca c = { classe, NULL, 0 }; EnumWindows(trova, (LPARAM)&c); if (n) *n = c.n; return c.h; }
 struct Dialogo { DWORD pid; HWND h; };
 static BOOL CALLBACK trova_dialogo(HWND h, LPARAM l)
 {
@@ -293,13 +336,53 @@ static int menu_tempi(int x, int y, const WCHAR *classe)
     }
     dice("menu aperto", aperti == 10, num(aperti) + " su 10"); dice("menu chiuso", chiusi == 10, num(chiusi) + " su 10, di cui " + num(primo) + " con un solo Esc"); return 0;
 }
+// Un tentativo solo: prima niente, un Esc o un clic nella cella. Con «tieni» resta così 12 secondi, per leggere le finestre da fuori
+static std::string chi_ha(HWND h)
+{
+    char b[400]; WCHAR k[4][80] = {}; GUITHREADINFO g = { sizeof(g) }; GetGUIThreadInfo(GetWindowThreadProcessId(h, NULL), &g); HWND q[4] = { GetForegroundWindow(), g.hwndActive, g.hwndFocus, g.hwndCapture };
+    for (int i = 0; i < 4; i++) if (q[i]) GetClassNameW(q[i], k[i], 80);
+    snprintf(b, 400, "davanti [%s], attiva [%s], tastiera [%s], mouse preso da [%s], in menu %d", utf(k[0]).c_str(), utf(k[1]).c_str(), utf(k[2]).c_str(), utf(k[3]).c_str(), (g.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)) != 0); return b;
+}
+static int menu_prova(int x, int y, const WCHAR *classe, const std::wstring &come, bool tieni)
+{
+    HWND h = cerca(classe); if (!h) { dice("finestra trovata", false); return 1; } if (cerca(L"NUIDialog")) { puts("FERMO: c'è una finestra di dialogo, non premo niente"); return 0; }
+    if (come == L"esc") { tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(700); }
+    if (come == L"clic") { SetCursorPos(x, y); Sleep(200); mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); Sleep(1000); }
+    std::vector<HWND> prima, v; EnumWindows(raccogli, (LPARAM)&prima); POINT p = { x, y }; HWND sotto = WindowFromPoint(p); WCHAR k[80] = L""; if (sotto) GetClassNameW(sotto, k, 80);
+    printf("PROVA menu, prima %s: sotto il puntatore [%s], %s; menu gia' presenti:%s\n", utf(come.c_str()).c_str(), utf(k).c_str(), chi_ha(h).c_str(), prima.empty() ? " nessuno" : descrivi(prima).c_str());
+    DWORD t = GetTickCount(); SetCursorPos(x, y); Sleep(200); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); while ((v = nuove(prima)).empty() && GetTickCount() - t < 8000) Sleep(50);
+    t = GetTickCount() - t; Sleep(500); printf("PROVA menu, prima %s: %s in %lu ms;%s %s\n", utf(come.c_str()).c_str(), v.empty() ? "NON aperto" : "aperto", (unsigned long)t, descrivi(nuove(prima)).c_str(), chi_ha(h).c_str()); fflush(stdout); if (tieni) Sleep(12000);
+    if (!v.empty()) { tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(1500); if (!nuove(prima).empty()) { puts("il menu resta dopo un Esc"); tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(1500); } }
+    return 0;
+}
+// La firma di una finestra: misure, finestre di dialogo, altre finestre del programma, fascia di avviso fra la barra e il documento, inizio del foglio.
+// Due foto si confrontano soltanto se la firma e' la stessa.
+struct Firma { RECT r; HWND h; DWORD pid; int foglio, dialoghi, altre; RECT fascia; };
+static BOOL CALLBACK firma_figlia(HWND h, LPARAM l)
+{
+    Firma *f = (Firma *)l; WCHAR k[80] = L""; RECT r; GetClassNameW(h, k, 80); GetWindowRect(h, &r); int alta = r.bottom - r.top, y = r.top - f->r.top; if (!IsWindowVisible(h)) return TRUE;
+    if (!wcscmp(k, L"XLDESK") && f->foglio < 0) f->foglio = y;
+    if (!wcscmp(k, L"NetUIHWND") && (r.right - r.left) * 10 >= (f->r.right - f->r.left) * 9 && alta >= 16 && alta <= 70 && y > 80 && y < 320 && y < f->r.bottom - f->r.top - 80) f->fascia = r;
+    return TRUE;
+}
+static BOOL CALLBACK firma_altra(HWND h, LPARAM l)
+{
+    Firma *f = (Firma *)l; WCHAR k[80] = L""; DWORD p; RECT r; GetWindowThreadProcessId(h, &p); GetWindowRect(h, &r); if (h == f->h || p != f->pid || !IsWindowVisible(h) || r.right - r.left < 2) return TRUE;
+    GetClassNameW(h, k, 80); if (!wcscmp(k, L"NUIDialog") || !wcscmp(k, L"#32770")) f->dialoghi++; else f->altre++; return TRUE;
+}
+static int firma(const WCHAR *classe)
+{
+    Firma f = {}; f.h = cerca(classe); f.foglio = -1; if (!f.h) { puts("FIRMA nessuna finestra"); return 0; } GetWindowRect(f.h, &f.r); GetWindowThreadProcessId(f.h, &f.pid); EnumChildWindows(f.h, firma_figlia, (LPARAM)&f); EnumWindows(firma_altra, (LPARAM)&f);
+    int a = f.fascia.bottom - f.fascia.top; printf("FIRMA %ldx%ld @%ld,%ld, finestre di dialogo %d, altre finestre %d, fascia di avviso %s, alta %d a %ld, foglio a %d\n", f.r.right - f.r.left, f.r.bottom - f.r.top, f.r.left, f.r.top, f.dialoghi, f.altre, a ? "si" : "no", a, a ? f.fascia.top - f.r.top : 0, f.foglio);
+    if (a) printf("FASCIA %ld %ld %ld %d\n", f.fascia.left, f.fascia.top, f.fascia.right - f.fascia.left, a); return 0;
+}
 // --- senza Office, per provare questi comandi: un'automazione che dice sempre si' e rifiuta i salvataggi dopo HMLFINTO secondi, e una finestra col suo menu
 struct Finta : IDispatch
 {
-    std::vector<std::wstring> nomi;
-    STDMETHODIMP QueryInterface(REFIID, void **o) { *o = this; return S_OK; }
-    STDMETHODIMP_(ULONG) AddRef() { return 2; }
-    STDMETHODIMP_(ULONG) Release() { return 1; }
+    std::vector<std::wstring> nomi; ULONG conta = 1; std::wstring classe;
+    STDMETHODIMP QueryInterface(REFIID, void **o) { *o = this; AddRef(); return S_OK; }
+    STDMETHODIMP_(ULONG) AddRef() { return ++conta; }
+    STDMETHODIMP_(ULONG) Release() { return --conta; }
     STDMETHODIMP GetTypeInfoCount(UINT *n) { *n = 0; return S_OK; }
     STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **) { return E_NOTIMPL; }
     STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *n, UINT, LCID, DISPID *id) { nomi.push_back(*n); *id = (DISPID)nomi.size(); return S_OK; }
@@ -314,18 +397,28 @@ struct Finta : IDispatch
         }
         if (scrive) { FILE *o = _wfopen(f.c_str(), L"w"); if (o) { fputs("prova", o); fclose(o); } return S_OK; }
         if (n == L"GetEnabledMso") { r->vt = VT_BOOL; r->boolVal = tardi ? VARIANT_FALSE : VARIANT_TRUE; return S_OK; }
+        if (n == L"Quit") { HWND h = FindWindowW(classe.c_str(), NULL); if (h) PostMessageW(h, WM_CLOSE, 0, 0); return S_OK; }
         if (n == L"Count" || n == L"Value2" || n == L"Text") { *r = V(n == L"Count" ? L"2" : L"42"); return S_OK; }
-        r->vt = VT_DISPATCH; r->pdispVal = this; return S_OK;
+        if (!r) return S_OK; r->vt = VT_DISPATCH; r->pdispVal = this; AddRef(); return S_OK;
     }
 };
 static IDispatch *finta(const WCHAR *prog)
 {
     bool x = !wcscmp(prog, L"Excel.Application"), w = !wcscmp(prog, L"Word.Application"); std::wstring r = std::wstring(L"\"C:\\Program Files\\Microsoft Office\\root\\Office16\\") + (x ? L"EXCEL.EXE\" finestra-finta XLMAIN" : w ? L"WINWORD.EXE\" finestra-finta OpusApp" : L"POWERPNT.EXE\" finestra-finta PPTFrameClass");
-    STARTUPINFOW s = {}; s.cb = sizeof(s); PROCESS_INFORMATION q; bool ok = CreateProcessW(NULL, &r[0], NULL, NULL, FALSE, 0, NULL, NULL, &s, &q); Sleep(4000); dice("avvio finto", ok); return new Finta;
+    STARTUPINFOW s = {}; s.cb = sizeof(s); PROCESS_INFORMATION q; bool ok = CreateProcessW(NULL, &r[0], NULL, NULL, FALSE, 0, NULL, NULL, &s, &q); Sleep(4000); dice("avvio finto", ok); Finta *f = new Finta; f->classe = x ? L"XLMAIN" : w ? L"OpusApp" : L"PPTFrameClass"; return f;
 }
+// Con il quinto giro Excel finto conta le sue partenze: alla 2 non accetta la misura chiesta, alle pari mostra dopo 25 s una fascia di avviso,
+// dalla 3 il menu si apre solo la prima volta e dopo un clic, alla 5 il programma resta acceso dopo la chiusura
+static int partenze;
 static LRESULT CALLBACK finestra_finta(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-    static HWND menu; static int aperture, misure;
+    static HWND menu, fascia, foglio; static int aperture, misure; static bool sbloccato = true;
+    if (partenze && m == WM_CREATE) { foglio = CreateWindowExW(0, L"XLDESK", L"", WS_CHILD | WS_VISIBLE, 0, 180, 3000, 10, h, NULL, NULL, NULL); SetTimer(h, 7, 25000, NULL); }
+    if (partenze && m == WM_TIMER && !fascia && partenze % 2 == 0) { fascia = CreateWindowExW(0, L"NetUIHWND", L"avviso finto", WS_CHILD | WS_VISIBLE, 0, 150, 3000, 30, h, NULL, NULL, NULL); SetWindowPos(foglio, 0, 0, 210, 0, 0, SWP_NOSIZE | SWP_NOZORDER); }
+    if (partenze == 2 && m == WM_WINDOWPOSCHANGING && ((WINDOWPOS *)l)->cx == 1000 && ((WINDOWPOS *)l)->cy == 640) ((WINDOWPOS *)l)->flags |= SWP_NOSIZE | SWP_NOMOVE;
+    if (partenze >= 3 && m == WM_LBUTTONDOWN) sbloccato = true;
+    if (partenze >= 3 && m == WM_RBUTTONUP) { if (!sbloccato) return 0; sbloccato = false; aperture = 5; }
+    if (partenze == 5 && m == WM_DESTROY) { ShowWindow(h, SW_HIDE); Sleep(1000); PostQuitMessage(5); return 0; }
     if (m == WM_RBUTTONUP) { aperture++; if (!menu) menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"Net UI Tool Window", L"menu finto", WS_POPUP | WS_BORDER, 700, 400, 200, 200, h, NULL, NULL, NULL); ShowWindow(menu, SW_SHOWNA); return 0; }
     if ((m == WM_KEYDOWN && w == VK_ESCAPE && menu && aperture != 3) || (m == WM_LBUTTONDOWN && menu)) { DestroyWindow(menu); menu = NULL; return 0; }      // il terzo menu non si chiude con Esc
     if (m == WM_SIZE && (++misure == 9 || misure == 30)) for (DWORD t = GetTickCount(); GetTickCount() - t < 9000;) { RECT r; GetWindowRect(h, &r); InvalidateRect(h, &r, FALSE); }       // e due volte la finestra lavora a vuoto
@@ -335,7 +428,9 @@ static LRESULT CALLBACK finestra_finta(HWND h, UINT m, WPARAM w, LPARAM l)
 static int apri_finta(const WCHAR *classe)
 {
     WNDCLASSW c = {}; c.lpfnWndProc = finestra_finta; c.lpszClassName = classe; c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&c); c.lpfnWndProc = DefWindowProcW; c.lpszClassName = L"Net UI Tool Window"; RegisterClassW(&c);
-    HWND h = CreateWindowExW(0, classe, L"Finestra finta", WS_OVERLAPPEDWINDOW | WS_MAXIMIZE | WS_VISIBLE, 0, 0, 1000, 700, NULL, NULL, NULL, NULL); MSG m; if (!h) return 1; while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); } return 0;
+    c.lpszClassName = L"XLDESK"; RegisterClassW(&c); c.lpszClassName = L"NetUIHWND"; RegisterClassW(&c);
+    if (getenv("HMLQUINTO") && !wcscmp(classe, L"XLMAIN")) { FILE *f = _wfopen(L"C:\\partenze.txt", L"r"); if (f) { if (fscanf(f, "%d", &partenze) != 1) partenze = 0; fclose(f); } partenze++; f = _wfopen(L"C:\\partenze.txt", L"w"); if (f) { fprintf(f, "%d", partenze); fclose(f); } }
+    HWND h = CreateWindowExW(0, classe, L"Finestra finta", WS_OVERLAPPEDWINDOW | WS_MAXIMIZE | WS_VISIBLE, 0, 0, 1000, 700, NULL, NULL, NULL, NULL); MSG m; if (!h) return 1; while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); } if (m.wParam == 5) Sleep(200000); return 0;
 }
 // Che cosa risponde Wine su un file e sul suo disco, chiesto nei modi che usa Office
 static int guarda(const WCHAR *f)
@@ -400,10 +495,11 @@ int main()
     if (a == L"stato-excel")        // Excel già acceso: quali comandi tiene accesi? Si legge soltanto
     {
         static const CLSID x = { 0x00024500, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } }; static const WCHAR *n[] = { L"FileSaveAs", L"FileNewDefault", L"Paste", L"Bold", L"FilePrint", L"SheetInsert" };
-        IUnknown *u = NULL; IDispatch *d = NULL; CoInitialize(NULL); HRESULT hr = GetActiveObject(x, NULL, &u); if (u) u->QueryInterface(IID_IDispatch, (void **)&d);
-        if (!d) { printf("COMANDI di Excel: non si leggono, 0x%08lx\n", (unsigned long)hr); return 0; }
+        IUnknown *u = NULL; IDispatch *d = NULL; CoInitialize(NULL); HRESULT hr = GetActiveObject(x, NULL, &u); if (u) { u->QueryInterface(IID_IDispatch, (void **)&d); u->Release(); }
+        if (!d) { printf("COMANDI di Excel: non si leggono, 0x%08lx\n", (unsigned long)hr); CoUninitialize(); return 0; }
+        tenuti.push_back(d);
         IDispatch *b = ogg(d, L"CommandBars"); printf("COMANDI di Excel:"); for (int i = 0; i < 6; i++) { VARIANT q; bool ok = chiama(b, DISPATCH_METHOD, L"GetEnabledMso", Lista(1, V(n[i])), &q); printf(" %s %s;", utf(n[i]).c_str(), !ok ? errore.c_str() : q.vt == VT_BOOL && q.boolVal ? "acceso" : "spento"); }
-        puts(""); return 0;
+        puts(""); lascia_fino(0); CoUninitialize(); return 0;
     }
     if (a == L"chiudi" && c > 2)    // come con la X della finestra; se Office chiede qualcosa non si risponde
     {
@@ -411,7 +507,7 @@ int main()
         {
             if (!(h = cerca(v[2]))) { printf("CHIUSO normalmente dopo %d s\n", i / 2); return 0; }
             HWND q = dialogo_di(h); if (q) { WCHAR t[200] = L""; InternalGetWindowText(q, t, 200); printf("NON CHIUSO: Office chiede '%s', non rispondo\n", utf(t).c_str()); return 0; }
-            if (h != ultima) { PostMessageW(h, WM_CLOSE, 0, 0); ultima = h; }
+            if (h != ultima) { printf("CHIUDO la finestra alle %.1f\n", ora()); fflush(stdout); PostMessageW(h, WM_CLOSE, 0, 0); ultima = h; }
         }
         puts("NON CHIUSO: la finestra è ancora aperta dopo 60 s"); return 0;
     }
@@ -423,15 +519,20 @@ int main()
     }
     if (a == L"menu" && c > 3) return menu(_wtoi(v[2]), _wtoi(v[3]));
     if (a == L"menutempi" && c > 4) return menu_tempi(_wtoi(v[2]), _wtoi(v[3]), v[4]);
+    if (a == L"menuprova" && c > 5) return menu_prova(_wtoi(v[2]), _wtoi(v[3]), v[4], v[5], c > 6);
+    if (a == L"firma" && c > 2) return firma(v[2]);
     if (a == L"finestra-finta" && c > 2) return apri_finta(v[2]);
     if (a == L"clicca" && c > 3) { SetCursorPos(_wtoi(v[2]), _wtoi(v[3])); Sleep(300); mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); return 0; }
     if ((a == L"file" || a == L"esc") && cerca(L"NUIDialog")) { puts("FERMO: c'è una finestra di dialogo, non premo niente"); return 0; }
     if (a == L"file") { tasto(VK_MENU, false); tasto('F', false); tasto('F', true); tasto(VK_MENU, true); return 0; }
     if (a == L"esc") { tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); return 0; }
     if (FAILED(OleInitialize(NULL))) return 2;
-    if (a == L"word") return word();
-    if (a == L"excel") return excel();
-    if (a == L"powerpoint") return powerpoint();
-    if (a == L"powerpoint-presto" || a == L"powerpoint-tardi") return powerpoint_dubbi(a == L"powerpoint-presto");
-    puts("uso: comando sconosciuto"); return 2;
+    int r = 2;
+    if (a == L"word") r = word();
+    else if (a == L"excel") r = excel();
+    else if (a == L"powerpoint") r = powerpoint();
+    else if (a == L"powerpoint-presto" || a == L"powerpoint-tardi") r = powerpoint_dubbi(a == L"powerpoint-presto");
+    else if (a == L"powerpoint-licenza" && c > 3) r = powerpoint_licenza(_wtoi(v[2]), v[3]);
+    else puts("uso: comando sconosciuto");
+    lascia_fino(0); OleUninitialize(); printf("USO uscito alle %.1f\n", ora()); return r;
 }
