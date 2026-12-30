@@ -46,6 +46,14 @@ ricompilate dal motore. La correzione 37 resta.
   in_use 1» (20 volte).
 - Dopo la correzione: tutte le prove di `eccezioni.exe` ok, PDF fatto (19013 byte), nessun «already unregistered».
 
+## Prova sul Mac con il motore compilato (run 52719780483, job libreoffice, macOS 15 Intel)
+Motore unito ricompilato con `finally-una-volta.patch` (81 correzioni): rispetto al motore 52658185481 cambiano solo i file attesi
+(ntdll, ucrtbase, msvcrt, msvcr80-120 a 64 bit), il resto è ripreso byte per byte.
+- Motore nuovo: `eccezioni.exe` 0 errori; LibreOffice 26.8.4 installato in 136 s; `--headless --convert-to pdf` di un .html nostro
+  fatto in 63 s la prima volta e 22 s la seconda (19013 byte); Writer con la finestra acceso dopo 60 s, nessuna riga di caduta.
+- Motore di prima (52658185481): `eccezioni.exe` 3 errori (prove 6, 7 e 10: `__finally` due volte); PDF non fatto (fermato a 400 s,
+  due volte); 21 righe «already unregistered» e `Unhandled exception` con winedbg.
+
 ## Strumenti su questo ramo
 - `eccezioni.cpp`, `eccezioni.sh`: programma nostro (clang, bersaglio MSVC, solo librerie di Wine) con gli schemi
   del bridge UNO di LibreOffice: catch annidati, rilancio, `__try/__except` che prende un'eccezione C++ dentro un
