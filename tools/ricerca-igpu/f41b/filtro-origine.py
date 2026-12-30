@@ -643,9 +643,9 @@ def chiamanti(cache, sim, md, img, off):
 def chi_scrive(cache, sim, md, img, disp):
     """Chi scrive un puntatore a [registro+DISP] nell'immagine, con le istruzioni prima (per vedere quale oggetto ci va)."""
     text = next(s for s in img.segments if s.name == "__TEXT")
-    print(f"\n==== chi scrive [registro+{disp:#x}] in {img.path.rsplit('/', 1)[-1]} (mov a 64 bit da registro)")
+    print(f"\n==== chi scrive [registro+{disp:#x}] in {img.path.rsplit('/', 1)[-1]} (mov a 64 bit, da registro o costante)")
     veloce = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
-    cerca = f" + {disp:#x}], r"
+    cerca = f" + {disp:#x}], "
     trovati = 0
     for f0, f1 in funzioni(sim, img, text):
         if f1 - f0 > 200000:

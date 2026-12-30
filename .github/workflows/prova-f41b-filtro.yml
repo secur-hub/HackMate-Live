@@ -18,7 +18,7 @@ on:
       offset:
         description: "Cosa guardare: offset esadecimali (ritorni), scrive:DISP, casella:DISP:IMMAGINI|*, funzione:OFFSET"
         type: string
-        default: "simile:280:3f0 funzione:1befec funzione:1befa6 funzione:12075e funzione:37878e funzione:1bc356 funzione:10003e funzione:35d547 vtabelle:10:3f0@/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight vtabelle:10:3f0@/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay"
+        default: "simile:280:3f0 scrive:148 vtdi:10003e vtdi:35d547 funzione:1befec funzione:1befa6 funzione:12075e funzione:37878e funzione:1bc356 funzione:10003e funzione:35d547 vtabelle:10:3f0@/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight vtabelle:10:3f0@/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay scrive:280 funzione:1befac"
       immagine:
         description: "Immagine della cache"
         type: string
@@ -122,11 +122,11 @@ jobs:
           rm -f /work/m27.raw
 
       - name: Analisi (solo testo)
-        env: { OFFSET: "${{ inputs.offset || 'simile:280:3f0 funzione:1befec funzione:1befa6 funzione:12075e funzione:37878e funzione:1bc356 funzione:10003e funzione:35d547 vtabelle:10:3f0@/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight vtabelle:10:3f0@/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
+        env: { OFFSET: "${{ inputs.offset || 'simile:280:3f0 scrive:148 vtdi:10003e vtdi:35d547 funzione:1befec funzione:1befa6 funzione:12075e funzione:37878e funzione:1bc356 funzione:10003e funzione:35d547 vtabelle:10:3f0@/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight vtabelle:10:3f0@/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay scrive:280 funzione:1befac' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
         run: |
           set -o pipefail
           [[ "$IMMAGINE" =~ ^/System/[A-Za-z0-9./_-]+$ ]] || { echo "::error::immagine non valida"; exit 1; }
-          [[ "$OFFSET" =~ ^[0-9a-zA-Z:,/._*\ -]+$ ]] || { echo "::error::offset non validi"; exit 1; }
+          [[ "$OFFSET" =~ ^[0-9a-zA-Z:,/._*@\ -]+$ ]] || { echo "::error::offset non validi"; exit 1; }
           mkdir -p /work/rapporto
           /work/v/bin/python -I tools/ricerca-igpu/f41b/filtro-origine.py /work/dsc.py /work/dsc x86_64 "$IMMAGINE" $(set -f; echo $OFFSET) 2>&1 |
             c++filt -_ | tee "/work/rapporto/filtro-origine-$COPIA.txt"
