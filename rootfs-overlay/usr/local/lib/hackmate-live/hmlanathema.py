@@ -1281,6 +1281,9 @@ def install_places(d: dict) -> dict:
             why = L(f"troppo piccola (servono {hs.human_size(need)})", f"too small ({hs.human_size(need)} needed)")
         out["parts"].append({"n": p["n"], "dev": dev, "size": size, "what": what, "label": label, "ok": not why, "why": why,
                              "start": p["inizio"], "end": p["fine"]})
+    # le partizioni che restano con lo spazio libero (con «una partizione» la pagina toglie quella scelta): prima non si
+    # riempiva mai e le pagine dicevano «Resta com'è: niente» accanto a Windows
+    out["keep"] = [place_text(x) for x in out["parts"]]
     return out
 
 

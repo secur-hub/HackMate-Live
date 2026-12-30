@@ -442,6 +442,7 @@ class DallaGuida(unittest.TestCase):
                 ok = {p["n"]: p["ok"] for p in pl["parts"]}
                 self.assertEqual(ok, {1: False, 2: False, 3: True})  # la EFI mai; la MSR è troppo piccola
                 self.assertIn("NTFS", hana.place_text(pl["parts"][2]))
+                self.assertEqual(pl["keep"], [hana.place_text(x) for x in pl["parts"]])   # che cosa resta, per le pagine
                 extra = hana.place_extra(dict(d, size=256 * MIB), pl, {"kind": "partizione", "n": 3})
                 self.assertEqual((extra["HML_DOVE"], extra["HML_DOVE_PARTE"], extra["HML_DOVE_TABELLA"]),
                                  ("partizione", "3", accanto.impronta(accanto.leggi_tabella(str(img)))))
