@@ -25,6 +25,10 @@ on:
         description: "Prove chiavetta-completa in cui cercare la collezione del PC, separate da spazi, in ordine (52224618671 non è: cercata il 30/12)"
         type: string
         default: "52105454945 52054661862 52041708893 52034354002"
+      confronto_di:
+        description: "Vuoto: si costruisce. Numero di una prova riuscita: niente costruzione e niente da Apple, solo avvii uguali con la collezione del PC e con quella di prova di quella prova"
+        type: string
+        default: ""
       minuti:
         description: "Minuti di macOS nel simulatore"
         type: string
@@ -42,7 +46,7 @@ env:
 
 jobs:
   costruisci:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.confronto_di == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     outputs:
@@ -191,6 +195,66 @@ jobs:
         run: |
           cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py /work/attesa_grafica.py
           bash tools/due-monitor-file/avvio.sh "/work/prova/${{ matrix.file }}/xkc-try.bin"
+
+  # il termine di paragone: la collezione del PC, senza nessuna modifica, avviata nello stesso modo (valori della prova
+  # 52779062719, che l'ha trovata nella chiavetta 52105454945)
+  confronto:
+    if: github.event_name == 'workflow_dispatch' && inputs.confronto_di != ''
+    runs-on: ubuntu-24.04
+    env:
+      HML_HDMI: BCD
+      HML_RETE: re
+      HML_AUDIO: ioaudiohda
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [pc, 1-ytile]
+        giro: [1, 2, 3]
+    steps:
+      - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
+        run: |
+          grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-
+          grep -q AuthenticAMD /proc/cpuinfo || { echo "::error::Macchina Intel: rilanciare i pezzi non riusciti."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Gli script della chiavetta del PC
+        uses: actions/checkout@v4
+        with:
+          ref: 444566b0f59fa9864593a0fd6a8fb6f208906cd4
+          path: base
+          persist-credentials: false
+
+      - name: Spazio di lavoro
+        run: bash tools/due-monitor-file/spazio.sh
+
+      - name: QEMU 11.1.4 con la finta grafica Intel
+        run: |
+          rustup target add x86_64-unknown-uefi >/dev/null
+          (cd tools/simulatore-igpu/gop && cargo build -q --release)
+          python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom 8086 1912
+          sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
+
+      - name: La chiavetta con cui è stato installato il PC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          bash tools/due-monitor-file/apri-chiavetta.sh "52105454945"
+          bash tools/due-monitor-file/prepara-script.sh "$PWD/base"
+          gh run download "${{ inputs.confronto_di }}" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-due-monitor-hd530 -D /work/prova
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" x -y -bso0 -p"$CHIAVE" -o/work/prova /work/prova/due-monitor-hd530.7z
+          (cd /work/prova && grep xkc-try.bin IMPRONTE.txt | sha256sum -c -)
+
+      - name: Un avvio (un monitor, la scheda finta non disegna)
+        run: |
+          cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py /work/attesa_grafica.py
+          HML_CONFRONTO=1 bash tools/due-monitor-file/avvio.sh "${{ matrix.file == 'pc' && 'pc' || '/work/prova/1-ytile/xkc-try.bin' }}"
 
   verdetto:
     needs: [costruisci, avvio]
