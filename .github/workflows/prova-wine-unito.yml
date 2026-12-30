@@ -32,8 +32,9 @@ env:
 jobs:
   costruisci:
     if: "!contains(github.event.head_commit.message, 'macOS 27')"
-    # qui si compila e si monta per x86_64 senza eseguire Wine: va bene un Mac con Apple Silicon, e quelli Intel restano alle prove
-    runs-on: macos-15
+    # qui si compila e si monta per x86_64 senza eseguire Wine: andrebbe bene un Mac con Apple Silicon, ma il 30/12 GitHub non ne
+    # trovava («not acquired by Runner ... capacity constraints», giro 52823736492): su questo ramo si compila su un Mac Intel
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
