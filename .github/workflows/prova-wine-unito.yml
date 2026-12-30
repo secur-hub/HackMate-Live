@@ -24,8 +24,8 @@ env:
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52528201098"         # il motore unito di prima, senza la 58, la 59 e la 60 di Direct2D, per confronto
   CAMBIANO: "lib/wine/x86_64-windows/d2d1.dll lib/wine/i386-windows/d2d1.dll"      # i soli file del motore che possono cambiare rispetto a PRIMA_DA
-  PROVE_DA: "52528201098"         # il giro da cui si prendono i programmi di prova per macOS 27
-  UNITO_DA: "52528201098"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
+  UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
