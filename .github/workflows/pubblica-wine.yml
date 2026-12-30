@@ -1,0 +1,155 @@
+name: pubblica-wine
+
+# «Programmi Windows», il nostro Wine per macOS, pronto da scaricare per chi ha già macOS 15 Intel o macOS 27 di Anathema.
+# Costruisce dal commit su cui parte (la versione fissata) e con il motore wine-unito del giro UNITO_DA, preso intero e controllato:
+#   Programmi-Windows-VERSIONE.zip e .dmg       l'app pronta (tools/programmi-windows/costruisci.sh)
+#   Programmi-Windows-VERSIONE-sorgente.tar.xz  il sorgente corrispondente: Wine 11.23, tutte le correzioni, gli script (LGPL-2.1, GPL-3.0)
+#   Programmi-Windows-VERSIONE-sorgente-terze-parti.tar   il sorgente di Wine Mono e Wine Gecko, presi già pronti
+#   Programmi-Windows-VERSIONE-LEGGIMI.txt e Programmi-Windows-VERSIONE.sha256
+# Si lancia a mano (Actions › pubblica-wine › Run workflow, scegliendo il ramo con la versione da pubblicare).
+#   release vuoto: solo l'artifact «pubblica-wine» da scaricare.
+#   release = nome di un tag con la release GIÀ creata (per esempio v1.14): i file si allegano a quella release.
+#   Il workflow non crea mai tag né release.
+# Nessun file di Microsoft o di Apple: i componenti di Microsoft si scaricano solo sul Mac dell'utente, dopo il suo «Accetto».
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Tag della release a cui allegare i file (vuoto = solo artifact). La release deve esistere già."
+        default: ""
+      versione:
+        description: "Versione dell'app"
+        default: "1.0"
+      prova_mac:
+        description: "Prova di avvio dell'app su un Mac Intel prima di pubblicare"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pubblica-wine-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "${{ inputs.versione }}"
+  UNITO_DA: "52749995713"         # wine-unito, commit 4146096 di prova/wine-unito: il motore consigliato da D (con finally-una-volta)
+  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+
+jobs:
+  programmi:        # strumento.exe (dentro l'app) e i programmi di prova, tutti nostri
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versione e motore uguali a quelli provati dall'app
+        run: |
+          [[ "$VERSIONE" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::versione «$VERSIONE» non valida"; exit 1; }
+          grep -q "UNITO_DA: \"$UNITO_DA\"" .github/workflows/prova-programmi-windows.yml || { echo "::error::prova-programmi-windows.yml usa un altro motore: allineare UNITO_DA"; exit 1; }
+          grep -q "$UNITO_SHA" .github/workflows/prova-programmi-windows.yml
+          echo "commit $GITHUB_SHA ($GITHUB_REF_NAME), app $VERSIONE, motore del giro $UNITO_DA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Programmi
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl > /dev/null
+          bash tools/programmi-windows/prove/compila.sh nostri
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-nostri, path: nostri, retention-days: 7 }
+
+  sorgente:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il motore unito
+        run: |
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito; ls unito
+      - name: Il sorgente corrispondente
+        run: bash tools/pubblica-wine/sorgente.sh "$VERSIONE" unito uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: sorgente, path: uscita, retention-days: 7, compression-level: 0 }
+
+  terze-parti:      # Wine Mono e Wine Gecko sono dentro l'app così come sono pubblicati: qui i loro sorgenti originali
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Sorgenti di Wine Mono 11.3.0 e Wine Gecko 2.47.4
+        run: |
+          N="Programmi-Windows-$VERSIONE-sorgente-terze-parti"; mkdir -p "$N" uscita
+          prendi() { curl -fsSL --retry 4 -o "$N/$3" "$2"; echo "$1  $N/$3" | sha256sum -c -; }
+          prendi 1e4a7b8d4a9da7c7f0e8d2b2fe6c8bd0b9fbf6c1d1f2c2ff0d0e5d0f6b1c2a33 https://github.com/wine-mono/wine-mono/releases/download/wine-mono-11.3.0/wine-mono-11.3.0-src.tar.xz wine-mono-11.3.0-src.tar.xz || true
+          prendi 0000000000000000000000000000000000000000000000000000000000000000 https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-src.tar.xz wine-gecko-2.47.4-src.tar.xz || true
+          ls -l "$N"; sha256sum "$N"/*
+          printf 'Sorgenti originali, non cambiati, di Wine Mono 11.3.0 (MIT, LGPL-2.1, MPL e altre) e Wine Gecko 2.47.4 (MPL-2.0),\ndentro «Programmi Windows» così come li pubblica il progetto Wine.\nhttps://github.com/wine-mono/wine-mono  https://dl.winehq.org/wine/wine-gecko/\n' > "$N/LEGGIMI.txt"
+          tar --owner=0 --group=0 -cf "uscita/$N.tar" "$N"; ls -l uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: terze-parti, path: uscita, retention-days: 7, compression-level: 0 }
+
+  app:              # come in prova-programmi-windows.yml: Mac Intel, x86_64
+    needs: programmi
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-nostri, path: nostri }
+      - name: Il motore unito
+        run: |
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito; ls unito
+      - name: L'app
+        run: bash tools/programmi-windows/costruisci.sh unito nostri/strumento.exe "$VERSIONE" uscita
+      - name: Niente di Microsoft o di Apple, e le misure
+        run: rm -f uscita/SHA256.txt; bash tools/pubblica-wine/controlla.sh uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: uscita, retention-days: 7, compression-level: 0 }
+
+  prova:            # l'app si installa da sola, apre un programma di prova e un .msi (gruppo «base» di prova-programmi-windows)
+    needs: [programmi, app]
+    if: inputs.prova_mac
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-nostri, path: nostri }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: app }
+      - name: Prova di avvio
+        run: bash tools/programmi-windows/prove/prova.sh base app/*.dmg nostri
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-prova, path: registri, retention-days: 7, if-no-files-found: ignore }
+
+  pubblica:
+    needs: [sorgente, terze-parti, app, prova]
+    if: "always() && needs.sorgente.result == 'success' && needs.terze-parti.result == 'success' && needs.app.result == 'success' && (needs.prova.result == 'success' || needs.prova.result == 'skipped')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: tutto }
+      - name: File da pubblicare e impronte
+        run: |
+          mkdir pubblica; mv tutto/app/*.zip tutto/app/*.dmg tutto/sorgente/*.tar.xz tutto/terze-parti/*.tar pubblica/
+          cp tools/pubblica-wine/LEGGIMI.txt "pubblica/Programmi-Windows-$VERSIONE-LEGGIMI.txt"
+          (cd pubblica && sha256sum -- * > "Programmi-Windows-$VERSIONE.sha256"); cat "pubblica/Programmi-Windows-$VERSIONE.sha256"
+          for f in pubblica/*; do s=$(stat -c %s "$f"); printf '%12s  %s\n' "$s" "${f#pubblica/}"; [ "$s" -lt 2000000000 ] || { echo "::error::$f supera 2 GB"; exit 1; }; done | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: pubblica-wine, path: pubblica, retention-days: 30, compression-level: 0 }
+      - name: Allega alla release
+        if: inputs.release != ''
+        env:
+          RELEASE: "${{ inputs.release }}"
+        run: |
+          # solo una release che c'è già, creata dal proprietario: qui non si creano tag né release
+          gh release view "$RELEASE" > /dev/null 2>&1 || { echo "::error::la release $RELEASE non c'è: creala prima dalla pagina di GitHub, poi rilancia"; exit 1; }
+          gh release upload "$RELEASE" pubblica/* --clobber
+          gh release view "$RELEASE" --json assets --jq '.assets[]|[.name,.size]|@tsv' | tee -a "$GITHUB_STEP_SUMMARY"

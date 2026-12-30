@@ -1,0 +1,90 @@
+PROGRAMMI WINDOWS - il nostro Wine per macOS (HackMate-Live)
+=============================================================
+(English below)
+
+Che cos'è
+  «Programmi Windows» è un'app per macOS che apre i programmi di Windows senza Windows. Dentro c'è il nostro motore
+  Wine 11.23 («wine-unito»: Wine con le correzioni per Office, per le finestre, per la velocità e DXMT per i giochi).
+  Serve un Mac Intel (o un PC con HackMate) con macOS 15 Intel o macOS 27 di Anathema.
+
+I file della pubblicazione
+  Programmi-Windows-VERSIONE.zip              l'app pronta (consigliato, si apre anche in macOS 27)
+  Programmi-Windows-VERSIONE.dmg              la stessa app in un'immagine disco (in macOS 27 di Anathema può non aprirsi: usa il .zip)
+  Programmi-Windows-VERSIONE-sorgente.tar.xz  il sorgente corrispondente (vedi «Sorgenti»)
+  Programmi-Windows-VERSIONE.sha256           le impronte dei tre file:  shasum -a 256 -c Programmi-Windows-VERSIONE.sha256
+
+Come si installa
+  1. Apri il .zip (doppio clic) e trascina «Programmi Windows» nella cartella Applicazioni.
+  2. Il primo avvio: tasto destro (o Ctrl+clic) sull'app › Apri › Apri. L'app non è firmata da Apple, quindi la prima volta
+     macOS chiede conferma. Se non compare «Apri»: Impostazioni di Sistema › Privacy e sicurezza › «Apri comunque».
+  3. Doppio clic su un file .exe o .msi, oppure «Installa un programma…». Le istruzioni complete sono nel file LEGGIMI.txt
+     dentro l'app e nel menu Programmi Windows › Licenze.
+  Per aggiornare: chiudi i programmi Windows e copia la nuova app sopra la vecchia; programmi e documenti restano.
+
+Licenze e provenienza
+  L'app nel suo insieme: GPL-3.0. Ogni pezzo tiene la sua licenza; i testi interi sono nell'app
+  (Contents/Resources/Licenze) e nel sorgente.
+  - Programmi Windows (app, avviatori, strumento.exe, script dei componenti): GPL-3.0, nostro codice.
+  - Wine 11.23: LGPL-2.1 o successiva. Wine per Mac del progetto macOS_Wine_builds (Gcenx), con le sue librerie libere
+    (GnuTLS, FreeType, MoltenVK, SDL2 e altre, ognuna con la sua licenza: elenco in Licenze/00-LEGGIMI.txt).
+  - Le correzioni a Wine: vengono da progetti liberi (MIT e LGPL-2.1 o successiva) e da noi (LGPL-2.1 o successiva).
+    Origine, autore e licenza sono scritti in testa a ogni correzione e nell'elenco correzioni-di-Wine.txt.
+  - Arrack (winebridge, sincronizzazione veloce, correzioni a Wine e a DXMT): GPL-3.0 e LGPL-2.1.
+  - DXMT 0.81 (Direct3D 10/11 su Metal): LGPL-2.1.   Wine Mono 11.3.0: MIT, LGPL-2.1, MPL e altre libere.
+    Wine Gecko 2.47.4: MPL-2.0.   Caratteri liberi Carlito, Caladea, Inconsolata, Selawik (OFL-1.1) e Open Sans (Apache-2.0).
+
+Che cosa NON c'è dentro
+  Nessun programma, libreria o carattere di Microsoft, nessuna chiave, nessun attivatore, niente di Steam, nessun file di Apple.
+  I componenti gratuiti di Microsoft (Visual C++, .NET, DirectX, MSXML, Visual Basic 6, caratteri core) NON sono inclusi:
+  l'app contiene solo il loro indirizzo e l'impronta, li scarica dai server di Microsoft sul tuo Mac e solo dopo che hai
+  accettato la licenza di Microsoft. Office non è incluso: serve la tua licenza o il tuo account Microsoft.
+  Non è un prodotto di Microsoft, di Apple o del progetto Wine. Windows e Office sono marchi di Microsoft; macOS è un marchio di Apple.
+
+Sorgenti
+  Programmi-Windows-VERSIONE-sorgente.tar.xz contiene tutto quello che serve a ricostruire app e motore:
+    hackmate/   il nostro codice al commit della pubblicazione (COMMIT.txt): tools/programmi-windows (app e costruisci.sh),
+                tools/wine-unito (compila.sh, monta.sh, correzioni nostre), tools/arrack*, i workflow; altri/ = le correzioni
+                degli altri rami ai commit fissati in tools/wine-unito/prendi.sh
+    motore/     le correzioni esattamente come sono state applicate al motore dell'app (patches/, nell'ordine dei numeri),
+                PATCH.txt con origine e licenza di ognuna, le licenze e le impronte dei file del motore
+    esterni/    Wine 11.23 originale (wine-11.23.tar.xz), Arrack al commit cdfc9b1, DXMT 0.81, FreeType 2.13.3 e l'intestazione
+                inotify usate per compilare; esterni/LEGGIMI.txt dice dove si trovano i sorgenti dei pezzi presi già pronti
+  Si ricostruisce su un Mac Intel: tools/wine-unito/compila.sh (motore), poi tools/programmi-windows/costruisci.sh (app);
+  .github/workflows/pubblica-wine.yml fa tutto in ordine. Deposito: https://github.com/secur-hub/HackMate-Live
+
+
+PROGRAMMI WINDOWS - our Wine for macOS (HackMate-Live)
+======================================================
+
+What it is
+  "Programmi Windows" is a macOS app that opens Windows programs without Windows. Inside is our Wine 11.23 engine
+  ("wine-unito": Wine with fixes for Office, windows and speed, plus DXMT for games).
+  It needs an Intel Mac (or a PC with HackMate) running macOS 15 Intel or macOS 27 from Anathema.
+
+Files
+  Programmi-Windows-VERSION.zip              the ready app (recommended, also opens on macOS 27)
+  Programmi-Windows-VERSION.dmg              the same app in a disk image (may not open on Anathema macOS 27: use the .zip)
+  Programmi-Windows-VERSION-sorgente.tar.xz  the corresponding source code
+  Programmi-Windows-VERSION.sha256           checksums:  shasum -a 256 -c Programmi-Windows-VERSION.sha256
+
+How to install
+  1. Open the .zip and drag "Programmi Windows" into Applications.
+  2. First launch: right click (or Ctrl+click) on the app › Open › Open. The app is not signed by Apple, so macOS asks
+     the first time. If "Open" does not appear: System Settings › Privacy & Security › "Open Anyway".
+  3. Double click a .exe or .msi file, or use "Installa un programma…". The app's interface is in Italian.
+
+Licenses
+  The app as a whole: GPL-3.0. Each part keeps its own license; full texts are inside the app (Contents/Resources/Licenze)
+  and in the source archive. Wine 11.23: LGPL-2.1+ (Mac build from macOS_Wine_builds by Gcenx, with its free libraries).
+  Wine fixes: from free projects (MIT, LGPL-2.1+) and ours (LGPL-2.1+), origin and license written at the top of each
+  patch. Arrack: GPL-3.0 / LGPL-2.1. DXMT 0.81: LGPL-2.1. Wine Mono: MIT/LGPL/MPL. Wine Gecko: MPL-2.0. Free fonts: OFL-1.1, Apache-2.0.
+
+Not included
+  No Microsoft programs, libraries or fonts, no keys, no activators, nothing from Steam, no Apple files. The free Microsoft
+  components (Visual C++, .NET, DirectX, MSXML, VB6, core fonts) are downloaded from Microsoft's servers on your Mac only
+  after you accept Microsoft's license. Office is not included: you need your own Microsoft license or account.
+  Not a product of Microsoft, Apple or the Wine project. Windows and Office are trademarks of Microsoft; macOS of Apple.
+
+Source code
+  Programmi-Windows-VERSION-sorgente.tar.xz holds everything needed to rebuild the app and the engine (see the Italian
+  section above for the layout). Repository: https://github.com/secur-hub/HackMate-Live
