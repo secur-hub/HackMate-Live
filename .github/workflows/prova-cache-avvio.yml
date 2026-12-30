@@ -1,0 +1,69 @@
+name: prova-cache-avvio
+
+# Dove va il tempo all'avvio dei programmi Windows nel nostro Wine e quanto aiutano le cache (caratteri, Wine acceso, .NET, Rosetta).
+# Cronometro semplice: tempo dalla partenza alla prima finestra nuova sullo schermo, in millisecondi, 3 giri per modo.
+# I programmi (Notepad++, 7-Zip, Paint.NET, LibreOffice) si scaricano dal sito ufficiale con l'impronta fissata in
+# tools/programmi-windows/prove/freeware/elenco.tsv e non finiscono mai negli artifact: lì solo testo.
+# Nessun componente di Microsoft (Paint.NET ha il suo .NET dentro). Nel messaggio del commit:
+#   «solo intel»      niente Mac con Apple Silicon;   «solo rosetta»  solo il Mac con Apple Silicon
+#   «cache caratteri» accende la cache dei caratteri del motore (WINE_CACHE_CARATTERI=1; serve un motore che la abbia)
+#   «motore XXXX»     usa il motore wine-unito del giro XXXX invece di MOTORE_DA
+on:
+  push:
+    branches: [prova/f40c]
+    paths: [".github/workflows/prova-cache-avvio.yml", "tools/cache-avvio/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-cache-avvio-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  MOTORE_DA: "52749995713"        # wine-unito di F39 (commit 4146096)
+  PROGRAMMI: "notepad notepadpp 7zip paintnet libreoffice"
+  L: tools/programmi-windows/prove/freeware/elenco.tsv
+
+jobs:
+  intel:
+    if: "!contains(github.event.head_commit.message, 'solo rosetta')"
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il motore
+        run: |
+          m=$(echo "${{ github.event.head_commit.message }}" | grep -oE 'motore [0-9]{8,}' | head -1 | cut -d' ' -f2); echo "MOTORE=${m:-$MOTORE_DA}" >> "$GITHUB_ENV"
+          bash tools/wine-unito/scarica.sh "${m:-$MOTORE_DA}" wine-unito unito; cat unito/motore/versione.txt 2>/dev/null; ls unito
+      - name: Misure
+        env: { CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '' }}" }
+        run: bash tools/cache-avvio/misura.sh unito "$L" risultati; { echo "### Avvio dei programmi, motore $MOTORE (Intel)"; echo '```'; cat risultati/sommario.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Solo testo negli artifact
+        if: always()
+        run: bash tools/programmi-windows/prove/componenti/controlla.sh registri risultati || { echo "::error::negli artifact c'è un file che non è testo"; find risultati -type f ! -name '*.txt' ! -name '*.log' ! -name '*.tsv' -delete; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cache-avvio-intel, path: risultati, retention-days: 14, if-no-files-found: ignore }
+
+  rosetta:
+    if: "!contains(github.event.head_commit.message, 'solo intel')"
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il motore
+        run: |
+          m=$(echo "${{ github.event.head_commit.message }}" | grep -oE 'motore [0-9]{8,}' | head -1 | cut -d' ' -f2); echo "MOTORE=${m:-$MOTORE_DA}" >> "$GITHUB_ENV"
+          bash tools/wine-unito/scarica.sh "${m:-$MOTORE_DA}" wine-unito unito
+      - name: Rosetta e misure
+        env: { PROGRAMMI: "notepad notepadpp 7zip", MODI: "spento acceso", DOTNET: "no", DIAGNOSI: "no", CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '' }}" }
+        run: bash tools/cache-avvio/rosetta.sh unito "$L" risultati; { echo "### Rosetta, motore $MOTORE (Apple Silicon)"; echo '```'; cat risultati/rosetta.txt risultati/sommario.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Solo testo negli artifact
+        if: always()
+        run: bash tools/programmi-windows/prove/componenti/controlla.sh registri risultati || find risultati -type f ! -name '*.txt' ! -name '*.log' ! -name '*.tsv' -delete
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cache-avvio-rosetta, path: risultati, retention-days: 14, if-no-files-found: ignore }
