@@ -9,10 +9,11 @@
  *             detto nil; le IOSurface create nel processo (fourcc); i metodi del descrittore di macOS 27 (solo i nomi)
  *   ripiego   prima di chiamare il driver corregge, su una copia del descrittore, le cose che un driver per Intel non può
  *             conoscere (tutte le regole qui sotto), e lo scrive la prima volta per ogni regola. Metal resta acceso.
- *             validazione: il driver valida i descrittori (validateTextureDescriptor -> -[MTLTextureDescriptorInternal
- *             validateWithDevice:], che in macOS 27 fa abort: Meteo) solo se MTLReportFailureTypeEnabled() dice sì; in
- *             Tahoe diceva no. Qui MTLReportFailureTypeEnabled risponde 0 quando la chiama il driver Intel (indirizzo di
- *             ritorno dentro AppleIntelKBLGraphicsMTLDriver): il driver torna a non validare, come in Tahoe
+ *             validazione: il driver Intel, a ogni texture, chiama -[MTLTextureDescriptorInternal validateWithDevice:]
+ *             di macOS 27 (validateTextureDescriptor) e restituisce nil se dice no; ma per un descrittore che la GPU
+ *             Intel non sa fare Metal 27 non dice no, chiude il programma (abort: Meteo). Qui, quando la chiama il driver
+ *             (indirizzo di ritorno dentro AppleIntelKBLGraphicsMTLDriver), validateWithDevice: dice sì senza
+ *             controllare, come se non ci fosse; per tutti gli altri chiamanti resta com'è
  *             buffer: per le texture fatte da un MTLBuffer la memoria condivisa si fa vedere come gestita solo durante la
  *             validazione, poi si rimette com'era (il buffer resta condiviso)
  *   oppure solo alcune regole: validazione, buffer, memoria (senza memoria -> privata),
@@ -321,8 +322,18 @@ static id tx_s9(id self, SEL s, u64_ sup, u64_ buf)
    memoria condivisa (che Metal rifiuta alle texture su un dispositivo che non le sa fare, ma che il driver Intel per le
    texture lineari usa da sempre) la validazione vede «gestita»; il descrittore torna subito com'era */
 static IMP tx_val_orig;
+static unsigned tx_saltate;
+static int tx_dal_driver(const void *rit)
+{
+	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
+	return tx_drv_mh && dladdr(rit, &info) && info.fbase == tx_drv_mh;
+}
 static u64_ tx_valida(id self, SEL s, id dev)
 {
+	if (tx_val && tx_dal_driver(__builtin_return_address(0))) {
+		if (tx_saltate++ == 0) scrivi("texture: ripiego validazione: validateWithDevice: chiamata dal driver Intel, detto sì senza controllare (scritto solo la prima volta)", "", "");
+		return 1;
+	}
 	unsigned long mem = 99, opz = 0;
 	int cambiato = 0;
 	if (tx_da_buffer) {
@@ -382,7 +393,7 @@ static void tx_setter(void)
 	}
 	if (t.n) scrivi("texture: formato: setPixelFormat: preso in", t.b, "");
 }
-static void tx_validazione_su(const void *mh);
+static void tx_val_installa(void);
 static void *tx_attesa(void *x);
 static void tx_installa(void)
 {
@@ -408,14 +419,7 @@ static void tx_installa(void)
 	tx_trappola("MTLIGAccelDevice", "newTextureWithDescriptor:iosurface:plane:", 3, (IMP)tx_b3, "dispositivo iosurface");
 	tx_trappola("MTLIGAccelHeap", "newTextureWithDescriptor:offset:", 4, (IMP)tx_c4, "heap offset");
 	tx_trappola("MTLIGAccelBuffer", "newTextureWithDescriptor:offset:bytesPerRow:", 5, (IMP)tx_d5, "buffer");
-	Class vd = objc_getClass("MTLTextureDescriptorInternal");
-	void *vm = vd ? class_getInstanceMethod(vd, sel_registerName("validateWithDevice:")) : 0;
-	if (vm && tx_buf) {
-		tx_val_orig = method_getImplementation(vm);
-		method_setImplementation(vm, (IMP)tx_valida);
-		scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal presa (validazione)", "", "");
-	} else if (tx_buf)
-		scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal NON trovata", "", "");
+	tx_val_installa();
 	tx_trappola("MTLIGAccelDevice", "newTextureWithSurface:buffer:", 9, (IMP)tx_s9, "superficie IOAccel");
 	scrivi("texture: MTLIGAccelDevice ", tx_orig[9] ? "ha" : "NON ha", " newTextureWithSurface:buffer: (la strada IOAccel di CoreDisplay)");
 	tx_trappola("MTLIGAccelTexture", "newTextureViewWithPixelFormat:", 6, (IMP)tx_v6, "vista");
@@ -444,71 +448,19 @@ static void *my_IOSurfaceCreate(void *props)
 }
 INTERPONI(my_IOSurfaceCreate, IOSurfaceCreate)
 
-/* MTLReportFailureTypeEnabled: con «validazione» il driver Intel trova al suo posto una funzione che dice 0 (e allora non
-   valida, come in Tahoe). Non si usa __interpose: quando l'adattatore arriva con il driver (LC_LOAD_WEAK_DYLIB, caricato
-   con dlopen) dyld non lo applica. Si riscrive invece il puntatore che il driver ha già legato (__got, __la_symbol_ptr):
-   vale solo per il driver, il resto di Metal non cambia. */
-extern int mach_vm_protect(mach_port_t_, uint64_t, uint64_t, int, int);
-static unsigned tx_negate;
-static int tx_rfte(unsigned int tipo)
+/* validateWithDevice: presa una volta (validazione o buffer); Metal c'è già quando arriva il driver */
+static void tx_val_installa(void)
 {
-	if (tx_negate++ == 0) {
-		char b1[12];
-		scrivi("texture: ripiego validazione: MTLReportFailureTypeEnabled(", numero((int)tipo, b1), ") detto 0 al driver Intel (scritto solo la prima volta)");
-	}
-	return 0;
+	if (tx_val_orig || !(tx_val || tx_buf)) return;
+	Class vd = objc_getClass("MTLTextureDescriptorInternal");
+	void *vm = vd ? class_getInstanceMethod(vd, sel_registerName("validateWithDevice:")) : 0;
+	if (!vm) { scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal NON trovata: «validazione» non agisce", "", ""); return; }
+	tx_val_orig = method_getImplementation(vm);
+	method_setImplementation(vm, (IMP)tx_valida);
+	scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal presa (", tx_val ? "validazione" : "buffer", ")");
 }
-static int tx_rattoppa(const void *mh, const void *vero, const void *nuovo)
-{
-	const uint32_t *h = mh;
-	if (!mh || h[0] != 0xfeedfacf) return -1;
-	uint32_t ncmds = h[4];
-	const char *lc = (const char *)mh + 32;
-	uint64_t slide = 0;
-	int fatti = 0;
-	for (int giro = 0; giro < 2; giro++) {
-		const char *c = lc;
-		for (uint32_t k = 0; k < ncmds; k++) {
-			uint32_t cmd = ((const uint32_t *)c)[0], size = ((const uint32_t *)c)[1];
-			if (cmd == 0x19) {
-				const char *nome = c + 8;
-				uint64_t vm = *(const uint64_t *)(c + 24), fo = *(const uint64_t *)(c + 40);
-				uint32_t ns = *(const uint32_t *)(c + 64);
-				if (giro == 0 && fo == 0 && nome[0] == '_' && nome[2] == 'T') slide = (uint64_t)(uintptr_t_)mh - vm; /* __TEXT */
-				for (uint32_t j = 0; giro == 1 && j < ns; j++) {
-					const char *se = c + 72 + j * 80;
-					uint64_t a = *(const uint64_t *)(se + 32) + slide, n = *(const uint64_t *)(se + 40);
-					uint32_t tipo = *(const uint32_t *)(se + 64) & 0xff;
-					int got = se[0] == '_' && se[1] == '_' && ((se[2] == 'g' && se[3] == 'o') || (se[2] == 'l' && se[3] == 'a') || (se[2] == 'a' && se[3] == 'u'));
-					if (tipo != 6 && tipo != 7 && !got) continue; /* puntatori non pigri e pigri (__got, __la_symbol_ptr, __auth_got) */
-					for (uint64_t o = 0; o + 8 <= n; o += 8) {
-						const void **q = (const void **)(uintptr_t_)(a + o);
-						if (*q != vero) continue;
-						uint64_t pag = (a + o) & ~0xfffull;
-						mach_vm_protect(mach_task_self_, pag, 0x1000, 0, 1 | 2 | 0x10); /* READ|WRITE|COPY */
-						*q = nuovo;
-						fatti++;
-					}
-				}
-			}
-			c += size;
-		}
-	}
-	return fatti;
-}
-static void tx_validazione_su(const void *mh)
-{
-	static int fatto;
-	if (fatto || !tx_val) return;
-	fatto = 1;
-	void *vero = dlsym(RTLD_DEFAULT, "MTLReportFailureTypeEnabled");
-	if (!vero) { scrivi("texture: validazione: MTLReportFailureTypeEnabled non trovata", "", ""); return; }
-	int n = tx_rattoppa(mh, vero, (const void *)tx_rfte);
-	char b1[12];
-	scrivi("texture: validazione: puntatori del driver a MTLReportFailureTypeEnabled cambiati: ", numero(n, b1), n > 0 ? "" : " (NESSUNO: il ripiego non agisce)");
-}
-/* chiamata da prova() per ogni immagine caricata: quando arriva il driver Intel (già legato da dyld, prima che qualcuno
-   possa creare un dispositivo) si cambia subito il suo puntatore, senza aspettare le classi Objective-C */
+/* chiamata da prova() per ogni immagine caricata: quando arriva il driver Intel (prima che qualcuno possa creare un
+   dispositivo) si prende subito validateWithDevice:, senza aspettare le classi del driver */
 static void tx_immagine(const void *mh)
 {
 	/* le classi che si scelgono il formato possono arrivare dopo il driver (QuartzCore, CAMetalLayer) */
@@ -518,7 +470,7 @@ static void tx_immagine(const void *mh)
 	if (!dladdr(mh, &info) || !info.fname || !strstr(info.fname, "AppleIntelKBLGraphicsMTLDriver")) return;
 	tx_drv_mh = mh;
 	tx_leggi();
-	tx_validazione_su(mh);
+	tx_val_installa();
 }
 static void *tx_attesa(void *x)
 {
