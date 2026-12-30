@@ -11,8 +11,9 @@ static const struct f41c_voce F41C_VOCI[] = {
 	{"MTLIGAccelDevice", "newTextureWithBytesNoCopy:length:descriptor:deallocator:", "@48@0:8^v16Q24@32@?40", F41C_PROPRIO, 0, 4,
 	 (IMP)f41c_texture_da_byte, 0},
 	{"MTLIGAccelRenderCommandEncoder", "dispatchThreadsPerTile:inRegion:", "v72@0:8{?=QQQ}16{?={?=QQQ}{?=QQQ}}40", F41C_ZERO, 0, 2, 0, 0},
-	/* risposta 0 della classe madre di macOS 27, 6 usi in QuartzCore */
-	{"MTLIGRenderPipelineState", "maxTotalThreadsPerThreadgroup", "Q16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_fili, 1},
+	/* maxTotalThreadsPerThreadgroup di _MTLRenderPipelineState (0 in macOS 27) NON serve: i 6 usi di QuartzCore
+	   (QuartzCore+0x297f92) sono su una pipeline di calcolo, dopo setComputePipelineState:, e MTLIGComputePipelineState
+	   lo ha. f41c_fili resta in f41c-propri.c, non usato. */
 	/* solo Metal: le «progress bins» di MTL4 sull'encoder di calcolo (nessun effetto: il driver non le conosce) */
 	{"MTLIGAccelComputeCommandEncoder", "setSubstream:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
 	{"MTLIGAccelComputeCommandEncoder", "waitForProgress:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},

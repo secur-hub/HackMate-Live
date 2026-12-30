@@ -61,7 +61,7 @@ static id f41c_texture_da_byte(id self, SEL cmd, void *byte, f41c_ul lunghezza, 
 /* -[MTLIGRenderPipelineState maxTotalThreadsPerThreadgroup]: il driver non lo ridefinisce e _MTLRenderPipelineState di
    macOS 27 risponde 0. Valore da HMLMetalAdattatoreF41cFili (numero), altrimenti 256. */
 static f41c_ul f41c_fili_valore;
-static f41c_ul f41c_fili(id self, SEL cmd)
+__attribute__((unused)) static f41c_ul f41c_fili(id self, SEL cmd)
 {
 	(void)self;
 	f41c_conta(cmd);
