@@ -6,6 +6,7 @@ __declspec(dllimport) void __stdcall ExitProcess(unsigned);
 __declspec(dllimport) void* __stdcall GetStdHandle(unsigned long);
 __declspec(dllimport) int __stdcall WriteFile(void*, const void*, unsigned long, unsigned long*, void*);
 __declspec(dllimport) void** __cdecl __current_exception(void);
+__declspec(dllimport) void __stdcall RaiseException(unsigned long, unsigned long, unsigned long, const unsigned long long*);
 }
 struct EXC { unsigned long code, flags; EXC* rec; void* addr; unsigned long n; unsigned long long info[15]; };
 struct PTRS { EXC* rec; void* ctx; };
@@ -49,6 +50,28 @@ __declspec(noinline) int finally_e_except(int v) {
     return visto;
 }
 
+// Stessa forma di call_catch_block4 di Wine: __finally intorno a __try/__except, e il corpo di __except
+// rilancia un'altra eccezione che viene presa più in alto. Il __finally deve girare una volta sola.
+struct Ctx { int finally_volte; int rilancio; };
+static int filtro_ctx(PTRS* p, Ctx* c) { return p->rec->code == 0xe0000001 ? 1 : 0; }
+static void pulizia(Ctx* c) { c->finally_volte++; }
+__declspec(noinline) void alza(unsigned long code) { RaiseException(code, 0, 0, 0); }
+__declspec(noinline) void come_call_catch_block(Ctx* ctx) {
+    __try {
+        __try { alza(0xe0000001); }
+        __except (filtro_ctx((PTRS*)_exception_info(), ctx)) {
+            ctx->rilancio = 1;
+            alza(0xe0000002);
+        }
+    }
+    __finally { pulizia(ctx); }
+}
+__declspec(noinline) int prendi_fuori(Ctx* ctx) {
+    __try { come_call_catch_block(ctx); }
+    __except (((PTRS*)_exception_info())->rec->code == 0xe0000002) { return 1; }
+    return 0;
+}
+
 int prova() {
     // 1: catch semplice
     try { lancia(1); } catch (Oggetto& o) { controlla(o.v == 1, "catch semplice"); }
@@ -77,6 +100,10 @@ int prova() {
     // 8: catch(...) con eccezione nuova e rilancio dentro un catch esterno
     try { lancia(12); } catch (...) { try { lancia_altro(13); } catch (...) { try { throw; } catch (Altro& a) { controlla(a.v == 13, "rilancio dentro catch dentro catch"); } } }
     controlla(vivi == 0, "oggetti distrutti dopo l'8");
+    // 10: la forma di call_catch_block4
+    Ctx c = { 0, 0 }; int preso = prendi_fuori(&c);
+    controlla(preso && c.rilancio && c.finally_volte == 1, "__finally di call_catch_block4 una volta sola");
+    if (c.finally_volte != 1) { scrivi("     volte: "); numero(c.finally_volte); scrivi("\n"); }
     // 9: tante volte, per vedere che la lista non si rovina
     for (int i = 0; i < 1000; i++) { try { try { lancia(i); } catch (Oggetto&) { chiama_uno(lancia, i); throw; } } catch (Oggetto&) {} }
     controlla(vivi == 0, "mille giri senza perdite");

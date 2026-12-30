@@ -16,6 +16,29 @@ la registra (`__CxxRegisterExceptionObject` in `call_catch_block`/`call_catch_bl
 `__finally` emulato (`cxx_catch_cleanup`), che su x86_64 è un frame nella lista del TEB chiamato da `RtlUnwindEx`.
 "saved 0" vuol dire che il frame era il primo della lista: qualcuno lo ha già tolto e poi lo si toglie di nuovo.
 
+## La causa (trovata il 30/12)
+- Su Linux, con Wine 11.23 più le correzioni di Office compilato con **mingw gcc**, LibreOffice 26.8.4 parte e converte in PDF
+  senza nessun errore (run 52715781645). Su Mac cade anche con il Wine 11.23 **originale** di Gcenx (F37a, run 52713858796).
+  La differenza non è il Mac: è il compilatore delle parti Windows di Wine. Con **clang 19 o più nuovo** (Arrack, Gcenx)
+  `include/excpt.h` accende `USE_COMPILER_EXCEPTIONS` e le `__TRY/__EXCEPT/__FINALLY` di Wine diventano `__try/__except/__finally`
+  veri, gestiti da `__C_specific_handler`; con gcc restano frame nella lista del TEB.
+- `call_catch_block4` (vcruntime140_1) e `call_catch_block` (ucrtbase) hanno la forma
+  `__try { __try { catch } __except(cxx_rethrow_filter) { ...; RaiseException } } __finally { cxx_catch_cleanup }`.
+  Un `throw;` dentro un catch di Visual C++ con `__CxxFrameHandler4` arriva a `cxx_rethrow_filter` (il funclet del catch non ha
+  tryblock e non riconosce il rilancio), che risponde «esegui». `__C_specific_handler` srotola la funzione fino al `__except`, ma
+  in Wine 11.23 non si ferma al record di quel `__except`: chiama anche il `__finally` esterno, perché clang mette il codice del
+  `__except` fuori dall'intervallo del `__finally`. La pulizia gira subito (toglie l'eccezione corrente e può distruggerla) e poi
+  una seconda volta all'uscita vera: è il «already unregistered» con `in_use 1` della correzione 37, e poi la lettura a FFFFFFFFFFFFFFFF.
+- Wine lo ha corretto dopo l'11.23: `91c8ca4b61` (msvcrt) e `5981c27087` (ntdll), 14 dicembre 2026, «Stop at the target __except
+  record when unwinding in __C_specific_handler».
+- Riprodotto qui: `eccezioni.exe` (prova 10, stessa forma di `call_catch_block4`) con ucrtbase compilato con clang 19: `__finally`
+  eseguito **2 volte**; con le due correzioni: 1 volta, tutte le prove ok. Con ucrtbase compilato con gcc: 1 volta anche senza.
+
+## La correzione
+`tools/wine-unito/finally-una-volta.patch`: i due commit di Wine così come sono (solo `dlls/msvcrt/except.c` e
+`dlls/ntdll/unwind.c`), agganciata in `compila.sh` dopo `cartelle-utente.patch`. Cambia ucrtbase, msvcrt, msvcr* e ntdll, già
+ricompilate dal motore. La correzione 37 resta.
+
 ## Strumenti su questo ramo
 - `eccezioni.cpp`, `eccezioni.sh`: programma nostro (clang, bersaglio MSVC, solo librerie di Wine) con gli schemi
   del bridge UNO di LibreOffice: catch annidati, rilancio, `__try/__except` che prende un'eccezione C++ dentro un
