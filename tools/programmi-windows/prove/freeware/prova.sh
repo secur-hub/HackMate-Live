@@ -58,10 +58,12 @@ rm -f "$HOME/Desktop/finestre.exe"
 
 # trova il programma installato: prima in drive_c, poi nella cartella dei portatili; stampa il percorso del Mac
 trova() { local d l=("$PFX/drive_c/Program Files" "$PFX/drive_c/Program Files (x86)" "$PFX/drive_c/users" "$PFX/drive_c" "$HOME/Desktop/portatili/$1"); [ -z "${3:-}" ] || l=("$HOME/Desktop/portatili/$1"); for d in "${l[@]}"; do
-    [ -d "$d" ] || continue; find "$d" -type f -iname "$2" 2>/dev/null | grep -viE 'uninst|/windows/|\.tmp/' | awk '{print length, $0}' | sort -n | cut -d' ' -f2- | head -1 | grep . && return 0; done; return 1; }
+    [ -d "$d" ] || continue; find "$d" -type f -iname "$2" 2>/dev/null | grep -viE 'uninst|/windows/|\.tmp/|/temp/' | awk '{print length, $0}' | sort -n | cut -d' ' -f2- | head -1 | grep . && return 0; done; return 1; }
 winc() { case $1 in "$PFX/drive_c/"*) local r=${1#"$PFX/drive_c/"}; echo "C:\\$(echo "$r" | tr / '\\')" ;; *) win "$1" ;; esac; }
 # aspetta una finestra con il titolo (o il programma) giusto; stampa la riga di finestre.exe
-titolo() { local re=$1 pid pr ti di pa; while IFS='|' read -r pid pr ti di pa; do grep -qiE -- "$re" <<< "$pr|$ti" && { echo "$pid|$pr|$ti|$di|$pa"; return 0; }; done; return 1; }
+# le finestre d'errore (debugger di Wine, «manca .NET», «Errors») non contano come programma aperto
+errore() { grep -qiE -- '^(winedbg|conhost)\.exe$' <<< "$2" || grep -qiE -- 'error|errore' <<< "$3" || grep -qiE -- 'must install|serious problem|cannot continue|is not installed|non può' <<< "$5"; }
+titolo() { local re=$1 pid pr ti di pa; while IFS='|' read -r pid pr ti di pa; do errore "$pid" "$pr" "$ti" "$di" "$pa" && continue; grep -qiE -- "$re" <<< "$pr|$ti" && { echo "$pid|$pr|$ti|$di|$pa"; return 0; }; done; return 1; }
 finestra() { local re=$1 t=$2 i=0 w; while [ $i -lt "$t" ]; do w=$(finestre | titolo "$re")
     [ -n "$w" ] && { echo "$w"; return 0; }; sleep 5; i=$((i + 5))
     # nel giro «con» l'app può star installando un componente: allora si aspetta di più
@@ -90,16 +92,26 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
   rm -f "$s"
   prima=$(ls "$AV" 2>/dev/null)
   if [ -n "$inst" ]; then
-    n=$(basename "$inst"); rispondi "ambiente=Programmi" "argomenti=$([ "$arg" = - ] || echo "$arg")"; segna; t=$(date +%s); open "$inst"; fatto=no
+    pronto=""; n=$(basename "$inst"); rispondi "ambiente=Programmi" "argomenti=$([ "$arg" = - ] || echo "$arg")"; segna; t=$(date +%s); open "$inst"; fatto=no
     for _ in $(seq 1 180); do    # al massimo 30 minuti
       sleep 10; dopo "finito $n in" && { fatto=si; break; }
+      # programma e icone ci sono da due minuti, ma l'app aspetta ancora: l'installatore ha lasciato processi aperti
+      if [ -z "${pronto:-}" ] && [ -n "$(comm -13 <(echo "$prima") <(ls "$AV" 2>/dev/null))" ] && [ -n "$(trova "$id" "$exe")" ]; then pronto=$(date +%s); fi
+      if [ -n "${pronto:-}" ] && [ $(( $(date +%s) - pronto )) -ge 120 ]; then
+        entro 60 env WINEPREFIX="$PFX" WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' > "$X/processi-rimasti.txt"
+        r=$(awk 'NR>3 {print $1}' "$X/processi-rimasti.txt" | grep -viE '^(services|winedevice|plugplay|svchost|rpcss|explorer|tasklist|conhost|start)\.exe$' | sort -u | tr '\n' ' ')
+        echo "  programma e icone pronti da 2 minuti, l'app aspetta ancora: processi rimasti ${r:-solo quelli di Wine}"; nota+="l'installatore lascia aperti: ${r:-processi di Wine (explorer)}; "; fatto=processi; spegni; aspetta 60 dopo "finito $n in"; break; fi
       # alcuni installatori aprono il programma alla fine: lo si chiude, altrimenti l'installazione non finisce mai
       w=$(finestre | awk -F'|' -v e="$exe" 'tolower($2) == tolower(e) {print $1}' | head -1); [ -z "$w" ] || { echo "  l'installatore ha aperto il programma: lo chiudo"; nota+="aperto dall'installatore; "; vino taskkill /F /PID "$w" > /dev/null 2>&1; }
     done
     ti=$(( $(date +%s) - t )); cod=$(tail -n +$((SEGNO + 1)) "$D" | grep "finito $n in" | tail -1 | sed 's/.*codice //')
-    [ $fatto = si ] || { nota+="installazione non finita in 30 minuti; "; finestre | sed 's/^/  aperta: /' | tee "$X/finestre-installazione.txt"; spegni; }
+    [ $fatto != no ] || { nota+="installazione non finita in 30 minuti; "; finestre | sed 's/^/  aperta: /' | tee "$X/finestre-installazione.txt"; spegni; }
     sleep 3; nuove=$(comm -13 <(echo "$prima") <(ls "$AV" 2>/dev/null) | sed 's/\.app$//' | tr '\n' ';')
     pe=$(trova "$id" "$exe")
+    if [ -z "$pe" ] && [ -n "$nuove" ] && [ -f "$PFX/programmi.json" ]; then   # il .exe ha un altro nome: lo dice l'elenco dell'app
+      w=$(python3 -I -c 'import json,sys; l=json.load(open(sys.argv[1])); l=l if isinstance(l,list) else l.get("programmi",[]); n=[p.get("programma","") for p in l if p.get("nome","") in sys.argv[2].split(";")]; print(n[0] if n else "")' "$PFX/programmi.json" "$nuove" 2>/dev/null)
+      [ -z "$w" ] || { pe="$PFX/drive_c/$(echo "${w#?:\\}" | tr '\\' /)"; [ -f "$pe" ] && nota+="il programma è $(basename "$pe"); " || pe=""; }
+    fi
     if [ -n "$pe" ]; then ins="si (codice ${cod:-?})"; ok "$id installato in $ti s, icone: ${nuove:-nessuna}"; else ins="no (codice ${cod:-?})"; no "$id non installato (codice ${cod:-?})"; fi
     [ -n "$nuove" ] || nota+="nessuna icona; "
   else pe=$apri; ti=0; if [ -n "$pe" ]; then ins="portatile"; ok "$id: portatile pronto"; else ins=no; no "$id: nello zip non c'è $exe"; fi; nuove=""; fi
@@ -107,10 +119,12 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
 
   # aprirlo: dall'icona se c'è, altrimenti il file con «open» (l'app lo apre senza installarlo)
   if [ -n "$pe" ] && [ "$fin" != - ]; then
-    ic=$(echo "$nuove" | tr ';' '\n' | grep -iE "$fin" | head -1); [ -n "$ic" ] || ic=$(echo "$nuove" | tr ';' '\n' | grep . | head -1)
+    # l'icona del programma: la più corta fra quelle giuste, senza le varianti (ripristino, modalità sicura, anonima...)
+    ic=$(echo "$nuove" | tr ';' '\n' | grep . | grep -viE 'reset|troubleshoot|anonim|private|safe|skinned|\(Programmi\)' | awk '{print length, $0}' | sort -n | cut -d' ' -f2- > "$T/icone"; grep -iE -- "$fin" "$T/icone" | head -1)
+    [ -n "$ic" ] || ic=$(head -1 "$T/icone"); [ -n "$ic" ] || ic=$(echo "$nuove" | tr ';' '\n' | grep . | head -1)
     rispondi "ambiente=Programmi"; segna; t=$(date +%s)
     if [ -n "$ic" ]; then echo "  apro l'icona «${ic}»"; open "$AV/$ic.app"; else echo "  apro il file"; open "$pe"; fi
-    if w=$(finestra "$fin" 180); then ta=$(( $(date +%s) - t )); ap="si"; ok "$id si apre in $ta s: $(echo "$w" | cut -d'|' -f2-4)"; nota+="finestra «$(echo "$w" | cut -d'|' -f3)»; "
+    if w=$(finestra "$fin" 240); then ta=$(( $(date +%s) - t )); ap="si"; ok "$id si apre in $ta s: $(echo "$w" | cut -d'|' -f2-4)"; nota+="finestra «$(echo "$w" | cut -d'|' -f3)»; "
       echo "$w" | cut -d'|' -f5 | sed 's/^/  parole: /'
     else ap=no; ta=$(( $(date +%s) - t )); no "$id non si apre in $ta s"
       if entro 60 env WINEPREFIX="$PFX" WINEDEBUG=-all "$WINE" tasklist 2>/dev/null | tr -d '\r' | grep -i -- "${exe//\*/}" > /dev/null; then ap="solo processo"; nota+="acceso, ma senza finestre visibili; "; fi; fi
