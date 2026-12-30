@@ -25,8 +25,9 @@ static class Programma
             Application.EnableVisualStyles();
             using var f = new Form { Text = "Prova .NET 8", ShowInTaskbar = false };
             f.Controls.Add(new Button { Text = "ok" });
-            f.CreateControl();
-            Esito(f.IsHandleCreated, "una finestra Windows Forms si crea");
+            // CreateControl() non crea l'handle di una finestra non visibile (anche su Windows): lo crea chiedere Handle
+            IntPtr h = f.Handle;
+            Esito(f.IsHandleCreated && h != IntPtr.Zero, "una finestra Windows Forms si crea (handle " + h + ")");
         }
         catch (Exception e) { Esito(false, "Windows Forms: " + e.GetType().Name + ": " + e.Message); }
         Console.WriteLine("== net8: " + (errori == 0 ? "ok" : "NO") + " (" + errori + " errori)");

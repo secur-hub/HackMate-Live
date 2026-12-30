@@ -175,6 +175,12 @@ if [ $CAB = 1 ]; then
   esegui 0 "zip (NuGet)" "$A" zip --accetto-licenza
   esegui 0 "file dentro i .cab di un .msi (come msxml6)" "$A" msi --accetto-licenza
   [ "$(cat "$A/drive_c/windows/syswow64/msxml6.dll" 2>/dev/null)" = "msxml di prova 32" ] && [ "$(cat "$A/drive_c/windows/system32/msxml6.dll" 2>/dev/null)" = "msxml di prova 64" ] && ok "dal .msi le due msxml6.dll giuste" || no "dal .msi"
+  # se bsdtar non sa leggere i .cab tirati fuori (Quantum, LZX grande), li apre strumento.exe con cabinet.dll di Wine
+  mkdir -p "$T/finto-bin"; printf '#!/bin/bash\ncase "$*" in *.cab-dentro*) echo "Unsupported CAB compression : Quantum" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v bsdtar)" > "$T/finto-bin/bsdtar"; chmod +x "$T/finto-bin/bsdtar"
+  echo strumento > "$T/strumento.exe"; rm -f "$A/drive_c/windows/syswow64/msxml6.dll" "$A/drive_c/windows/system32/msxml6.dll"; : > "$A/finto-wine.log"
+  B_VERO=$(command -v bsdtar)
+  PATH="$T/finto-bin:$PATH" FINTO_BSDTAR=$B_VERO PW_STRUMENTO="$T/strumento.exe" esegui 0 "un .cab che bsdtar non legge lo apre strumento.exe" "$A" msi --accetto-licenza --forza
+  grep -q 'strumento cab msxml6.dll.86F857F6' "$A/finto-wine.log" && [ "$(cat "$A/drive_c/windows/syswow64/msxml6.dll" 2>/dev/null)" = "msxml di prova 32" ] && ok "strumento.exe ha estratto le msxml6.dll" || { no "strumento.exe"; cat "$A/finto-wine.log"; }
   esegui 0 "msiexec con un percorso di Windows" "$A" msiexec --accetto-licenza
   grep -qE 'wine msiexec /i C:\\windows\\temp\\hackmate-componenti-[0-9]+\\vero.msi /qn' "$A/finto-wine.log" && ok "msiexec riceve C:\\..., non un percorso che comincia con /" || { no "percorso di msiexec"; grep msiexec "$A/finto-wine.log"; }
 fi

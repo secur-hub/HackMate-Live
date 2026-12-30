@@ -26,7 +26,8 @@
 #   REGISTRO percorso             il registro con tutti i particolari
 # Variabili (per l'app e per le prove): PW_WINE (il wine da usare), PW_CACHE (la cache dei download), PW_CATALOGO, PW_REGISTRI,
 #   PW_AMBIENTE (Programmi o Giochi, se il nome della cartella non lo dice), PW_JS (comando per piano.js invece di osascript),
-#   PW_WINEDEBUG (i messaggi di Wine nel registro, es. «err+all,fixme-all»; di solito nessuno).
+#   PW_WINEDEBUG (i messaggi di Wine nel registro, es. «err+all,fixme-all»; di solito nessuno),
+#   PW_STRUMENTO (strumento.exe dell'app, se non è accanto alla cartella dei componenti o al motore).
 # Le ricette vengono dalle informazioni di winetricks (LGPL-2.1, https://github.com/Winetricks/winetricks): il codice è nostro.
 set -u
 QUI=$(cd "$(dirname "$0")" && pwd)
@@ -168,6 +169,9 @@ elif [ -x "$QUI/../motore/bin/wine" ]; then WINE="$QUI/../motore/bin/wine"
 else WINE="/Applications/Programmi Windows.app/Contents/Resources/motore/bin/wine"; fi
 [ -x "$WINE" ] || esci 5 - "non trovo il motore Wine dell'app ($WINE)"
 WINESERVER="$(dirname "$WINE")/wineserver"
+# strumento.exe dell'app (nostro): apre i .cab che bsdtar non sa leggere
+STRUMENTO=${PW_STRUMENTO:-}
+for x in "$QUI/../strumento.exe" "$(dirname "$(dirname "$(dirname "$WINE")")")/strumento.exe"; do [ -n "$STRUMENTO" ] || [ ! -f "$x" ] || STRUMENTO=$x; done
 for v in $(env | grep -E '^(WINE|DYLD_|DXMT|ARRACK)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$v"; done
 export WINEPREFIX="$AMB" WINEDEBUG="${PW_WINEDEBUG:--all}" WINEMSYNC=1
 BASE_OVERRIDES="winemenubuilder.exe=d"
@@ -222,11 +226,19 @@ nomi_in() { bsdtar -tf "$1" 2>> "$REG" || tar -tf "$1" 2>> "$REG"; }
 estrai() { # pacchetto destinazione nome...
   local p=$1 d=$2 c; shift 2; mkdir -p "$d"
   bsdtar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1 && return 0
-  # un .msi (o un altro pacchetto) con dentro i .cab: si tirano fuori e si prova con ognuno, come fa cabextract
-  if cab_dentro "$p" "$d/.cab-dentro"; then
+  # un .msi (o un pacchetto che si estrae da solo) con dentro i .cab: si tirano fuori e si prova con ognuno, come fa
+  # cabextract; se bsdtar non sa leggerli (Quantum, o l'LZX grande di XP SP3 con il bsdtar di macOS) li apre
+  # strumento.exe dell'app con cabinet.dll di Wine, solo con i nomi chiesti
+  if [ $# -gt 0 ] && cab_dentro "$p" "$d/.cab-dentro"; then
     for c in "$d/.cab-dentro"/*.cab; do
       bsdtar -xf "$c" -C "$d" "$@" >> "$REG" 2>&1 && { rm -rf "$d/.cab-dentro"; return 0; }
     done
+    if [ -n "${STRUMENTO:-}" ]; then
+      for c in "$d/.cab-dentro"/*.cab; do
+        echo "provo con strumento.exe (cabinet.dll di Wine): $(basename "$c"), $(dimensione "$c") byte" >> "$REG"
+        TEMPO=900 wine_ "$STRUMENTO" cab "$(percorso_win "$c")" "$(percorso_win "$d")" "$@" && { rm -rf "$d/.cab-dentro"; return 0; }
+      done
+    fi
     rm -rf "$d/.cab-dentro"
   fi
   tar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1
@@ -237,7 +249,7 @@ cab_dentro() { # file cartella
   perl -e 'open(F, "<:raw", $ARGV[0]) or exit 1; local $/; my $d = <F>; my ($i, $n) = (0, 0);
     while (($i = index($d, "MSCF\0\0\0\0", $i)) >= 0) {
       my $l = unpack("V", substr($d, $i + 8, 4));
-      if ($l > 36 && $i + $l <= length($d)) { open(O, ">:raw", "$ARGV[1]/" . $n++ . ".cab") or exit 1; print O substr($d, $i, $l); close O; }
+      if ($l > 36 && $i + $l <= length($d) && substr($d, $i + 24, 2) eq "\x03\x01") { open(O, ">:raw", "$ARGV[1]/" . $n++ . ".cab") or exit 1; print O substr($d, $i, $l); close O; }
       $i += 4; }
     exit($n ? 0 : 1)' "$1" "$2" 2>> "$REG"
 }

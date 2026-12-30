@@ -12,6 +12,9 @@ case "${1:-}" in
   uninstaller) if [ "$2" = --list ]; then [ -f "$P/mono-finto" ] && echo "{E45D8920-A758-4088-B6C6-31DBB276992E}|||Wine Mono Runtime"; else rm -f "$P/mono-finto"; fi; exit 0 ;;
   reg) if [ "$2" = delete ] && [ "${5:-}" = Version ]; then awk '!/^"Version"=/' "$P/user.reg" > "$P/user.reg.n"; mv "$P/user.reg.n" "$P/user.reg"; fi; exit 0 ;;
   msiexec) f=$3 ;;
+  *strumento.exe) # strumento cab ARCHIVIO CARTELLA NOME...: come cabinet.dll, con il bsdtar vero (FINTO_BSDTAR)
+    [ "${2:-}" = cab ] || exit 2; a=$(unix "$3"); d=$(unix "$4"); shift 4; mkdir -p "$d"
+    echo "strumento cab $*" >> "$P/finto-wine.log"; "${FINTO_BSDTAR:-bsdtar}" -xf "$a" -C "$d" "$@"; exit $? ;;
   regsvr32|*regsvr32.exe) exit 0 ;;
   *) f=$1 ;;
 esac

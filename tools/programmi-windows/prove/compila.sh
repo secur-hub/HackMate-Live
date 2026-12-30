@@ -3,7 +3,7 @@
 set -euo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); mkdir -p "$1"; U=$(cd "$1" && pwd); T=$(mktemp -d); cd "$T"
 G=x86_64-w64-mingw32
-$G-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o "$U/strumento.exe" "$Q/../windows/strumento.c" -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32
+$G-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o "$U/strumento.exe" "$Q/../windows/strumento.c" -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32 -lsetupapi
 prova() { # nome colore(RRGGBB) posto [architettura]
     local g=${4:-$G}; python3 "$Q/icona.py" "$2" "$1.ico"; echo "1 ICON \"$1.ico\"" > "$1.rc"; "$g-windres" "$1.rc" "$1.o"
     "$g-gcc" -municode -mwindows -O2 -Wall -Wno-cast-function-type -s "-DCOLORE=RGB(0x${2:0:2},0x${2:2:2},0x${2:4:2})" "-DPOSTO=$3" -o "$1.exe" "$Q/prova.c" "$1.o" -luser32 -lgdi32 -lshell32; }

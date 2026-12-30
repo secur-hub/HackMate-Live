@@ -83,7 +83,7 @@ jobs:
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 > /dev/null
           bash tools/programmi-windows/prove/componenti/compila.sh programmi-componenti
-          mkdir strumento; x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o strumento/strumento.exe tools/programmi-windows/windows/strumento.c -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32
+          mkdir strumento; x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o strumento/strumento.exe tools/programmi-windows/windows/strumento.c -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32 -lsetupapi
           ls -l programmi-componenti; sha256sum programmi-componenti/* | tee programmi-componenti.sha256
       - name: Gli esiti attesi, scritti prima
         run: grep -v '^#' tools/programmi-windows/prove/componenti/attese.txt | sed '/^$/d' | tee -a "$GITHUB_STEP_SUMMARY"

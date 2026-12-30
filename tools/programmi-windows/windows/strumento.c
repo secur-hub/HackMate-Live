@@ -3,6 +3,8 @@
 //   strumento elenco USCITA.txt           una riga per cosa, campi separati da tabulazioni, UTF-8 (vedi sotto)
 //   strumento icone RICHIESTE.txt         ogni riga: file<tab>numero<tab>uscita.ico
 //   strumento esegui COMANDO.txt          avvia la riga di comando scritta nel file, aspetta e restituisce il suo codice
+//   strumento cab ARCHIVIO.cab CARTELLA NOME...   estrae dal .cab solo i file chiesti (con il percorso dentro il .cab) con
+//                                         cabinet.dll, che sa anche Quantum e LZX (i componenti di Microsoft, F32); 0 se ci sono tutti
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -17,6 +19,7 @@
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <msi.h>
+#include <setupapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -191,10 +194,41 @@ static int avvia(WCHAR *comando) {
     if (!CreateProcessW(NULL, comando, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return (int)GetLastError();
     WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &c); return (int)c;
 }
+// cab: i nomi chiesti si confrontano senza badare a maiuscole e con «/» uguale a «\\»
+struct cab { WCHAR **nomi; int n, *presi; const WCHAR *dove; };
+static int stesso_nome(const WCHAR *a, const WCHAR *b) {
+    for (; *a && *b; a++, b++) {
+        WCHAR x = *a == L'/' ? L'\\' : towlower(*a), y = *b == L'/' ? L'\\' : towlower(*b);
+        if (x != y) return 0;
+    }
+    return !*a && !*b;
+}
+static UINT CALLBACK nel_cab(PVOID c, UINT avviso, UINT_PTR p1, UINT_PTR p2) {
+    struct cab *k = c; (void)p2;
+    if (avviso != SPFILENOTIFY_FILEINCABINET) return NO_ERROR;
+    FILE_IN_CABINET_INFO_W *f = (FILE_IN_CABINET_INFO_W *)p1;
+    for (int i = 0; i < k->n; i++) {
+        if (!stesso_nome(f->NameInCabinet, k->nomi[i])) continue;
+        swprintf(f->FullTargetName, MAX_PATH, L"%ls\\%ls", k->dove, k->nomi[i]);
+        for (WCHAR *x = f->FullTargetName; *x; x++) if (*x == L'/') *x = L'\\';
+        WCHAR su[MAX_PATH]; lstrcpynW(su, f->FullTargetName, MAX_PATH); PathRemoveFileSpecW(su); SHCreateDirectoryExW(NULL, su, NULL);
+        k->presi[i] = 1; return FILEOP_DOIT;
+    }
+    return FILEOP_SKIP;
+}
+static int estrai_cab(const WCHAR *cab, const WCHAR *dove, int n, WCHAR **nomi) {
+    struct cab k = { nomi, n, calloc(n, sizeof(int)), dove }; int mancano = 0;
+    if (!k.presi) return 2;
+    SHCreateDirectoryExW(NULL, dove, NULL);
+    if (!SetupIterateCabinetW(cab, 0, nel_cab, &k)) fprintf(stderr, "cab: SetupIterateCabinet non riesce (%lu)\n", GetLastError());
+    for (int i = 0; i < n; i++) if (!k.presi[i]) { fprintf(stderr, "cab: manca %ls\n", nomi[i]); mancano++; }
+    free(k.presi); return mancano ? 1 : 0;
+}
 int wmain(int n, WCHAR **v) {
     SetErrorMode(SEM_FAILCRITICALERRORS); CoInitialize(NULL);
     if (n == 3 && !wcscmp(v[1], L"elenco")) return elenco(v[2]);
     if (n == 3 && !wcscmp(v[1], L"icone")) return icone(v[2]);
     if (n == 3 && !wcscmp(v[1], L"esegui")) { WCHAR *c = leggi(v[2]); return c ? avvia(c) : 2; }
-    fputs("strumento elenco|icone|esegui\n", stderr); return 2;
+    if (n >= 5 && !wcscmp(v[1], L"cab")) return estrai_cab(v[2], v[3], n - 4, v + 4);
+    fputs("strumento elenco|icone|esegui|cab\n", stderr); return 2;
 }
