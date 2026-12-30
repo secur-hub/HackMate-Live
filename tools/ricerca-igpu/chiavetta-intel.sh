@@ -219,6 +219,13 @@ fi
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
 	log "HMLGraficaIntel"
 	rm -rf "$W/hmlgi" && cp -R "$RICERCA/HMLGraficaIntel" "$W/hmlgi"
+	# HML_YTILE_DI_BASE=1 (spento se manca): AAPL,GfxYTile senza argomento di avvio, solo per la collezione di prova di un
+	# avvio (due-monitor-file.yml)
+	if [ "${HML_YTILE_DI_BASE:-0}" = 1 ]; then
+		grep -qx '#ifndef HML_YTILE_DI_BASE' "$W/hmlgi/HMLGraficaIntel.cpp" || { echo "HMLGraficaIntel senza HML_YTILE_DI_BASE"; exit 3; }
+		sed -i '1i #define HML_YTILE_DI_BASE 1' "$W/hmlgi/HMLGraficaIntel.cpp"
+		log "HMLGraficaIntel: AAPL,GfxYTile accesa di base"
+	fi
 	SDK=$W/sdk/MacOSX.sdk KEXTLD=$W/src/target/release/anathema-kextld bash tools/m27/kext/portable/build.sh "$W/hmlgi"
 	cp -R "$W/hmlgi/HMLGraficaIntel.kext" "$W/intel/"
 	ROOTS="$ROOTS org.hackmate-live.grafica-intel"

@@ -27,6 +27,8 @@
  * si arriva a 675 MHz, con 8640 a 617,14; 540 c'è con tutte e due.
  * Con l'argomento di avvio hml-ytile=1 (spento se manca): la proprietà «AAPL,GfxYTile» = 1, che la guida di WhateverGreen
  * consiglia per le schede Skylake con i driver Kaby Lake (difetti e sfarfallii, acidanthera/bugtracker 2088).
+ * Compilato con HML_YTILE_DI_BASE=1 (di base 0) la mette senza argomento, e hml-ytile=0 la toglie: serve per una
+ * collezione di prova di un avvio (xkc-try.bin), perché gli argomenti stanno in xargs.txt, che vale per tutti gli avvii.
  * Poi la ricerca dei driver riparte e quelli Intel trovano la scheda. Il driver resta attaccato (con una sua
  * categoria, senza togliere il posto a nessuno): le funzioni nuove stanno nel suo codice.
  */
@@ -34,6 +36,10 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <pexpert/pexpert.h>
+
+#ifndef HML_YTILE_DI_BASE
+#define HML_YTILE_DI_BASE 0
+#endif
 
 class HMLGraficaIntel : public IOService {
     OSDeclareDefaultStructors(HMLGraficaIntel)
@@ -320,8 +326,9 @@ IOService *HMLGraficaIntel::probe(IOService *provider, SInt32 *score)
     if (!pci->getProperty("AAPL,slot-name")) {
         pci->setProperty("AAPL,slot-name", (void *)"Built In", 9);
     }
-    UInt32 ytile = 0;
-    if (PE_parse_boot_argn("hml-ytile", &ytile, sizeof(ytile)) && ytile && !pci->getProperty("AAPL,GfxYTile")) {
+    UInt32 ytile = HML_YTILE_DI_BASE;
+    PE_parse_boot_argn("hml-ytile", &ytile, sizeof(ytile));
+    if (ytile && !pci->getProperty("AAPL,GfxYTile")) {
         uint32_t uno = 1;                                           // un dato di 4 byte, 01 00 00 00, come con OpenCore
         pci->setProperty("AAPL,GfxYTile", &uno, sizeof(uno));
         IOLog("HMLGraficaIntel: AAPL,GfxYTile = 1\n");
