@@ -33,7 +33,7 @@ fine() {
   spegni; pkill -f 'MacOS/Programmi Windows' 2>/dev/null
   launchctl unsetenv HML_PROVA; launchctl unsetenv HML_COMPONENTI; launchctl unsetenv PW_CACHE
   echo "== giro $G: esiti"; cat "$E"
-  { echo "### Programmi freeware, giro «$G» ($(sw_vers -productVersion))"; echo
+  { echo "### Programmi freeware, giro «${G}» ($(sw_vers -productVersion))"; echo
     echo "| programma | versione | bit | installato | si apre | azione | componenti chiesti | note |"; echo "|---|---|---|---|---|---|---|---|"
     awk -F'\t' 'NR>1 {printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n", $2, $3, $4, $6, $8, $10, $11, $12}' "$RIS"; echo; echo '```'; cat "$E"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   find "$R" -type f -exec env LC_ALL=C sed -i '' "s|$HOME|~|g" {} + 2>/dev/null
@@ -109,7 +109,7 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
   if [ -n "$pe" ] && [ "$fin" != - ]; then
     ic=$(echo "$nuove" | tr ';' '\n' | grep -iE "$fin" | head -1); [ -n "$ic" ] || ic=$(echo "$nuove" | tr ';' '\n' | grep . | head -1)
     rispondi "ambiente=Programmi"; segna; t=$(date +%s)
-    if [ -n "$ic" ]; then echo "  apro l'icona «$ic»"; open "$AV/$ic.app"; else echo "  apro il file"; open "$pe"; fi
+    if [ -n "$ic" ]; then echo "  apro l'icona «${ic}»"; open "$AV/$ic.app"; else echo "  apro il file"; open "$pe"; fi
     if w=$(finestra "$fin" 180); then ta=$(( $(date +%s) - t )); ap="si"; ok "$id si apre in $ta s: $(echo "$w" | cut -d'|' -f2-4)"; nota+="finestra «$(echo "$w" | cut -d'|' -f3)»; "
       echo "$w" | cut -d'|' -f5 | sed 's/^/  parole: /'
     else ap=no; ta=$(( $(date +%s) - t )); no "$id non si apre in $ta s"
