@@ -1,24 +1,26 @@
-# Metal, analisi a tavolino ripetibile in un paio di minuti: rilancia metal-analisi.py sul driver già ricostruito da una
-# corsa riuscita di prova-metal-intel, senza scaricare nulla da Apple. Il pezzo si prende dall'artifact cifrato
-# (PERSONALE-cifrato-metal-intel-tahoe), si apre con CHIAVE_PERSONALE solo nella macchina della prova e non si
-# pubblica. Rapporto solo testo: nomi e numeri.
-name: prova-metal-analisi
+# F41c, sul ramo prova/f41c: questo file sostituisce per ora la prova-metal-analisi (solo i flussi presenti su main si
+# possono lanciare a mano) con la ricerca dei metodi mancanti. L'analisi originale resta su main.
+# Metal, F41c: quali metodi Objective-C chiama macOS 27 (QuartzCore, CoreDisplay, SkyLight, CoreImage, Metal) sugli
+# oggetti del driver Metal Intel di Tahoe che né il driver né le classi madri di macOS 27 hanno. Usa il driver già
+# ricostruito (PERSONALE-cifrato-metal-intel-tahoe) e la cache x86_64 di macOS 27 della copia personale; tutto si apre
+# con CHIAVE_PERSONALE solo nella macchina della prova e non si pubblica in chiaro. Rapporto solo testo: nomi e numeri.
+name: prova-metal-mancanti
 
 on:
   workflow_dispatch:
     inputs:
+      copia_da:
+        description: "Copia personale di macOS 27 (anathema-prova), per esempio 52402174656 = Anathema 0.1.5"
+        type: string
+        default: "52402174656"
+      cache27_da:
+        description: "Corsa di questa prova con la cache di macOS 27 già cifrata (più veloce); no: dalla copia"
+        type: string
+        default: "no"
       run:
-        description: "Numero della corsa di prova-metal-intel da cui prendere il driver ricostruito"
+        description: "Corsa di prova-metal-intel con il driver ricostruito"
         type: string
         default: "51092888990"
-      metodi:
-        description: "Metodi da analizzare, separati da punto e virgola"
-        type: string
-        default: "-[MTLIGAccelDevice initializeDevice:sharedRef:]"
-      immagine:
-        description: "Nome del driver ricostruito"
-        type: string
-        default: "AppleIntelKBLGraphicsMTLDriver"
 
 permissions:
   contents: read
@@ -27,44 +29,133 @@ permissions:
 jobs:
   analisi:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
+    env:
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
     steps:
       - uses: actions/checkout@v4
 
-      - name: Strumenti e prova su un driver finto (codice nostro)
+      - name: Strumenti
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld zstd >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd qemu-utils lvm2 >/dev/null
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q capstone==5.0.7
-          "$RUNNER_TEMP/venv/bin/python" tools/ricerca-igpu/prova-metal-analisi/prova.py
+          python3 -m py_compile tools/ricerca-igpu/metal-mancanti.py
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
 
       - name: Driver ricostruito, dall'artifact cifrato
         uses: actions/download-artifact@v4
         with:
           name: PERSONALE-cifrato-metal-intel-tahoe
-          path: ${{ runner.temp }}/cifrato
+          path: /work/cifrato
           run-id: ${{ inputs.run }}
           github-token: ${{ github.token }}
+
+      - name: Cache di macOS 27 già cifrata
+        if: inputs.cache27_da != 'no'
+        uses: actions/download-artifact@v4
+        with:
+          name: PERSONALE-cifrato-cache27
+          path: /work/cifrato27
+          run-id: ${{ inputs.cache27_da }}
+          github-token: ${{ github.token }}
+
+      - name: Cache di macOS 27 (dalla copia o dall'artifact)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA: ${{ inputs.copia_da }}
+          CACHE27: ${{ inputs.cache27_da }}
+        run: |
+          set -o pipefail
+          mkdir -p /work/cache27
+          if [ "$CACHE27" != no ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$(ls /work/cifrato27/*.enc)" | zstd -dq |
+              tar -xf - -C /work/cache27
+            rm -rf /work/cifrato27; ls /work/cache27 | tr '\n' ' '; echo; exit 0
+          fi
+          [[ "$COPIA" =~ ^[0-9]+$ ]] || { echo "::error::Numero della copia non valido."; exit 1; }
+          export TMPDIR=/work/tmp; mkdir -p "$TMPDIR"
+          ART=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COPIA/artifacts" --jq '.artifacts[] | select(.name | startswith("anathema-strumenti-")) | .name' | head -1)
+          gh run download "$COPIA" -R "$GITHUB_REPOSITORY" -n "$ART" -D /work/strumenti
+          AM=$(find /work/strumenti -type f -name anathema-media | head -1)
+          if [ -z "$AM" ]; then
+            for f in $(find /work/strumenti -type f); do tar -xf "$f" -C /work/strumenti 2>/dev/null || true; done
+            AM=$(find /work/strumenti -type f -name anathema-media | head -1)
+          fi
+          [ -n "$AM" ] || { find /work/strumenti -type f | head -20; echo "::error::manca anathema-media"; exit 1; }
+          chmod +x "$AM"
+          for t in 1 2 3; do
+            gh run download "$COPIA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica."; exit 1; }
+            rm -rf "/work/copia-$t"; sleep 20
+          done
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$(ls /work/copia-$t/*.aes)" | zstd -dq |
+            tar -xf - -C /work deb/pipe273.target.qcow2
+          rm -rf "/work/copia-$t"
+          qemu-img convert -O raw /work/deb/pipe273.target.qcow2 /work/m27.raw && rm -f /work/deb/pipe273.target.qcow2
+          dove=
+          for p in "" @p1 @p2 @p3 @p4 @p5; do
+            v=$("$AM" apfs-edit "/work/m27.raw$p" 2>&1 || true)
+            case "$v" in *M27*) dove="/work/m27.raw$p"; break ;; esac
+          done
+          [ -n "$dove" ] || { echo "::error::volume M27 non trovato"; exit 1; }
+          D=/System/Library/dyld
+          "$AM" apfs-edit "$dove" --volume M27 ls "$D" | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+            while read -r f; do "$AM" apfs-edit "$dove" --volume M27 get "$D/$f" --out "/work/cache27/$f" >/dev/null; done
+          rm -f /work/m27.raw; ls /work/cache27 | tr '\n' ' '; echo
+          mkdir -p /work/uscita27
+          tar -C /work/cache27 -cf - . | zstd -q -T0 -6 | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE \
+            -out /work/uscita27/cache27-x86_64.tar.zst.enc
+          ls -l /work/uscita27 | cut -c24-
+
+      - name: Cache di macOS 27, cifrata (per le prove successive)
+        if: inputs.cache27_da == 'no'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-cache27
+          path: /work/uscita27/*.enc
+          retention-days: 14
+          compression-level: 0
 
       - name: Analisi (solo nomi e numeri)
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
-          METODI: ${{ inputs.metodi }}
-          IMMAGINE: ${{ inputs.immagine }}
         run: |
           set -o pipefail
-          [[ "$IMMAGINE" =~ ^[A-Za-z0-9]+$ ]] || { echo "::error::Nome del driver non valido."; exit 1; }
-          mkdir -p "$RUNNER_TEMP/pezzi"
+          git init -q /work/hao && cd /work/hao
+          git remote add origin https://github.com/lythka/hao && git config core.sparseCheckout true
+          echo release/host-tools/cache-dylib/ > .git/info/sparse-checkout
+          git fetch -q --depth 1 origin "$HAO_REV" && git checkout -q FETCH_HEAD
+          echo "$HAO_SHA_DSC  /work/hao/release/host-tools/cache-dylib/dsc.py" | sha256sum -c -
+          cd "$GITHUB_WORKSPACE"; mkdir -p /work/pezzi
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
-            -in "$RUNNER_TEMP/cifrato/metal-intel-tahoe-25G342.tar.zst.enc" | zstd -dq |
-            tar -xf - -C "$RUNNER_TEMP/pezzi" "./ricostruiti/$IMMAGINE.dylib"
-          IFS=';' read -ra M <<< "$METODI"; opz=()
-          for m in "${M[@]}"; do opz+=("--metodo=$m"); done
-          "$RUNNER_TEMP/venv/bin/python" -I tools/ricerca-igpu/metal-analisi.py \
-            --dylib "$RUNNER_TEMP/pezzi/ricostruiti/$IMMAGINE.dylib" "${opz[@]}" | tee "$RUNNER_TEMP/rapporto-metal-analisi.txt"
+            -in /work/cifrato/metal-intel-tahoe-25G342.tar.zst.enc | zstd -dq |
+            tar -xf - -C /work/pezzi ./ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib
+          mkdir -p "$RUNNER_TEMP/rapporto"
+          timeout 80m "$RUNNER_TEMP/venv/bin/python" -I tools/ricerca-igpu/metal-mancanti.py \
+            --hao /work/hao/release/host-tools/cache-dylib --cache /work/cache27 \
+            --driver /work/pezzi/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib --json "$RUNNER_TEMP/rapporto/mancanti.json" 2>&1 |
+            cut -c1-2000 | tee "$RUNNER_TEMP/rapporto/rapporto-metal-mancanti.txt"
 
       - name: Rapporto (solo testo)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rapporto-metal-analisi
-          path: ${{ runner.temp }}/rapporto-metal-analisi.txt
+          name: rapporto-metal-mancanti
+          path: ${{ runner.temp }}/rapporto/
           retention-days: 30
