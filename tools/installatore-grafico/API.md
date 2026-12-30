@@ -136,6 +136,12 @@ di sopra, con le stesse regole comuni (`?lingua=`, token, Origin/Host, `200` con
 `{"ok": false, "errore": "…", "codice": "…"}`). Il servizio usa sempre le funzioni della guida (`hmlsys`, `hmlanathema`,
 `hmlassist`, `hmlsoloefi`, `hmlpiano`): la pagina non decide niente da sola.
 
+**Token anche su alcune GET.** `piano`, `rete`, `wifi/reti`, `controlli`, `strade`, `chiavette`, `anathema`, `dopo`,
+`processori/dischi`, `pause/dischi`, `soloefi` e `assistenza` montano partizioni in sola lettura, accendono il Wi-Fi,
+rifanno la rilevazione o mostrano il codice dell'assistenza: vogliono il token come le POST (intestazione `X-HML-Token`
+oppure il biscotto `hml_token`, che il browser manda da solo con `fetch` della stessa origine). Senza: `403` con
+`"codice": "token"`.
+
 **Conferme.** Nessuna chiamata nuova scrive su un disco senza la stessa conferma che chiede la guida: per le chiamate che
 scrivono serve un campo esplicito nel corpo (`"conferma": true`, oppure il nome del disco scritto a mano, oppure
 `"licenze": "AGREE"`). Senza, la risposta è `{"ok": false, "codice": "conferma", "errore": "…"}` con il testo della
@@ -202,6 +208,11 @@ modo automatico la pagina le usa così come sono e chiede alla persona solo quel
   vanno scaricati da Apple, `"chiavetta"` per la strada HackMate, `"wifi"` se nel caricatore ci sarà il Wi-Fi.
 - `disco.deciso`: vero solo se c'è **un solo** disco adatto e non contiene altri sistemi. Altrimenti la pagina mostra la
   scelta dei dischi con `disco.dev` già evidenziato (se c'è) e la persona sceglie.
+- `driver.pronti`: i driver scelti sono già sulla chiavetta (altrimenti in `chiedi` c'è `"licenze"` e la pagina passa da
+  `POST /api/driver/prepara` con `AGREE` prima di installare). `macos_tahoe`: la versione consigliata per la strada
+  HackMate (anche quando la strada consigliata è macOS 27).
+- Regole (in `hmlpiano.py`): Metal da solo solo dove è stato provato su un PC vero (`METAL_SICURO`, oggi la HD 530
+  8086:1912), OpenGL mai da solo; processori come `cpu_default()` della guida; rete, Wi-Fi e audio come `intel_plan()`.
 - `installa`: il corpo di `POST /api/installa` già pronto (senza `nome`, `password`, `identita`, `tabella`, `wifi`, che
   aggiunge la pagina dopo le conferme). Nel modo automatico la pagina lo manda così.
 
@@ -256,8 +267,7 @@ Rifà la rilevazione (come «Rileva di nuovo»).
 #### GET /api/rapporto/destinazioni
 
 ```json
-{"chiavette": [{"part": "/dev/sdc1", "label": "CHIAVETTA", "fstype": "vfat", "model": "SanDisk Ultra", "size": 15500000000}],
- "anathema": {"testo": "…", "istruzioni": "…", "pronto": true}}
+{"chiavette": [{"part": "/dev/sdc1", "label": "CHIAVETTA", "fstype": "vfat", "model": "SanDisk Ultra", "size": 15500000000}]}
 ```
 
 `hs.save_targets()`: solo FAT32/exFAT, mai la chiavetta della live; non si cancella niente.
@@ -322,7 +332,11 @@ solo quando la persona dà la conferma finale **dentro** HackMate o Stambha). Se
 
 Chiude l'installatore e passa a: `"guida"` (la guida testuale, com'era), `"hackmate"` o `"stambha"` (avvia lo strumento
 con la chiavetta scelta, come «Avvia HackMate»), `"soloefi"` (la guida apre «Solo la cartella EFI»), `"anathema"` (la
-guida apre la schermata di macOS 27), `"riavvia"`, `"spegni"`. → `{"ok": true}`. Senza corpo vale `"guida"`.
+guida apre la schermata di macOS 27), `"riavvia"`, `"spegni"` (con la domanda della guida). → `{"ok": true}` e la
+finestra si chiude; una destinazione sconosciuta → `{"ok": false, "codice": "verso"}` e resta aperta. Senza corpo vale
+`"guida"`. Come funziona: il servizio scrive la destinazione in `/run/hml/installatore-uscita`, la guida la legge una
+volta sola quando la finestra si chiude (`guide.graphic_request`) e la fa (`apply_graphic_request`); vale sia per il
+pulsante della guida, sia per la voce «Grafica completa» del menu F9, sia per la voce di avvio `hml.installatore`.
 
 ### Strada macOS 27 (Anathema): preparazione
 
@@ -331,7 +345,7 @@ Le chiamate di sopra (`stato`, `dischi`, `driver`, `installa`, `avanzamento`, `u
 #### GET /api/anathema
 
 ```json
-{"pronto": true, "chiavetta_completa": true, "area_aperta": true, "in_corso": false,
+{"pronto": true, "chiavetta_completa": true, "area_aperta": true, "in_corso": false, "messaggio": "",
  "requisiti": [{"id": "ram", "ok": true, "text": "Memoria: 16 GB…"}, {"id": "uefi", "ok": true, "text": "…"}],
  "aree": [{"dev": "/dev/sda2", "fstype": "ntfs", "label": "Dati", "model": "…", "size": 1000000000000,
            "free": 300000000000, "ok": true, "why": "", "has_area": false, "usb": false}],
@@ -371,6 +385,7 @@ Una copia personale cifrata (`start_import`, `start_import_url`). La chiave non 
  "opengl_possibile": true, "opengl_spazio": "",
  "note": ["Su questo modello sono stati provati solo in un simulatore…", "Il monitor va collegato…"],
  "licenze_testo": "I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27… scrivi AGREE.",
+ "licenze_testo_opengl": "… in più il programma di installazione di macOS 26 per l'OpenGL… scrivi AGREE.",
  "hdmi_spente": "BCD"}
 ```
 
@@ -424,7 +439,9 @@ licenze e manca `AGREE`, o l'errore della guida (spazio, chiavetta da aggiornare
 #### GET /api/processori/dischi e POST /api/processori
 
 ```json
-[{"dev": "/dev/nvme0n1p1", "model": "…", "size": 500107862016, "usb": false, "cpus": "1", "try": null, "tried": null}]
+{"dischi": [{"dev": "/dev/nvme0n1p1", "model": "…", "size": 500107862016, "usb": false, "cpus": "1", "try": null,
+             "tried": null}],
+ "danneggiati": []}
 ```
 
 ```json
@@ -433,8 +450,8 @@ licenze e manca `AGREE`, o l'errore della guida (spazio, chiavetta da aggiornare
 
 `azione`: `"prova"` (al prossimo avvio prova con tutti, se non parte torna da sola a uno: `cpu_try`), `"mantieni"`
 (`cpu_keep`), `"annulla"` (`cpu_cancel`), `"indietro"` (torna a uno: `cpu_back`). Cambiano solo un file di testo nella
-EFI di macOS 27, come il menu della guida. → `{"ok": true, "messaggio": "…"}`. Anche `"danneggiati"` nella risposta GET:
-`cpu_damaged()`.
+EFI di macOS 27, come il menu della guida. → `{"ok": true, "messaggio": "…"}`. `danneggiati`: `cpu_damaged()` (EFI di
+macOS 27 che non si aprono nemmeno in sola lettura: la pagina rimanda alla guida testuale, menu F9).
 
 #### GET /api/pause/dischi e POST /api/pause `{"dev": "/dev/nvme0n1p1", "vuoi": "originale", "conferma": true}`
 
@@ -444,7 +461,9 @@ La correzione delle pause dello schermo (`wait_disks`, `wait_set`). `vuoi`: `"or
 
 #### GET /api/soloefi?tipo=controlla
 
-Le partizioni EFI da controllare (`check_targets()`; con `tipo=scrivi` quelle dove si può scrivere: `write_targets`).
+Le partizioni EFI da controllare (`check_targets()`; con `tipo=scrivi` quelle dove si può scrivere: `write_targets`),
+ognuna con `descrizione` (`describe`): `[{"part": "/dev/nvme0n1p1", "fstype": "vfat", "usb": false, "esp": true,
+"size": 104857600, "descrizione": "Disco interno …"}]`.
 
 #### POST /api/soloefi/controlla `{"part": "/dev/nvme0n1p1"}`
 
@@ -458,14 +477,14 @@ HackMate e si fa dalla guida testuale: `POST /api/esci {"verso": "soloefi"}`.
 ```json
 {"attiva": true, "fase": "attesa", "codice": "ABCD-EFGH-JKLM-NPQR", "chi": "", "errore": "", "indirizzo": "https://…",
  "messaggi": [{"n": 1, "testo": "…"}], "fatti": ["…"],
- "domanda": {"rid": "r7", "tipo": "accesso", "testo": "Si presenta come «Assistente» e conosce il tuo codice…"},
+ "domanda": {"rid": "r7", "tipo": "accesso", "chi": "Assistente", "testo": "Si presenta come «Assistente» e conosce il tuo codice…"},
  "controllo_completo": false}
 ```
 
 `domanda`: la richiesta di chi assiste che aspetta una risposta (`null` se nessuna). `tipo`: `"accesso"` o `"passo"`
 (con `passo`: `vai-internet`, `vai-computer`, `vai-chiavetta`, `vai-pronti`, `schermata-anathema`, `hackmate`,
-`stambha`, `riavvia`). Il controllo completo (`comandi`, `comando`) dalla pagina non si concede: la pagina dice di
-usare la guida testuale, e il servizio risponde di no.
+`stambha`, `riavvia`). Il controllo completo (`comandi`, `comando`, con `"solo_guida": true`) dalla pagina non si
+concede: la pagina dice di usare la guida testuale, e se la persona risponde lo stesso il servizio manda un no.
 
 #### POST /api/assistenza `{"azione": "avvia"}` / `{"azione": "ferma"}` / `{"azione": "indirizzo", "indirizzo": "https://…"}`
 

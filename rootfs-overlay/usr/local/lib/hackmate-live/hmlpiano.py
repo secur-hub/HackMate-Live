@@ -266,8 +266,9 @@ def piano(dati: dict) -> dict:
 
 def raccogli(hana, hs, dischi: list[dict] | None = None) -> dict:
     """I dati di piano() letti dal computer, con le funzioni della guida (hana = hmlanathema, hs = hmlsys)."""
-    from pathlib import Path
     plan = dict(hana.intel_plan() or {})
+    # l'avvio UEFI come lo controlla la guida (requirements, senza la prova di Internet)
+    uefi = next((bool(r.get("ok")) for r in hana.requirements(True) if r.get("id") == "uefi"), True)
     gpu = ""
     try:
         from hwprobe import igpu
@@ -284,5 +285,5 @@ def raccogli(hana, hs, dischi: list[dict] | None = None) -> dict:
             pronti["schermo"] = True
             pronti["metal"] = pronti["metal"] or on.get("metal") == "1"
     return {"plan": plan, "gpu": gpu, "cpu": hana.cpu_advice(), "doc": hs.cached_hardware() or {},
-            "pronto": bool(hana.built()), "uefi": Path("/sys/firmware/efi").exists(),
+            "pronto": bool(hana.built()), "uefi": uefi,
             "dischi": dischi if dischi is not None else [], "pronti": pronti, "assistenza": bool(hana.assist_available())}
