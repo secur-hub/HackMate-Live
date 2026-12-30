@@ -158,7 +158,7 @@ static int misura(int argc, char **argv) {
         }
         BOOL tutto = t_finestra >= 0 && t_quieta >= 0 && (testi <= 0 || t_disegnata >= 0);
         if (tutto || t > limite || (t_finestra >= 0 && t - t_finestra > dopo)) break;
-        if (visto_vuoto >= 0 && t - visto_vuoto > 2000 && figlio_finito) break;   // tutto chiuso: non verrà più niente
+        if (visto_vuoto >= 0 && t - visto_vuoto > 8000 && figlio_finito) break;   // tutto chiuso da 8 s (l'app fa partire prima strumento.exe): non verrà più niente
         if (mai_visti && figlio_finito && codice != 0 && t > 5000) break;          // il comando non è partito
         usleep(25000);
     }
