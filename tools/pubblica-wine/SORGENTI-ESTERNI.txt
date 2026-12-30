@@ -16,8 +16,10 @@ Pezzi presi già pronti dalle loro pubblicazioni, non cambiati / ready-made part
       libpng, zlib, MoltenVK, Vulkan Loader, Brotli, libffi, libxml2, libxslt, ICU, p11-kit, libpcap, zstd, lz4, bzip2, XZ)
       vengono dai «port» di MacPorts (https://github.com/macports/macports-ports), alle versioni della build 11.23 di Gcenx.
       Il sorgente di Wine Mono e di Wine Gecko è anche nel file ...-sorgente-terze-parti.tar della pubblicazione.
-  Wine Mono 11.3.0   https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-11.3.0 (wine-mono-11.3.0-src.tar.xz)
-  Wine Gecko 2.47.4  https://dl.winehq.org/wine/wine-gecko/2.47.4/ (wine-gecko-2.47.4-src.tar.xz)
+  Wine Mono 11.3.0   https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-11.3.0
+      sorgente wine-mono-11.3.0-src.tar.xz, sha256 9f4f03285fbeed484980efbb1eba1c19069244aea401d2ff1585e3990782edf7
+  Wine Gecko 2.47.4  https://dl.winehq.org/wine/wine-gecko/2.47.4/
+      sorgente wine-gecko-2.47.4-src.tar.xz, sha256 bf31b6619570ce289f07298bdd670081635cd12104010050f06c16e44ccd153f
   DXMT 0.81 (dxmt-v0.81.tar.gz, sha256 476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3)
       https://github.com/3Shain/dxmt/releases/tag/v0.81 - sorgente: dxmt-0.81.tar.xz qui sopra
   Solo per compilare, non dentro l'app / build tools only: llvm-mingw 20261215 (https://github.com/mstorsjo/llvm-mingw),

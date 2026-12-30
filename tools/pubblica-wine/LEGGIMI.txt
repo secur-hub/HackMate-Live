@@ -10,8 +10,11 @@ Che cos'è
 I file della pubblicazione
   Programmi-Windows-VERSIONE.zip              l'app pronta (consigliato, si apre anche in macOS 27)
   Programmi-Windows-VERSIONE.dmg              la stessa app in un'immagine disco (in macOS 27 di Anathema può non aprirsi: usa il .zip)
+  Programmi-Windows-VERSIONE-LEGGIMI.txt      questo file
   Programmi-Windows-VERSIONE-sorgente.tar.xz  il sorgente corrispondente (vedi «Sorgenti»)
-  Programmi-Windows-VERSIONE.sha256           le impronte dei tre file:  shasum -a 256 -c Programmi-Windows-VERSIONE.sha256
+  Programmi-Windows-VERSIONE-sorgente-terze-parti.tar   il sorgente originale di Wine Mono e Wine Gecko, che l'app contiene
+                                              così come li pubblica il progetto Wine
+  Programmi-Windows-VERSIONE.sha256           le impronte degli altri file:  shasum -a 256 -c Programmi-Windows-VERSIONE.sha256
 
 Come si installa
   1. Apri il .zip (doppio clic) e trascina «Programmi Windows» nella cartella Applicazioni.
@@ -64,7 +67,9 @@ What it is
 Files
   Programmi-Windows-VERSION.zip              the ready app (recommended, also opens on macOS 27)
   Programmi-Windows-VERSION.dmg              the same app in a disk image (may not open on Anathema macOS 27: use the .zip)
+  Programmi-Windows-VERSION-LEGGIMI.txt      this file
   Programmi-Windows-VERSION-sorgente.tar.xz  the corresponding source code
+  Programmi-Windows-VERSION-sorgente-terze-parti.tar   original source of Wine Mono and Wine Gecko, shipped unchanged
   Programmi-Windows-VERSION.sha256           checksums:  shasum -a 256 -c Programmi-Windows-VERSION.sha256
 
 How to install

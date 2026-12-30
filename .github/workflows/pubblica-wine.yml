@@ -86,9 +86,9 @@ jobs:
         run: |
           N="Programmi-Windows-$VERSIONE-sorgente-terze-parti"; mkdir -p "$N" uscita
           prendi() { curl -fsSL --retry 4 -o "$N/$3" "$2"; echo "$1  $N/$3" | sha256sum -c -; }
-          prendi 1e4a7b8d4a9da7c7f0e8d2b2fe6c8bd0b9fbf6c1d1f2c2ff0d0e5d0f6b1c2a33 https://github.com/wine-mono/wine-mono/releases/download/wine-mono-11.3.0/wine-mono-11.3.0-src.tar.xz wine-mono-11.3.0-src.tar.xz || true
-          prendi 0000000000000000000000000000000000000000000000000000000000000000 https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-src.tar.xz wine-gecko-2.47.4-src.tar.xz || true
-          ls -l "$N"; sha256sum "$N"/*
+          prendi 9f4f03285fbeed484980efbb1eba1c19069244aea401d2ff1585e3990782edf7 https://github.com/wine-mono/wine-mono/releases/download/wine-mono-11.3.0/wine-mono-11.3.0-src.tar.xz wine-mono-11.3.0-src.tar.xz
+          prendi bf31b6619570ce289f07298bdd670081635cd12104010050f06c16e44ccd153f https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-src.tar.xz wine-gecko-2.47.4-src.tar.xz
+          ls -l "$N"
           printf 'Sorgenti originali, non cambiati, di Wine Mono 11.3.0 (MIT, LGPL-2.1, MPL e altre) e Wine Gecko 2.47.4 (MPL-2.0),\ndentro «Programmi Windows» così come li pubblica il progetto Wine.\nhttps://github.com/wine-mono/wine-mono  https://dl.winehq.org/wine/wine-gecko/\n' > "$N/LEGGIMI.txt"
           tar --owner=0 --group=0 -cf "uscita/$N.tar" "$N"; ls -l uscita
       - uses: actions/upload-artifact@v4

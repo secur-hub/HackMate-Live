@@ -11,17 +11,29 @@ echo "file: $(find "$A" -type f | wc -l | tr -d ' '); correzioni di Wine nelle l
 cat "$M/versione.txt"
 
 echo "== librerie e programmi Windows"
-fuori=0; dentro=0
+fuori=0; dentro=0; dati=0
 while IFS= read -r -d '' f; do
     [ "$(head -c 2 "$f")" = MZ ] || continue
     case "$f" in "$M/share/wine/mono/"*|"$M/share/wine/gecko/"*) dentro=$((dentro + 1)); continue;; "$A/Contents/Resources/strumento.exe") continue;; esac
-    fuori=$((fuori + 1)); [ "$(dd if="$f" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || sbaglio "senza la firma di Wine: ${f#"$A"/}"
+    case "${f##*.}" in
+        dll|exe|drv|sys|ocx|cpl|acm|ax|ds|vxd|com|tlb|msstyles)
+            fuori=$((fuori + 1)); [ "$(dd if="$f" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || sbaglio "senza la firma di Wine: ${f#"$A"/}";;
+        fon|winmd)   # caratteri bitmap e metadati che Wine costruisce dal suo sorgente (fonts/*.fon, winmd da widl)
+            case "$f" in "$M/share/wine/fonts/"*|"$M/share/wine/winmd/"*) dati=$((dati + 1));; *) sbaglio "file Windows fuori posto: ${f#"$A"/}";; esac;;
+        *) sbaglio "file Windows sconosciuto: ${f#"$A"/}";;
+    esac
 done < <(find "$A" -type f -print0)
-echo "$fuori file Windows di Wine e DXMT, tutti con la firma di Wine; $dentro di Wine Mono e Wine Gecko (software libero)"
-# nessuna firma digitale di Microsoft (Authenticode) in nessun file Windows
-if grep -rlaE 'Microsoft Code Signing PCA|Microsoft Windows Production PCA' "$A" | grep .; then sbaglio "file firmati da Microsoft"; fi
-if find "$A" -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'segoe*' -o -iname 'consola*' -o -iname 'aptos*' -o -iname 'arial*' -o -iname 'times*.ttf' \
-    -o -iname 'msvcp1*' -o -iname 'vcruntime*' -o -iname 'mscoree.dll.ms' -o -iname 'd3dcompiler_47.dll' -o -iname 'd3dx9_*' -o -iname 'xaudio2_*' -o -iname 'winword*' -o -iname 'excel.exe' \
+echo "$fuori librerie e programmi di Wine e DXMT, tutti con la firma di Wine; $dati caratteri e metadati di Wine; $dentro file di Wine Mono e Wine Gecko"
+# Firme digitali di Microsoft (Authenticode, DSIG dei caratteri): ammesse solo dove sono software libero già pubblicato così dal
+# progetto Wine: le librerie .NET libere (MIT) dentro Wine Mono e i caratteri Selawik (OFL) di Wine. Altrove è un errore.
+firmati=$(grep -rlaE 'Microsoft Code Signing PCA|Microsoft Windows Production PCA|Microsoft Corporation Third Party Marketplace' "$A" || true)
+liberi=$(printf '%s\n' "$firmati" | grep -E "/share/wine/mono/|/share/wine/fonts/selawk[a-z]*\.ttf$" || true)
+altri=$(printf '%s\n' "$firmati" | grep -vE "/share/wine/mono/|/share/wine/fonts/selawk[a-z]*\.ttf$" | grep . || true)
+[ -z "$altri" ] || { printf '%s\n' "$altri"; sbaglio "file firmati da Microsoft fuori da Wine Mono"; }
+echo "firmati da Microsoft ma liberi, come li pubblica il progetto Wine: $(printf '%s\n' "$liberi" | grep -c . || true)"
+printf '%s\n' "$liberi" | grep . | sed "s#^$A/##" | sed 's/^/   /' || true
+if find "$A" -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'segoe*' -o -iname 'consola*' -o -iname 'aptos*' -o -iname 'arial*.ttf' -o -iname 'times.ttf' \
+    -o -iname 'verdana*.ttf' -o -iname 'winword*' -o -iname 'excel.exe' -o -iname 'powerpnt*' -o -iname 'outlook.exe' \
     -o -iname '*.msi' -o -iname '*.cab' -o -iname '*.msu' -o -iname '*steamclient*' \) | grep .; then sbaglio "file con nomi di Microsoft o di Steam"; fi
 
 echo "== programmi del Mac"
