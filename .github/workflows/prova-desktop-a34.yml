@@ -7,6 +7,7 @@
 # Con «base_nuova» invece: le prove di una base nuova di Anathema (prova-base-nuova.yml), una macchina per parte.
 # (Il nome del file è quello di A34 perché un workflow si può lanciare a mano solo se esiste già su main.)
 # Con «assistenza» invece: HackMate Assistenza dentro macOS 27 simulato (tools/ricerca-desktop/assistenza), col portalino finto.
+# Con «doppio_avvio» invece: macOS 27 nello spazio libero di dischi con Windows, macOS, Linux (prova-dischi-doppio-avvio.yml).
 name: prova-desktop-a34
 
 on:
@@ -52,6 +53,14 @@ on:
         description: "Con assistenza: [\"ingresso\",\"caduta\"] (le due metà della finestra, una macchina per una), [\"finestra\"] (tutta di fila), oppure [\"durata\",\"guasti\"] (chiavette a caldo per ore e dopo i guasti, una macchina per una)"
         type: string
         default: '["ingresso","caduta"]'
+      doppio_avvio:
+        description: "Al posto del PC B85: i dischi della prova del doppio avvio (es. «C D E»; vedi prova-dischi-doppio-avvio.yml)"
+        type: string
+        default: ""
+      doppio_modo:
+        description: "Con doppio_avvio: libero (nello spazio libero) o intero (tutto il disco)"
+        type: string
+        default: "libero"
       tentativo:
         description: "Lo usa la prova da sola quando la macchina non è Intel"
         type: string
@@ -71,7 +80,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: inputs.tentativo == '1' && inputs.base_nuova == '' && inputs.parti != 'sonda'
+    if: inputs.tentativo == '1' && inputs.base_nuova == '' && inputs.parti != 'sonda' && inputs.doppio_avvio == ''
     steps:
       - uses: actions/checkout@v4
       - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools gdisk clang >/dev/null
@@ -111,7 +120,7 @@ jobs:
   simulatore:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    if: ${{ !inputs.solo_test && !inputs.assistenza && inputs.base_nuova == '' }}
+    if: ${{ !inputs.solo_test && !inputs.assistenza && inputs.base_nuova == '' && inputs.doppio_avvio == '' }}
     env:
       ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # installer-v0.1.5, come la guida di questo ramo
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
@@ -341,6 +350,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-b85, path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
+
+  doppio-avvio:
+    if: ${{ inputs.doppio_avvio != '' }}
+    uses: ./.github/workflows/prova-dischi-doppio-avvio.yml
+    with:
+      dischi: ${{ inputs.doppio_avvio }}
+      modo: ${{ inputs.doppio_modo }}
+      chiavetta_da: ${{ inputs.chiavetta_da }}
+      minuti: ${{ inputs.minuti }}
+      smp: ${{ inputs.smp }}
+      tentativo: ${{ inputs.tentativo }}
+    secrets: inherit
 
   base-nuova:
     if: ${{ inputs.base_nuova != '' }}
