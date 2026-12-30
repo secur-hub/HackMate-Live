@@ -17,7 +17,9 @@
  *             validazione, poi si rimette com'era (il buffer resta condiviso)
  *   oppure solo alcune regole: validazione, buffer, memoria (senza memoria -> privata),
  *             uso (toglie i bit d'uso sconosciuti), compressione (con perdita -> senza), formato (formati solo Apple ->
- *             uno con gli stessi byte per punto)
+ *             uno con gli stessi byte per punto: XR10 a 32 bit 554/555 -> BGR10A2Unorm, XR10 a 64 bit 552/553 ->
+ *             RGBA16Float, R8/RG8 sRGB -> senza sRGB, Depth24Stencil8 -> Depth32Float_Stencil8), formato16 (anche i
+ *             formati a 16 bit B5G6R5, A1BGR5, ABGR4, BGR5A1 -> RG8Unorm: non si cade ma i colori sono sbagliati)
  * Nessun file Apple: solo il runtime Objective-C e i nomi pubblici dei metodi di Metal.
  */
 extern long read(int, void *, size_t);
@@ -25,12 +27,13 @@ extern uint32_t IOSurfaceGetPixelFormat(void *);
 extern void *IOSurfaceCreate(void *);
 
 /* le regole accese quando non ci sono né HML_METAL_TEXTURE né il file /usr/local/hackmate/metal-texture (che con
-   «spento» le spegne tutte): validazione (Meteo cadeva con MTLReportFailure in validateTextureDescriptor del driver,
-   sulla HD 530 e sul NUC8 BE, con la copia d7a1104 e con la 0.1.5) e le tre correzioni che non cambiano il disegno */
+   «spento» le spegne tutte). Meteo cadeva (MTLReportFailure in validateTextureDescriptor del driver, sulla HD 530 e sul
+   NUC8 BE, con la copia d7a1104 e con la 0.1.5) per una texture BGR10_XR: «formato» la fa diventare BGR10A2Unorm,
+   «validazione» toglie l'abort per tutto il resto; le altre tre non cambiano il disegno */
 #ifndef TX_PREDEFINITO
-#define TX_PREDEFINITO "validazione,memoria,compressione,uso"
+#define TX_PREDEFINITO "validazione,formato,memoria,compressione,uso"
 #endif
-static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_val, tx_buf, tx_letto;
+static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_fmt16, tx_val, tx_buf, tx_letto;
 static __thread int tx_da_buffer; /* dentro newTextureWithDescriptor:offset:bytesPerRow: di un buffer, in questo filo */
 static unsigned tx_righe;
 static const void *tx_drv_mh; /* l'immagine del driver Intel, quando è arrivata */
@@ -105,7 +108,8 @@ static void tx_leggi(void)
 	tx_mem = tutto || tx_parola(e, "memoria");
 	tx_uso = tutto || tx_parola(e, "uso");
 	tx_compr = tutto || tx_parola(e, "compressione");
-	tx_fmt = tutto || tx_parola(e, "formato");
+	tx_fmt16 = tutto || tx_parola(e, "formato16");
+	tx_fmt = tx_fmt16 || tutto || tx_parola(e, "formato");
 	tx_val = tutto || tx_parola(e, "validazione");
 	tx_buf = tutto || tx_parola(e, "buffer");
 	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf)
@@ -202,7 +206,7 @@ static unsigned long tx_formato_intel(unsigned long f)
 	case 552: case 553: return 115;  /* BGRA10_XR(_sRGB) -> RGBA16Float (64 bit) */
 	case 11: return 10;              /* R8Unorm_sRGB -> R8Unorm */
 	case 31: return 30;              /* RG8Unorm_sRGB -> RG8Unorm */
-	case 40: case 41: case 42: case 43: return 30; /* B5G6R5, A1BGR5, ABGR4, BGR5A1 (16 bit) -> RG8Unorm */
+	case 40: case 41: case 42: case 43: return tx_fmt16 ? 30 : f; /* B5G6R5, A1BGR5, ABGR4, BGR5A1 (16 bit) -> RG8Unorm: solo con «formato16», cambia i colori */
 	case 255: return 260;            /* Depth24Unorm_Stencil8 (isDepth24Stencil8PixelFormatSupported = no) -> Depth32Float_Stencil8 */
 	default: return f;
 	}
@@ -354,6 +358,30 @@ static void tx_trappola(const char *classe, const char *sel, int posto, IMP nuov
 	method_setImplementation(m, nuova);
 }
 
+/* «formato» anche dove il formato si sceglie: i descrittori delle texture, gli attacchi di colore delle pipeline e
+   CAMetalLayer. Così la texture, la pipeline che ci disegna e lo strato hanno tutti lo stesso formato Intel */
+static IMP tx_set_orig[3];
+static const char *const TX_SET_CLASSI[3] = {"MTLTextureDescriptorInternal", "MTLRenderPipelineColorAttachmentDescriptorInternal", "CAMetalLayer"};
+#define TX_SETF(i) static void tx_setf##i(id self, SEL s, u64_ f) { \
+	u64_ nf = tx_fmt ? tx_formato_intel(f) : f; if (nf != f) tx_detta(22 + i, TX_SET_CLASSI[i], f, nf); \
+	((void (*)(id, SEL, u64_))tx_set_orig[i])(self, s, nf); }
+TX_SETF(0) TX_SETF(1) TX_SETF(2)
+static void tx_setter(void)
+{
+	static const IMP nuove[3] = {(IMP)tx_setf0, (IMP)tx_setf1, (IMP)tx_setf2};
+	struct tx_buf t = {{0}, 0};
+	for (int i = 0; i < 3; i++) {
+		if (tx_set_orig[i]) continue;
+		Class c = objc_getClass(TX_SET_CLASSI[i]);
+		void *m = c ? class_getInstanceMethod(c, sel_registerName("setPixelFormat:")) : 0;
+		if (!m) continue;
+		tx_set_orig[i] = method_getImplementation(m);
+		method_setImplementation(m, nuove[i]);
+		tx_s(&t, " ");
+		tx_s(&t, TX_SET_CLASSI[i]);
+	}
+	if (t.n) scrivi("texture: formato: setPixelFormat: preso in", t.b, "");
+}
 static void tx_validazione_su(const void *mh);
 static void *tx_attesa(void *x);
 static void tx_installa(void)
@@ -373,6 +401,7 @@ static void tx_installa(void)
 		return;
 	}
 	fatto = 1;
+	if (tx_fmt) tx_setter();
 	tx_trappola("MTLIGAccelDevice", "newTextureWithDescriptor:", 0, (IMP)tx_a0, "dispositivo");
 	tx_trappola("MTLIGAccelDevice", "newSharedTextureWithDescriptor:", 1, (IMP)tx_a1, "dispositivo condivisa");
 	tx_trappola("MTLIGAccelHeap", "newTextureWithDescriptor:", 2, (IMP)tx_a2, "heap");
@@ -482,6 +511,8 @@ static void tx_validazione_su(const void *mh)
    possa creare un dispositivo) si cambia subito il suo puntatore, senza aspettare le classi Objective-C */
 static void tx_immagine(const void *mh)
 {
+	/* le classi che si scelgono il formato possono arrivare dopo il driver (QuartzCore, CAMetalLayer) */
+	if (tx_letto && tx_fmt && tx_drv_mh && (!tx_set_orig[0] || !tx_set_orig[1] || !tx_set_orig[2])) tx_setter();
 	if (tx_drv_mh || !mh) return;
 	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
 	if (!dladdr(mh, &info) || !info.fname || !strstr(info.fname, "AppleIntelKBLGraphicsMTLDriver")) return;
