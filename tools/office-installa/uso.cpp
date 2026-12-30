@@ -388,6 +388,25 @@ int main()
     if (a == L"quante" && c > 2) { int n; cerca(v[2], &n); printf("finestre %s: %d\n", utf(v[2]).c_str(), n); return 0; }
     if (a == L"viva" && c > 2) { HWND h = cerca(v[2]); printf("finestra %s, risponde %s\n", h ? "presente" : "assente", h && viva(h) ? "si" : "no"); return 0; }
     if (a == L"attiva" && c > 2) { HWND h = cerca(v[2]); if (h) { SetForegroundWindow(h); Sleep(800); } printf("finestra %s, davanti %s\n", !h ? "assente" : IsWindowEnabled(h) ? "libera" : "bloccata", h && GetForegroundWindow() == h ? "si" : "no"); return 0; }
+    if (a == L"titolo" && c > 2) { HWND h = cerca(v[2]); WCHAR t[200] = L""; int n; cerca(v[2], &n); if (h) InternalGetWindowText(h, t, 200); printf("titolo della finestra: '%s', finestre %d\n", utf(t).c_str(), n); return 0; }
+    if (a == L"stato-excel")        // Excel già acceso: quali comandi tiene accesi? Si legge soltanto
+    {
+        static const CLSID x = { 0x00024500, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } }; static const WCHAR *n[] = { L"FileSaveAs", L"FileNewDefault", L"Paste", L"Bold", L"FilePrint", L"SheetInsert" };
+        IUnknown *u = NULL; IDispatch *d = NULL; CoInitialize(NULL); HRESULT hr = GetActiveObject(x, NULL, &u); if (u) u->QueryInterface(IID_IDispatch, (void **)&d);
+        if (!d) { printf("COMANDI di Excel: non si leggono, 0x%08lx\n", (unsigned long)hr); return 0; }
+        IDispatch *b = ogg(d, L"CommandBars"); printf("COMANDI di Excel:"); for (int i = 0; i < 6; i++) { VARIANT q; bool ok = chiama(b, DISPATCH_METHOD, L"GetEnabledMso", Lista(1, V(n[i])), &q); printf(" %s %s;", utf(n[i]).c_str(), !ok ? errore.c_str() : q.vt == VT_BOOL && q.boolVal ? "acceso" : "spento"); }
+        puts(""); return 0;
+    }
+    if (a == L"chiudi" && c > 2)    // come con la X della finestra; se Office chiede qualcosa non si risponde
+    {
+        HWND h, ultima = NULL; for (int i = 0; i < 120; i++, Sleep(500))
+        {
+            if (!(h = cerca(v[2]))) { printf("CHIUSO normalmente dopo %d s\n", i / 2); return 0; }
+            HWND q = cerca(L"NUIDialog"); if (!q) q = cerca(L"#32770"); if (q) { WCHAR t[200] = L""; InternalGetWindowText(q, t, 200); printf("NON CHIUSO: Office chiede '%s', non rispondo\n", utf(t).c_str()); return 0; }
+            if (h != ultima) { PostMessageW(h, WM_CLOSE, 0, 0); ultima = h; }
+        }
+        puts("NON CHIUSO: la finestra è ancora aperta dopo 60 s"); return 0;
+    }
     if (a == L"metti" && c > 6)     // sempre nello stesso punto e grande uguale, con il puntatore lontano: per confrontare due disegni
     {
         HWND h = cerca(v[2]); int x = _wtoi(v[3]), y = _wtoi(v[4]), w = _wtoi(v[5]), t = _wtoi(v[6]); if (!h) { puts("finestra assente"); return 0; }

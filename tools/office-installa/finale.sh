@@ -5,7 +5,7 @@ documenti() { # programma classe eseguibile parola: documenti, PDF, salvataggio,
   WINEDEBUG=err+all,fixme+all wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
   while ! grep -q 'APPUNTI copiato' "$t" && kill -0 $pw 2>/dev/null && [ $i -lt 600 ]; do sleep 1; i=$((i + 1)); done; : > "$C/appunti.txt"
   while ! grep -q '^PRONTO' "$t" && kill -0 $pw 2>/dev/null && [ $i -lt 700 ]; do sleep 1; i=$((i + 1)); done
-  finestre > /dev/null; [ "$PROVE" = blocco-finto ] || { misura "$prog-pronto"; avanti $prog; finestre > /dev/null; misura "$prog-dopo-avanti"; }
+  finestre > /dev/null; [ "$PROVE" = blocco-finto ] || { misura "$prog-pronto"; avanti $prog; GIRI_AVANTI=4; finestre > /dev/null; misura "$prog-dopo-avanti"; }
   usa attiva $cl; TEMPO_USO=600 usa finestra $cl; usa attiva $cl; TEMPO_USO=600 usa menutempi 900 600 $cl
   : > "$C/fine.txt"; i=0; while ! grep -q 'USO chiusura' "$t" && kill -0 $pw 2>/dev/null && [ $i -lt 200 ]; do sleep 1; i=$((i + 1)); done
   echo "-- tutto quello che ha detto"; tr -d '\r' < "$t"; echo "attese di Direct3D: $(grep -c 'wined3d_cs" wait timed out' "$R/uso-$prog.log")"; kill -9 $pw 2>/dev/null; wait $pw 2>/dev/null

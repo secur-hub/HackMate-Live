@@ -20,7 +20,15 @@ if [ -n "${PRIMA_DA:-}" ]; then   # i pezzi del motore di prima, per rimetterli 
   for f in $X/dnsapi.dll $Y/dnsapi.so $X/schedsvc.dll $Y/winemac.so $Y/win32u.so; do if [ -f "prima/motore/$f" ]; then cp "prima/motore/$f" "$L/pezzi/prima/$f"; else cp "$L/run/$f" "$L/pezzi/prima/$f"; fi; done
 fi
 [ -z "${WINEBOOT_DA:-}" ] || gh run download "$WINEBOOT_DA" -R "$REPO" -n wineboot-prove -D "$L/pezzi"
+echo "motore unito $UNITO:"; (cd unito; find . -maxdepth 1 -type f -exec sha256sum {} +) | tee somme.txt
 bash unito/monta.sh "$L/run"
+if [ -n "${D2D1_PRIMA_DA:-}" ]; then   # giro finale: si prova il motore com'è; la d2d1 di prima serve solo a confrontare l'aspetto
+  gh run download "$D2D1_PRIMA_DA" -R "$REPO" -n wine-unito -D vecchio; [ -d vecchio/motore ] || for t in $(find vecchio -name '*.t*gz'); do tar xzf "$t" -C vecchio; done
+  for a in x86_64 i386; do mkdir -p "$L/pezzi/d2d1/$a-windows" "$L/pezzi/d2d1-prima/$a-windows"; cp "$L/run/lib/wine/$a-windows/d2d1.dll" "$L/pezzi/d2d1/$a-windows/"
+    cp "$(find vecchio -path "*lib/wine/$a-windows/d2d1.dll" | head -1)" "$L/pezzi/d2d1-prima/$a-windows/"; done; rm -rf vecchio
+  echo "d2d1 del motore e di prima:"; (cd "$L/pezzi"; sha256sum d2d1/*/d2d1.dll d2d1-prima/*/d2d1.dll) | tee -a somme.txt
+  [ -z "${UNITO_SHA:-}" ] || grep -q "$UNITO_SHA" somme.txt || { echo "::error::il motore non è quello annunciato: manca $UNITO_SHA"; exit 1; }
+fi
 gh run download "$GITHUB_RUN_ID" -R "$REPO" -n office-nostre -D nostre; cp nostre/*.exe "$L/"
 if [ -d nostre/d2d1 ]; then for a in x86_64 i386; do mkdir -p "$L/pezzi/d2d1-prima/$a-windows"; cp "$L/run/lib/wine/$a-windows/d2d1.dll" "$L/pezzi/d2d1-prima/$a-windows/"; cp nostre/d2d1/$a-windows/d2d1.dll "$L/run/lib/wine/$a-windows/"; done; cp -R nostre/d2d1* "$L/pezzi/"; fi
 mkdir "$L/attrezzi"; cp "$Q"/{prova.sh,dopo-office.sh,dubbi.sh,blocco.sh,finale.sh,conta.pl,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"

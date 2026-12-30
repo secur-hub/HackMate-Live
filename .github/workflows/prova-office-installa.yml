@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Motore
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", D2D1_PRIMA_DA: "${{ contains(github.event.head_commit.message, 'giro finale') && '52528201098' || '' }}" }
         run: bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" "$UNITO_DA"; mv "$RUNNER_TEMP/m/motore.tar.gz" .
       - uses: actions/upload-artifact@v4
         with: { name: office-m27-motore, path: motore.tar.gz, retention-days: 3, compression-level: 0 }
@@ -88,8 +88,32 @@ jobs:
 
   installa:
     needs: motore
-    if: ${{ !contains(github.event.head_commit.message, 'confronto delle forme') }}
-    env: { FINALE: "${{ contains(github.event.head_commit.message, 'giro finale') && 'si' || '' }}", PROVE: "${{ contains(github.event.head_commit.message, 'blocco di Excel') && (contains(github.event.head_commit.message, 'programmi finti') && 'blocco-finto' || 'blocco') || contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
+    if: ${{ !contains(github.event.head_commit.message, 'confronto delle forme') && !contains(github.event.head_commit.message, 'giro finale') }}
+    env: { PROVE: "${{ contains(github.event.head_commit.message, 'blocco di Excel') && (contains(github.event.head_commit.message, 'programmi finti') && 'blocco-finto' || 'blocco') || contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore e Office
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          L=$HOME/lavoro; mkdir -p "$L"; echo "LAVORO=$L" >> "$GITHUB_ENV"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-m27-motore -D m; tar xzf m/motore.tar.gz -C "$L"; rm -rf m
+          clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
+          if [ "${PROVE%-finto}" != "$PROVE" ]; then   # senza Office: al posto del compilatore OpenGL un programma che lavora 40 s
+            printf '#include <time.h>\n#include <unistd.h>\nint main(void) { while (clock() < 40 * CLOCKS_PER_SEC); for (;;) sleep(60); }\n' | clang -arch x86_64 -O1 -x c -o "$L/CVMCompiler" -
+          else bash tools/office-installa/scarica.sh "$L/sorgente"; fi; df -h / | tail -1
+      - name: Prova
+        run: |
+          echo "== motore corretto"
+          bash "$LAVORO/attrezzi/prova.sh" win11 "$PROVE"
+
+  finale:       # due Mac insieme, con il motore unico com'è: Excel; Word, PowerPoint e aspetto delle finestre
+    strategy: { fail-fast: false, matrix: { parte: [ excel, altri ] } }
+    name: finale ${{ matrix.parte }}
+    needs: motore
+    if: contains(github.event.head_commit.message, 'giro finale')
+    env: { PARTE: "${{ matrix.parte }}", PROVE: "${{ contains(github.event.head_commit.message, 'blocco di Excel') && (contains(github.event.head_commit.message, 'programmi finti') && 'blocco-finto' || 'blocco') || contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
@@ -113,7 +137,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { include: [ { libreria: d2d1-adesso, mac: 1 }, { libreria: d2d1-nuova, mac: 1 }, { libreria: d2d1-adesso, mac: 2 }, { libreria: d2d1-nuova, mac: 2 } ] } }
     name: confronto ${{ matrix.libreria }} ${{ matrix.mac }}
     needs: motore
-    env: { LIBRERIA: "${{ matrix.libreria }}", FINALE: "${{ contains(github.event.head_commit.message, 'giro finale') && 'si' || '' }}", PROVE: "${{ contains(github.event.head_commit.message, 'blocco di Excel') && (contains(github.event.head_commit.message, 'programmi finti') && 'blocco-finto' || 'blocco') || contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
+    env: { LIBRERIA: "${{ matrix.libreria }}", PROVE: "${{ contains(github.event.head_commit.message, 'blocco di Excel') && (contains(github.event.head_commit.message, 'programmi finti') && 'blocco-finto' || 'blocco') || contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
