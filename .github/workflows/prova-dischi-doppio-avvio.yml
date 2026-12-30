@@ -68,11 +68,11 @@ jobs:
         env: { DISCHI: "${{ inputs.dischi }}", MODO: "${{ inputs.modo }}" }
         run: |
           c=()
-          for x in $DISCHI; do
+          for x in $DISCHI; do [ "$x" != prove ] || continue      # «prove»: solo quelle dei file cambiati, senza QEMU
             d=${x%%:*}; m=$MODO; [ "$d" = "$x" ] || m=${x#*:}
             case $d:$m in [A-F]:libero|[A-F]:intero|G:partizione|G:interrotta|G:rifiuti) c+=("$(jq -nc --arg d "$d" --arg m "$m" '{disco: $d, modo: $m}')") ;; *) echo "::error::caso sconosciuto: $x ($m)"; exit 1 ;; esac
           done
-          echo "dischi=$(printf '%s\n' "${c[@]}" | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "dischi=$(if [ ${#c[@]} = 0 ]; then echo '[]'; else printf '%s\n' "${c[@]}" | jq -sc .; fi)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - name: Controlli statici di carica-accanto.sh
         run: |
@@ -86,21 +86,25 @@ jobs:
           done < <(sed -n "/<<'FILE'/,/^FILE/p" $f | grep '|'); echo "$n file con le impronte giuste"; [ $n = "$(sed -n "/<<'FILE'/,/^FILE/p" $f | grep -c '|')" ]
 
   unita:
+    if: inputs.tentativo == '1'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Prove dei file cambiati (dischi finti in file, da root)
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk qemu-utils python3-venv >/dev/null
-          python3 -m venv /tmp/v; /tmp/v/bin/pip install -q textual
-          rc=0; for t in test_accanto test_scelta_disco test_hmlanathema test_disco_intero test_assistenza_macos test_accesso_macos test_italiano_macos; do
-            echo "== $t"; sudo /tmp/v/bin/python -m unittest tests.$t > /tmp/$t.txt 2>&1 || rc=1; grep -E '^(FAIL|ERROR)' /tmp/$t.txt || true; tail -3 /tmp/$t.txt; done
-          echo "== test_guide"; /tmp/v/bin/python -m unittest tests.test_guide > /tmp/g.txt 2>&1 || rc=1; tail -3 /tmp/g.txt
-          [ $rc = 0 ] || { for f in /tmp/test_*.txt /tmp/g.txt; do grep -A25 -E '^(FAIL|ERROR):' $f | head -90; done; }
+          python3 -m venv /tmp/v; /tmp/v/bin/pip install -q "textual>=8,<9"; cd tests; rc=0
+          fai() { local n=$1; shift; echo "== $n"; timeout 600 "$@" > /tmp/t-$n.txt 2>&1 || { rc=1; echo "uscita diversa da 0 (124 = tempo scaduto)"; grep -A25 -E '^(FAIL|ERROR):' /tmp/t-$n.txt | head -120; }; tail -4 /tmp/t-$n.txt; }
+          fai accanto sudo /tmp/v/bin/python -m unittest -v test_accanto        # da root: monta anche una EFI finta
+          fai anathema /tmp/v/bin/python -m unittest -v test_hmlanathema.Candidates test_hmlanathema.Build test_hmlanathema.FullStick test_hmlanathema.IntelDrivers test_hmlanathema.IntelScript \
+            test_hmlanathema.Processors test_hmlanathema.ProcessorsOnTheDisk test_hmlanathema.Script
+          for t in test_scelta_disco test_disco_intero test_assistenza_macos test_accesso_macos test_italiano_macos test_guide; do fai $t /tmp/v/bin/python -m unittest -v $t; done
           exit $rc
 
   disco:
     needs: scelta
+    if: needs.scelta.outputs.dischi != '[]'
     name: "disco (${{ matrix.caso.disco }} ${{ matrix.caso.modo }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 300
