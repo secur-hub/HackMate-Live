@@ -5,6 +5,7 @@
 //   guarda leggi X,Y,W,H          che cosa c'è scritto in quella parte dello schermo: «x y testo», una riga per scritta, con il punto al centro
 //   guarda icona FILE.icns        colore al centro, RRGGBB
 //   guarda predefinita EST        l'app che apre di norma quel tipo di file
+//   guarda imposta EST APP      come «Apri sempre con» del Finder: da adesso quel tipo di file si apre con quell'app
 //   guarda apri-con EST           tutte le app che lo possono aprire
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -44,5 +45,7 @@ int main(int n, char **v) { @autoreleasepool {
         NSColor *q = [[[[NSBitmapImageRep alloc] initWithCGImage:i] colorAtX:CGImageGetWidth(i) / 2 y:CGImageGetHeight(i) / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
         printf("%02x%02x%02x %zu\n", netto(q.redComponent), netto(q.greenComponent), netto(q.blueComponent), CGImageGetWidth(i));
     } else { UTType *t = [UTType typeWithFilenameExtension:a]; NSWorkspace *w = NSWorkspace.sharedWorkspace;
+        if ([c isEqual:@"imposta"] && n > 3) { __block int fatto = 0; [w setDefaultApplicationAtURL:[NSURL fileURLWithPath:@(v[3])] toOpenContentType:t completionHandler:^(NSError *e) { if (e) puts(e.localizedDescription.UTF8String); fatto = e ? 2 : 1; }];
+            for (int i = 0; i < 100 && !fatto; i++) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.2]]; return fatto != 1; }
         if ([c isEqual:@"predefinita"]) printf("%s\n", [w URLForApplicationToOpenContentType:t].lastPathComponent.UTF8String ?: "nessuna"); else for (NSURL *u in [w URLsForApplicationsToOpenContentType:t]) printf("%s\n", u.lastPathComponent.UTF8String); }
 } return 0; }

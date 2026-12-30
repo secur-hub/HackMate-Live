@@ -2,6 +2,7 @@
 //   ufficio finestre        programma [classe] 'titolo' LxA @x,y, una riga per finestra che si vede
 //   ufficio attiva CLASSE   porta avanti la prima di quel tipo e dice se è libera
 //   ufficio clicca X Y      il tasto sinistro del mouse
+//   ufficio chiudi CLASSE   chiede di chiudersi, come con la X
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -25,6 +26,7 @@ int wmain(int n, WCHAR **v) {
     SetProcessDPIAware();
     if (n == 2 && !wcscmp(v[1], L"finestre")) { EnumWindows(una, 0); printf("schermo %d\n", GetSystemMetrics(SM_CXSCREEN)); return 0; }
     if (n == 3 && !wcscmp(v[1], L"attiva")) { voglio = v[2]; EnumWindows(una, 0); if (trovata) { SetForegroundWindow(trovata); Sleep(800); } puts(!trovata ? "assente" : IsWindowEnabled(trovata) ? "libera" : "bloccata"); return 0; }
+    if (n == 3 && !wcscmp(v[1], L"chiudi")) { voglio = v[2]; EnumWindows(una, 0); puts(trovata && PostMessageW(trovata, WM_SYSCOMMAND, SC_CLOSE, 0) ? "chiesto" : "assente"); return 0; }
     if (n == 4 && !wcscmp(v[1], L"clicca")) {
         INPUT i[2] = { { .type = INPUT_MOUSE, .mi.dwFlags = MOUSEEVENTF_LEFTDOWN }, { .type = INPUT_MOUSE, .mi.dwFlags = MOUSEEVENTF_LEFTUP } };
         SetCursorPos(_wtoi(v[2]), _wtoi(v[3])); Sleep(300); SendInput(1, i, sizeof *i); Sleep(80); SendInput(1, i + 1, sizeof *i); return 0;

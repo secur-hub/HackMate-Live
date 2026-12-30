@@ -1,6 +1,6 @@
 #!/bin/bash
 # Su un Mac: prova l'app come la usa una persona, con «open» al posto del doppio clic e programmi nostri.
-#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | office (finto) | office-vero (vedi office/prova.sh)
+#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | office (finto) | office-vero (vedi office/)
 # I registri restano in ./registri. Nessuna fotografia dello schermo resta su disco: servono a contare i colori.
 set -uo pipefail
 G=$1 DMG=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") N=$(cd "$3" && pwd); Q=$(cd "$(dirname "$0")" && pwd)
@@ -105,6 +105,9 @@ robusta() {
   app; prova "l'app dice che si era interrotta" aspetta 90 grep -q 'interrotta Installa Prova Lenta' "$D"; prova "il programma di prima si apre ancora" apri "Prova Programma" ff00ff; prova "rifatta, riesce" installa "Installa Prova Lenta.exe" Programmi "Prova Lenta"
   # con l'installatore lento: quelli piccoli si chiudono in meno di un secondo, e l'app guarda una volta al secondo
   prova "l'app si accorge della finestra di installazione" dopo 'finestra di Installa Prova Lenta'
+  sessione "un installatore che lascia accesi dei programmi senza finestre"
+  spegni; prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Residua.exe" Programmi "Prova Residua" 200; prova "l'app dice che cosa è rimasto acceso, senza quelli di Windows" dopo "Installa Prova Residua.exe ha lasciato acceso: vicino orologio.exe\$"
+  prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"; prova "il programma si apre" apri "Prova Residua" ff00ff; spegni
   sessione "percorsi difficili"; : > "$P/risposte.txt"
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
@@ -152,5 +155,5 @@ aggiorna() {
   sessione "app nel Cestino"
   spegni; mkdir -p "$HOME/.Trash"; mv "$APP" "$HOME/.Trash/Programmi Windows.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$HOME/.Trash/Programmi Windows.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
 }
-. "$Q/office/prova.sh"
+. "$Q/office/prova.sh"; . "$Q/office/vero.sh"
 "$G"

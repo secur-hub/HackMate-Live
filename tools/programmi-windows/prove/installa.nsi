@@ -1,4 +1,5 @@
-; Installatore di prova: finestra con la barra, nessuna domanda. Argomenti: NOME, EXE, USCITA, TIPO (estensione del documento), LENTO (millisecondi, facoltativo)
+; Installatore di prova: finestra con la barra, nessuna domanda. Argomenti: NOME, EXE, USCITA, TIPO (estensione del documento), LENTO (millisecondi, facoltativo),
+; RESTA (facoltativo): un programma senza finestre che si lascia acceso due volte, con un nome suo e con quello di un programma di Windows
 Unicode true
 Name "${NOME}"
 OutFile "${USCITA}"
@@ -17,6 +18,12 @@ Section
   FileOpen $0 "$INSTDIR\leggimi.txt" w
   FileWrite $0 "prova"
   FileClose $0
+!ifdef RESTA
+  File "/oname=vicino orologio.exe" "${RESTA}"
+  File "/oname=lsass.exe" "${RESTA}"
+  Exec '"$INSTDIR\vicino orologio.exe"'
+  Exec '"$INSTDIR\lsass.exe"'
+!endif
 !ifdef LENTO
   Sleep ${LENTO}
 !endif

@@ -97,7 +97,7 @@ final class Centro {
     }
 
     private func segui(_ t: Attivita, _ p: Process?, _ f: URL, _ m: Motore, _ racc: Raccolta, _ r: URL, _ prima: Set<String>, _ voci: Set<String>, _ scrivania: Set<String>, _ msi: Bool) {
-        var visti = prima, ultimi = prima, finestra = false, vuoti = 0; let nome = f.lastPathComponent
+        var visti = prima, ultimi = prima, finestra = false, vuoti = 0; let nome = f.lastPathComponent, resti = Resti()
         func scansione() -> [Programma] {
             var n: [Programma] = []
             codaElenchi[m.ambiente]!.sync { do { n = try racc.aggiorna(vociPrima: voci, scrivaniaPrima: scrivania, registro: r).nuovi } catch { diario("elenco non riuscito: \((error as? Guaio)?.titolo ?? error.localizedDescription)") } }
@@ -106,9 +106,11 @@ final class Centro {
         }
         while true {
             sleep(1)
-            var vivi = processi(segno: t.id); if let p, p.isRunning { vivi.insert(p.processIdentifier) }
+            var vivi = alLavoro(segno: t.id); let primo = p?.isRunning == true; if primo { vivi.insert(p!.processIdentifier) }
             if vivi.isEmpty { vuoti += 1; if vuoti >= 3 { break } } else { vuoti = 0 }   // alcuni installatori si passano la mano fra due processi
-            if !finestre(di: vivi).isEmpty { if !finestra { finestra = true; diario("finestra di \(nome)") } }
+            let mostra = !finestre(di: vivi).isEmpty; if mostra, !finestra { finestra = true; diario("finestra di \(nome)") }
+            // l'installatore è uscito e chi ha lasciato acceso (un servizio, un programma vicino all'orologio) non mostra e non fa niente: è finita
+            if resti.fermi(vivi, occupati: primo || mostra) { diario("\(nome) ha lasciato acceso: \(vivi.compactMap(programmaDi).sorted().joined(separator: ", "))"); break }
             let da = Int(Date().timeIntervalSince(t.inizio))
             let testo = finestra ? "«\(nome)» è aperto: segui le sue finestre." : da < 60 ? "Sto aprendo la finestra di «\(nome)»…" : "«\(nome)» lavora senza mostrare finestre. Può metterci qualche minuto."
             principale { if t.stato == .aperto { t.testo = testo } }
@@ -119,7 +121,7 @@ final class Centro {
         _ = scansione()
         cambiaSospese { $0.removeAll { $0.id == t.id } }
         let codice = p?.terminationStatus ?? 0, u = spiegaUscita(codice, msi: msi)
-        if u.riavvio, processi(segno: t.id).isEmpty, finestre(di: m.tuttiProcessi()).isEmpty { m.server("-k"); m.server("-w") }
+        if u.riavvio, alLavoro(segno: t.id).isEmpty, finestre(di: m.tuttiProcessi()).isEmpty { m.server("-k"); m.server("-w") }
         diario("finito \(nome) in \(m.ambiente.rawValue): codice \(codice)")
         principale {
             if !t.nuovi.isEmpty { t.stato = .finita; t.testo = (t.nuovi.count == 1 ? "Installato: " : "Installati: ") + t.nuovi.map(\.nome).joined(separator: ", ") }
@@ -159,7 +161,7 @@ final class Centro {
     func riprendi() {
         for s in sospese.leggi() where s.pid != getpid() || !attivita.contains(where: { $0.id == s.id }) {
             let f = URL(fileURLWithPath: s.file), m = motori[s.ambiente]!, racc = raccolte[s.ambiente]!, nome = f.lastPathComponent
-            if !processi(segno: s.id).isEmpty {
+            if !alLavoro(segno: s.id).isEmpty {
                 let t = Attivita(nome, s.ambiente, id: s.id); t.stato = .aperto; t.testo = "«\(nome)» è ancora aperto."; attivita.append(t); cambiato?(); let ora = racc.collegamenti()
                 DispatchQueue.global().async { self.segui(t, nil, f, m, racc, nuovoRegistro(nome), ora, [], Raccolta.sullaScrivania(), false) }
                 continue
@@ -190,7 +192,11 @@ final class Centro {
             let r = nuovoRegistro("Rimozione di \(p.nome)"); m.copiaRegistro()
             let f = fm.temporaryDirectory.appendingPathComponent("comando-\(t.id).txt"); try p.disinstalla.write(to: f, atomically: true, encoding: .utf8); defer { try? fm.removeItem(at: f) }
             let c = try m.avvia([Motore.strumento.path, "esegui", percorsoWindows(f.path) ?? f.path], segno: t.id, registro: r)
-            var vuoti = 0; while vuoti < 3 { sleep(1); vuoti = c.isRunning || !processi(segno: t.id).isEmpty ? 0 : vuoti + 1 }
+            let resti = Resti(); var vuoti = 0
+            while vuoti < 3 {
+                sleep(1); let vivi = alLavoro(segno: t.id); vuoti = c.isRunning || !vivi.isEmpty ? 0 : vuoti + 1
+                if resti.fermi(vivi, occupati: c.isRunning || !finestre(di: vivi).isEmpty) { break }
+            }
             var tolti: [Programma] = []
             try self.codaElenchi[p.ambiente]!.sync { tolti = try racc.aggiorna(registro: r).tolti }
             let via = tolti.contains { $0.id == p.id }; diario("rimozione di \(p.nome): \(via ? "tolto" : "ancora presente")")

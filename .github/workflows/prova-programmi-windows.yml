@@ -2,11 +2,12 @@ name: prova-programmi-windows
 
 # L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
+# Office di Microsoft si prova a parte: prova-programmi-office.yml.
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office.
 on:
   push:
     branches: [prova/programmi-windows]
-    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
+    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**", "!tools/programmi-windows/prove/office/vero.sh", "!tools/programmi-windows/prove/office/prova.xml"]
 
 permissions:
   contents: read
@@ -32,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Script
-        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh
+        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
@@ -87,28 +88,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-${{ matrix.gruppo }}", path: registri, retention-days: 7, if-no-files-found: ignore }
-
-  office-vero:      # pronta ma spenta: parte solo dopo il sì del proprietario alla licenza d'uso di Microsoft, dato per questa prova
-    if: false       # allora si toglie questa riga e si aggiunge prove/office/prova.xml, che oggi non c'è: senza, si ferma prima di scaricare
-    needs: app
-    runs-on: macos-15-intel
-    timeout-minutes: 150
-    env: { OFFICE_VERSIONE: 16.0.20729.20116 }
-    steps:
-      - uses: actions/checkout@v4
-      - name: C'è il via?
-        run: '[ -f tools/programmi-windows/prove/office/prova.xml ]'
-      - uses: actions/download-artifact@v4
-        with: { name: programmi-nostri, path: nostri }
-      - uses: actions/download-artifact@v4
-        with: { name: programmi-windows, path: app }
-      - name: Office dal sito di Microsoft, e il disegno senza scheda grafica
-        run: |
-          bash tools/programmi-windows/prove/office/scarica.sh "$RUNNER_TEMP/office"
-          gh run download 52528201098 -R "$GITHUB_REPOSITORY" -n programmi-prove -D "$RUNNER_TEMP/prove"; tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
-          echo "LIBRERIA=$(find "$RUNNER_TEMP/prove" -name opengl-processore.dylib | head -1)" >> "$GITHUB_ENV"
-      - name: Prove
-        run: OFFICE_SORGENTE="$RUNNER_TEMP/office" OFFICE_XML="$PWD/tools/programmi-windows/prove/office/prova.xml" bash tools/programmi-windows/prove/prova.sh office-vero app/*.dmg nostri
-      - uses: actions/upload-artifact@v4      # solo esiti e diario dell'app: niente di Office, niente foto
-        if: always()
-        with: { name: registri-office-vero, path: "registri/esiti.txt\nregistri/prova/diario.txt", retention-days: 7, if-no-files-found: ignore }

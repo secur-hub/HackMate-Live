@@ -1,0 +1,12 @@
+<!-- Solo per la prova sui Mac usa e getta di GitHub. AcceptEULA è il sì del proprietario del progetto alla licenza d'uso di Microsoft, dato il
+     30/12/2026 per questa prova e basta: non sta nell'app e non vale per chi la usa. Niente attivazione, niente accesso.
+     vero.sh mette in @QUI@ la cartella con i file scaricati; nella prova «rete» toglie SourcePath e li scarica l'installatore stesso. -->
+<Configuration>
+  <Add SourcePath="@QUI@" OfficeClientEdition="64" Channel="Current" Version="16.0.20729.20116">
+    <Product ID="O365ProPlusRetail"><Language ID="it-it" />
+      <ExcludeApp ID="Access" /><ExcludeApp ID="Bing" /><ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" /><ExcludeApp ID="OneDrive" />
+      <ExcludeApp ID="OneNote" /><ExcludeApp ID="Outlook" /><ExcludeApp ID="OutlookForWindows" /><ExcludeApp ID="Publisher" /><ExcludeApp ID="Teams" />
+    </Product>
+  </Add>
+  <Updates Enabled="FALSE" /><Display Level="None" AcceptEULA="TRUE" /><Property Name="AUTOACTIVATE" Value="0" />
+</Configuration>

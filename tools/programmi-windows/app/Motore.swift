@@ -332,6 +332,36 @@ func processi(_ giusto: ([String: String]) -> Bool) -> Set<pid_t> {
 }
 func processi(segno: String) -> Set<pid_t> { processi { $0["HML_ATTIVITA"] == segno } }
 
+/// Il programma di Windows che gira in quel processo, solo il nome e in minuscolo.
+func programmaDi(_ pid: pid_t) -> String? {
+    var m = [CTL_KERN, KERN_PROCARGS2, pid], n = 0
+    guard sysctl(&m, 3, nil, &n, nil, 0) == 0, n > 8 else { return nil }
+    var b = [UInt8](repeating: 0, count: n)
+    guard sysctl(&m, 3, &b, &n, nil, 0) == 0, n > 8 else { return nil }
+    return nomeProgramma(b[4..<n].split(separator: 0).prefix(4).map { String(decoding: $0, as: UTF8.self) })
+}
+/// Quelli di un'installazione ancora in corso: senza i programmi di Windows, che restano accesi per conto loro anche se li ha fatti partire lei.
+func alLavoro(segno: String) -> Set<pid_t> { processi(segno: segno).filter { p in programmaDi(p).map { !diWindows.contains($0) } ?? true } }
+
+/// Chi resta acceso dopo che l'installatore è uscito, senza finestre: lavora ancora, o aspetta e basta?
+final class Resti {
+    private var prima: [pid_t: (cpu: Double, scritti: Double)] = [:], da = Date()
+    // l'unità del tempo di processore cambia da Mac a Mac: si ricava da noi stessi
+    private let unita: Double = { var r = rusage(); getrusage(RUSAGE_SELF, &r); let s = Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6; return max(1, (Resti.conta(getpid())?.cpu ?? 0) / max(s, 0.001)) }()
+    private static func conta(_ p: pid_t) -> (cpu: Double, scritti: Double)? {
+        var u = rusage_info_v2()
+        let e = withUnsafeMutablePointer(to: &u) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(p, RUSAGE_INFO_V2, $0) } }
+        return e == 0 ? (Double(u.ri_user_time) + Double(u.ri_system_time), Double(u.ri_diskio_byteswritten)) : nil
+    }
+    /// Si chiede una volta al secondo. Vero dopo un minuto in cui sono sempre gli stessi e insieme hanno usato meno dell'1% di processore e scritto meno di 1 MB.
+    func fermi(_ vivi: Set<pid_t>, occupati: Bool) -> Bool {
+        var ora: [pid_t: (cpu: Double, scritti: Double)] = [:]; for p in vivi { ora[p] = Self.conta(p) ?? (0, 0) }
+        let cpu = ora.reduce(0) { $0 + $1.value.cpu - (prima[$1.key]?.cpu ?? 0) } / unita, scritti = ora.reduce(0) { $0 + $1.value.scritti - (prima[$1.key]?.scritti ?? 0) }
+        if occupati || vivi.isEmpty || Set(prima.keys) != vivi || cpu > 0.6 || scritti > 1_000_000 { prima = ora; da = Date(); return false }
+        return Date().timeIntervalSince(da) >= 60
+    }
+}
+
 /// Le finestre sullo schermo di quei processi. macOS le conta senza chiedere permessi.
 func finestre(di p: Set<pid_t>) -> [(pid: pid_t, numero: Int)] {
     let l = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []

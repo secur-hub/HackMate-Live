@@ -104,6 +104,13 @@ let programmiOffice: [String: (nome: String, tipi: [String])] = [
     "winword.exe": ("Word", ["doc", "docm", "docx", "dot", "dotm", "dotx"]), "excel.exe": ("Excel", ["xls", "xlsb", "xlsm", "xlsx", "xlt", "xltm", "xltx"]),
     "powerpnt.exe": ("PowerPoint", ["pot", "potm", "potx", "pps", "ppsm", "ppsx", "ppt", "pptm", "pptx"]), "outlook.exe": ("Outlook", ["msg"]), "onenote.exe": ("OneNote", ["one"]),
     "msaccess.exe": ("Access", ["accdb", "mdb"]), "mspub.exe": ("Publisher", ["pub"])]
+/// I programmi di Windows che partono da soli e restano accesi: non dicono niente su un'installazione.
+let diWindows: Set<String> = ["wineserver", "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "explorer.exe", "lsass.exe", "conhost.exe", "tabtip.exe"]
+/// Dagli argomenti di un processo di Wine (il primo è il file che gira nel Mac) al nome del programma di Windows.
+func nomeProgramma(_ a: [String]) -> String? {
+    for x in a { if let r = x.range(of: ".exe", options: .caseInsensitive) { return x[..<r.upperBound].split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map { $0.lowercased() } } }
+    return a.first?.hasSuffix("/wineserver") == true ? "wineserver" : nil
+}
 /// Quanto spazio libero serve per installare Office: scarica 4,6 GB e ne occupa 4,2 (misurati); mentre lavora li tiene tutti e due.
 let spazioOffice: Int64 = 10_000_000_000
 /// È l'installatore di Office? Lo dicono il nome, la cartella dei suoi file accanto, o la descrizione scritta dentro il programma.
