@@ -12,6 +12,10 @@ for b in 64 32; do
   "$G-gcc" $o -municode -o "$U/caratteri$b.exe" "$Q/caratteri.c" -lgdi32
 done
 T=$(mktemp -d)
+# chiede.exe importa msvbvm60.dll all'avvio: la libreria d'importazione nasce da chiede.def, nessun file di Microsoft
+i686-w64-mingw32-dlltool -d "$Q/chiede.def" -l "$T/libmsvbvm60.a"
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -Wno-unused-function -static -s -o "$U/chiede.exe" "$Q/chiede.c" -L"$T" -lmsvbvm60
+i686-w64-mingw32-objdump -p "$U/chiede.exe" | grep 'DLL Name: msvbvm60.dll'
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 dotnet build -nologo -v q -c Release "$Q/net48/net48.csproj" -o "$T/net48" -p:BaseIntermediateOutputPath="$T/obj48/" > "$T/net48.log" || { cat "$T/net48.log"; exit 1; }
 dotnet publish -nologo -v q -c Release "$Q/net8/net8.csproj" -o "$T/net8" -p:BaseIntermediateOutputPath="$T/obj8/" > "$T/net8.log" || { cat "$T/net8.log"; exit 1; }

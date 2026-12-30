@@ -5,6 +5,7 @@
 # «Wine builtin DLL» in memoria), oppure gira con Wine Mono, oppure il nome «Arial» porta a un carattere libero.
 # I programmi .NET 8 si avviano con  C:\Program Files\dotnet\dotnet.exe  (la riga dice «dotnet:»).
 #
+# I nomi dei componenti sono gli id di tools/programmi-windows/componenti/catalogo.json.
 # componente      programma               argomenti     prima  dopo
 vcrun2022         vcrun64.exe             2015          NO     ok
 vcrun2022         vcrun32.exe             2015          NO     ok
@@ -16,11 +17,12 @@ d3dx9             directx64.exe           d3dx9         NO     ok
 d3dx9             directx32.exe           d3dx9         NO     ok
 d3dcompiler_47    directx64.exe           d3dcompiler   NO     ok
 d3dcompiler_47    directx32.exe           d3dcompiler   NO     ok
-xaudio2_7         xaudio64.exe            -             NO     ok
-xaudio2_7         xaudio32.exe            -             NO     ok
+xact_x64          xaudio64.exe            -             NO     ok
+xact              xaudio32.exe            -             NO     ok
 msxml6            msxml64.exe             -             NO     ok
 msxml6            msxml32.exe             -             NO     ok
 corefonts         caratteri64.exe         -             NO     ok
 corefonts         caratteri32.exe         -             NO     ok
+vb6run            chiede.exe              -             NO     ok
 dotnet48          prova-net48.exe         -             NO     ok
-dotnet8desktop    dotnet:prova-net8.dll   -             NO     ok
+dotnetdesktop8    dotnet:prova-net8.dll   -             NO     ok

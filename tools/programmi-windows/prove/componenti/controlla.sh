@@ -15,7 +15,7 @@ tipo() { # le prime parole magiche dei formati da non pubblicare
   esac; }
 case $1 in
   programmi)
-    nostri=" prova-net48.exe prova-net48.exe.config prova-net8.dll prova-net8.runtimeconfig.json prova-net8.deps.json "
+    nostri=" chiede.exe prova-net48.exe prova-net48.exe.config prova-net8.dll prova-net8.runtimeconfig.json prova-net8.deps.json "
     for b in 64 32; do for p in vcrun directx xaudio msxml caratteri; do nostri+="$p$b.exe "; done; done
     while IFS= read -r -d '' f; do
       n=${f#"$C"/}; case "$nostri" in *" $n "*) ;; *) no "file non nostro fra i programmi: $n" ;; esac

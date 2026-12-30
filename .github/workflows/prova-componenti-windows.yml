@@ -64,8 +64,11 @@ jobs:
           jq -r '.. | objects | select(has("url")) | .url' $C/catalogo.json | grep -v '^https://' && { echo "::error::indirizzo non https"; exit 1; }
           jq -r '.. | objects | select(has("sha256")) | .sha256' $C/catalogo.json | grep -vE '^[0-9a-f]{64}$' && { echo "::error::sha256 sbagliato"; exit 1; }
           jq -r '.. | objects | select(has("url")) | .url' $C/catalogo.json | awk -F/ '{print $3}' | sort | uniq -c
-          [ ! -x $C/elenco-componenti.sh ] || bash $C/elenco-componenti.sh
           # i componenti che le prove usano devono essere nel catalogo
+          # il piano delle prove senza consenso: esce 2, elenca le licenze e non scarica niente
+          A=$(mktemp -d); mkdir -p "$A/drive_c/windows/system32"; ids=$(awk '!/^#/ && NF {print $1}' tools/programmi-windows/prove/componenti/attese.txt | sort -u)
+          set +e; PW_JS=node PW_CACHE="$A/cache" bash $C/installa-componente.sh "$A" $ids; c=$?; set -e
+          [ $c = 2 ] && [ ! -e "$A/cache" ] || { echo "::error::senza consenso doveva uscire 2 senza scaricare (uscita $c)"; exit 1; }
           for c in $(awk '!/^#/ && NF {print $1}' tools/programmi-windows/prove/componenti/attese.txt | sort -u); do
             if grep -q "\"$c\"" $C/catalogo.json; then echo "ok   $c nel catalogo"; else echo "::warning::$c non e' nel catalogo"; fi
           done
@@ -100,7 +103,7 @@ jobs:
       - name: L'app
         run: bash tools/programmi-windows/costruisci.sh unito strumento/strumento.exe "$VERSIONE" uscita
       - uses: actions/upload-artifact@v4
-        with: { name: programmi-windows-componenti, path: uscita, retention-days: 7, compression-level: 0 }
+        with: { name: programmi-windows, path: uscita, retention-days: 7, compression-level: 0 }
 
   componenti:       # SOLO con licenze_microsoft=AGREE: scarica e installa i componenti di Microsoft dentro questa macchina
     needs: [compila, app]
@@ -114,7 +117,7 @@ jobs:
       - name: L'app da provare
         run: |
           if [ -n "${{ inputs.app_da }}" ]; then gh run download "${{ inputs.app_da }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app
-          else gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-windows-componenti -D app; fi
+          else gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; fi
           ls -l app
       - name: Prove dei componenti
         env: { HML_LICENZE_MICROSOFT: "${{ inputs.licenze_microsoft }}" }
@@ -122,7 +125,7 @@ jobs:
       - name: Prova automatica (l'app installa da sola il componente che un programma chiede)
         if: "!cancelled() && hashFiles('tools/programmi-windows/prove/componenti/automatica.sh') != ''"
         env: { HML_LICENZE_MICROSOFT: "${{ inputs.licenze_microsoft }}" }
-        run: bash tools/programmi-windows/prove/componenti/automatica.sh app/*.dmg programmi
+        run: bash tools/programmi-windows/prove/componenti/automatica.sh - programmi
       - name: Nei registri solo testo nostro (altrimenti non si carica niente)
         if: always()
         run: |
