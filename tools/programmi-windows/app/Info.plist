@@ -28,6 +28,7 @@
 	<array>
 		<dict><key>CFBundleTypeName</key><string>Programma Windows</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>CFBundleTypeExtensions</key><array><string>exe</string></array></dict>
 		<dict><key>CFBundleTypeName</key><string>Pacchetto di installazione Windows</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>CFBundleTypeExtensions</key><array><string>msi</string></array></dict>
+		<dict><key>CFBundleTypeName</key><string>File di comandi Windows</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>CFBundleTypeExtensions</key><array><string>bat</string><string>cmd</string></array></dict>
 	</array>
 </dict>
 </plist>

@@ -14,6 +14,15 @@ Come si usa
     «Programmi Windows» della tua cartella Inizio. Si apre con un clic e si può mettere nel Dock.
   - Per aprire un documento: clic destro › Apri con › il programma.
 
+File di comandi (.bat e .cmd)
+  - Con un doppio clic su un file .bat o .cmd, Programmi Windows lo esegue con cmd di Windows, nella cartella del file.
+  - L'ambiente si sceglie in Programmi Windows › Impostazioni…: «Programmi» (di base), «Giochi» o «Chiedi ogni volta».
+    Un file che sta già dentro un ambiente si esegue lì. Trascinato su un ambiente nella finestra, si esegue in quello.
+  - Quello che scrive si vede dal vivo in una finestra, con il codice di uscita alla fine, il bottone «Ferma» e
+    «Esegui di nuovo», dove si possono scrivere gli argomenti come in Windows. Nelle Impostazioni si può scegliere
+    invece la console di Wine.
+  - Uno script scaricato da Internet, la prima volta, parte solo dopo che hai visto come comincia e hai premuto «Esegui».
+
 I comandi di ogni ambiente
   Apri la cartella   i file dell'ambiente (è il disco C: di Windows)
   Chiudi tutto       chiude i programmi aperti; chiede prima di salvare

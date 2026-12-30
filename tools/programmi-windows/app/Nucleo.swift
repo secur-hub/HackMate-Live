@@ -244,3 +244,44 @@ func spiegaUscita(_ codice: Int32, msi: Bool) -> (testo: String, annullata: Bool
     }
     return ("Il programma si è chiuso con un errore (codice \(codice)).", false, false)
 }
+
+// MARK: file .bat e .cmd
+
+/// I file che si eseguono con cmd.exe di Wine.
+func èScript(_ nome: String) -> Bool { ["bat", "cmd"].contains((nome as NSString).pathExtension.lowercased()) }
+
+/// Le impostazioni dei file .bat e .cmd. ambiente: «Programmi», «Giochi» o «chiedi»; uscita: «finestra» (la nostra) o «console» (quella di Wine).
+struct ImpostazioniScript: Codable, Equatable {
+    static let chiedi = "chiedi"
+    var ambiente = Ambiente.programmi.rawValue, uscita = "finestra"
+    /// L'ambiente scelto; niente se si deve chiedere ogni volta.
+    var ambienteScelto: Ambiente? { ambiente == Self.chiedi ? nil : Ambiente(rawValue: ambiente) ?? .programmi }
+    var inConsole: Bool { uscita == "console" }
+}
+
+/// La parte alta delle pagine di codice dei comandi di Windows (OEM): cmd.exe scrive così quando l'uscita non è una console.
+private let oem437 = Array("ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}".unicodeScalars), oem850 = Array("ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u{AD}±‗¾¶§÷¸°¨·¹³²■\u{A0}".unicodeScalars)
+/// La pagina OEM che Wine usa con la lingua del Mac: 437 negli Stati Uniti, 850 nel resto dell'Europa occidentale.
+func paginaOEM(lingua: String?, regione: String?) -> Int { regione == "US" || (regione == nil && lingua == "en") ? 437 : 850 }
+/// Una riga scritta da un comando: UTF-8 se lo è davvero, se no nella pagina OEM.
+func testoComando(_ d: some Collection<UInt8>, pagina: Int) -> String {
+    if let s = String(bytes: Array(d), encoding: .utf8) { return s }
+    let t = pagina == 437 ? oem437 : oem850
+    var s = String.UnicodeScalarView(); for b in d { s.append(b < 128 ? Unicode.Scalar(b) : t[Int(b) - 128]) }
+    return String(s)
+}
+/// Divide l'uscita in righe complete (fine riga LF o CRLF); quello che resta dopo l'ultima va tenuto per dopo.
+func righeComplete(_ b: inout [UInt8], pagina: Int) -> [String] {
+    var r: [String] = []
+    while let i = b.firstIndex(of: 10) {
+        var riga = b[..<i]; if riga.last == 13 { riga = riga.dropLast() }
+        r.append(testoComando(riga, pagina: pagina)); b.removeSubrange(...i)
+    }
+    return r
+}
+/// Le prime righe di uno script, da mostrare prima di eseguirlo.
+func primeRighe(_ d: Data, _ n: Int, pagina: Int) -> [String] {
+    var b = [UInt8](d.prefix(8192)); if b.last != 10 { b.append(10) }
+    if b.starts(with: [0xef, 0xbb, 0xbf]) { b.removeFirst(3) }
+    return Array(righeComplete(&b, pagina: pagina).prefix(n)).map { String($0.prefix(200)) }
+}

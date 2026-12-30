@@ -226,23 +226,53 @@ final class FinestraComponenti: NSWindow, NSWindowDelegate {
     }
 }
 
-/// Impostazioni: per ora solo il consenso ai componenti di Microsoft, che qui si dà o si toglie.
+/// Impostazioni: l'ambiente e l'uscita dei file .bat e .cmd, e il consenso ai componenti di Microsoft, che qui si dà o si toglie.
 final class FinestraImpostazioni: NSWindow {
     static var sola: FinestraImpostazioni?
     static func mostra() { let f = sola ?? FinestraImpostazioni(titolo: "Impostazioni"); sola = f; f.aggiorna(); f.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     private let casella = NSButton(checkboxWithTitle: "Installa da solo i componenti di Microsoft quando un programma li chiede", target: nil, action: nil)
+    private let ambienteScript = NSPopUpButton(), uscitaScript = NSPopUpButton()
     private init(titolo: String) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 520, height: 150), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 520, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = titolo; isReleasedWhenClosed = false
         casella.target = self; casella.action = #selector(cambia)
+        // file .bat e .cmd: un ambiente fisso (di base «Programmi») o la domanda ogni volta; l'uscita nella nostra finestra o nella console di Wine
+        for a in Ambiente.allCases { ambienteScript.addItem(withTitle: a.nome); ambienteScript.lastItem?.representedObject = a.rawValue }
+        ambienteScript.menu?.addItem(.separator()); ambienteScript.addItem(withTitle: "Chiedi ogni volta"); ambienteScript.lastItem?.representedObject = ImpostazioniScript.chiedi
+        uscitaScript.addItem(withTitle: "In una finestra di Programmi Windows"); uscitaScript.lastItem?.representedObject = "finestra"
+        uscitaScript.addItem(withTitle: "Nella console di Wine"); uscitaScript.lastItem?.representedObject = "console"
+        for b in [ambienteScript, uscitaScript] { b.target = self; b.action = #selector(cambiaScript) }
+        let titoloScript = NSTextField(labelWithString: "File .bat e .cmd"); titoloScript.font = .systemFont(ofSize: 13, weight: .semibold)
+        let celle: [[NSView]] = [[NSTextField(labelWithString: "Ambiente per i file .bat e .cmd:"), ambienteScript], [NSTextField(labelWithString: "Dove vedere quello che scrivono:"), uscitaScript]], griglia = NSGridView(views: celle)
+        griglia.column(at: 0).xPlacement = .trailing; griglia.rowSpacing = 8; griglia.columnSpacing = 8
+        let spiegaScript = NSTextField(wrappingLabelWithString: "Con un doppio clic su un file .bat o .cmd, Programmi Windows lo esegue con cmd di Windows in questo ambiente, nella cartella del file. Un file che sta già dentro un ambiente si esegue lì. Uno script scaricato da Internet, la prima volta, si esegue solo dopo che hai visto come comincia e hai detto sì.")
+        let riga = NSBox(); riga.boxType = .separator
+        let titoloComp = NSTextField(labelWithString: "Componenti di Microsoft"); titoloComp.font = .systemFont(ofSize: 13, weight: .semibold)
         let spiega = NSTextField(wrappingLabelWithString: "Se è acceso, quando a un programma manca un componente gratuito di Microsoft (Visual C++, .NET, DirectX…) l'app lo scarica da Microsoft, lo installa e riapre il programma. Hai accettato le licenze di Microsoft la prima volta: togliendo il segno non si scarica più niente senza chiedere.")
-        spiega.font = .systemFont(ofSize: 11); spiega.textColor = .secondaryLabelColor
-        let s = NSStackView(views: [casella, spiega]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 8; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20); s.translatesAutoresizingMaskIntoConstraints = false
+        for t in [spiega, spiegaScript] { t.font = .systemFont(ofSize: 11); t.textColor = .secondaryLabelColor }
+        let s = NSStackView(views: [titoloScript, griglia, spiegaScript, riga, titoloComp, casella, spiega]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 8; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20); s.translatesAutoresizingMaskIntoConstraints = false
+        s.setCustomSpacing(16, after: spiegaScript); s.setCustomSpacing(16, after: riga)
         let v = NSView(); v.addSubview(s); contentView = v
-        NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo: v.leadingAnchor), s.trailingAnchor.constraint(equalTo: v.trailingAnchor), s.topAnchor.constraint(equalTo: v.topAnchor), s.bottomAnchor.constraint(equalTo: v.bottomAnchor), spiega.widthAnchor.constraint(equalToConstant: 480)])
+        NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo: v.leadingAnchor), s.trailingAnchor.constraint(equalTo: v.trailingAnchor), s.topAnchor.constraint(equalTo: v.topAnchor), s.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            spiega.widthAnchor.constraint(equalToConstant: 480), spiegaScript.widthAnchor.constraint(equalToConstant: 480), riga.widthAnchor.constraint(equalToConstant: 480)])
         center()
     }
-    func aggiorna() { casella.state = Componenti.consenso.leggi().sempre ? .on : .off; casella.isEnabled = Componenti.cartella != nil }
+    func aggiorna() {
+        casella.state = Componenti.consenso.leggi().sempre ? .on : .off; casella.isEnabled = Componenti.cartella != nil
+        let i = Script.impostazioni.leggi()
+        ambienteScript.selectItem(at: ambienteScript.indexOfItem(withRepresentedObject: i.ambienteScelto?.rawValue ?? ImpostazioniScript.chiedi))
+        uscitaScript.selectItem(at: uscitaScript.indexOfItem(withRepresentedObject: i.inConsole ? "console" : "finestra"))
+    }
+    @objc private func cambiaScript() {
+        let a = ambienteScript.selectedItem?.representedObject as? String ?? Ambiente.programmi.rawValue, u = uscitaScript.selectedItem?.representedObject as? String ?? "finestra"
+        Script.cambia { $0.ambiente = a; $0.uscita = u }
+    }
+    /// Solo nelle prove: la stessa scelta che si fa con il menu a tendina («ambiente-script Giochi», «ambiente-script chiedi», «uscita-script console»).
+    func scegli(_ cosa: String, _ valore: String) {
+        let b = cosa == "uscita-script" ? uscitaScript : ambienteScript, i = b.indexOfItem(withRepresentedObject: valore)
+        guard i >= 0 else { diario("scelta sconosciuta: \(valore)"); return }
+        b.selectItem(at: i); cambiaScript()
+    }
     @objc private func cambia() {
         if casella.state == .off { Componenti.togli() } else {
             let c = Componenti.catalogo(), r = Componenti.chiediLicenze("Installo da solo i componenti di Microsoft?", "Quando un programma ne chiede uno, lo scarico dai server di Microsoft e lo installo senza chiedere di nuovo. Prima leggi e accetta le licenze di Microsoft.", c, casella: false)

@@ -30,7 +30,7 @@ final class Centro {
     var inCorso: Bool { attivita.contains { $0.stato == .lavora || $0.stato == .aperto } }
     func occupato(_ a: Ambiente) -> Bool { attivita.contains { $0.ambiente == a && $0.stato == .lavora } }
 
-    private func principale(_ f: @escaping () -> Void) { DispatchQueue.main.async { f(); self.cambiato?() } }
+    func principale(_ f: @escaping () -> Void) { DispatchQueue.main.async { f(); self.cambiato?() } }
     private func passo(_ t: Attivita) -> (String) -> Void { { s in diario("passo \(t.ambiente.rawValue): \(s)"); self.principale { t.testo = s } } }
     private let serratura = NSLock()
     private func cambiaSospese(_ f: (inout [Sospesa]) -> Void) { serratura.lock(); defer { serratura.unlock() }; var s = sospese.leggi(); f(&s); try? sospese.scrivi(s) }
@@ -70,10 +70,11 @@ final class Centro {
     }
 
     /// In quale ambiente va, se si sa già: perché sta dentro un ambiente o perché l'utente l'ha già scelto per questo file.
-    func ambienteNoto(_ f: URL) -> Ambiente? {
+    func ambienteNoto(_ f: URL) -> Ambiente? { ambienteDentro(f) ?? improntaDiFile(f).flatMap { scelte.leggi()[$0] } }
+    /// L'ambiente nella cui cartella sta il file, se sta in uno.
+    func ambienteDentro(_ f: URL) -> Ambiente? {
         let p = f.resolvingSymlinksInPath().path
-        for a in Ambiente.allCases where p.hasPrefix(Posti.ambiente(a).resolvingSymlinksInPath().path + "/") { return a }
-        return improntaDiFile(f).flatMap { scelte.leggi()[$0] }
+        return Ambiente.allCases.first { p.hasPrefix(Posti.ambiente($0).resolvingSymlinksInPath().path + "/") }
     }
     func ricorda(_ f: URL, _ a: Ambiente) { if let i = improntaDiFile(f) { var s = scelte.leggi(); s[i] = a; try? scelte.scrivi(s) } }
 
