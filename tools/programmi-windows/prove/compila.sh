@@ -15,7 +15,7 @@ printf '__declspec(dllexport) int hml_finta(void) { return 42; }\n' > finta.c; $
 python3 "$Q/icona.py" 00ffff manca.ico; echo '1 ICON "manca.ico"' > manca.rc; $G-windres manca.rc manca.o
 $G-gcc -municode -mwindows -O2 -Wall -Wno-cast-function-type -s -DFINTA "-DCOLORE=RGB(0x00,0xff,0xff)" -DPOSTO=200,300 -o manca.exe "$Q/prova.c" manca.o -L. -lhmlfinta -luser32 -lgdi32 -lshell32
 cp manca.exe "$U/"; installatore "Prova Manca" manca "Installa Prova Manca.exe" hmmanca
-x86_64-w64-mingw32-objdump -p manca.exe | grep -q 'DLL Name: hmlfinta.dll'
+grep -q 'DLL Name: hmlfinta.dll' < <(x86_64-w64-mingw32-objdump -p manca.exe)
 wixl -o "$U/Prova Pacchetto.msi" "$Q/pacchetto.wxs"; cp portatile.exe "$U/"
 # programmi che non possono partire: l'app deve spiegare perché
 python3 - "$U" <<'P'

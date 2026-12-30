@@ -12,7 +12,7 @@ no() { echo "NO   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; echo "-- diario"; tail
 prova() { local n=$1; shift; if "$@"; then ok "$n"; else no "$n"; fi; }
 aspetta() { local t=$1 i=0; shift; while ! "$@" > /dev/null 2>&1; do sleep 1; i=$((i + 1)); [ $i -lt "$t" ] || return 1; done; }
 righe() { wc -l < "$D" | tr -d ' '; }
-dopo() { tail -n +$((SEGNO + 1)) "$D" | grep -qE -- "$1"; }        # nel diario, dopo l'ultimo «segna»
+dopo() { grep -qE -- "$1" < <(tail -n +$((SEGNO + 1)) "$D"); }        # nel diario, dopo l'ultimo «segna»
 segna() { SEGNO=$(righe); }
 rispondi() { printf '%s\n' "$@" > "$P/risposte.txt"; }
 comando() { echo "$*" > "$P/comando.txt"; }
