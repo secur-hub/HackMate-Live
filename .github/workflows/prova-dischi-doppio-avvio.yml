@@ -84,12 +84,20 @@ jobs:
             [ "$prima" = - ] || [ "$(git show "dd3bf845d358420eeeee3aadb673bae0db282205:$da" | sha256sum | cut -c1-64)" = "$prima" ] || { echo "::error::$da di prima"; exit 1; }
             n=$((n + 1))
           done < <(sed -n "/<<'FILE'/,/^FILE/p" $f | grep '|'); echo "$n file con le impronte giuste"; [ $n = "$(sed -n "/<<'FILE'/,/^FILE/p" $f | grep -c '|')" ]
+
+  unita:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
       - name: Prove dei file cambiati (dischi finti in file, da root)
         run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk qemu-utils python3-pip >/dev/null
-          sudo pip install -q --break-system-packages textual >/dev/null 2>&1; python3 -c 'import textual; print("textual", textual.__version__)'
-          sudo python3 -m unittest tests.test_accanto tests.test_scelta_disco tests.test_hmlanathema tests.test_disco_intero tests.test_assistenza_macos tests.test_accesso_macos tests.test_italiano_macos 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
-          python3 -m unittest tests.test_guide 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
+          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk qemu-utils python3-venv >/dev/null
+          python3 -m venv /tmp/v; /tmp/v/bin/pip install -q textual
+          rc=0; for t in test_accanto test_scelta_disco test_hmlanathema test_disco_intero test_assistenza_macos test_accesso_macos test_italiano_macos; do
+            echo "== $t"; sudo /tmp/v/bin/python -m unittest tests.$t > /tmp/$t.txt 2>&1 || rc=1; grep -E '^(FAIL|ERROR)' /tmp/$t.txt || true; tail -3 /tmp/$t.txt; done
+          echo "== test_guide"; /tmp/v/bin/python -m unittest tests.test_guide > /tmp/g.txt 2>&1 || rc=1; tail -3 /tmp/g.txt
+          [ $rc = 0 ] || { for f in /tmp/test_*.txt /tmp/g.txt; do grep -A25 -E '^(FAIL|ERROR):' $f | head -90; done; }
+          exit $rc
 
   disco:
     needs: scelta
