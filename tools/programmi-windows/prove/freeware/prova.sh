@@ -156,7 +156,7 @@ while IFS=$'\t' read -r -u 3 id nome bit tipo fonte ver url sha arg exe fin azio
   [ -s "$X/righe-importanti.txt" ] && { echo "  righe di Wine:"; head -6 "$X/righe-importanti.txt" | cut -c1-200 | sed 's/^/    /'; nota+="Wine: $(head -2 "$X/righe-importanti.txt" | sed -E 's/^ *[0-9]+ //' | cut -c1-110 | tr '\n\t|' '   ')"; }
   # che cosa ha riconosciuto, chiesto e installato l'app da sola: solo le righe del diario di questo programma
   comp=$(tail -n +$((INIZIO + 1)) "$D" | grep -oE 'installato da solo [^ ]+|riconosciuto .* -> [^ ]+|componente [^ ]+ in Programmi: codice [0-9]+|risposta licenza: [A-Za-z]+( [A-Za-z]+)?' | sort -u | tr '\n' ';')
-  [ -n "$comp" ] || comp=nessuno
+  [ -n "$comp" ] || comp=nessuno; echo "  componenti (diario dell'app): $comp"
   ch=$(tail -n +$((INIZIO + 1)) "$D" | grep -oE 'chiuso .* codice -?[0-9]+' | tail -1); [ -z "$ch" ] || nota+="; avviatore: $ch"
   riga
 done 3< "$L"
