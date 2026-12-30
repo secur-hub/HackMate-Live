@@ -23,6 +23,12 @@ rm -f "$RUN/installatore-mostrato"
 # hml.installatore=prova: la modalità di prova (dischi veri in sola lettura, scrittura finta), per le prove in macchina virtuale
 case " $(cat /proc/cmdline 2>/dev/null) " in
 	*" hml.installatore=prova "*) export HML_INSTALLATORE_PROVA=1 ;;
+	# come «prova», e in più la pagina avanza da sola (installatore_autopilota.js) e i registri vanno sulla seriale:
+	# per le immagini dello schermo in QEMU (tools/installatore-grafico/prova-qemu)
+	*" hml.installatore=auto "*)
+		export HML_INSTALLATORE_PROVA=1 HML_INSTALLATORE_AUTO=1
+		[ -c /dev/ttyS0 ] && touch /var/log/hml-guide.log && (tail -F /var/log/hml-guide.log /var/log/hml-gui.log >/dev/ttyS0 2>&1 &)
+		;;
 esac
 
 finestra() {

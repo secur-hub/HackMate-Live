@@ -92,6 +92,13 @@ def main() -> int:
     ctx = WebKit2.WebContext.get_default()
     ctx.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
     view = WebKit2.WebView.new_with_context(ctx)
+    auto = LIB / "installatore_autopilota.js"
+    if os.environ.get("HML_INSTALLATORE_AUTO") == "1" and auto.is_file():
+        # solo nelle prove in macchina virtuale (hml.installatore=auto): la pagina avanza da sola
+        view.get_user_content_manager().add_script(WebKit2.UserScript.new(
+            auto.read_text(encoding="utf-8"), WebKit2.UserContentInjectedFrames.TOP_FRAME,
+            WebKit2.UserScriptInjectionTime.END, None, None))
+        log("pilota automatico acceso (prova)")
     st = view.get_settings()
     st.set_enable_developer_extras(False)
     st.set_enable_smooth_scrolling(True)
