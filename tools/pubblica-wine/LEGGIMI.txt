@@ -29,7 +29,8 @@ Licenze e provenienza
   (Contents/Resources/Licenze) e nel sorgente.
   - Programmi Windows (app, avviatori, strumento.exe, script dei componenti): GPL-3.0, nostro codice.
   - Wine 11.23: LGPL-2.1 o successiva. Wine per Mac del progetto macOS_Wine_builds (Gcenx), con le sue librerie libere
-    (GnuTLS, FreeType, MoltenVK, SDL2 e altre, ognuna con la sua licenza: elenco in Licenze/00-LEGGIMI.txt).
+    (GnuTLS, FreeType, MoltenVK, SDL2, GStreamer e altre, ognuna con la sua licenza: elenco in Licenze/00-LEGGIMI.txt
+    e nel sorgente, esterni/LEGGIMI.txt).
   - Le correzioni a Wine: vengono da progetti liberi (MIT e LGPL-2.1 o successiva) e da noi (LGPL-2.1 o successiva).
     Origine, autore e licenza sono scritti in testa a ogni correzione e nell'elenco correzioni-di-Wine.txt.
   - Arrack (winebridge, sincronizzazione veloce, correzioni a Wine e a DXMT): GPL-3.0 e LGPL-2.1.
@@ -81,6 +82,7 @@ How to install
 Licenses
   The app as a whole: GPL-3.0. Each part keeps its own license; full texts are inside the app (Contents/Resources/Licenze)
   and in the source archive. Wine 11.23: LGPL-2.1+ (Mac build from macOS_Wine_builds by Gcenx, with its free libraries).
+  The Mac build also carries free libraries such as GnuTLS, FreeType, MoltenVK, SDL2 and GStreamer, each under its license.
   Wine fixes: from free projects (MIT, LGPL-2.1+) and ours (LGPL-2.1+), origin and license written at the top of each
   patch. Arrack: GPL-3.0 / LGPL-2.1. DXMT 0.81: LGPL-2.1. Wine Mono: MIT/LGPL/MPL. Wine Gecko: MPL-2.0. Free fonts: OFL-1.1, Apache-2.0.
 

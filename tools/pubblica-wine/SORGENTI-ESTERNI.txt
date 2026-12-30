@@ -15,6 +15,8 @@ Pezzi presi già pronti dalle loro pubblicazioni, non cambiati / ready-made part
       Le sue librerie libere (GnuTLS, Nettle, GMP, Libtasn1, libidn2, libunistring, libiconv, gettext, FreeType, SDL2,
       libpng, zlib, MoltenVK, Vulkan Loader, Brotli, libffi, libxml2, libxslt, ICU, p11-kit, libpcap, zstd, lz4, bzip2, XZ)
       vengono dai «port» di MacPorts (https://github.com/macports/macports-ports), alle versioni della build 11.23 di Gcenx.
+      Dentro c'è anche GStreamer.framework (GStreamer 1.x per macOS, LGPL-2.1; i plugin hanno ognuno la sua licenza),
+      sorgenti: https://gstreamer.freedesktop.org/src/ alla versione scritta nel framework.
       Il sorgente di Wine Mono e di Wine Gecko è anche nel file ...-sorgente-terze-parti.tar della pubblicazione.
   Wine Mono 11.3.0   https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-11.3.0
       sorgente wine-mono-11.3.0-src.tar.xz, sha256 9f4f03285fbeed484980efbb1eba1c19069244aea401d2ff1585e3990782edf7
