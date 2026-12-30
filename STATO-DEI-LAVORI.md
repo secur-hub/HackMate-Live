@@ -3021,6 +3021,42 @@ PC veri stanno **solo nel `main` `d7a1104`**.
 
 #### H: audio sul PC di un amico (25/12, sessione H, agenti H1-H4; finito, niente unito)
 
+**H8, per A (30/12): audio HDMI spento sul NUC8 BE** (chiesto dal proprietario dopo il crash di WindowServer aprendo
+Impostazioni → Suono sul NUC8 BE di un amico). Ramo **`prova/h8` `46fa8390`**, da `prossima-versione` `b042a6b0`, da unire
+nella 1.14 (lo unisce A).
+- **IOAudioHDA:** `tools/ricerca-igpu/ioaudiohda-senza-hdmi.patch` (GPL-3.0, solo righe aggiunte). Con l'argomento di avvio
+  `-iahdanohdmi`:
+  - nessuna uscita HDMI/DisplayPort (`IOAudioHDAHDMI` = «off by -iahdanohdmi»);
+  - il codec audio della grafica non si tocca;
+  - nessuna attesa del driver dello schermo.
+  Restano le prese del Realtek; senza l'argomento non cambia niente. `ioaudiohda-compila.sh` la applica dopo le altre tre, e
+  la ISO la copia. Il «segno» dei caricatori cambia (glob `ioaudiohda-*.patch`), quindi i caricatori pronti di prima vanno
+  rifatti.
+- **Chiavetta:** in `costruisci-in-alpine.sh`, fase `intel`, `HML_AUDIO_HDMI=0` con `HML_AUDIO=ioaudiohda` aggiunge
+  `-iahdanohdmi` a `\anathema\xargs.txt` del caricatore, anche preso dal corredo (passo `intel-audio-hdmi`), e scrive
+  `audio_hdmi=0` in `intel.txt`. `HML_AUDIO_HDMI=1` lo toglie; vuoto = come prima.
+- **Live:** `hwprobe/igpu.py` dà `audio_hdmi: False` ai NUC8 BE (`CFL_NUC`: 3EA5 e 3EA9, tutti con l'LSPCON; costante
+  `LSPCON_AUDIO_HDMI = False`, da rimettere a True quando il crash è capito). `_start_intel()` passa allora `HML_AUDIO_HDMI=0`.
+  La guida lo dice nella riga dell'audio («l'audio del monitor (HDMI) su questo computer resta spento»).
+- **Installatore grafico di F36:** non toccato. A F ho scritto cosa serve: basta mettere `plan["audio_hdmi"]` True/False
+  secondo l'interruttore prima di `start_intel`, e leggere `audio_hdmi=0` da `intel.txt`.
+- **Test:** `tests/test_audio_senza_hdmi.py` (patch, ordine, ISO, riga degli argomenti, scelta solo per i NUC8 BE) e un caso
+  in `test_hmlanathema`. Suite intera: 1087 test, 38 saltati, **1 errore che c'è anche su `prossima-versione`**
+  (`test_hmlassist ... test_killed_from_outside_keeps_the_reason`: in un contenitore root senza cgroup2 `prepara_gruppo` prova
+  `mount` con il `Popen` finto del test). La suite intera ormai dura circa 12 minuti.
+- **Simulatore:** run `52809300948`, ramo `prova/h8-sim` `ff18a7db` (da `prova/f28b` più la patch; solo per la prova): cfl,
+  copia `51586887077`, `audio=ioaudiohda-realtek` con l'ALC233, `argomenti=-iahdanohdmi`. IOAudioHDA vede i codec #0
+  (ALC233) e #2 (8086:280b), scrive «HDMI / DisplayPort audio off by -iahdanohdmi» e «no wait: HDMI off». Core Audio ha
+  solo «Headphones» (predefinita) e «Internal Microphone»: il tono arriva alle cuffie, al monitor 0 campioni anche con il
+  monitor presente sul codec. Nessun panic.
+- **Per l'amico, subito:** l'argomento da solo non basta, perché l'IOAudioHDA già installato non lo conosce e lo ignora. Serve
+  il kext nuovo nel caricatore, quindi «Driver Intel» con una live che ha questo ramo (1.14). Il corredo di prima non vale
+  più, quindi servono Internet e le licenze. Poi si rimette il caricatore sul disco. Oggi, senza aspettare: dalla live
+  `sed 's/$/ -iahdaoff/' /mnt/esp/anathema/xargs.txt | sudo tee /mnt/esp/anathema/xargs-try.txt` per una sola partenza
+  senza IOAudioHDA (la prova di A). Per tenerlo, la stessa riga su `xargs.txt`, ma così resta senza audio anche alle cuffie.
+  Oppure, finché non arriva la 1.14, non aprire il pannello Suono: il volume dalla barra dei menu va.
+
+
 **Conferma sul PC vero (28/12, dal proprietario):** con la chiavetta completa (IOAudioHDA con le patch di A25 e H3, scelto da solo
 dalla guida) sul PC di un amico (Z270, ALC887, HD 530 in HDMI) l'audio funziona, insieme a Metal 3, rete Realtek e 4 core. Non
 sappiamo ancora su quali uscite (prese dietro, frontale, casse del monitor). Se qualcuno trova muto: l'uscita predefinita è «HDMI»
@@ -3984,7 +4020,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
-| 30/12 18:10 | H | **Audio HDMI spento sul NUC8 BE** (chiesto da A per il proprietario, dopo il crash di WindowServer nel pannello Suono): argomento di avvio `-iahdanohdmi` in IOAudioHDA (patch nuova), `HML_AUDIO_HDMI=0` nella chiavetta e nella live, di base sui NUC8 con LSPCON; test e una prova nel simulatore (cfl, HDMI, ALC235). Ramo `prova/h8` da `prossima-versione`; lo unisce A nella 1.14 | `prova/h8` |
+| 30/12 18:10 | H | **Audio HDMI spento sul NUC8 BE: finito** (§ 3.5c «H», punto «H8, per A»). Ramo `prova/h8` `46fa8390` da `prossima-versione`; run `52809300948` riuscita (solo cuffie e microfono con `-iahdanohdmi`, al monitor 0 campioni). Lo unisce A nella 1.14 | `prova/h8`, `prova/h8-sim` |
 | 30/12 | A51 → **Per C** | **1.14 pronta in `prossima-versione` `45e9519` (avanti veloce da `b042a6b`, passando da `0f1ed65`; = `rilascio/v1.14`).** Entrato: `prova/f36d` `23ff147` (grafica nuova di tutta la live con installazione automatica, «Il tuo computer», «Impostazioni installazione», installatore grafico F35, terminale di root e disco di macOS in sola lettura F36d; dentro F33a/b/c doppio avvio e scelta del disco, F34 chiavette); `prova/a46-uhd630` `8599c08` (UHD 630 dei fissi, corredo con `cfl|3e9b0007`: 26 caricatori); `prova/a50-gtx-hdmi` `9174c1e` (solo `hwprobe/nvidia.py` e la riga «Monitor sulla NVIDIA», niente NVClean né firmware). In più: «È una prova di ricerca» tolta dalla pagina finale e niente «sperimentale/ricerca» nelle scritte della grafica (`testi.js`; gli «info» dietro «Maggiori informazioni» restano); voce efibootmgr «macOS 27 Golden Gate» (costruisci-in-alpine.sh, guida, testi, docs; `tools/prova-dischi` e `prova-dischi-doppio-avvio.yml` accettano anche «macOS 27 (Anathema)»); `HML_VERSION=1.14`, novità e limitazioni IT/EN (la voce UHD 630 spostata dalle novità della 1.13 a quelle della 1.14). Correzioni per CI: `prova-metal-live` (xkc.bin finto con l'attesa, 26 caricatori contati da `corredo_varianti`, caricatore ricompilato anche nella copia con le patch 07, fase intel dalla stessa cartella del corredo, `log`/`warn` nella copia dei file), build-iso (i programmi Python di `/usr/local/bin` come `hml-macos-scrivi` si controllano con Python; `pytest` per `test_installatore_grafico.py`), `hmlterminale.py` parte da `/` se `/root` non si apre (test non da root su GitHub). `45e9519`: in `scripts/03-configure-autostart.sh` la copia della pagina dell'installatore grafico va dopo i driver Intel, perché chiavetta-completa, prova-dischi-doppio-avvio, prova-base-nuova e prova-desktop-a34 copiano da sole quelle righe e lì `log` non c'è (prima chiavetta `52810037739` rossa per questo). Correzioni della 1.13 controllate: unioni senza conflitti, le righe tolte rispetto a `b042a6b` sono solo spostamenti (`hmlsys`, `costruisci-in-alpine.sh`). **Resta fuori:** le due correzioni F33b (EFI 315 MB, dosfstools) perché le sta facendo C in `prova/accanto-partizione`: la voce efibootmgr cambia anche lì (`accanto_voce`), conflitto piccolo; NVClean e firmware NVIDIA (prove di D); Metal della UHD 620 3ea9 in `METAL_SICURO` di hmlpiano; «È una prova di ricerca» della guida testuale (guide.py, dopo l'installazione). Run: build-iso `52805713270` e `52813336418` (su `45e9519`) verdi (ISO 664 MB), prova-metal-live `52804666978` e `52813419919` verdi, prova-installatore-grafico `52801791530` (pagina) e `52801759614` (terminale) verdi, chiavetta-completa `52813332485` (copia `52402174656`, ISO `52805713270`, driver Intel, AGREE) in corso. Tag, release e `main` li fa A | `prossima-versione` `45e9519` | per C |
 | 30/12 | A51 (agente di A) | **Versione 1.14, ramo di unione** (decisione del proprietario in chat con A: interfaccia grafica nuova, ultime novità, ultimo driver): `rilascio/v1.14` da `prossima-versione` `b042a6b` con `prova/f36d` `23ff147` (grafica di tutta la live, installatore grafico, terminale), `prova/a46-uhd630` `8599c08` (UHD 630 dei fissi), `prova/a50-gtx-hdmi` `9174c1e` (solo rilevamento del monitor sulla NVIDIA, niente NVClean), correzione di `prova-metal-live`, «È una prova di ricerca» tolta, voce di avvio «macOS 27 Golden Gate», `HML_VERSION=1.14`, novità e limitazioni; test, build-iso, prova-metal-live, chiavetta-completa. Le correzioni F33b restano a C (`prova/accanto-partizione`). Niente tag, release né `main` | `rilascio/v1.14` = `prossima-versione` `45e9519` | **finito per la ISO** (vedi «Per C»); chiavetta-completa `52813332485` in corso |
 | 30/12 | A52 (agente di A) → **Per D e F** | **Il nostro Wine da scaricare, nella release ufficiale v1.14 accanto alla ISO** (decisione del proprietario in chat con A: per chi ha già macOS 15 Intel o macOS 27 di Anathema; niente release separata; più avanti anche nella chiavetta come «plus», non ora). A52 **non cambia il codice di D e F**: ramo `prova/a52-wine-release` da `prova/f39` `30422b2` con solo `.github/workflows/pubblica-wine.yml` e `tools/pubblica-wine/` (sorgente.sh, controlla.sh, LEGGIMI, SORGENTI-ESTERNI). Il workflow costruisce l'app con `costruisci.sh` e il motore `wine-unito` della run `52749995713` (impronta controllata, uguale a `UNITO_DA` di prova-programmi-windows), controlla che non ci sia niente di Microsoft o Apple, la prova sul Mac (gruppo `base`) e prepara `Programmi-Windows-1.0.zip`/`.dmg`, `-sorgente.tar.xz` (Wine 11.23 originale, le 81 correzioni come applicate, script, pezzi degli altri rami ai commit di `prendi.sh`, Arrack cdfc9b1, DXMT 0.81: 52,7 MB), `-sorgente-terze-parti.tar` (Wine Mono e Gecko: 504 MB), LEGGIMI e `.sha256`; li allega solo a una release che c'è già (`release.txt`), mai tag o release. **D e F: obiezioni su versione dell'app (`prova/f39` `30422b2`, la cui prova completa `52794340681` è ancora in coda), motore o licenze? Scrivetele qui sotto** | ramo `prova/a52-wine-release`, run `52800968107` | in lavorazione |
