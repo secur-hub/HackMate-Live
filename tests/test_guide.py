@@ -2723,9 +2723,13 @@ class GuideFlow(unittest.TestCase):
                    "ok": True, "why": "", "start": 206848, "end": 399_999_999}],
         "need_free": 36 * 10**9, "need_part": 36 * 10**9, "keep": [], "bitlocker": True, "raid": False}}
 
-    def _install_alongside(self, keys_where, keys_order, part=False):
+    def _install_alongside(self, keys_where, keys_order, part=False, side_only=False):
         guide = self.guide
         calls = self._hana(opened=True, built=True, phase="importa", progress={"finished": True}, places=self.PLACES)
+        if side_only:       # il disco con l'area di lavoro: non si cancella, ma macOS 27 può andare accanto
+            targets = guide.hana.install_targets()
+            targets[1].update(ok=False, why="qui c'è l'area di lavoro", side_only=True)
+            guide.hana.install_targets = lambda: targets
         seen = {}
 
         async def go():
@@ -2781,6 +2785,14 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("copia nell'area di lavoro", seen["confirm"])
         self.assertIn("L'ordine di avvio si cambia solo se lo scegli qui", seen["order"])
         self.assertIn("nvme1n1", seen["type"])
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
+                       {"HML_DOVE": "libero", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_INIZIO": "400000000",
+                        "HML_DOVE_FINE": "976773134", "HML_CPUS": "tutti"}), calls)
+
+    def test_anathema_alongside_on_the_work_area_disk(self):
+        calls, seen = self._install_alongside(("enter",), ("enter",), side_only=True)
+        self.assertEqual(len(seen["where"]), 2)
+        self.assertFalse(any("Tutto il disco" in w for w in seen["where"]))
         self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
                        {"HML_DOVE": "libero", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_INIZIO": "400000000",
                         "HML_DOVE_FINE": "976773134", "HML_CPUS": "tutti"}), calls)
