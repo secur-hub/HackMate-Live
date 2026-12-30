@@ -570,6 +570,67 @@ def tipo_ritorno(t):
     return "numero"
 
 
+def inizi_funzioni(u):
+    if getattr(u, "inizi", None) is None:
+        u.inizi = []
+        body = u.img.command(0x26)
+        if body:
+            off, size = struct.unpack_from("<II", body, 8)
+            data = u.img.linkedit(off, size)
+            ind = next(sg.vmaddr for sg in u.img.segments if sg.name == "__TEXT")
+            at = 0
+            while at < len(data):
+                v = sh = 0
+                while True:
+                    b = data[at]
+                    at += 1
+                    v |= (b & 0x7f) << sh
+                    sh += 7
+                    if b < 0x80:
+                        break
+                if not v:
+                    break
+                ind += v
+                u.inizi.append(ind)
+    return u.inizi
+
+
+def racconta(u, ind):
+    """la funzione che contiene IND: selettori usati e funzioni esportate chiamate, con le distanze (solo nomi)"""
+    ini = inizi_funzioni(u)
+    i = bisect.bisect_right(ini, ind) - 1
+    if i < 0:
+        return
+    a, b = ini[i], ini[i + 1] if i + 1 < len(ini) else ini[i] + 0x2000
+    b = min(b, a + 0x6000)
+    print(f"\n== {u.nome}+{ind - u.img.address:#x}: funzione {u.nome}+{a - u.img.address:#x} ({u.funzione(a)}), {b - a} byte")
+    eventi = []
+    for ia, isz, mn, op in u.cs.disasm_lite(u.c.read(a, b - a), a):
+        segno = "  <==" if ia <= ind < ia + isz else ""
+        if "rip" in op:
+            t = Usi.destinazione(ia, isz, op)
+            if t in u.sel_di:
+                eventi.append(f"+{ia - a:#x} sel {u.sel_di[t]}{segno}")
+                continue
+        if mn in ("call", "jmp") and op.startswith("0x"):
+            t = int(op, 16)
+            n = u.o.nome_esportato(t) or u.nomi.get(t)
+            if t in u.ponti:
+                n = f"msgSend[{u.ponti[t]}]"
+            if n or segno:
+                eventi.append(f"+{ia - a:#x} {mn} {n or 'interna'}{segno}")
+            continue
+        if mn in ("call", "jmp") and "[" in op:
+            eventi.append(f"+{ia - a:#x} {mn} indiretta {re.sub(r'0x[0-9a-f]{5,}', '?', op)}{segno}")
+            continue
+        if segno:
+            eventi.append(f"+{ia - a:#x} {mn}{segno}")
+        if mn == "ret":
+            eventi.append(f"+{ia - a:#x} ret")
+    for e in eventi[:220]:
+        print("  " + e)
+
+
 # ================================================================================================ main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -577,6 +638,7 @@ def main():
     ap.add_argument("--cache", required=True)
     ap.add_argument("--driver", required=True)
     ap.add_argument("--json")
+    ap.add_argument("--intorno", default="", help="IMMAGINE:0xDISTANZA,... funzioni da raccontare (selettori e chiamate)")
     a = ap.parse_args()
     qui = Path(__file__).resolve().parent
     dsc = carica_modulo("dsc", Path(a.hao) / "dsc.py")
@@ -828,6 +890,13 @@ def main():
                 sospetti.append((s, len(l)))
         print(f"  {p}: {len(sospetti)} selettori di protocolli MTL che le classi del driver non hanno "
               f"(oggetti non del driver, per esempio descrittori): {', '.join(f'{s}({n})' for s, n in sorted(sospetti)[:80])}")
+
+    for voce in filter(None, a.intorno.split(",")):
+        nome, _, dist = voce.partition(":")
+        u = usi.get(nome)
+        if not u:
+            continue
+        racconta(u, u.img.address + int(dist, 16))
 
     if a.json:
         Path(a.json).write_text(json.dumps(righe, indent=1, ensure_ascii=False))
