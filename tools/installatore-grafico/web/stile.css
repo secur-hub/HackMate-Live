@@ -610,3 +610,54 @@ button:disabled { cursor: default; }
 .nota-campo { font-weight: 500; color: var(--testo-3); font-size: .78rem; }
 .sotto-verdetto { margin: -.4rem 0 1rem; }
 .bottone.primario.pericolo:hover:not(:disabled) { background: linear-gradient(180deg, #e65656, #cf3434); }
+
+/* ================================================================ il tuo computer: pezzo → che cosa si installa */
+.pezzi-testa { display: grid; grid-template-columns: 1fr 1.15fr; gap: 1rem; padding: 0 1.1rem 0 4.5rem; margin: .2rem 0 .4rem;
+  font-size: .78rem; font-weight: 650; text-transform: uppercase; letter-spacing: .07em; color: var(--testo-3); }
+.pezzi { list-style: none; margin: 0; padding: 0; background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--r-pannello); overflow: hidden; }
+.pezzo { display: grid; grid-template-columns: auto 1fr auto 1.1fr; align-items: center; gap: .9rem; padding: .7rem 1.1rem; }
+.pezzo + .pezzo { border-top: 1px solid var(--linea); }
+.pezzo .comp-icona { background: var(--grigio-tenue); color: var(--testo-2); }
+.pezzo.si .comp-icona { background: var(--verde-tenue); color: var(--verde); }
+.pezzo-cosa { display: flex; flex-direction: column; min-width: 0; }
+.pezzo-cosa .comp-nome { overflow: hidden; text-overflow: ellipsis; }
+.pezzo-freccia { color: var(--testo-3); }
+.pezzo-azione { display: flex; align-items: center; gap: .5rem; font-weight: 600; font-size: .95rem; }
+.pezzo-azione .icona svg { width: 1.1rem; height: 1.1rem; }
+.pezzo.no .pezzo-azione { font-weight: 500; }
+.bottone.piccolo-b { min-height: 2.1rem; padding: .3rem .9rem; font-size: .88rem; }
+.spinto { margin-left: auto; }
+.legenda .spinto + .collegamento { margin-left: .3rem; }
+
+/* scelta del sistema: due nomi */
+.percorsi.sistemi { margin-bottom: .4rem; }
+.sistema-carta { min-height: 9rem; }
+.sistema-nome { font-size: 1.7rem; font-weight: 700; letter-spacing: -.025em; }
+.sistema-testo { color: var(--testo-2); font-size: .95rem; }
+.sistema-no { display: inline-flex; align-items: center; gap: .4rem; color: var(--giallo); font-weight: 600; font-size: .88rem; }
+.sistema-no .icona svg { width: 1rem; height: 1rem; }
+
+/* impostazioni installazione */
+.comp-icona.piccola { width: 2rem; height: 2rem; border-radius: 9px; flex: none; }
+.comp-icona.piccola svg { width: 1.1rem; height: 1.1rem; }
+.riga-opz.spenta .comp-icona { opacity: .5; }
+.info-b { font-size: .84rem; margin-top: .25rem; display: inline-flex; align-items: center; gap: .15rem; }
+.info-b .icona svg { width: .85rem; height: .85rem; transition: transform .2s; }
+.info-b .giu svg { transform: rotate(90deg); }
+.info-testo { margin: .35rem 0 0; padding: .55rem .75rem; border-radius: 10px; background: var(--grigio-tenue); color: var(--testo-2); font-size: .86rem; }
+.riga-opz-sotto { padding: .2rem 1.1rem 1rem 4.2rem; }
+.rosso-t { color: var(--rosso) !important; font-weight: 600; }
+.spunta { width: 1.6rem; height: 1.6rem; border-radius: 7px; border: 2px solid var(--linea-forte); background: var(--campo); display: grid; place-items: center; flex: none; padding: 0; color: #fff; }
+.spunta.on { background: var(--accento); border-color: var(--accento); }
+.spunta svg { width: 1.1rem; height: 1.1rem; }
+@media (max-width: 1100px), (max-height: 800px) {
+  .pezzo { grid-template-columns: auto 1fr auto 1fr; gap: .6rem; padding: .55rem .9rem; }
+  .pezzi-testa { padding-left: 4rem; }
+  .sistema-nome { font-size: 1.45rem; }
+  .sistema-carta { min-height: 7.5rem; }
+}
+.collegamento.in-linea.info-b { font-size: .82rem; margin-left: 0; display: inline-flex; padding: .1rem 0; }
+.c-blu { color: var(--accento); }
+.sistema-nome { font-size: 1.5rem; line-height: 1.15; }
+.sistema-tag { align-self: flex-start; margin-left: 0; }
+.percorso-testa .sistema-nome + .radio { margin-left: auto; }

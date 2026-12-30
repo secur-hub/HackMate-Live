@@ -14,12 +14,13 @@
   const FINTA = qs.has("finto");
   const ICONA_PAGINA = {
     lingua: "lingua", home: "benvenuto", analisi: "bacchetta", sistema: "strade", computer: "computer", disco: "disco",
-    grafica: "grafica", "rete-mac": "wifi", accesso: "utente", licenze: "licenza", riepilogo: "riepilogo",
+    grafica: "grafica", "rete-mac": "wifi", accesso: "utente", impostazioni: "opzioni", riepilogo: "riepilogo",
     installazione: "installa", fine: "fine", internet: "rete", chiavetta: "usb", "riepilogo-t": "riepilogo",
     strumento: "strumento", dopo: "fine", efi: "cartella", "efi-fine": "fine",
   };
   const SERVIZI = [["rete", "wifi"], ["rapporto", "rapporto"], ["assistenza", "assistenza"], ["strumenti", "strumenti"]];
   const BASE_PW = "Hackmate2026!";
+  const NOME_27 = "macOS 27 Golden Gate (Anatema)";    // il nome del sistema scelto dal proprietario
   const meta = (n) => (document.querySelector(`meta[name="${n}"]`) || {}).content || "";
   const TOKEN = meta("hml-token");       // il servizio lo mette nella pagina a ogni avvio (API.md)
 
@@ -31,9 +32,9 @@
     percorso: null, sceltaHome: "auto", strada: "", servizio: null,
     scelta: { disco: "", modo: "intero", libero: 0, parte: 0, toccato: false },
     opzioni: { intel: true, metal: false, opengl: false, wifiNome: "", wifiPass: "", mostra: false, proc: "tutti",
-               assistMac: true, wifiStessa: false },
+               assistMac: true, wifiStessa: false, reteAudio: true, laptop: true, attesa: true, italiano: true },
     accesso: { utente: "anathema", password: BASE_PW, mostra: true },
-    licenze: "", usb: "", efi: { cosa: "controlla", dove: "" }, tastiera: "", domandaVista: "",
+    licenzeOk: false, info: {}, usb: "", efi: { cosa: "controlla", dove: "" }, tastiera: "", domandaVista: "",
     conferma: "", prog: null, timer: 0, dettagli: false, dialogo: null, errore: "", occupato: false,
     avviso: null,            // {livello, testo} nella pagina corrente (es. dopo un salvataggio)
     tipoRapporto: "hackmate", salvaSu: "", indirizzo: "",
@@ -77,10 +78,10 @@
   const VIE = { inizio: "/api/inizio", stato: "/api/stato", hardware: "/api/hardware", driver: "/api/driver", dischi: "/api/dischi",
                 piano: "/api/piano", controlli: "/api/controlli", accesso: "/api/accesso", strade: "/api/strade", rete: "/api/rete",
                 dest: "/api/rapporto/destinazioni", dopo: "/api/dopo", assist: "/api/assistenza", processori: "/api/processori/dischi",
-                pause: "/api/pause/dischi", soloefi: "/api/soloefi?tipo=controlla" };
+                pause: "/api/pause/dischi", soloefi: "/api/soloefi?tipo=controlla", imp: "/api/impostazioni", pezzi: "/api/pezzi" };
   const viaUsb = () => "/api/chiavette?strada=" + (strada() === "stambha" ? "stambha" : "hackmate");
   const viaWifi = () => "/api/wifi/reti?scheda=" + encodeURIComponent((D.reteRaw || {}).wifi || "");
-  const IN_LINGUA = ["inizio", "hardware", "dischi", "piano", "controlli", "accesso", "strade", "reteRaw", "dest", "usb", "dopo", "processori", "pause", "soloefi"];
+  const IN_LINGUA = ["inizio", "hardware", "dischi", "piano", "controlli", "accesso", "strade", "reteRaw", "dest", "usb", "dopo", "processori", "pause", "soloefi", "imp", "pezzi"];
 
   // ------------------------------------------------------------------ percorsi e pagine
   // il piano di hmlpiano (API.md di F36b), letto nella forma che usano le pagine
@@ -123,7 +124,7 @@
     }
     return { strada: "nessuna", adatto: false, perche: [], ostacoli: [] };
   }
-  const strada = () => (S.percorso === "auto" ? piano().strada : S.strada || "anathema");
+  const strada = () => S.strada || (piano().strada === "nessuna" ? "anathema" : piano().strada);
   const online = () => !!(rete() && rete().online);
   // GET /api/rete di F36b, letta come la usano le pagine
   function rete() {
@@ -146,23 +147,24 @@
   const batteria = () => ((D.inizio || {}).batteria || {});
   function servonoLicenze() {
     const d = D.driver || {};
+    if (S.percorso === "auto" && D.imp && Array.isArray(D.imp.chiedi)) return D.imp.chiedi.includes("licenze");
     if (!S.opzioni.intel || !d.name) return false;
     if (S.opzioni.opengl) return true;
     const scelta = (d.scelte || []).find((x) => x.id === (S.opzioni.metal ? "metal" : "schermo"));
     return scelta ? !!scelta.licenze : !!((piano().licenze || {}).servono);
   }
-  const licenzeOk = () => S.licenze.trim().toUpperCase() === "AGREE";
+  const licenzeOk = () => !!S.licenzeOk;
 
   function passi() {
     if (!S.percorso) return ["lingua", "home"];
     const st = strada();
-    const lic = servonoLicenze() ? ["licenze"] : [];
     if (S.percorso === "auto") {
-      if (st === "anathema") return ["analisi", "disco", "accesso", ...lic, "riepilogo", "installazione", "fine"];
-      if (st === "tahoe") return ["analisi", ...(online() && S.pagina !== "internet" ? [] : ["internet"]), "chiavetta", "riepilogo-t", "strumento", "dopo"];
+      if (piano().strada === "nessuna" && !S.strada) return ["analisi"];
+      if (st === "anathema") return ["analisi", "sistema", "disco", "accesso", "impostazioni", "installazione", "fine"];
+      if (st === "tahoe") return ["analisi", "sistema", ...(online() && S.pagina !== "internet" ? [] : ["internet"]), "chiavetta", "riepilogo-t", "strumento", "dopo"];
       return ["analisi"];
     }
-    if (st === "anathema") return ["sistema", "computer", "disco", "grafica", "rete-mac", "accesso", ...lic, "riepilogo", "installazione", "fine"];
+    if (st === "anathema") return ["sistema", "computer", "disco", "grafica", "rete-mac", "accesso", "riepilogo", "installazione", "fine"];
     if (st === "tahoe" || st === "stambha") return ["sistema", "computer", "internet", "chiavetta", "riepilogo-t", "strumento", "dopo"];
     return ["sistema", "computer", "efi", "efi-fine"];
   }
@@ -300,89 +302,113 @@
       <span class="distintivo d-${stato}">${ic(STATO_ICONA[stato])}${h(et || t(stato === "ok" ? "a_acceso" : stato === "assente" ? "a_spento" : STATO_TESTO[stato]))}</span></li>`;
   }
 
-  function vistaAnalisi() {
-    if (!D.hardware || D.piano === undefined || D.driver === undefined) return caricamento();
-    const pi = piano(), d = D.driver || {}, o = S.opzioni;
-    let verdetto, righe = "", extra = "";
-    if (pi.strada === "anathema") {
-      verdetto = `<div class="verdetto ok">${ic("ok")}<div><strong>${h(t("a_v_anathema"))}</strong><span>${h((pi.perche || [])[0] || t("a_v_anathema_testo"))}</span></div></div>`;
-      const rete = pi.rete || {};
-      const reteTesto = rete.tipo === "cavo" ? t("a_rete_cavo", { nome: rete.nome }) : rete.tipo === "wifi"
-        ? (rete.wifi_live ? t("a_rete_wifi_live", { nome: rete.nome, rete: rete.wifi_live }) : t("a_rete_wifi", { nome: rete.nome })) : t("a_rete_usb");
-      const n = pi.processori_n || (d.cpu || {}).threads || "?";
-      righe = [
-        rigaPiano("installa", t("a_sistema"), "macOS 27 · Anathema", (D.stato || {}).versione || "", "ok", t("a_scelto")),
-        rigaPiano("grafica", t("o_intel"), d.name || "", t("o_intel_spiega", { nome: d.name || "" }), "ok"),
-        rigaPiano("grafica", t("o_metal"), o.metal ? t("v_si") : t("v_no"), pi.metal_perche || "", o.metal ? "sp" : "assente"),
-        rigaPiano("grafica", t("o_opengl"), t("v_no"), pi.opengl_perche || t("o_opengl_spiega"), "assente"),
-        rigaPiano(rete.tipo === "wifi" ? "wifi" : "rete", t("a_rete"), rete.nome || "—", reteTesto, rete.tipo === "usb" ? "sp" : "ok", rete.tipo === "usb" ? "" : t("s_ok")),
-        rigaPiano("audio", t("c_audio"), pi.audio ? pi.audio.nome : "—", pi.audio ? t("a_ok", { nome: pi.audio.nome }) : t("a_no_audio"), pi.audio ? "ok" : "assente", pi.audio ? t("s_ok") : t("s_assente")),
-        ...(pi.portatile ? [rigaPiano("batteria", t("a_portatile"), t("v_si"), t("a_portatile_testo"), "ok")] : []),
-        rigaPiano("processore", t("c_processori"), o.proc === "tutti" ? t("r_tutti", { n }) : t("r_uno"), pi.processori_perche || "", o.proc === "tutti" ? "ok" : "sp", t("a_scelto")),
-        rigaPiano("assistenza", t("a_assist_mac"), t("a_assist_mac_val"), t("a_assist_mac_testo"), "ok", t("a_scelto")),
-      ].join("");
-      if (servonoLicenze()) extra = `<div class="avviso tenue">${ic("licenza")}<div>${h(t("a_licenze_dopo"))}</div></div>`;
-    } else if (pi.strada === "tahoe") {
-      const ta = pi.tahoe || {};
-      verdetto = `<div class="verdetto info">${ic("strade")}<div><strong>${h(t("a_v_tahoe", { versione: ta.versione || "macOS" }))}</strong><span>${h((pi.perche || [])[0] || "")}</span></div></div>`;
-      righe = [
-        rigaPiano("installa", t("a_sistema"), `${ta.versione || "macOS"} · OpenCore`, t("a_tahoe_sistema"), "ok", t("a_scelto")),
-        rigaPiano("usb", t("a_tahoe_chiavetta"), t("a_tahoe_chiavetta_val", { gb: misura(ta.chiavetta_min || 4e9) }), t("a_tahoe_chiavetta_testo"), "ok"),
-        rigaPiano("rete", "Internet", online() ? t("v_si") : t("a_serve"), t("a_tahoe_internet"), online() ? "ok" : "sp"),
-        rigaPiano("tempo", t("a_tempo"), t("a_tahoe_tempo_val", { min: ta.minuti || "20–40" }), t("a_tahoe_tempo"), "ok"),
-        rigaPiano("disco", t("a_tahoe_disco"), t("a_tahoe_disco_val"), t("a_tahoe_disco_testo"), "ok"),
-      ].join("");
-    } else {
-      verdetto = `<div class="verdetto no">${ic("no")}<div><strong>${h(t("a_v_nessuna"))}</strong><span>${h((pi.perche || [])[0] || "")}</span></div></div>`;
-      righe = (pi.ostacoli || []).map((x) => `<li class="comp stato-no"><span class="comp-icona">${ic("no")}</span>
-        <div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(x.titolo)}</span></div>${x.testo ? `<p>${h(x.testo)}</p>` : ""}
-        ${x.fare ? `<p class="fare"><strong>${h(t("cosa_fare"))}</strong> ${h(x.fare)}</p>` : ""}</div></li>`).join("");
-      extra = `<div class="bottoni-riga">
-        <button class="bottone" data-servizio="rapporto">${ic("rapporto")}${h(t("a_salva_rapporto"))}</button>
-        <button class="bottone" data-servizio="assistenza">${ic("assistenza")}${h(t("a_chiedi_aiuto"))}</button>
-        <button class="bottone" data-azione="a-esperti">${ic("esperti")}${h(t("a_prova_esperti"))}</button></div>`;
+  // ------------------------------------------------------------------ il tuo computer: ogni pezzo e cosa si installa
+  function rigaHw(re) {
+    const r = ((D.hardware || {}).righe || []).find(([k]) => re.test(k));
+    return r && r[1] && r[1] !== "—" ? r[1].replace(/\s*\[[0-9a-f:]+\]\s*$/i, "") : "";
+  }
+  // GET /api/piano «pezzi» (richiesta a F36b); senza, le stesse regole qui, dalle scelte accese
+  function pezzi() {
+    const pi = piano(), d = D.driver || {}, hw = D.hardware || {}, o = S.opzioni, st = strada();
+    const dalServizio = Array.isArray(D.pezzi) ? D.pezzi : (D.piano || {}).pezzi;
+    if (Array.isArray(dalServizio) && dalServizio.length && strada() === (piano().strada === "nessuna" ? strada() : piano().strada)) {
+      // GET /api/pezzi di F36b: stato «si», «no» (con motivo) o «da_scegliere» (i dischi)
+      return dalServizio.map((x) => ({ icona: { processore: "processore", grafica: "grafica", rete: "rete", wifi: "wifi", audio: "audio", disco: "disco", portatile: "batteria" }[x.tipo] || "computer",
+        titolo: t("pz_" + x.tipo), nome: x.nome || "", azione: x.cosa || "", ok: x.stato !== "no", scegliere: x.stato === "da_scegliere", perche: x.motivo || "" }));
     }
-    const avvisiPiano = (pi.avvisi || []).map((x) => `<div class="avviso">${ic("attenzione")}<div>${h(x)}</div></div>`).join("");
-    return `${schedaPc()}${avvisoBatteria()}${verdetto}${avvisiPiano ? `<div class="avvisi sotto-verdetto">${avvisiPiano}</div>` : ""}
-      ${righe ? `<h2 class="titoletto">${h(t(pi.strada !== "nessuna" ? "a_scelte" : "a_ostacoli"))}</h2><ul class="elenco-comp">${righe}</ul>` : ""}${extra}
-      ${pi.strada !== "nessuna" ? `<div class="legenda"><span class="tenue">${h(t("a_cambia_nota"))}</span>
-        <button class="collegamento" data-azione="a-esperti">${h(t("a_cambia"))} ${ic("freccia")}</button></div>` : ""}`;
+    const out = [];
+    const n = (d.cpu || {}).threads || (d.cpu || {}).cores || "";
+    const ana = st === "anathema" && pi.strada !== "nessuna" || (st === "anathema" && !!d.name);
+    if (pi.strada === "nessuna") {
+      out.push({ icona: "processore", titolo: t("pz_processore"), nome: hw.processore || "", ok: !(pi.ostacoli || []).some((x) => /AVX|processor/i.test(x.titolo)), azione: "", perche: "" });
+      out.push({ icona: "grafica", titolo: t("pz_grafica"), nome: hw.grafica || "", ok: false, azione: "", perche: ((pi.ostacoli || [])[0] || {}).titolo || t("pz_no_grafica") });
+    } else if (ana) {
+      out.push({ icona: "processore", titolo: t("pz_processore"), nome: hw.processore || "", ok: true,
+                 azione: o.proc === "tutti" ? t("pz_proc_tutti", { n }) : t("pz_proc_uno") });
+      out.push(d.name ? { icona: "grafica", titolo: t("pz_grafica"), nome: d.name, ok: o.intel,
+                          azione: o.intel ? (o.metal ? t("pz_grafica_metal") : t("pz_grafica_driver")) + (o.opengl ? " + OpenGL" : "") : "", perche: o.intel ? "" : t("pz_spento") }
+                      : { icona: "grafica", titolo: t("pz_grafica"), nome: hw.grafica || "", ok: false, perche: t("pz_no_grafica") });
+      const cavo = d.network_id ? (d.network_name || d.network_id) : rigaHw(/rete cablata|wired/i);
+      out.push({ icona: "rete", titolo: t("pz_rete"), nome: cavo || "—", ok: !!d.network_id && o.reteAudio && o.intel,
+                 azione: d.network_id && o.reteAudio && o.intel ? t("pz_rete_driver") : "",
+                 perche: !d.network_id ? (cavo ? t("pz_rete_no") : t("pz_rete_usb")) : t("pz_spento") });
+      const wf = d.wifi ? (d.wifi_name || d.wifi) : rigaHw(/wi-?fi/i);
+      out.push({ icona: "wifi", titolo: t("pz_wifi"), nome: wf || "—", ok: !!d.wifi && o.reteAudio && o.intel,
+                 azione: d.wifi && o.reteAudio && o.intel ? t("pz_wifi_driver") : "", perche: !d.wifi ? (wf ? t("pz_wifi_no") : t("pz_assente")) : t("pz_spento") });
+      out.push({ icona: "audio", titolo: t("pz_audio"), nome: d.audio_codec || rigaHw(/^audio/i) || "—", ok: !!d.audio && o.reteAudio && o.intel,
+                 azione: d.audio && o.reteAudio && o.intel ? t("pz_audio_driver") : "", perche: !d.audio ? t("pz_audio_no") : t("pz_spento") });
+      if (d.laptop) out.push({ icona: "batteria", titolo: t("pz_portatile"), nome: t("pz_portatile_nome"), ok: o.laptop && o.intel, azione: o.laptop && o.intel ? t("pz_portatile_driver") : "", perche: t("pz_spento") });
+    } else {
+      // Tahoe con OpenCore: quello che la chiavetta prepara da sola
+      out.push({ icona: "processore", titolo: t("pz_processore"), nome: hw.processore || "", ok: true, azione: t("pz_tahoe_ok") });
+      out.push({ icona: "grafica", titolo: t("pz_grafica"), nome: hw.grafica || "", ok: true, azione: t("pz_tahoe_grafica") });
+      const cavo = rigaHw(/rete cablata|wired/i);
+      if (cavo) out.push({ icona: "rete", titolo: t("pz_rete"), nome: cavo, ok: true, azione: t("pz_rete_driver") });
+      const au = rigaHw(/^audio/i);
+      if (au) out.push({ icona: "audio", titolo: t("pz_audio"), nome: au, ok: true, azione: t("pz_audio_driver") });
+    }
+    const dischi = (D.dischi || []).filter((x) => x.ok);
+    if (st === "anathema" && pi.strada !== "nessuna" && D.dischi) {
+      out.push({ icona: "disco", titolo: t("pz_dischi"), nome: dischi.map((x) => x.model).join(", ") || "—", ok: dischi.length > 0,
+                 azione: dischi.length ? t("pz_dischi_scegli") : "", perche: t("d_nessuno", { gb: misura(minimo()) }) });
+    }
+    return out;
   }
 
-  // ------------------------------------------------------------------ esperti: la strada
+  function vistaAnalisi() {
+    if (!D.hardware || D.piano === undefined || D.driver === undefined) return caricamento();
+    const pi = piano(), st = strada();
+    let verdetto;
+    if (pi.strada === "nessuna") {
+      verdetto = `<div class="verdetto no">${ic("no")}<div><strong>${h(t("a_v_nessuna"))}</strong><span>${h((pi.perche || [])[0] || "")}</span></div></div>`;
+    } else {
+      const nome = st === "tahoe" ? ((pi.tahoe || {}).versione || "macOS Tahoe 26") : NOME_27;
+      verdetto = `<div class="verdetto ok">${ic("ok")}<div><strong>${h(t("a_v_puo", { nome }))}</strong><span>${h(t("a_v_puo_testo"))}</span></div></div>`;
+    }
+    const righe = pezzi().map((x) => `
+      <li class="pezzo ${x.ok ? "si" : "no"}"><span class="comp-icona">${ic(x.icona)}</span>
+        <div class="pezzo-cosa"><span class="comp-titolo">${h(x.titolo)}</span><span class="comp-nome">${h(x.nome)}</span></div>
+        <span class="pezzo-freccia">${ic("freccia")}</span>
+        <div class="pezzo-azione">${x.ok && x.azione ? `${ic(x.scegliere ? "disco" : "ok", x.scegliere ? "c-blu" : "c-verde")}<span>${h(x.azione)}</span>` : `${ic("niente")}<span class="tenue">${h(x.perche || t("pz_niente"))}</span>`}</div></li>`).join("");
+    const avvisiPiano = (pi.avvisi || []).map((x) => `<div class="avviso">${ic("attenzione")}<div>${h(x)}</div></div>`).join("");
+    const bottoni = pi.strada === "nessuna" ? `<div class="bottoni-riga">
+        <button class="bottone" data-servizio="assistenza">${ic("assistenza")}${h(t("a_chiedi_aiuto"))}</button>
+        <button class="bottone" data-azione="a-esperti">${ic("esperti")}${h(t("a_prova_esperti"))}</button></div>` : "";
+    return `${schedaPc()}${avvisoBatteria()}${verdetto}${avvisiPiano ? `<div class="avvisi sotto-verdetto">${avvisiPiano}</div>` : ""}
+      <div class="pezzi-testa"><span>${h(t("pz_trovato"))}</span><span>${h(t("pz_installo"))}</span></div>
+      <ul class="pezzi">${righe}</ul>
+      <div class="legenda"><button class="bottone piccolo-b" data-servizio="rapporto">${ic("rapporto")}${h(t("a_rapporto_completo"))}</button>
+        ${pi.strada !== "nessuna" && S.percorso === "auto" ? `<span class="tenue spinto">${h(t("a_cambia_nota"))}</span>
+        <button class="collegamento" data-azione="a-esperti">${h(t("a_cambia"))} ${ic("freccia")}</button>` : ""}</div>${bottoni}`;
+  }
+
+  // ------------------------------------------------------------------ la scelta del sistema: solo i nomi
   function vistaSistema() {
     if (D.controlli === undefined || D.strade === undefined) return caricamento();
-    const pi = piano(), rap = rapporto() || {}, st = D.stato || {};
+    const pi = piano(), st = D.stato || {}, d = D.driver || {};
     const sv = {};
     ((D.strade || {}).strade || []).forEach((x) => { sv[x.id === "hackmate" ? "tahoe" : x.id] = x; });
-    const tagS = (k) => {
-      const x = sv[k];
-      if (!x) return null;
-      const cls = { consigliata: "e-verde", possibile: "e-vuoto", sperimentale: "e-giallo", non_adatta: "e-rosso" }[x.esito] || "e-vuoto";
-      return `<span class="etichetta ${cls}">${h(t("s_esito_" + x.esito))}</span>`;
+    const consigliata = pi.strada === "nessuna" ? "" : pi.strada;
+    const nonQui = { anathema: !st.pronto ? t("s_27_non_pronto") : !d.name ? t("s_27_no_grafica") : "",
+                     tahoe: (sv.tahoe || {}).esito === "non_adatta" ? t("s_26_no") : "" };
+    const carta = (k, nome, testo) => {
+      const sel = S.strada === k;
+      return `<button class="percorso sistema-carta ${sel ? "scelto" : ""}" role="radio" aria-checked="${sel}" data-strada="${k}" tabindex="${sel ? 0 : -1}">
+        <span class="percorso-testa"><span class="sistema-nome">${h(nome)}</span><span class="radio" aria-hidden="true"></span></span>
+        ${consigliata === k ? `<span class="etichetta e-verde sistema-tag">${h(t("s_per_te"))}</span>` : ""}
+        <span class="sistema-testo">${h(testo)}</span>
+        ${nonQui[k] ? `<span class="sistema-no">${ic("attenzione")}${h(nonQui[k])}</span>` : ""}</button>`;
     };
-    const perche = (k, base) => (sv[k] && sv[k].perche) || base;
-    const stv = (rap.stambha || {}).verdict;
-    const m = rap.macos || {};
-    const tag = (ok, testo, cls) => `<span class="etichetta ${cls || (ok ? "e-verde" : "e-giallo")}">${h(testo)}</span>`;
-    const voci0 = [
-      ["anathema", "installa", t("s_anathema"), t("s_anathema_testo"),
-       pi.strada === "anathema" ? tag(true, t("s_adatto")) : !st.pronto ? tag(false, t("h_non_pronto")) : tag(false, t("s_senza_driver"))],
-      ["tahoe", "usb", t("s_tahoe"), t("s_tahoe_testo", { versione: (m.recommended || {}).name || "macOS" }),
-       ["ok", "compromise"].includes(m.status) ? tag(true, t("s_consigliato", { versione: (m.recommended || {}).name || "" })) : tag(false, t("s_non_adatto"), "e-rosso")],
-      ["stambha", "strade", t("s_stambha"), t("s_stambha_testo"),
-       stv === "ok" ? tag(true, t("s_requisiti")) : stv === "experimental" ? tag(false, t("s_grafica_sp")) : tag(false, t("s_non_adatto"), "e-rosso")],
-      ["soloefi", "cartella", t("s_soloefi"), t("s_soloefi_testo"), ""],
-    ];
-    const voci = voci0.map(([k, icona, titolo, testo, et]) => [k, icona, titolo, perche(k, testo), tagS(k) ?? et]);
-    return `<div class="strade" role="radiogroup" aria-label="${h(t("p_sistema"))}">${voci.map(([k, icona, titolo, testo, et]) => `
-      <button class="strada ${S.strada === k ? "scelta" : ""}" role="radio" aria-checked="${S.strada === k}" data-strada="${k}" tabindex="${S.strada === k ? 0 : -1}">
-        <span class="disco-icona">${ic(icona)}</span>
-        <span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(titolo)}</span>${et}</span>
-          <span class="disco-meta">${h(testo)}</span></span><span class="radio" aria-hidden="true"></span></button>`).join("")}</div>
+    const altre = S.percorso === "esperti" ? `<h2 class="titoletto">${h(t("s_altre"))}</h2>
+      <div class="strade" role="radiogroup">${[["stambha", "strade", t("s_stambha_breve"), t("s_stambha_breve_testo")], ["soloefi", "cartella", t("s_soloefi"), t("s_soloefi_testo")]].map(([k, icona, titolo, testo]) => `
+        <button class="strada ${S.strada === k ? "scelta" : ""}" role="radio" aria-checked="${S.strada === k}" data-strada="${k}" tabindex="${S.strada === k ? 0 : -1}">
+          <span class="disco-icona">${ic(icona)}</span><span class="disco-testo"><span class="disco-riga"><span class="disco-nome">${h(titolo)}</span></span>
+          <span class="disco-meta">${h(testo)}</span></span><span class="radio" aria-hidden="true"></span></button>`).join("")}</div>` : "";
+    return `<div class="percorsi sistemi" role="radiogroup" aria-label="${h(t("p_sistema"))}">
+        ${carta("anathema", NOME_27, t("s_27_testo"))}${carta("tahoe", "macOS Tahoe 26", t("s_26_testo"))}</div>
       ${S.strada === "anathema" && !st.pronto ? `<div class="avvisi"><div class="avviso">${ic("attenzione")}<div>${h(t("s_anathema_prepara"))}
         <button class="collegamento in-linea" data-esci="anathema">${h(t("s_apri_guida"))}</button></div></div></div>` : ""}
-      ${S.strada === "stambha" && stv === "no" ? `<div class="avvisi"><div class="avviso rosso">${ic("attenzione")}<div>${h(t("s_stambha_no"))}</div></div></div>` : ""}`;
+      ${altre}`;
   }
 
   // ------------------------------------------------------------------ il tuo computer (esperti)
@@ -580,7 +606,9 @@
       <li class="comp stato-${c.stato}"><span class="comp-icona">${ic(c.icona)}</span>
         <div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(c.titolo)}</span><span class="comp-nome">${h(c.nome)}</span></div><p>${h(c.testo)}</p></div>
         <span class="distintivo d-${c.stato}">${ic(STATO_ICONA[c.stato])}${h(t(STATO_TESTO[c.stato]))}</span></li>`).join("");
+    const ra = interruttori().find((x) => x.id === "reteAudio");
     return `<ul class="elenco-comp">${comps}</ul>
+      ${ra ? `<div class="lista-inset spazio-su"><div class="riga-opz ${ra.disattivo ? "spenta" : ""}"><div class="riga-opz-testo"><div class="riga-opz-titolo">${h(ra.titolo)}</div><p>${h(ra.testo)}</p></div>${interruttore("reteAudio", ra.on && !ra.disattivo, ra.disattivo)}</div></div>` : ""}
       ${!d.network_id ? `<div class="avvisi"><div class="avviso tenue">${ic("usb")}<div>${h(t("rm_usb"))}</div></div></div>` : ""}
       ${d.laptop ? `<div class="avvisi"><div class="avviso tenue">${ic("batteria")}<div>${h(t("a_portatile_testo"))}</div></div></div>` : ""}
       <section class="gruppo spazio-su"><h2>${ic("wifi")}${h(t("rm_wifi"))}</h2><div class="lista-inset pad">
@@ -619,9 +647,9 @@
     const wifiAuto = S.percorso === "auto" && (pi.rete || {}).tipo === "wifi" && d.wifi ? `
       <section class="gruppo"><h2>${ic("wifi")}${h(t("rm_wifi"))}</h2><div class="lista-inset pad">
         <p class="gruppo-nota">${h(t("u_wifi_auto"))}</p>${campiWifi()}</div></section>` : "";
-    const assistE = S.percorso === "esperti" ? `<div class="lista-inset spazio-su"><div class="riga-opz"><div class="riga-opz-testo">
-        <div class="riga-opz-titolo">${h(t("a_assist_mac"))}<span class="etichetta e-verde">${h(t("o_consigliato"))}</span></div>
-        <p>${h(t("a_assist_mac_testo"))}</p></div>${interruttore("assistMac", o.assistMac)}</div></div>` : "";
+    const assistE = S.percorso === "esperti" ? `<section class="gruppo spazio-su"><h2>${ic("opzioni")}${h(t("u_altre"))}</h2><div class="lista-inset">
+      ${interruttori().filter((x) => ["attesa", "italiano", "assistMac"].includes(x.id)).map((x) => `<div class="riga-opz ${x.disattivo ? "spenta" : ""}"><div class="riga-opz-testo">
+        <div class="riga-opz-titolo">${h(x.titolo)}</div><p>${h(x.testo)}</p>${piuInfo(x.id, x.info)}</div>${interruttore(x.id, x.on && !x.disattivo, x.disattivo)}</div>`).join("")}</div></section>` : "";
     return `
       <section class="gruppo"><h2>${ic("utente")}${h(t("u_entrare"))}</h2><div class="lista-inset pad">
         <div class="campi">
@@ -643,20 +671,81 @@
       <p class="gruppo-nota spazio-su-p">${h(t("u_admin"))}</p>`;
   }
 
-  function vistaLicenze() {
+  // ------------------------------------------------------------------ impostazioni installazione (una sola schermata)
+  // le funzioni e le correzioni per questo computer, accese di base; GET /api/piano «interruttori» se il servizio li dà
+  function interruttori() {
+    const pi = piano(), d = D.driver || {}, o = S.opzioni, re = pi.rete || {};
+    const dalServizio = (D.imp || {}).impostazioni;
+    if (Array.isArray(dalServizio) && dalServizio.length) {
+      // GET /api/impostazioni di F36b: lo stato degli interruttori resta nel servizio
+      const icone = { driver_intel: "grafica", metal: "grafica", opengl: "grafica", rete: "rete", audio: "audio", processori: "processore",
+                      attesa: "tempo", assistenza: "assistenza", disco_intero: "disco" };
+      return dalServizio.map((x) => ({ id: x.id, servizio: true, icona: icone[x.id] || "opzioni", titolo: x.titolo, testo: t("in_" + x.id) === "in_" + x.id ? "" : t("in_" + x.id),
+                                       info: x.info || "", on: !!x.acceso, disattivo: !x.modificabile || (x.id !== "driver_intel" && ["metal", "opengl"].includes(x.id) && !valoreImp("driver_intel")) }));
+    }
+    const metalOk = d.name && !["no", "never"].includes(d.metal || "never");
+    const n = (d.cpu || {}).threads || (d.cpu || {}).cores || "?";
+    const nomiRete = [d.network_id ? d.network_name || d.network_id : "", d.wifi ? d.wifi_name || d.wifi : "", d.audio ? d.audio_codec || "HDA" : ""].filter(Boolean).join(" · ");
+    const out = [];
+    if (d.name) {
+      out.push({ id: "intel", icona: "grafica", titolo: t("o_intel"), testo: t("o_intel_spiega", { nome: d.name }),
+                 info: [d.simulated ? t("g_simulatore") : t("g_mai"), d.laptop ? t("g_dove_portatile") : t("g_dove_fisso"), ...(d.note || [])].join(" ") });
+      if (metalOk) out.push({ id: "metal", icona: "grafica", titolo: t("o_metal"), testo: t("im_metal"), info: { desktop: t("g_metal_desktop"), shaders: t("g_metal_shaders") }[d.metal] || "", serve: "intel" });
+      if (d.opengl) out.push({ id: "opengl", icona: "grafica", titolo: t("o_opengl"), testo: online() ? t("im_opengl") : t("im_opengl_rete"), info: t("g_opengl_lungo"), serve: "intel", disattivo: !online() });
+      if (nomiRete) out.push({ id: "reteAudio", icona: d.wifi && !d.network_id ? "wifi" : "rete", titolo: t("im_rete_audio"), testo: nomiRete, info: [re.perche, t("rm_usb")].filter(Boolean).join(" "), serve: "intel" });
+      if (d.laptop) out.push({ id: "laptop", icona: "batteria", titolo: t("a_portatile"), testo: t("im_portatile"), info: t("a_portatile_testo"), serve: "intel" });
+    }
+    out.push({ id: "procTutti", icona: "processore", titolo: t("im_proc", { n }), testo: t("im_proc_testo"), info: [pi.processori_perche, t("u_proc_salva")].filter(Boolean).join(" ") });
+    if (d.name) out.push({ id: "attesa", icona: "tempo", titolo: t("im_attesa"), testo: t("im_attesa_testo"), info: t("im_attesa_info"), serve: "intel" });
+    out.push({ id: "italiano", icona: "lingua", titolo: t("im_lingua"), testo: t("im_lingua_testo"), info: "" });
+    out.push({ id: "assistMac", icona: "assistenza", titolo: t("a_assist_mac"), testo: t("a_assist_mac_testo"), info: "" });
+    return out.map((x) => ({ ...x, on: x.id === "procTutti" ? o.proc === "tutti" : !!o[x.id], disattivo: !!x.disattivo || (x.serve && !o[x.serve]) }));
+  }
+  const piuInfo = (id, testo) => (testo ? `<button class="collegamento in-linea info-b" data-info="${h(id)}" aria-expanded="${!!S.info[id]}">${h(t("im_info"))} ${ic("freccia", S.info[id] ? "giu" : "")}</button>
+    ${S.info[id] ? `<p class="info-testo">${h(testo)}</p>` : ""}` : "");
+
+  function bloccoLicenze() {
+    if (!servonoLicenze()) return "";
     const lic = piano().licenze || {};
-    const voci = (lic.voci || []).map((v) => `<li class="comp"><span class="comp-icona">${ic("licenza")}</span><div class="comp-testo">
-        <div class="comp-riga"><span class="comp-titolo">${h(v.nome)}</span>${v.dimensione ? `<span class="comp-nome">${h(misura(v.dimensione))}</span>` : ""}</div></div></li>`);
-    if (S.opzioni.opengl) voci.push(`<li class="comp"><span class="comp-icona">${ic("licenza")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("l_tahoe"))}</span><span class="comp-nome">1,7 GB</span></div></div></li>`);
-    const giusto = licenzeOk();
-    return `<p class="testo-lungo">${h(lic.testo || t("l_testo_base"))}</p>
-      <ul class="elenco-comp">${voci.join("")}</ul>
-      <div class="avvisi"><div class="avviso tenue">${ic("scudo")}<div>${h(t("l_regole"))}</div></div></div>
+    const voci = (lic.voci || []).map((v) => `${v.nome}${v.dimensione ? ` (${misura(v.dimensione)})` : ""}`);
+    if (S.opzioni.opengl) voci.push(`${t("l_tahoe")} (1,7 GB)`);
+    return `<section class="gruppo"><h2>${ic("licenza")}${h(t("l_titolo"))}</h2><div class="lista-inset">
+      <div class="riga-opz"><button class="spunta ${S.licenzeOk ? "on" : ""}" role="checkbox" aria-checked="${S.licenzeOk}" data-azione="licenze-ok">${S.licenzeOk ? ICONE.ok : ""}</button>
+        <div class="riga-opz-testo"><div class="riga-opz-titolo">${h(t("l_clic"))}</div><p>${h(t("l_clic_testo"))}</p>
+        ${piuInfo("licenze", [lic.testo || t("l_testo_base"), voci.length ? t("l_file", { elenco: voci.join(", ") }) : "", t("l_regole")].filter(Boolean).join(" "))}</div></div>
+    </div></section>`;
+  }
+
+  function vistaImpostazioni() {
+    if (!D.dischi || !disco()) return caricamento();
+    const r = riepilogo(), a = S.accesso;
+    const giusto = S.conferma.trim() === r.d.name;
+    const righeI = interruttori().map((x) => `
+      <div class="riga-opz ${x.disattivo ? "spenta" : ""}"><span class="comp-icona piccola">${ic(x.icona)}</span>
+        <div class="riga-opz-testo"><div class="riga-opz-titolo">${h(x.titolo)}</div><p>${h(x.testo)}</p>${piuInfo(x.id, x.info)}</div>
+        ${x.servizio ? `<button class="interruttore" role="switch" aria-checked="${x.on}" data-imp="${h(x.id)}" ${x.disattivo ? "disabled" : ""}><span class="manopola"></span></button>`
+                     : interruttore(x.id, x.on && !x.disattivo, x.disattivo)}</div>`).join("");
+    const d = D.driver || {};
+    const serveWifi = !d.network_id || (D.imp && (D.imp.chiedi || []).includes("wifi")) || !!(piano().rete || {}).wifi_live;
+    const wifi = d.wifi && serveWifi && S.opzioni.reteAudio && S.opzioni.intel ? `<div class="riga-opz-sotto"><p class="gruppo-nota">${h(t("u_wifi_auto"))}</p>${campiWifi()}</div>` : "";
+    return `
+      <section class="gruppo"><div class="gruppo-testa"><h2>${ic("disco")}${h(t("im_dove"))}</h2></div><div class="lista-inset">
+        <div class="riga-opz"><span class="comp-icona piccola">${ic("disco")}</span><div class="riga-opz-testo">
+          <div class="riga-opz-titolo">${h(r.d.model)} <span class="tenue">&nbsp;· ${h(r.doveTesto)}</span></div>
+          <p class="${r.via.length ? "rosso-t" : ""}">${h(r.via.length ? t("im_cancella", { cosa: r.via.join(", ") }) : t("im_niente_via"))}</p></div>
+          <button class="collegamento" data-vai="disco">${h(t("im_cambia"))}</button></div>
+        <div class="riga-opz"><span class="comp-icona piccola">${ic("utente")}</span><div class="riga-opz-testo">
+          <div class="riga-opz-titolo"><span class="mono">${h(a.utente)}</span> <span class="tenue">&nbsp;· ${h(a.password === (piano().password_base || BASE_PW) ? t("r_pw_base") : t("r_pw_tua"))}</span></div></div>
+          <button class="collegamento" data-vai="accesso">${h(t("im_cambia"))}</button></div>
+      </div></section>
+      <section class="gruppo"><h2>${ic("opzioni")}${h(t("im_funzioni"))}</h2><div class="lista-inset">${righeI}${wifi}</div>
+        <p class="gruppo-nota spazio-su-p">${h(t("im_nota"))}</p></section>
+      ${bloccoLicenze()}
       <div class="conferma ${giusto ? "giusta" : ""}">
-        <label for="licenze">${h(t("l_scrivi"))}<span class="mono nome-disco">AGREE</span></label>
-        <div class="conferma-riga"><input id="licenze" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(S.licenze)}" placeholder="AGREE">
-          <span class="conferma-ok">${giusto ? ic("ok") + h(t("l_accettate")) : ""}</span></div>
-        <p class="tenue piccolo">${h(t("l_oppure"))} <button class="collegamento in-linea" data-azione="senza-driver">${h(t("l_senza"))}</button></p>
+        <label for="conferma">${h(t(r.via.length ? "im_conferma_via" : "r_conferma", { nome: "" }))}<span class="mono nome-disco">${h(r.d.name)}</span></label>
+        <div class="conferma-riga"><input id="conferma" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(S.conferma)}" placeholder="${h(r.d.name)}">
+          <span class="conferma-ok">${giusto ? ic("ok") + h(t("r_conferma_ok")) : ""}</span></div>
+        <p class="tenue piccolo">${h(t("r_conferma_hint"))}</p>
       </div>`;
   }
 
@@ -701,8 +790,8 @@
         ${riga("processore", t("r_proc"), h(r.proc))}
         ${riga("utente", t("r_accesso"), `<span class="mono">${h(a.utente)}</span> · ${h(base ? t("r_pw_base") : t("r_pw_tua"))}`)}
         ${riga("assistenza", t("a_assist_mac"), h(S.opzioni.assistMac ? t("a_assist_mac_val") : t("r_ok_spento")))}
-        ${servonoLicenze() ? riga("licenza", t("r_licenze"), h(t("r_licenze_ok"))) : ""}
       </dl>
+      <div class="spazio-su">${bloccoLicenze()}</div>
       <div class="conferma ${giusto ? "giusta" : ""}">
         <label for="conferma">${h(t("r_conferma", { nome: "" }))}<span class="mono nome-disco">${h(r.d.name)}</span></label>
         <div class="conferma-riga"><input id="conferma" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(S.conferma)}" placeholder="${h(r.d.name)}" aria-describedby="conferma-nota">
@@ -956,7 +1045,7 @@
     const pi = piano();
     const righe = (rap.summary || []).map(([k, v]) => `<div class="dett-riga"><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("");
     const strade = `<ul class="elenco-comp">
-      <li class="comp stato-${pi.strada === "anathema" ? "ok" : "assente"}"><span class="comp-icona">${ic("installa")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">macOS 27 · Anathema</span></div><p>${h(pi.strada === "anathema" ? t("rp_ana_si") : t("rp_ana_no"))}</p></div></li>
+      <li class="comp stato-${pi.strada === "anathema" ? "ok" : "assente"}"><span class="comp-icona">${ic("installa")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(NOME_27)}</span></div><p>${h(pi.strada === "anathema" ? t("rp_ana_si") : t("rp_ana_no"))}</p></div></li>
       <li class="comp stato-${m.status === "ok" ? "ok" : m.status === "compromise" ? "sp" : "no"}"><span class="comp-icona">${ic("usb")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">${h(t("rp_tahoe"))}</span></div><p>${h(mac)}</p></div></li>
       <li class="comp stato-${sv === "ok" ? "ok" : sv === "experimental" ? "sp" : "no"}"><span class="comp-icona">${ic("strade")}</span><div class="comp-testo"><div class="comp-riga"><span class="comp-titolo">macOS 27 · Stambha</span></div><p>${h(t("rp_stambha_" + (sv || "unknown")))}</p></div></li></ul>`;
     let salva = "";
@@ -1070,7 +1159,7 @@
 
   const TITOLI = {
     analisi: ["a_titolo", "a_testo"], sistema: ["s_titolo", "s_testo"], computer: ["c_titolo", "c_testo"], disco: ["d_titolo", "d_testo"],
-    grafica: ["g_titolo", "g_testo"], "rete-mac": ["rm_titolo", "rm_testo"], accesso: ["u_titolo", "u_testo"], licenze: ["l_titolo", "l_testo"],
+    grafica: ["g_titolo", "g_testo"], "rete-mac": ["rm_titolo", "rm_testo"], accesso: ["u_titolo", "u_testo"], impostazioni: ["im_titolo", "im_testo"],
     riepilogo: ["r_titolo", "r_testo"], installazione: ["i_titolo", "i_testo"], fine: ["f_titolo", "f_testo"],
     internet: ["n_titolo", "n_testo"], chiavetta: ["k_titolo", "k_testo_breve"], "riepilogo-t": ["r_titolo", "t_r_testo"],
     strumento: ["t_titolo", "t_testo"], dopo: ["dp_titolo", "dp_testo"], efi: ["e_titolo", "e_testo"], "efi-fine": ["e_fine_titolo", "e_fine_testo"],
@@ -1094,13 +1183,14 @@
     if (id === "lingua") return true;
     if (id === "home") return !!S.sceltaHome;
     if (id === "analisi") return !!D.hardware && piano().strada !== "nessuna";
-    if (id === "sistema") return !!S.strada;
+    if (id === "sistema") return !!S.strada && !(S.strada === "anathema" && (!(D.stato || {}).pronto || !(D.driver || {}).name) && S.percorso === "auto");
     if (id === "disco") return !!disco();
     if (id === "grafica") return true;
     if (id === "rete-mac") return !(S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8 && !S.opzioni.wifiStessa);
     if (id === "accesso") return accessoOk() && !(S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8 && !S.opzioni.wifiStessa);
-    if (id === "licenze") return licenzeOk();
-    if (id === "riepilogo") return disco() && S.conferma.trim() === disco().name;
+    if (id === "riepilogo") return disco() && S.conferma.trim() === disco().name && (!servonoLicenze() || licenzeOk());
+    if (id === "impostazioni") return disco() && S.conferma.trim() === disco().name && (!servonoLicenze() || licenzeOk()) && accessoOk() &&
+      !(S.opzioni.wifiPass && S.opzioni.wifiPass.length < 8 && !S.opzioni.wifiStessa);
     if (id === "installazione") return !!(S.prog && S.prog.finished && !S.prog.failed);
     if (id === "internet") return online();
     if (id === "chiavetta") return !!S.usb;
@@ -1126,10 +1216,9 @@
     let primario = t("continua"), cls = "";
     if (id === "lingua") primario = S.lingua === "en" ? "Continue" : "Continua";
     if (id === "home") primario = t("inizia");
-    if (id === "riepilogo") { const r = riepilogo(); primario = r.via.length ? t("cancella_installa") : t("installa"); cls = r.via.length ? "pericolo" : ""; }
+    if (id === "riepilogo" || id === "impostazioni") { const r = riepilogo(); primario = r.via.length ? t("cancella_installa") : t("installa"); cls = r.via.length ? "pericolo" : ""; }
     if (id === "strumento") primario = t("t_avvia", { nome: nomeStrumento() });
     if (id === "efi") primario = t(S.efi.cosa === "prepara" ? "e_prepara_b" : "e_controlla_b");
-    if (id === "licenze") primario = t("l_accetto");
     const sinistra = id === "installazione" && S.prog && S.prog.running
       ? `<button class="bottone" data-azione="annulla" data-nav>${h(t("annulla"))}</button>`
       : indietroOk ? `<button class="bottone" data-azione="indietro" data-nav>${ic("indietro")}${h(t("indietro"))}</button>` : "<span></span>";
@@ -1154,7 +1243,7 @@
 
   const VISTE = {
     lingua: vistaLingua, home: vistaHome, analisi: vistaAnalisi, sistema: vistaSistema, computer: vistaComputer, disco: vistaDisco,
-    grafica: vistaGrafica, "rete-mac": vistaReteMac, accesso: vistaAccesso, licenze: vistaLicenze, riepilogo: vistaRiepilogo,
+    grafica: vistaGrafica, "rete-mac": vistaReteMac, accesso: vistaAccesso, impostazioni: vistaImpostazioni, riepilogo: vistaRiepilogo,
     installazione: vistaInstallazione, fine: vistaFine, internet: vistaRete, chiavetta: vistaChiavetta, "riepilogo-t": vistaRiepilogoT,
     strumento: vistaStrumento, dopo: vistaDopo, efi: vistaEfi, "efi-fine": vistaEfiFine,
     rete: vistaRete, rapporto: () => vistaRapporto(true), assistenza: vistaAssistenza, strumenti: vistaStrumenti,
@@ -1246,9 +1335,11 @@
     const v = S.servizio || S.pagina;
     const prima = [];
     if (["home", "lingua"].includes(v)) prima.push(serve("inizio", VIE.inizio), serve("stato", VIE.stato), serve("reteRaw", VIE.rete));
-    if (["analisi", "sistema", "computer", "grafica", "rete-mac", "accesso", "licenze", "riepilogo"].includes(v)) prima.push(...PIANO_DATI());
+    if (["analisi", "sistema", "computer", "grafica", "rete-mac", "accesso", "impostazioni", "riepilogo"].includes(v)) prima.push(...PIANO_DATI());
     if (v === "sistema") prima.push(serve("strade", VIE.strade));
-    if (v === "disco" || v === "riepilogo") prima.push(serve("dischi", VIE.dischi));
+    if (["disco", "riepilogo", "impostazioni", "analisi"].includes(v)) prima.push(serve("dischi", VIE.dischi));
+    if (v === "analisi") prima.push(serve("pezzi", VIE.pezzi, true));
+    if (v === "impostazioni") prima.push(serve("imp", VIE.imp, true).then(sincronizza));
     if (v === "internet" || v === "rete") prima.push(serve("reteRaw", VIE.rete, true));
     if (v === "chiavetta") prima.push(serve("usb", viaUsb(), true));
     if (v === "riepilogo-t" || v === "strumento" || v === "dopo") prima.push(serve("usb", viaUsb()), serve("controlli", VIE.controlli), serve("reteRaw", VIE.rete));
@@ -1313,14 +1404,15 @@
     if (usabili.some((d) => d.dev === S.scelta.disco)) return;
     const pd = piano().disco;
     // nell'automatica: il disco proposto dal piano (hmlpiano), con il suo modo; poi le nostre regole
+    // nell'automatica si propone il disco del piano (hmlpiano), usato tutto: la persona può scegliere lo spazio libero
     if (S.percorso === "auto" && pd && usabili.some((d) => d.dev === pd.dev)) {
       S.scelta.disco = pd.dev;
-      impostaModo(pd.modo === "libero" ? "libero" : "intero");
+      impostaModo("intero");
       return;
     }
     const c = S.percorso === "auto" ? discoConsigliato() : usabili[0];
     S.scelta.disco = c ? c.dev : "";
-    impostaModo();
+    impostaModo(S.percorso === "auto" ? "intero" : undefined);
   }
   function impostaModo(modo) {
     const d = disco();
@@ -1334,16 +1426,51 @@
   // le scelte consigliate, uguali per i due percorsi: la persona esperta parte da queste
   function applicaPiano() {
     const pi = piano(), d = D.driver || {};
-    S.opzioni.intel = !!d.name && (pi.driver ? pi.driver.intel !== false : true);
-    S.opzioni.metal = !!(pi.driver && pi.driver.metal);
-    S.opzioni.opengl = false;
+    // tutte le funzioni e le correzioni che valgono per questo computer, accese di base (si spengono in «Impostazioni»)
+    S.opzioni.intel = !!d.name;
+    S.opzioni.metal = !!d.name && !["no", "never"].includes(d.metal || "never");
+    S.opzioni.opengl = !!d.opengl && online();
+    S.opzioni.reteAudio = true;
+    S.opzioni.laptop = !!d.laptop;
+    S.opzioni.attesa = true;
+    S.opzioni.italiano = S.lingua === "it";
     S.opzioni.proc = pi.processori || (((d.cpu || {}).default || "tutti") === "tutti" ? "tutti" : "1");
     S.opzioni.assistMac = pi.assistenza_mac !== false;
     S.opzioni.wifiStessa = !!((pi.rete || {}).wifi_live);
+    ((D.piano || {}).interruttori || []).forEach((x) => { if (S.opzioni[x.id] === undefined) S.opzioni[x.id] = !!x.acceso; });
     S.accesso.utente = pi.utente || S.accesso.utente;
     S.accesso.password = pi.password_base || BASE_PW;
-    if (!S.strada) S.strada = pi.strada === "nessuna" ? "anathema" : pi.strada;
+    if (!S.strada && pi.strada !== "nessuna") S.strada = pi.strada;
   }
+  // gli interruttori del servizio (GET/POST /api/impostazioni) e il loro riflesso nelle scelte della pagina
+  const valoreImp = (id) => !!(((D.imp || {}).impostazioni || []).find((x) => x.id === id) || {}).acceso;
+  function sincronizza() {
+    const lista = (D.imp || {}).impostazioni;
+    if (!Array.isArray(lista)) return;
+    const v = Object.fromEntries(lista.map((x) => [x.id, !!x.acceso]));
+    const o = S.opzioni;
+    if ("driver_intel" in v) o.intel = v.driver_intel;
+    if ("metal" in v) o.metal = v.metal;
+    if ("opengl" in v) o.opengl = v.opengl;
+    if ("rete" in v) o.reteAudio = v.rete;
+    if ("audio" in v) o.audio = v.audio;
+    if ("processori" in v) o.proc = v.processori ? "tutti" : "1";
+    if ("attesa" in v) o.attesa = v.attesa;
+    if ("assistenza" in v) o.assistMac = v.assistenza;
+    if ("disco_intero" in v && disco()) impostaModo(v.disco_intero ? "intero" : "libero");
+  }
+  async function cambiaImpostazione(id, on) {
+    const r = await api(VIE.imp, { valori: { [id]: on } }).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    if (r.ok === false) { await ok(t("im_titolo"), errore(r)); return disegna(); }
+    D.imp = r;
+    const conferma = S.conferma;
+    sincronizza();
+    if (id !== "disco_intero") S.conferma = conferma;
+    if (["driver_intel", "opengl"].includes(id)) S.licenzeOk = false;
+    delete D.pezzi;
+    disegna();
+  }
+
   // una risposta {"ok": false, "codice": "conferma", "domanda": …}: si chiede e si rimanda con la conferma
   async function conConferma(via, corpo, campo = "conferma", valore = true, testi = {}) {
     let r = await api(via, corpo).catch((e) => ({ ok: false, errore: String(e.message || e) }));
@@ -1389,7 +1516,7 @@
       if (!r.ok) { await ok(t("i_errore"), errore(r)); return; }
       if ((r.altri_usb || []).length) await ok(t("k_altri_t"), t("k_altri", { elenco: r.altri_usb.join(", ") }));
     }
-    if (id === "riepilogo") return installa();
+    if (id === "riepilogo" || id === "impostazioni") return installa();
     if (id === "strumento") return avviaStrumento();
     if (id === "efi") return preparaEfi();
     if (id === "installazione") D.utente = await api("/api/utente").catch(() => ({}));
@@ -1426,7 +1553,13 @@
       password: S.accesso.password, accesso: { utente: S.accesso.utente, password: S.accesso.password },
       licenze: servonoLicenze() && licenzeOk() ? "AGREE" : null, licenze_servono: servonoLicenze(),
       assistenza: !!o.assistMac,
+      // richieste di F36a (API.md): rete e audio con i driver, driver del portatile, correzione delle pause, lingua
+      rete_audio: !!o.reteAudio, portatile: !!o.laptop, attesa: o.attesa ? "corretta" : "originale", lingua_mac: !!o.italiano,
+      interruttori: Object.fromEntries(interruttori().map((x) => [x.id, !!(x.on && !x.disattivo)])),
     });
+    corpo.driver.rete_audio = !!o.reteAudio;
+    Object.assign(corpo, { rete: !!o.reteAudio, audio: o.audio !== false, attesa: !!o.attesa });
+    if (S.percorso === "auto" && D.imp) corpo.usa_impostazioni = true;
     if (r.dove.modo === "libero") Object.assign(corpo, { inizio: r.dove.spazio.start, fine: r.dove.spazio.end });
     else { delete corpo.inizio; delete corpo.fine; }
     if (r.dove.modo === "partizione") corpo.partizione = r.dove.parte.n; else delete corpo.partizione;
@@ -1435,7 +1568,8 @@
     let risposta;
     if (corpo.licenze === "AGREE") {
       // i driver non sono sulla chiavetta: si preparano prima, con le licenze accettate (API.md, driver.pronti)
-      const prep = { scelta: corpo.driver.metal ? "metal" : "schermo", opengl: corpo.driver.opengl, licenze: "AGREE" };
+      const prep = S.percorso === "auto" && D.imp ? { usa_impostazioni: true, licenze: "AGREE" }
+        : { scelta: corpo.driver.metal ? "metal" : "schermo", opengl: corpo.driver.opengl, licenze: "AGREE" };
       try { risposta = await api("/api/driver/prepara", prep); } catch (e) { risposta = { ok: false, errore: String(e.message || e) }; }
       if (risposta.ok) S.dopoDriver = { ...corpo, licenze: null };
     } else {
@@ -1523,7 +1657,7 @@
     if (k === "ricomincia") {
       if (S.prog && S.prog.running) return ok(t("st_ricomincia"), t("st_occupato"));
       if (!await dialogo({ titolo: t("st_ricomincia"), testo: t("st_ricomincia_testo"), si: t("st_ricomincia"), no: t("annulla") })) return;
-      Object.assign(S, { percorso: null, strada: "", servizio: null, prog: null, conferma: "", licenze: "", usb: "" });
+      Object.assign(S, { percorso: null, strada: "", servizio: null, prog: null, conferma: "", licenzeOk: false, usb: "" });
       D.strumentoAperto = false;
       return vai("home");
     }
@@ -1607,11 +1741,18 @@
     if (ds.vai !== undefined) { if (ds.vai === "home") { if (bloccato()) return; S.percorso = null; return vai("home"); } return vai(ds.vai); }
     if (ds.percorso) { S.sceltaHome = ds.percorso; disegna(); return; }
     if (ds.strada) { S.strada = ds.strada; disegna(); return; }
-    if (ds.disco) { if (S.scelta.disco !== ds.disco) { S.scelta.disco = ds.disco; impostaModo(); } disegna(); return; }
+    if (ds.disco) { if (S.scelta.disco !== ds.disco) { S.scelta.disco = ds.disco; impostaModo(S.percorso === "auto" ? "intero" : undefined); } disegna(); return; }
     if (ds.modo) { impostaModo(ds.modo); disegna(); return; }
     if (ds.libero !== undefined) { S.scelta.libero = Number(ds.libero); S.conferma = ""; disegna(); return; }
     if (ds.parte !== undefined) { S.scelta.parte = Number(ds.parte); S.conferma = ""; disegna(); return; }
-    if (ds.opzione) { S.opzioni[ds.opzione] = !(b.getAttribute("aria-checked") === "true"); if (ds.opzione === "opengl" || ds.opzione === "intel") S.licenze = ""; disegna(); return; }
+    if (ds.opzione) {
+      const on = !(b.getAttribute("aria-checked") === "true");
+      if (ds.opzione === "procTutti") S.opzioni.proc = on ? "tutti" : "1"; else S.opzioni[ds.opzione] = on;
+      if (ds.opzione === "opengl" || ds.opzione === "intel") S.licenzeOk = false;
+      disegna(); return;
+    }
+    if (ds.info) { S.info[ds.info] = !S.info[ds.info]; disegna(); return; }
+    if (ds.imp) return cambiaImpostazione(ds.imp, !(b.getAttribute("aria-checked") === "true"));
     if (ds.proc) { S.opzioni.proc = ds.proc; disegna(); return; }
     if (ds.usb) { S.usb = ds.usb; disegna(); return; }
     if (ds.salva) { S.salvaSu = ds.salva; S.avviso = null; disegna(); return; }
@@ -1646,6 +1787,7 @@
           S.opzioni.intel = false; S.opzioni.metal = false; S.opzioni.opengl = false; return vai("riepilogo");
         }
         return;
+      case "licenze-ok": S.licenzeOk = !S.licenzeOk; return disegna();
       case "salva-rapporto": return salvaRapporto();
       case "assist-avvia": return assistAvvia();
       case "assist-ferma": return assistFerma();

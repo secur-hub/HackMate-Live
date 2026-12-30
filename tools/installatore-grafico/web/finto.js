@@ -1,10 +1,10 @@
 /* Dati finti per sviluppare e fare le immagini dello schermo senza il servizio vero: si usano con «?finto=1».
    Stessa forma delle risposte del servizio (API.md). I computer sono inventati; si sceglie con «&profilo=»:
-     nuc8       mini PC Intel NUC8 con UHD 620, NVMe con Windows pieno e un SSD SATA vuoto (macOS 27, automatica)
+     nuc8       mini PC Intel NUC8 con UHD 620, NVMe con Windows pieno e un SSD SATA vuoto (macOS 27 Golden Gate (Anatema), automatica)
      fisso630   PC fisso con UHD 630, NVMe con Windows e spazio libero; i driver vanno scaricati (licenze)
      fisso530   PC fisso con HD 530 (il PC dei primi dati finti): Metal provato su un PC vero
      portatile  portatile con UHD 620 e Wi-Fi Intel, la live collegata in Wi-Fi, batteria non in carica
-     rx570      PC fisso con Radeon RX 570: macOS 27 no, la strada è Tahoe 26 con HackMate e OpenCore
+     rx570      PC fisso con Radeon RX 570: macOS 27 Golden Gate (Anatema) no, la strada è Tahoe 26 con HackMate e OpenCore
      nonadatto  PC fisso con processore AMD FX e GeForce GTX 760: nessuna strada automatica
    Altre opzioni: «&veloce=1» (tutto più rapido), «&rete=no» (senza Internet), «&assist=1» (assistenza già accesa). */
 "use strict";
@@ -23,6 +23,7 @@ const FINTO = (() => {
   let assist = qs.has("assist") ? { inizio: Date.now() - 60_000 } : null;
   let indirizzo = "https://aiuto.esempio.org";
   let strumento = null;     // HackMate o Stambha aperti: {inizio, nome}
+  let valori = null;        // gli interruttori di «Impostazioni installazione» (POST /api/impostazioni)
 
   // ------------------------------------------------------------------ dischi
   function discoWindows(lingua, { dev = "nvme0n1", model = "Samsung SSD 970 EVO Plus 500GB", size = 500_107_862_016, winGB = 299.4, libero = true } = {}) {
@@ -65,7 +66,7 @@ const FINTO = (() => {
     return {
       dev: `/dev/${dev}`, name: dev, model, size, usb: false, kind: "sata",
       contents: [], windows: false, macos: false, empty: true, boots: [], unknown: false, open: [], ok: true, why: "",
-      places: { gpt: false, why: L(lingua, "il disco è vuoto: macOS 27 prende tutto il disco", "the disk is empty: macOS 27 takes the whole disk"),
+      places: { gpt: false, why: L(lingua, "il disco è vuoto: macOS 27 Golden Gate (Anatema) prende tutto il disco", "the disk is empty: macOS 27 Golden Gate (Anatema) takes the whole disk"),
                 table: "", sector: S, total: size / S, esp: null, esp_why: "", free: [], parts: [], need_free: NEED,
                 need_part: NEED, keep: [], bitlocker: false, raid: false },
     };
@@ -112,7 +113,7 @@ const FINTO = (() => {
       checks: [["ok", "Processore Intel di 8ª generazione con AVX2", "8th-gen Intel processor with AVX2"],
                ["ok", "Avvio UEFI, Secure Boot spento", "UEFI boot, Secure Boot off"],
                ["ok", "Dischi in modalità AHCI", "Disks in AHCI mode"],
-               ["info", "Wi-Fi Intel 9560: in macOS 27 con il driver di Anathema", "Intel 9560 Wi-Fi: in macOS 27 with Anathema's driver",
+               ["info", "Wi-Fi Intel 9560: in macOS 27 Golden Gate (Anatema) con i suoi driver", "Intel 9560 Wi-Fi: in macOS 27 Golden Gate (Anatema) with its driver",
                 "Provato solo con schede finte in un simulatore.", "Tested only with emulated cards in a simulator."]],
       macos: { status: "ok", recommended: "macOS Tahoe 26", position: 1, available: ["macOS Tahoe 26", "macOS Sequoia 15", "macOS Sonoma 14", "macOS Ventura 13"] },
       stambha: "experimental",
@@ -174,7 +175,7 @@ const FINTO = (() => {
       checks: [["ok", "Processore Intel di 8ª generazione con AVX2", "8th-gen Intel processor with AVX2"],
                ["warn", "Batteria al 41% e alimentatore staccato", "Battery at 41% and charger unplugged", "", "",
                 "Collega l'alimentatore prima di installare.", "Plug in the charger before installing."],
-               ["info", "Touchpad I2C", "I2C touchpad", "In macOS 27 con i driver di Anathema per i portatili, provati solo in un simulatore.", "In macOS 27 with Anathema's laptop drivers, tested only in a simulator."]],
+               ["info", "Touchpad I2C", "I2C touchpad", "In macOS 27 Golden Gate (Anatema) con i suoi driver per i portatili, provati solo in un simulatore.", "In macOS 27 Golden Gate (Anatema) with its laptop drivers, tested only in a simulator."]],
       macos: { status: "ok", recommended: "macOS Sequoia 15", position: 2, available: ["macOS Tahoe 26", "macOS Sequoia 15", "macOS Sonoma 14"] },
       stambha: "experimental",
     },
@@ -190,7 +191,7 @@ const FINTO = (() => {
       dischi: (l) => [discoWindows(l), chiavettaLive(l)],
       checks: [["ok", "Radeon RX 570 (id 67DF): macOS la guida da solo fino a Tahoe 26", "Radeon RX 570 (id 67DF): macOS drives it by itself up to Tahoe 26"],
                ["ok", "Rete Intel I219-V", "Intel I219-V network"],
-               ["info", "macOS 27 con Anathema: nessun driver per le schede AMD", "macOS 27 with Anathema: no driver for AMD cards",
+               ["info", "macOS 27 Golden Gate (Anatema): nessun driver per le schede AMD", "macOS 27 Golden Gate (Anatema): no driver for AMD cards",
                 "Anathema per ora sa usare solo la grafica integrata Intel, che qui è spenta.", "For now Anathema can only use Intel integrated graphics, which is off here."]],
       macos: { status: "ok", recommended: "macOS Tahoe 26", position: 1, available: ["macOS Tahoe 26", "macOS Sequoia 15", "macOS Sonoma 14", "macOS Ventura 13"] },
       stambha: "no",
@@ -241,6 +242,58 @@ const FINTO = (() => {
     };
   }
 
+  // gli interruttori di «Impostazioni installazione» (GET/POST /api/impostazioni di F36b): tutto acceso dove vale per questo PC
+  function impostazioni(lingua) {
+    const d = P.driver;
+    if (!d.name) return { impostazioni: [], installa: null, chiedi: [] };
+    const metalOk = !["no", "never"].includes(d.metal || "never");
+    const metalAcceso = d.metal === "desktop";
+    const glPosto = profilo !== "nuc8";          // sulla chiavetta completa di solito non c'è posto
+    const base = { driver_intel: true, metal: metalAcceso, opengl: !!d.opengl && glPosto, rete: true, audio: true,
+                   processori: d.cpu.default === "tutti", attesa: true, assistenza: true, disco_intero: true };
+    if (!valori) valori = { ...base };
+    const v = valori;
+    const voce = (id, it, en, iit, ien, modificabile = true) => ({ id, titolo: L(lingua, it, en), acceso: !!v[id], modificabile, info: L(lingua, iit, ien) });
+    const lista = [
+      voce("driver_intel", "Driver grafici Intel", "Intel graphics drivers", `Per ${d.name}: risoluzione giusta e schermo fluido. Su questo modello provati in un simulatore.`, `For ${d.name}: proper resolution and a smooth screen. On this model tested in a simulator.`),
+      voce("metal", "Metal (accelerazione grafica)", "Metal (graphics acceleration)", "Finestre, video e programmi più veloci. Su un PC vero provato con la HD 530; su questo modello nel simulatore: se lo schermo resta nero, reinstalla con Metal spento.", "Faster windows, video and programs. On a real PC tested with the HD 530; on this model in the simulator: if the screen stays black, install again with Metal off.", metalOk),
+      voce("opengl", "OpenGL accelerato", "Accelerated OpenGL", glPosto ? "Per i programmi che usano OpenGL. La live scarica da Apple circa 1,7 GB (il programma di installazione di macOS 26) e ne usa il driver: servono Internet e il tuo sì alle licenze." : "Qui non si può aggiungere: sulla chiavetta completa non c'è posto per i 1,7 GB che servono.", glPosto ? "For programs that use OpenGL. The live downloads about 1.7 GB from Apple (the macOS 26 installer) and uses its driver: the Internet and your yes to the licenses are needed." : "It cannot be added here: the complete stick has no room for the 1.7 GB needed.", !!d.opengl && glPosto),
+      ...(d.network_id || d.wifi ? [voce("rete", "Rete e Wi-Fi", "Network and Wi-Fi", [d.network_name, d.wifi_name].filter(Boolean).join(" e ") + ". Il Wi-Fi di macOS si sceglie qui e resta scritto sul disco.", [d.network_name, d.wifi_name].filter(Boolean).join(" and ") + ". The macOS Wi-Fi is chosen here and stays written on the disk.")] : []),
+      ...(d.audio ? [voce("audio", "Audio", "Sound", `${d.audio_codec}: altoparlanti, cuffie e uscite della scheda madre.`, `${d.audio_codec}: speakers, headphones and motherboard outputs.`)] : []),
+      voce("processori", "Tutti i processori", "All processors", "Più veloce. Se macOS si blocca all'avvio: Strumenti › «macOS 27 Golden Gate (Anatema) non parte?», senza reinstallare.", "Faster. If macOS hangs at start: Tools › «macOS 27 Golden Gate (Anatema) does not start?», without reinstalling."),
+      voce("attesa", "Attesa della grafica accorciata", "Shorter graphics wait", "Toglie le pause di 10 secondi quando apri un programma. Si toglie dopo da Strumenti, se serve.", "Removes the 10-second pauses when you open a program. It can be removed later from Tools, if needed."),
+      voce("assistenza", "Assistenza a distanza", "Remote assistance", "Installata in macOS e spenta: la apri tu se ti serve aiuto.", "Installed in macOS and off: you open it if you need help."),
+      voce("disco_intero", "Usa tutto il disco", "Use the whole disk", "macOS prende tutto il disco scelto (si cancella quello che c'è). Spento: solo lo spazio libero, se c'è.", "macOS takes the whole chosen disk (what is there is erased). Off: only the free space, if any."),
+    ];
+    const chiedi = ["disco", "password", ...((!P.pronti && v.driver_intel) || (v.opengl && v.driver_intel) ? ["licenze"] : []), ...(d.wifi && !d.network_id && v.rete ? ["wifi"] : []), ...(!v.disco_intero ? ["posto"] : [])];
+    return { impostazioni: lista, chiedi, installa: { driver: { intel: v.driver_intel, metal: v.driver_intel && v.metal, opengl: v.driver_intel && v.opengl },
+             rete: v.rete, audio: v.audio, attesa: v.attesa, assistenza: v.assistenza, processori: v.processori ? "tutti" : "1", modo: v.disco_intero ? "intero" : "libero" } };
+  }
+  function pezzi(lingua) {
+    const d = P.driver, h = hardware(lingua), imp = impostazioni(lingua), v = valori || {};
+    const riga = (re) => ((h.righe.find(([k]) => re.test(k)) || [])[1] || "").replace(/\s*\[[0-9a-f:]+\]\s*$/i, "");
+    const dischi = P.dischi(lingua).map((x) => ({ tipo: "disco", nome: `${x.model} ${x.dev}`, cosa: x.ok ? L(lingua, "si può installare qui", "macOS can go here") : L(lingua, "niente", "nothing"),
+                                               stato: x.ok ? "da_scegliere" : "no", motivo: x.ok ? "" : x.why, interruttore: x.ok ? "disco_intero" : "" }));
+    if (!d.name) {
+      const tahoe = P.macos.status !== "blocked";
+      const cosa = L(lingua, "lo prepara HackMate per macOS Tahoe 26", "HackMate prepares it for macOS Tahoe 26");
+      const no = L(lingua, "su questo computer non c'è un sistema che si possa installare", "no system can be installed on this computer");
+      return [["processore", h.processore], ["grafica", h.grafica], ["rete", riga(/rete cablata|wired/i)], ["audio", riga(/^audio/i)]]
+        .filter(([, n]) => n && n !== "—").map(([tipo, nome]) => ({ tipo, nome, cosa: tahoe ? cosa : "", stato: tahoe ? "si" : "no", motivo: tahoe ? "" : no, interruttore: "" }));
+    }
+    const out = [
+      { tipo: "processore", nome: h.processore.split(" · ")[0], cosa: v.processori ? L(lingua, `tutti i ${d.cpu.threads} processori`, `all ${d.cpu.threads} processors`) : L(lingua, "un processore", "one processor"), stato: "si", motivo: "", interruttore: "processori" },
+      { tipo: "grafica", nome: d.name, cosa: v.driver_intel ? (v.metal ? L(lingua, "driver grafici con Metal", "graphics drivers with Metal") : L(lingua, "driver grafici", "graphics drivers")) + (v.opengl ? " + OpenGL" : "") : "",
+        stato: v.driver_intel ? "si" : "no", motivo: v.driver_intel ? "" : L(lingua, "spento nelle impostazioni", "turned off in the settings"), interruttore: "driver_intel" },
+      d.network_id ? { tipo: "rete", nome: d.network_name, cosa: L(lingua, "driver di rete", "network driver"), stato: v.rete ? "si" : "no", motivo: v.rete ? "" : L(lingua, "spento nelle impostazioni", "turned off in the settings"), interruttore: "rete" }
+        : { tipo: "rete", nome: riga(/rete cablata|wired/i) || L(lingua, "nessuna scheda", "no card"), cosa: "", stato: "no", motivo: L(lingua, "vanno gli adattatori USB-Ethernet", "USB-Ethernet adapters work"), interruttore: "" },
+      d.wifi ? { tipo: "wifi", nome: d.wifi_name, cosa: L(lingua, "driver Wi-Fi", "Wi-Fi driver"), stato: v.rete ? "si" : "no", motivo: v.rete ? "" : L(lingua, "spento nelle impostazioni", "turned off in the settings"), interruttore: "rete" }
+        : { tipo: "wifi", nome: L(lingua, "nessuna scheda Wi-Fi", "no Wi-Fi card"), cosa: "", stato: "no", motivo: L(lingua, "non c'è", "not present"), interruttore: "" },
+      { tipo: "audio", nome: d.audio_codec, cosa: L(lingua, "driver audio", "sound driver"), stato: v.audio ? "si" : "no", motivo: v.audio ? "" : L(lingua, "spento nelle impostazioni", "turned off in the settings"), interruttore: "audio" },
+    ];
+    return [...out, ...dischi];
+  }
+
   // il piano dell'installazione automatica, nella forma di hmlpiano.piano() (API.md di F36b)
   function piano(lingua) {
     const d = P.driver, ctl = controlli(lingua);
@@ -258,10 +311,12 @@ const FINTO = (() => {
       const chiedi = ["disco", "password", ...(P.pronti ? [] : ["licenze"]), ...(d.wifi && !d.network_id ? ["wifi"] : [])];
       const installa = { disco: disco.dev, modo: disco.modo, inizio: disco.inizio, fine: disco.fine,
                          driver: { intel: true, metal, opengl: false }, processori: d.cpu.default, assistenza: true };
+      const imp = impostazioni(lingua);
       return {
-        adatto: true, esito: P.checks.some((c) => c[0] === "warn") ? "avvisi" : "ok", strada: "anathema",
-        strada_perche: L(lingua, `macOS 27 è già pronto su questa chiavetta e la grafica ${d.name} ha i suoi driver.`,
-                         `macOS 27 is already ready on this stick and the ${d.name} graphics has its drivers.`),
+        adatto: true, esito: P.checks.some((c) => c[0] === "warn") ? "avvisi" : "ok", strada: "anathema", sistema: "macOS 27 Golden Gate (Anatema)",
+        impostazioni: imp.impostazioni, valori: { ...valori }, pezzi: pezzi(lingua),
+        strada_perche: L(lingua, `macOS 27 Golden Gate (Anatema) è già pronto su questa chiavetta e la grafica ${d.name} ha i suoi driver.`,
+                         `macOS 27 Golden Gate (Anatema) is already ready on this stick and the ${d.name} graphics has its drivers.`),
         driver: { intel: true, metal, opengl: false, scelta: metal ? "metal" : "schermo", pronti: !!P.pronti,
                   perche: metal ? L(lingua, "Metal è stato provato fino alla scrivania su un PC vero con questa grafica.", "Metal was tested up to the desktop on a real PC with this graphics.")
                     : L(lingua, "Metal è stato provato solo nel simulatore su questa grafica: si aggiunge solo nel modo per esperti.", "Metal was tested only in the simulator on this graphics: it is added only in the expert mode.") },
@@ -270,7 +325,7 @@ const FINTO = (() => {
                   : L(lingua, `Wi-Fi Intel ${d.wifi} con itlwm (mai provato con una scheda vera), più gli adattatori USB-Ethernet.`, `Intel Wi-Fi ${d.wifi} with itlwm (never tested with a real card), plus USB-Ethernet adapters.`) },
         audio: { driver: d.audio, perche: L(lingua, `${d.audio_codec}, per le prese della scheda madre.`, `${d.audio_codec}, for the motherboard's jacks.`) },
         processori: { valore: d.cpu.default, perche: L(lingua, `Tutti i ${d.cpu.threads}: Intel recente con contatore del tempo invariante.`, `All ${d.cpu.threads}: recent Intel with an invariant time counter.`) },
-        disco, assistenza: true, chiedi,
+        disco: { ...disco, modo: "intero" }, assistenza: true, chiedi: imp.chiedi,
         avvisi: profilo === "fisso630" ? [L(lingua, "Il monitor va collegato a una DisplayPort: le prese HDMI di questa scheda madre restano spente.", "Connect the monitor to a DisplayPort: this motherboard's HDMI outputs stay off.")] : [],
         esperti: [L(lingua, "Metal (provato solo nel simulatore)", "Metal (tested only in the simulator)"), L(lingua, "OpenGL accelerato (sperimentale)", "Accelerated OpenGL (experimental)")],
         installa,
@@ -279,15 +334,15 @@ const FINTO = (() => {
       };
     }
     if (P.macos.status !== "blocked") {
-      return { adatto: true, esito: "ok", strada: "hackmate",
-               strada_perche: L(lingua, `Per macOS 27 non c'è un driver per la ${P.grafica}; con ${P.macos.recommended} e OpenCore funziona da sola.`,
-                                `There is no macOS 27 driver for the ${P.grafica}; with ${P.macos.recommended} and OpenCore it works by itself.`),
+      return { adatto: true, esito: "ok", strada: "hackmate", sistema: "macOS Tahoe 26", pezzi: pezzi(lingua),
+               strada_perche: L(lingua, `Per macOS 27 Golden Gate (Anatema) non c'è un driver per la ${P.grafica}; con ${P.macos.recommended} e OpenCore funziona da sola.`,
+                                `There is no macOS 27 Golden Gate (Anatema) driver for the ${P.grafica}; with ${P.macos.recommended} and OpenCore it works by itself.`),
                driver: {}, rete: {}, audio: {}, processori: {}, disco: null, assistenza: false, chiedi: ["chiavetta"], avvisi: [], esperti: [], installa: null,
                macos_tahoe: P.macos.recommended };
     }
     return { adatto: false, esito: "non_adatto", strada: "",
-             strada_perche: L(lingua, "Su questo computer né macOS 27 né le versioni fino a Tahoe 26 possono partire così com'è.",
-                              "On this computer neither macOS 27 nor the versions up to Tahoe 26 can start as it is."),
+             strada_perche: L(lingua, "Su questo computer né macOS 27 Golden Gate (Anatema) né le versioni fino a Tahoe 26 possono partire così com'è.",
+                              "On this computer neither macOS 27 Golden Gate (Anatema) nor the versions up to Tahoe 26 can start as it is."),
              driver: {}, rete: {}, audio: {}, processori: {}, disco: null, assistenza: false, chiedi: [], avvisi: [], esperti: [], installa: null };
   }
 
@@ -334,12 +389,15 @@ const FINTO = (() => {
     const pi = piano(lingua), m = P.macos, sv = P.stambha;
     const consigliata = pi.strada || "";
     return { consigliata, strade: [
-      { id: "anathema", titolo: "macOS 27 · Anathema", esito: consigliata === "anathema" ? "consigliata" : "non_adatta", sperimentale: true,
+      { id: "anathema", titolo: "macOS 27 Golden Gate (Anatema)", sottotitolo: L(lingua, "su un disco di questo computer", "on a disk of this computer"),
+        info: L(lingua, "Usa Anathema, un progetto di ricerca. Alcuni driver sono stati provati solo in un simulatore.", "Uses Anathema, a research project. Some drivers were tested only in a simulator."), esito: consigliata === "anathema" ? "consigliata" : "non_adatta", sperimentale: true,
         perche: consigliata === "anathema" ? pi.strada_perche : L(lingua, "Anathema per ora guida solo la grafica integrata Intel.", "For now Anathema only drives Intel integrated graphics.") },
-      { id: "hackmate", titolo: L(lingua, "Fino a macOS Tahoe 26 · HackMate e OpenCore", "Up to macOS Tahoe 26 · HackMate and OpenCore"), sperimentale: false,
+      { id: "hackmate", titolo: "macOS Tahoe 26", sottotitolo: L(lingua, "con OpenCore, su una chiavetta", "with OpenCore, on a USB stick"), sperimentale: false,
+        info: L(lingua, "Si prepara con HackMate una chiavetta OpenCore su misura; poi macOS si installa da lì.", "HackMate prepares a tailored OpenCore stick; then macOS installs from it."),
         esito: m.status === "blocked" ? "non_adatta" : consigliata === "hackmate" ? "consigliata" : "possibile",
         perche: m.status === "blocked" ? L(lingua, "Ci sono ostacoli seri: leggi il rapporto.", "There are serious obstacles: read the report.") : L(lingua, `Per questo computer consiglio ${m.recommended}.`, `For this computer I recommend ${m.recommended}.`) },
-      { id: "stambha", titolo: "macOS 27 · Stambha", sperimentale: true, esito: sv === "ok" ? "possibile" : sv === "experimental" ? "sperimentale" : "non_adatta",
+      { id: "stambha", titolo: "macOS 27 Golden Gate (Anatema)", sottotitolo: L(lingua, "su una chiavetta, altro metodo di avvio", "on a USB stick, another way to start"), sperimentale: true,
+        info: L(lingua, "Usa Stambha, che traduce il macOS dei Mac con processore Apple: più lento, non sempre parte.", "Uses Stambha, which translates the Apple-processor Mac macOS: slower, does not always start."), esito: sv === "ok" ? "possibile" : sv === "experimental" ? "sperimentale" : "non_adatta",
         perche: sv === "ok" ? L(lingua, "Requisiti soddisfatti.", "Requirements met.") : sv === "experimental" ? L(lingua, "Si può provare, con una grafica sperimentale.", "It can be tried, with experimental graphics.") : L(lingua, "Questo computer non ha i requisiti.", "This computer does not qualify.") },
       { id: "soloefi", titolo: L(lingua, "Ho già macOS: solo la cartella EFI", "I already have macOS: only the EFI folder"), esito: "possibile", sperimentale: false,
         perche: L(lingua, "Prepara o controlla la cartella EFI di OpenCore.", "Prepares or checks the OpenCore EFI folder.") }] };
@@ -433,6 +491,19 @@ const FINTO = (() => {
       case "/api/driver": return driverEsteso(lingua);
       case "/api/piano": return piano(lingua);
       case "/api/controlli": return controlli(lingua);
+      case "/api/impostazioni":
+        if (corpo) {
+          const imp0 = impostazioni(lingua);
+          for (const [k, val] of Object.entries(c.valori || {})) {
+            const voce = imp0.impostazioni.find((x) => x.id === k);
+            if (!voce || typeof val !== "boolean") return no(lingua, "Interruttore sconosciuto.", "Unknown switch.", "interruttore");
+            if (!voce.modificabile && val !== voce.acceso) return no(lingua, "Questo non si può cambiare.", "This cannot be changed.", "non_modificabile");
+            valori[k] = val;
+          }
+          return { ok: true, ...impostazioni(lingua) };
+        }
+        return impostazioni(lingua);
+      case "/api/pezzi": return pezzi(lingua);
       case "/api/controlli/rifai": return { ok: true };
       case "/api/accesso": return { utente: "anathema", password_proposta: "Hackmate2026!", minimo: 8, massimo: 64, tastiera_italiana: lingua === "it",
                                     utente_modificabile: true,
@@ -447,6 +518,7 @@ const FINTO = (() => {
         return { utente: (a.accesso && a.accesso.utente) || "anathema", password: a.password || "Hackmate2026!", quale: a.password && a.password !== "Hackmate2026!" ? "scelta" : "base" };
       }
       case "/api/driver/prepara":
+        if (c.usa_impostazioni && !(impostazioni(lingua).chiedi || []).includes("licenze")) return { ok: true };
         if (c.licenze !== "AGREE") return { ok: false, codice: "licenze", errore: L(lingua, "Servono le licenze.", "The licenses are needed."), domanda: "" };
         inst = { inizio: Date.now(), passi: [["intel-scarica", 4], ["intel-driver", 2]], scelta: { driver: {} } };
         return { ok: true };
@@ -500,7 +572,7 @@ const FINTO = (() => {
       case "/api/processori/dischi": return { dischi: dischiMacos27(lingua, false), danneggiati: [] };
       case "/api/pause/dischi": return dischiMacos27(lingua, true);
       case "/api/processori":
-        return { ok: true, messaggio: L(lingua, "Fatto: alla prossima accensione macOS 27 parte con un processore. Ora riavvia e togli la chiavetta.", "Done: at the next start macOS 27 boots with one processor. Now restart and unplug the stick.") };
+        return { ok: true, messaggio: L(lingua, "Fatto: alla prossima accensione macOS 27 Golden Gate (Anatema) parte con un processore. Ora riavvia e togli la chiavetta.", "Done: at the next start macOS 27 Golden Gate (Anatema) boots with one processor. Now restart and unplug the stick.") };
       case "/api/pause":
         if (!c.conferma) return { ok: false, codice: "conferma", errore: "", domanda: "" };
         return { ok: true, messaggio: L(lingua, "Fatto. Ora riavvia e togli la chiavetta.", "Done. Now restart and unplug the stick.") };
@@ -527,7 +599,7 @@ const FINTO = (() => {
         if (assist) assist.risposta = c.si ? "si" : "no";
         return { ok: true, vai: c.si ? "vai-computer" : "" };
       case "/api/assistenza/copia":
-        return { ok: true, messaggio: L(lingua, "HackMate Assistenza è sulla chiavetta. Da macOS 27 trascinalo in Applicazioni.", "HackMate Assistance is on the stick. From macOS 27 drag it into Applications.") };
+        return { ok: true, messaggio: L(lingua, "HackMate Assistenza è sulla chiavetta. Da macOS 27 Golden Gate (Anatema) trascinalo in Applicazioni.", "HackMate Assistance is on the stick. From macOS 27 Golden Gate (Anatema) drag it into Applications.") };
       case "/api/riavvia": return { ok: true };
       default:
         throw new Error("percorso sconosciuto: " + via);

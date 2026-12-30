@@ -3,7 +3,7 @@
      node schermate.js CARTELLA [--piccole]   immagini di tutte le pagine principali (deviceScaleFactor 2), chiaro e
                                               scuro, una parte in inglese e a 1024x768; con --piccole le salva a
                                               grandezza naturale (1x), più leggere, per il repository
-     node schermate.js … --giro=NOME          solo un giro (automatica, licenze, portatile, esperti, tahoe, servizi, efi)
+     node schermate.js … --giro=NOME          solo un giro (automatica, licenze, portatile, esperti, tahoe, servizi, efi, semplice)
      node schermate.js --prova                solo i giri, senza immagini, avanti e indietro in tutti i percorsi: esce
                                               con 1 se la console ha errori o un giro non arriva dove deve
    Serve Playwright (require('playwright')) con Chromium. Nessun accesso a Internet: la pagina è servita da qui.
@@ -37,67 +37,80 @@ const GIRI = {
   automatica: { profilo: "nuc8", passi: [
     ["vista", "lingua"], ["clic", '[data-lingua-pag="__LINGUA__"]'], ["foto", "01-lingua"], ["tasto", "Enter"],
     ["vista", "home"], ["foto", "02-home-scelta"], ["tasto", "Enter"],
-    ["vista", "analisi"], ["attesa", 300], ["foto", "03-auto-piano"], ["tasto", "Enter"],
-    ["vista", "disco"], ["attesa", 200], ["foto", "04-auto-disco"], ["tasto", "Enter"],
-    ["vista", "accesso"], ["foto", "05-auto-utente-password"], ["tasto", "Enter"],
-    ["vista", "riepilogo"], ["scrivi", "#conferma", "sda"], ["foto", "06-auto-riepilogo"], ["tasto", "Enter"],
-    ["vista", "installazione"], ["js", "FINTO.imposta(9)"], ["attesa", 1400], ["foto", "07-installazione"],
-    ["js", "FINTO.imposta(1000)"], ["vista", "fine"], ["attesa", 300], ["foto", "08-fine"],
+    ["vista", "analisi"], ["attesa", 300], ["foto", "03-auto-computer"], ["tasto", "Enter"],
+    ["vista", "sistema"], ["attesa", 200], ["foto", "04-auto-sistema"], ["tasto", "Enter"],
+    ["vista", "disco"], ["attesa", 200], ["foto", "05-auto-disco"], ["tasto", "Enter"],
+    ["vista", "accesso"], ["foto", "06-auto-utente-password"], ["tasto", "Enter"],
+    ["vista", "impostazioni"], ["attesa", 300], ["foto", "07-auto-impostazioni"],
+    ["clic", '[data-info="metal"]'], ["js", "document.querySelector('[data-info=metal]').scrollIntoView({block: 'center'})"], ["foto", "08-auto-impostazioni-informazioni"],
+    ["scrivi", "#conferma", "sda"], ["foto", "09-auto-impostazioni-conferma"], ["tasto", "Enter"],
+    ["vista", "installazione"], ["js", "FINTO.imposta(9)"], ["attesa", 1400], ["foto", "10-installazione"],
+    ["js", "FINTO.imposta(1000)"], ["vista", "fine"], ["attesa", 300], ["foto", "11-fine"],
     ["tasto", "Escape"], ["vista", "fine"],
   ] },
   licenze: { profilo: "fisso630", passi: [
-    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "09-auto-piano-uhd630"], ["tasto", "Enter"],
-    ["vista", "disco"], ["tasto", "Enter"], ["vista", "accesso"], ["tasto", "Enter"],
-    ["vista", "licenze"], ["scrivi", "#licenze", "AGREE"], ["foto", "10-auto-licenze"], ["tasto", "Enter"], ["vista", "riepilogo"],
-    ["indietro-fino", "home"],
+    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "12-auto-computer-uhd630"], ["tasto", "Enter"],
+    ["vista", "sistema"], ["tasto", "Enter"], ["vista", "disco"], ["tasto", "Enter"], ["vista", "accesso"], ["tasto", "Enter"],
+    ["vista", "impostazioni"], ["attesa", 300], ["clic", '[data-azione="licenze-ok"]'], ["clic", '[data-info="licenze"]'],
+    ["js", "document.querySelector('[data-info=licenze]').scrollIntoView({block: 'center'})"], ["foto", "13-auto-impostazioni-licenze"],
+    ["scrivi", "#conferma", "nvme0n1"], ["tasto", "Enter"], ["vista", "installazione"], ["attesa", 500], ["foto", "13b-auto-driver-licenze"],
   ] },
   portatile: { profilo: "portatile", query: "&rete=no", passi: [
-    ["vista", "home"], ["clic", '[data-servizio="rete"]'], ["vista", "rete"], ["attesa", 400], ["foto", "11-rete-wifi"],
-    ["clic", '[data-rete="0"]'], ["scrivi", "#dlg-campo", "una-password-lunga"], ["tasto", "Enter"], ["attesa", 400], ["foto", "12-rete-collegata"],
-    ["tasto", "Escape"], ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "13-auto-piano-portatile"],
-    ["tasto", "Enter"], ["vista", "disco"], ["tasto", "Enter"], ["vista", "accesso"], ["foto", "14-auto-accesso-wifi"],
+    ["vista", "home"], ["clic", '[data-servizio="rete"]'], ["vista", "rete"], ["attesa", 400], ["foto", "14-rete-wifi"],
+    ["clic", '[data-rete="0"]'], ["scrivi", "#dlg-campo", "una-password-lunga"], ["tasto", "Enter"], ["attesa", 400], ["foto", "15-rete-collegata"],
+    ["tasto", "Escape"], ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "16-auto-computer-portatile"],
+    ["tasto", "Enter"], ["vista", "sistema"], ["tasto", "Enter"], ["vista", "disco"], ["tasto", "Enter"], ["vista", "accesso"], ["tasto", "Enter"],
+    ["vista", "impostazioni"], ["attesa", 300], ["js", "document.querySelector('[data-opzione=wifiStessa]').scrollIntoView({block: 'center'})"], ["foto", "17-auto-impostazioni-portatile"],
     ["indietro-fino", "home"],
   ] },
   esperti: { profilo: "fisso530", passi: [
-    ["vista", "home"], ["clic", '[data-percorso="esperti"]'], ["foto", "15-home-esperti"], ["tasto", "Enter"],
-    ["vista", "sistema"], ["attesa", 200], ["foto", "16-esperti-sistema"], ["tasto", "Enter"],
-    ["vista", "computer"], ["foto", "17-esperti-computer"], ["tasto", "Enter"],
-    ["vista", "disco"], ["clic", '[data-modo="partizione"]'], ["foto", "18-esperti-disco-partizione"], ["clic", '[data-modo="libero"]'], ["tasto", "Enter"],
-    ["vista", "grafica"], ["foto", "19-esperti-grafica"], ["tasto", "Enter"],
-    ["vista", "rete-mac"], ["scrivi", "#wifi-nome", "Rete-di-casa"], ["scrivi", "#wifi-pass", "una-password-lunga"], ["foto", "20-esperti-rete-audio"], ["tasto", "Enter"],
-    ["vista", "accesso"], ["scrivi", "#password", "Una-mia-password!"], ["foto", "21-esperti-avvio-accesso"], ["tasto", "Enter"],
-    ["vista", "riepilogo"], ["scrivi", "#conferma", "nvme0n1"], ["foto", "22-esperti-riepilogo"],
+    ["vista", "home"], ["clic", '[data-percorso="esperti"]'], ["foto", "18-home-esperti"], ["tasto", "Enter"],
+    ["vista", "sistema"], ["attesa", 200], ["foto", "19-esperti-sistema"], ["tasto", "Enter"],
+    ["vista", "computer"], ["foto", "20-esperti-computer"], ["tasto", "Enter"],
+    ["vista", "disco"], ["clic", '[data-modo="partizione"]'], ["foto", "21-esperti-disco-partizione"], ["clic", '[data-modo="libero"]'], ["tasto", "Enter"],
+    ["vista", "grafica"], ["foto", "22-esperti-grafica"], ["tasto", "Enter"],
+    ["vista", "rete-mac"], ["scrivi", "#wifi-nome", "Rete-di-casa"], ["scrivi", "#wifi-pass", "una-password-lunga"], ["foto", "23-esperti-rete-audio"], ["tasto", "Enter"],
+    ["vista", "accesso"], ["scrivi", "#password", "Una-mia-password!"], ["foto", "24-esperti-avvio-accesso"], ["tasto", "Enter"],
+    ["vista", "riepilogo"], ["clic", '[data-azione="licenze-ok"]'], ["scrivi", "#conferma", "nvme0n1"], ["foto", "25-esperti-riepilogo"],
     ["indietro-fino", "home"],
   ] },
   tahoe: { profilo: "rx570", passi: [
-    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "23-tahoe-piano"], ["tasto", "Enter"],
-    ["vista", "chiavetta"], ["clic", '[data-usb="sdc"]'], ["foto", "24-tahoe-chiavetta"], ["tasto", "Enter"],
-    ["attesa", 300], ["foto", "25-tahoe-conferma"], ["clic", '[data-r="si"]'],
-    ["vista", "riepilogo-t"], ["foto", "26-tahoe-riepilogo"], ["tasto", "Enter"],
-    ["vista", "strumento"], ["foto", "27-tahoe-hackmate"], ["tasto", "Enter"], ["attesa", 300], ["foto", "28-tahoe-hackmate-aperto"],
-    ["vista", "dopo"], ["attesa", 300], ["foto", "29-tahoe-dopo"],
+    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "26-tahoe-computer"], ["tasto", "Enter"],
+    ["vista", "sistema"], ["attesa", 200], ["foto", "27-tahoe-sistema"], ["tasto", "Enter"],
+    ["vista", "chiavetta"], ["clic", '[data-usb="sdc"]'], ["foto", "28-tahoe-chiavetta"], ["tasto", "Enter"],
+    ["attesa", 300], ["foto", "29-tahoe-conferma"], ["clic", '[data-r="si"]'],
+    ["vista", "riepilogo-t"], ["foto", "30-tahoe-riepilogo"], ["tasto", "Enter"],
+    ["vista", "strumento"], ["foto", "31-tahoe-hackmate"], ["tasto", "Enter"], ["attesa", 300], ["foto", "32-tahoe-hackmate-aperto"],
+    ["vista", "dopo"], ["attesa", 300], ["foto", "33-tahoe-dopo"],
   ] },
   servizi: { profilo: "nonadatto", passi: [
-    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "30-non-adatto"],
-    ["clic", '[data-servizio="rapporto"]'], ["vista", "rapporto"], ["attesa", 300], ["foto", "31-rapporto"],
+    ["vista", "home"], ["tasto", "Enter"], ["vista", "analisi"], ["attesa", 300], ["foto", "34-non-adatto"],
+    ["clic", '[data-servizio="rapporto"]'], ["vista", "rapporto"], ["attesa", 300], ["foto", "35-rapporto"],
     ["clic", '[data-salva="/dev/sdc1"]'], ["clic", '[data-azione="salva-rapporto"]'], ["attesa", 300],
-    ["js", "document.querySelector('#salva-rapporto').scrollIntoView()"], ["foto", "32-rapporto-salvato"],
-    ["clic", '[data-servizio="assistenza"]'], ["vista", "assistenza"], ["attesa", 300], ["foto", "33-assistenza-spenta"],
-    ["clic", '[data-azione="assist-avvia"]'], ["attesa", 300], ["foto", "34-assistenza-codice"],
-    ["attesa", 2400], ["foto", "35-assistenza-collegata"], ["attesa", 6800], ["foto", "36-assistenza-domanda"], ["clic", '[data-r="no"]'],
-    ["clic", '[data-servizio="strumenti"]'], ["vista", "strumenti"], ["foto", "37-strumenti"],
-    ["clic", '[data-strumento="processori"]'], ["attesa", 300], ["foto", "38-strumenti-processori"], ["tasto", "Escape"],
+    ["js", "document.querySelector('#salva-rapporto').scrollIntoView()"], ["foto", "36-rapporto-salvato"],
+    ["clic", '[data-servizio="assistenza"]'], ["vista", "assistenza"], ["attesa", 300], ["foto", "37-assistenza-spenta"],
+    ["clic", '[data-azione="assist-avvia"]'], ["attesa", 300], ["foto", "38-assistenza-codice"],
+    ["attesa", 2400], ["foto", "39-assistenza-collegata"], ["attesa", 6800], ["foto", "40-assistenza-domanda"], ["clic", '[data-r="no"]'],
+    ["clic", '[data-servizio="strumenti"]'], ["vista", "strumenti"], ["foto", "41-strumenti"],
+    ["clic", '[data-strumento="processori"]'], ["attesa", 300], ["foto", "42-strumenti-processori"], ["tasto", "Escape"],
     ["tasto", "Escape"], ["vista", "analisi"], ["indietro-fino", "home"],
   ] },
   efi: { profilo: "fisso530", passi: [
     ["vista", "home"], ["clic", '[data-percorso="esperti"]'], ["tasto", "Enter"], ["vista", "sistema"], ["clic", '[data-strada="soloefi"]'], ["tasto", "Enter"],
-    ["vista", "computer"], ["tasto", "Enter"], ["vista", "efi"], ["clic", '[data-efi-dove="/dev/nvme0n1p1"]'], ["foto", "39-efi-controlla"], ["tasto", "Enter"],
-    ["vista", "efi-fine"], ["attesa", 200], ["foto", "40-efi-esito"], ["indietro-fino", "home"],
+    ["vista", "computer"], ["tasto", "Enter"], ["vista", "efi"], ["clic", '[data-efi-dove="/dev/nvme0n1p1"]'], ["foto", "43-efi-controlla"], ["tasto", "Enter"],
+    ["vista", "efi-fine"], ["attesa", 200], ["foto", "44-efi-esito"], ["indietro-fino", "home"],
   ] },
   stambha: { profilo: "rx570", passi: [
     ["vista", "home"], ["clic", '[data-percorso="esperti"]'], ["tasto", "Enter"], ["vista", "sistema"], ["clic", '[data-strada="stambha"]'], ["tasto", "Enter"],
     ["attesa", 300], ["clic", '[data-r="si"]'], ["vista", "computer"], ["tasto", "Enter"], ["vista", "internet"], ["tasto", "Enter"],
     ["vista", "chiavetta"], ["indietro-fino", "home"],
+  ] },
+  // l'installatore semplice di macOS 27 (F35a), invariato, nella sua pagina
+  semplice: { profilo: "fisso530", pagina: "semplice.html", passi: [
+    ["vista", "benvenuto"], ["attesa", 300], ["foto", "45-semplice-benvenuto"], ["tasto", "Enter"], ["vista", "computer"], ["tasto", "Enter"],
+    ["vista", "disco"], ["attesa", 200], ["tasto", "Enter"], ["vista", "opzioni"], ["tasto", "Enter"], ["vista", "riepilogo"],
+    ["scrivi", "#conferma", "nvme0n1"], ["foto", "46-semplice-riepilogo"], ["tasto", "Enter"], ["vista", "installazione"],
+    ["js", "FINTO.imposta(1000)"], ["vista", "fine"],
   ] },
 };
 
@@ -111,7 +124,7 @@ async function giro(browser, base, nome, { tema, lingua, larghezza, altezza, sca
   page.on("pageerror", (e) => errori.push(`eccezione: ${e.message}`));
   page.on("requestfailed", (r) => errori.push(`richiesta fallita: ${r.url()}`));
   const conLingua = g.passi[0][1] === "lingua" ? "" : `&lingua=${lingua}`;
-  await page.goto(`${base}/?finto=1&veloce=1&tema=${tema}&profilo=${g.profilo}${g.query || ""}${conLingua}`);
+  await page.goto(`${base}/${g.pagina || ""}?finto=1&veloce=1&tema=${tema}&profilo=${g.profilo}${g.query || ""}${conLingua}`);
   await page.evaluate(() => document.fonts.ready);
   const fatte = [];
   const vista = () => page.$eval(".vista", (v) => v.dataset.passo).catch(() => "");
@@ -163,12 +176,12 @@ async function giro(browser, base, nome, { tema, lingua, larghezza, altezza, sca
       : [
         ...Object.keys(GIRI).filter((n) => n !== "stambha").map((nome) => ({ nome, tema: "chiaro", lingua: "it", ...grande })),
         ...["automatica", "esperti", "tahoe", "servizi"].map((nome) => ({ nome, tema: "scuro", lingua: "it", ...grande,
-          solo: ["02-home-scelta", "03-auto-piano", "04-auto-disco", "06-auto-riepilogo", "07-installazione", "08-fine", "16-esperti-sistema", "19-esperti-grafica",
-                 "23-tahoe-piano", "29-tahoe-dopo", "31-rapporto", "34-assistenza-codice", "37-strumenti"] })),
-        { nome: "automatica", tema: "chiaro", lingua: "en", ...grande, suffisso: "-en", solo: ["01-lingua", "02-home-scelta", "03-auto-piano", "06-auto-riepilogo"] },
-        { nome: "servizi", tema: "scuro", lingua: "en", ...grande, suffisso: "-en", solo: ["31-rapporto", "35-assistenza-collegata"] },
-        { nome: "automatica", tema: "chiaro", lingua: "it", larghezza: 1024, altezza: 768, scala: 1, suffisso: "-1024", solo: ["02-home-scelta", "03-auto-piano", "04-auto-disco"] },
-        { nome: "esperti", tema: "scuro", lingua: "en", larghezza: 1024, altezza: 768, scala: 1, suffisso: "-1024-en", solo: ["16-esperti-sistema", "19-esperti-grafica"] },
+          solo: ["02-home-scelta", "03-auto-computer", "04-auto-sistema", "05-auto-disco", "07-auto-impostazioni", "09-auto-impostazioni-conferma", "10-installazione",
+                 "11-fine", "19-esperti-sistema", "22-esperti-grafica", "26-tahoe-computer", "33-tahoe-dopo", "35-rapporto", "38-assistenza-codice", "41-strumenti"] })),
+        { nome: "automatica", tema: "chiaro", lingua: "en", ...grande, suffisso: "-en", solo: ["01-lingua", "02-home-scelta", "03-auto-computer", "04-auto-sistema", "07-auto-impostazioni"] },
+        { nome: "servizi", tema: "scuro", lingua: "en", ...grande, suffisso: "-en", solo: ["35-rapporto", "39-assistenza-collegata"] },
+        { nome: "automatica", tema: "chiaro", lingua: "it", larghezza: 1024, altezza: 768, scala: 1, suffisso: "-1024", solo: ["02-home-scelta", "03-auto-computer", "07-auto-impostazioni"] },
+        { nome: "esperti", tema: "scuro", lingua: "en", larghezza: 1024, altezza: 768, scala: 1, suffisso: "-1024-en", solo: ["19-esperti-sistema", "22-esperti-grafica"] },
       ];
     const soloGiro = (process.argv.find((x) => x.startsWith("--giro=")) || "").slice(7);
     for (const g of giri.filter((x) => !soloGiro || x.nome === soloGiro)) {
