@@ -3,7 +3,7 @@
 ObjC.import('Foundation');
 ObjC.import('Metal');
 function run() {
-  var out = [];
+  var out = { push: function (r) { console.log(r); } };   // riga per riga: una texture rifiutata fa abortire il processo
   var tutti;
   try { ObjC.bindFunction('MTLCopyAllDevices', ['id', []]); tutti = $.MTLCopyAllDevices(); } catch (e) { return 'MTLCopyAllDevices: ' + e; }
   var n = tutti ? tutti.count : 0;
@@ -32,7 +32,7 @@ function run() {
     }
     out.push('supportsFamily: ' + s.join(' '));
     try { out.push('classe: ' + ObjC.unwrap(d.className)); } catch (e) {}
-    var fmt = [['BGR10A2Unorm', 94], ['RGB10A2Unorm', 90], ['BGR10_XR', 554], ['BGRA10_XR', 552], ['RGBA16Float', 115]];
+    var fmt = [['BGR10A2Unorm', 94], ['RGB10A2Unorm', 90], ['RGBA16Float', 115], ['BGRA10_XR', 552], ['BGR10_XR', 554]];   // le XR per ultime: possono far abortire
     for (var f = 0; f < fmt.length; f++) {
       try {
         var desc = $.MTLTextureDescriptor.texture2DDescriptorWithPixelFormatWidthHeightMipmapped(fmt[f][1], 64, 64, false);
@@ -42,5 +42,5 @@ function run() {
       } catch (e) { out.push('texture ' + fmt[f][0] + ': errore ' + e); }
     }
   }
-  return out.join('\n');
+  return 'fine';
 }
