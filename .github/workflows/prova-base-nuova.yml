@@ -764,7 +764,7 @@ jobs:
       - name: "F41d: che cosa controllano GetMTLTexture, validateWithDevice: e il driver Intel prima di fermarsi (solo testo)"
         if: ${{ always() && (matrix.parte == 'texture' || contains(matrix.parte, '-tex')) }}
         run: |
-          cd /work; [ -f mac.raw ] && [ -x /work/strumenti-015/bin/anathema-media ] || exit 0; mkdir -p /work/rapporto
+          cd /work 2>/dev/null || exit 0; [ -f mac.raw ] && [ -x /work/strumenti-015/bin/anathema-media ] || exit 0; mkdir -p /work/rapporto
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
           if [ -s HMLMetal.log ]; then echo "== righe delle texture dell'adattatore in WindowServer"; grep -a 'texture' HMLMetal.log | cut -c1-300 | head -150 | tee /work/rapporto/texture-windowserver.txt; fi
           [ $PARTE = texture ] || exit 0      # l'analisi si fa una volta, nella parte texture

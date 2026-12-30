@@ -9,7 +9,10 @@
  *             detto nil; le IOSurface create nel processo (fourcc); i metodi del descrittore di macOS 27 (solo i nomi)
  *   ripiego   prima di chiamare il driver corregge, su una copia del descrittore, le cose che un driver per Intel non può
  *             conoscere (tutte le regole qui sotto), e lo scrive la prima volta per ogni regola. Metal resta acceso.
- *   oppure solo alcune regole: memoria (senza memoria -> privata; condivisa -> gestita, solo texture senza IOSurface),
+ *             validazione: per le texture fatte da un MTLBuffer (Meteo: validateTextureDescriptor(desc, buffer, device)
+ *             del driver chiama -[MTLTextureDescriptorInternal validateWithDevice:] di macOS 27) la memoria condivisa
+ *             si fa vedere come gestita solo durante la validazione, poi si rimette com'era (il buffer resta condiviso)
+ *   oppure solo alcune regole: validazione, memoria (senza memoria -> privata; condivisa -> gestita, solo texture senza IOSurface),
  *             uso (toglie i bit d'uso sconosciuti), compressione (con perdita -> senza), formato (formati solo Apple ->
  *             uno con gli stessi byte per punto)
  * Nessun file Apple: solo il runtime Objective-C e i nomi pubblici dei metodi di Metal.
@@ -18,7 +21,8 @@ extern long read(int, void *, size_t);
 extern uint32_t IOSurfaceGetPixelFormat(void *);
 extern void *IOSurfaceCreate(void *);
 
-static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_letto;
+static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_val, tx_letto;
+static __thread int tx_da_buffer; /* dentro newTextureWithDescriptor:offset:bytesPerRow: di un buffer, in questo filo */
 static unsigned tx_righe;
 #define TX_RIGHE 120
 
@@ -91,8 +95,9 @@ static void tx_leggi(void)
 	tx_uso = tutto || tx_parola(e, "uso");
 	tx_compr = tutto || tx_parola(e, "compressione");
 	tx_fmt = tutto || tx_parola(e, "formato");
-	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt)
-		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt) ? "ripiego acceso" : "ripiego spento");
+	tx_val = tutto || tx_parola(e, "validazione");
+	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val)
+		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt || tx_val) ? "ripiego acceso" : "ripiego spento");
 }
 
 /* ---------- lettura del descrittore ---------- */
@@ -189,11 +194,11 @@ static unsigned long tx_formato_intel(unsigned long f)
 	default: return f;
 	}
 }
-static int tx_ripiego(void) { return tx_mem || tx_uso || tx_compr || tx_fmt; }
+static int tx_ripiego(void) { return tx_mem || tx_uso || tx_compr || tx_fmt || tx_val; }
 /* una copia corretta del descrittore (da rilasciare), oppure 0 se non c'è niente da cambiare */
 static id tx_ripara(id d, int su_superficie)
 {
-	if (!tx_ripiego() || !d) return 0;
+	if (!(tx_mem || tx_uso || tx_compr || tx_fmt) || !d) return 0;
 	unsigned long mem = tx_get(d, "storageMode", 2), uso = tx_get(d, "usage", 0), co = tx_get(d, "compressionType", 0);
 	unsigned long f = tx_get(d, "pixelFormat", 0);
 	unsigned long nmem = mem, nuso = uso, nco = co, nf = f;
@@ -265,6 +270,10 @@ static void tx_prima(const char *dove, id d)
 	tx_metodi_descrittore(d); id c = tx_ripara(d, 0); tx_prima(tx_dove[i], c ? c : d); \
 	id r = ((id (*)(id, SEL, id, u64_, u64_))tx_orig[i])(self, s, c ? c : d, a, b); \
 	tx_scrivi(tx_dove[i], c ? c : d, 0, r, c != 0); tx_rilascia(c); return r; }
+#define TX_D(i) static id tx_d##i(id self, SEL s, id d, u64_ a, u64_ b) { \
+	tx_metodi_descrittore(d); id c = tx_ripara(d, 1); tx_prima(tx_dove[i], c ? c : d); \
+	tx_da_buffer++; id r = ((id (*)(id, SEL, id, u64_, u64_))tx_orig[i])(self, s, c ? c : d, a, b); tx_da_buffer--; \
+	tx_scrivi(tx_dove[i], c ? c : d, 0, r, c != 0); tx_rilascia(c); return r; }
 /* viste: il formato e poi fino a 6 parole (tipo, livelli, strati, canali) passate così come arrivano */
 #define TX_V(i) static id tx_v##i(id self, SEL s, u64_ f, u64_ a, u64_ b, u64_ c, u64_ d, u64_ e, u64_ g) { \
 	u64_ nf = tx_fmt ? tx_formato_intel(f) : f; if (nf != f) tx_detta(20, "formato della vista", f, nf); \
@@ -275,7 +284,33 @@ static void tx_prima(const char *dove, id d)
 		tx_x(&t, tx_get(self, "usage", 0)); tx_s(&t, r ? " -> vista" : " -> NIL"); \
 		if (tx_nuovo(t.b) || !r) { tx_righe++; scrivi(t.b, "", ""); } } \
 	return r; }
-TX_A(0) TX_A(1) TX_A(2) TX_B(3) TX_C(4) TX_C(5) TX_V(6) TX_V(7) TX_V(8)
+TX_A(0) TX_A(1) TX_A(2) TX_B(3) TX_C(4) TX_D(5) TX_V(6) TX_V(7) TX_V(8)
+
+/* -[MTLTextureDescriptorInternal validateWithDevice:] di macOS 27, chiamata dal driver: per una texture da buffer con
+   memoria condivisa (che Metal rifiuta alle texture su un dispositivo che non le sa fare, ma che il driver Intel per le
+   texture lineari usa da sempre) la validazione vede «gestita»; il descrittore torna subito com'era */
+static IMP tx_val_orig;
+static u64_ tx_valida(id self, SEL s, id dev)
+{
+	unsigned long mem = 99, opz = 0;
+	int cambiato = 0;
+	if (tx_da_buffer) {
+		mem = tx_get(self, "storageMode", 99);
+		opz = tx_get(self, "resourceOptions", 0);
+		if (tx_val && mem == 0) {
+			tx_set(self, "setResourceOptions:", (opz & ~0xf0ul) | 0x10ul);
+			tx_set(self, "setStorageMode:", 1);
+			cambiato = 1;
+			tx_detta(21, "validazione della texture da buffer: memoria", 0, 1);
+		}
+	}
+	u64_ r = ((u64_ (*)(id, SEL, id))tx_val_orig)(self, s, dev);
+	if (cambiato) {
+		tx_set(self, "setResourceOptions:", opz);
+		tx_set(self, "setStorageMode:", mem);
+	}
+	return r;
+}
 
 static void *tx_presi[TX_POSTI];
 static void tx_trappola(const char *classe, const char *sel, int posto, IMP nuova, const char *dove)
@@ -305,7 +340,15 @@ static void tx_installa(void)
 	tx_trappola("MTLIGAccelHeap", "newTextureWithDescriptor:", 2, (IMP)tx_a2, "heap");
 	tx_trappola("MTLIGAccelDevice", "newTextureWithDescriptor:iosurface:plane:", 3, (IMP)tx_b3, "dispositivo iosurface");
 	tx_trappola("MTLIGAccelHeap", "newTextureWithDescriptor:offset:", 4, (IMP)tx_c4, "heap offset");
-	tx_trappola("MTLIGAccelBuffer", "newTextureWithDescriptor:offset:bytesPerRow:", 5, (IMP)tx_c5, "buffer");
+	tx_trappola("MTLIGAccelBuffer", "newTextureWithDescriptor:offset:bytesPerRow:", 5, (IMP)tx_d5, "buffer");
+	Class vd = objc_getClass("MTLTextureDescriptorInternal");
+	void *vm = vd ? class_getInstanceMethod(vd, sel_registerName("validateWithDevice:")) : 0;
+	if (vm && tx_val) {
+		tx_val_orig = method_getImplementation(vm);
+		method_setImplementation(vm, (IMP)tx_valida);
+		scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal presa (validazione)", "", "");
+	} else if (tx_val)
+		scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal NON trovata", "", "");
 	tx_trappola("MTLIGAccelTexture", "newTextureViewWithPixelFormat:", 6, (IMP)tx_v6, "vista");
 	tx_trappola("MTLIGAccelTexture", "newTextureViewWithPixelFormat:textureType:levels:slices:", 7, (IMP)tx_v7, "vista completa");
 	tx_trappola("MTLIGAccelTexture", "newTextureViewWithPixelFormat:textureType:levels:slices:swizzle:", 8, (IMP)tx_v8, "vista con canali");

@@ -137,9 +137,13 @@ struct caso {
 	unsigned vista;  /* formato di una vista (newTextureViewWithPixelFormat:), 0 nessuna */
 	int riempi;      /* un passaggio di disegno che pulisce la texture con un colore (come SurfaceColorFill) */
 	int condivisa;   /* newSharedTextureWithDescriptor: */
+	int bpr;         /* texture da un MTLBuffer (newTextureWithDescriptor:offset:bytesPerRow:): byte per riga, 0 nessuno */
+	int boff;        /* offset nel buffer */
+	int bmem;        /* modo di memoria del buffer */
 };
 #define T2D 2
 #define BASE(n, f, u, m) {n, f, u, m, T2D, 64, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0}
+#define BUF(n, f, u, m, w, r, o, bm) {n, f, u, m, T2D, w, 64, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0, r, o, bm}
 #define SURF(n, f, u, m, cc, b, r) {n, f, u, m, T2D, 1600, 900, 1, 1, 1, 1, -1, -1, 0, -1, cc, b, 0, r, 0}
 static const struct caso CASI[] = {
 	/* formati, memoria privata, uso disegno e lettura */
@@ -218,6 +222,29 @@ static const struct caso CASI[] = {
 	SURF("IOSurface w40a BGRA10_XR", 552, 5, CONDIV, FCC('w', '4', '0', 'a'), 8, 1),
 	SURF("IOSurface RGBA RGBA8", 70, 5, CONDIV, FCC('R', 'G', 'B', 'A'), 4, 1),
 	SURF("IOSurface ar30 RGB10A2", 90, 5, CONDIV, FCC('a', 'r', '3', '0'), 4, 1),
+	/* texture da un MTLBuffer (Meteo, WeatherMaps: validateTextureDescriptor(desc, buffer, device) del driver) */
+	BUF("buffer R8Unorm", 10, 1, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer RGBA8Unorm", 70, 1, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer BGRA8Unorm", 80, 1, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer R16Float", 25, 1, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer R32Float", 55, 1, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer RG16Float", 65, 1, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer RGBA16Float", 115, 1, CONDIV, 64, 512, 0, CONDIV),
+	BUF("buffer RGBA32Float", 125, 1, CONDIV, 64, 1024, 0, CONDIV),
+	BUF("buffer RGBA8 memoria non scelta", 70, 1, -1, 64, 256, 0, CONDIV),
+	BUF("buffer RGBA8 gestita su buffer gestito", 70, 1, MAN, 64, 256, 0, MAN),
+	BUF("buffer RGBA8 privata su buffer privato", 70, 1, PRIV, 64, 256, 0, PRIV),
+	BUF("buffer RGBA8 gestita su buffer condiviso", 70, 1, MAN, 64, 256, 0, CONDIV),
+	BUF("buffer RGBA8 lettura e scrittura", 70, 3, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer RGBA8 disegno", 70, 5, CONDIV, 64, 256, 0, CONDIV),
+	BUF("buffer RGBA8 riga 400 (100 punti)", 70, 1, CONDIV, 100, 400, 0, CONDIV),
+	BUF("buffer RGBA8 riga 512 (100 punti)", 70, 1, CONDIV, 100, 512, 0, CONDIV),
+	BUF("buffer RGBA8 offset 16", 70, 1, CONDIV, 64, 256, 16, CONDIV),
+	BUF("buffer RGBA8 offset 256", 70, 1, CONDIV, 64, 256, 256, CONDIV),
+	BUF("buffer R8 riga 1000", 10, 1, CONDIV, 1000, 1000, 0, CONDIV),
+	BUF("buffer R8 riga 1024 (1000 punti)", 10, 1, CONDIV, 1000, 1024, 0, CONDIV),
+	{"buffer RGBA8 tipo TextureBuffer", 70, 1, CONDIV, 9, 4096, 1, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0, 16384, 0, CONDIV},
+	{"buffer RGBA8 tipo TextureBuffer memoria non scelta", 70, 1, -1, 9, 4096, 1, 1, 1, 1, 1, -1, -1, 0, -1, 0, 0, 0, 0, 0, 16384, 0, CONDIV},
 };
 #define NCASI ((int)(sizeof CASI / sizeof *CASI))
 
@@ -276,7 +303,8 @@ static int un_caso(int n)
 	if (c->campioni > 1) imposta(d, "setSampleCount:", c->campioni);
 	if (c->mip > 1) imposta(d, "setMipmapLevelCount:", c->mip);
 	imposta(d, "setUsage:", c->uso);
-	imposta(d, "setStorageMode:", c->mem);
+	if (c->mem >= 0) imposta(d, "setStorageMode:", c->mem);
+	else p("%s: memoria non scelta, il descrittore dice %lu", passo, ((unsigned long (*)(id, SEL))msg)(d, S("storageMode")));
 	if (c->compr >= 0) imposta(d, "setCompressionType:", c->compr);
 	if (c->gpuopt >= 0) imposta(d, "setAllowGPUOptimizedContents:", c->gpuopt);
 	if (c->traccia >= 0) imposta(d, "setHazardTrackingMode:", c->traccia);
@@ -285,7 +313,15 @@ static int un_caso(int n)
 		else p("%s: il descrittore non ha setSwizzle:", passo);
 	}
 	id t;
-	if (c->surf) {
+	if (c->bpr) {
+		unsigned long lun = (unsigned long)c->boff + (unsigned long)c->bpr * (unsigned long)c->h + 4096;
+		id b = ((id (*)(id, SEL, unsigned long, unsigned long))msg)(dev, S("newBufferWithLength:options:"), lun, (unsigned long)c->bmem << 4);
+		if (!b) { p("%d %s: buffer NON creato", n, c->nome); return 5; }
+		if (risponde(dev, "minimumLinearTextureAlignmentForPixelFormat:"))
+			p("%s: allineamento minimo per il formato %u: %lu", passo, c->fmt,
+			  ((unsigned long (*)(id, SEL, unsigned long))msg)(dev, S("minimumLinearTextureAlignmentForPixelFormat:"), c->fmt));
+		t = ((id (*)(id, SEL, id, unsigned long, unsigned long))msg)(b, S("newTextureWithDescriptor:offset:bytesPerRow:"), d, (unsigned long)c->boff, (unsigned long)c->bpr);
+	} else if (c->surf) {
 		id s = superficie(c);
 		if (!s) { p("%d %s: IOSurface NON creata", n, c->nome); return 5; }
 		t = ((id (*)(id, SEL, id, id, unsigned long))msg)(dev, S("newTextureWithDescriptor:iosurface:plane:"), d, s, 0);
@@ -328,6 +364,10 @@ static void ambiente(void)
 			    "areRasterOrderGroupsSupported", "areProgrammableSamplePositionsSupported", "isLowPower", "isHeadless"};
 	for (unsigned i = 0; i < sizeof si / sizeof *si; i++)
 		p("ambiente: %s = %s", si[i], risponde(dev, si[i]) ? (((int (*)(id, SEL))msg)(dev, S(si[i])) ? "sì" : "no") : "non risponde");
+	id d0 = msg(objc_getClass("MTLTextureDescriptor"), S("new"));
+	p("ambiente: descrittore nuovo: classe %s, memoria %lu, uso %lu, opzioni %lu", object_getClassName ? object_getClassName(d0) : "?",
+	  ((unsigned long (*)(id, SEL))msg)(d0, S("storageMode")), ((unsigned long (*)(id, SEL))msg)(d0, S("usage")),
+	  ((unsigned long (*)(id, SEL))msg)(d0, S("resourceOptions")));
 	if (risponde(dev, "readWriteTextureSupport"))
 		p("ambiente: readWriteTextureSupport = %ld", ((long (*)(id, SEL))msg)(dev, S("readWriteTextureSupport")));
 	for (int s = 2; s <= 8; s *= 2)
