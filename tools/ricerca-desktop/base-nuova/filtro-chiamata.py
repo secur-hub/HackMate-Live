@@ -58,6 +58,15 @@ class Simboli:
         for nome, (flags, val) in img.exports().items():
             if isinstance(val, int) and not (flags & 0x18):
                 tab.append((base + val, nome))
+        # senza il file .symbols: gli inizi delle funzioni (LC_FUNCTION_STARTS), chiamati «funzione_+0x...»
+        fs = img.command(0x26)
+        if fs is not None:
+            o, n = struct.unpack_from("<II", fs, 8)
+            dati, at, a = img.linkedit(o, n), 0, base
+            while at < len(dati) and dati[at]:
+                v, at = uleb(dati, at)
+                a += v
+                tab.append((a, f"funzione_{img.path.rsplit('/', 1)[-1]}+{a - base:#x}"))
         r = self.locali.get(img.address) or self.locali.get(img.address - self.cache.base)
         if r:
             start, n = r
@@ -69,6 +78,8 @@ class Simboli:
                 s = bytes(self.info[a:a + 512]).split(b"\0", 1)[0].decode("utf-8", "replace")
                 tab.append((val, s))
         tab.sort()
+        # a parità di indirizzo vince il nome vero (esportato o locale) sull'inizio di funzione
+        tab = [t for i, t in enumerate(tab) if not (t[1].startswith('funzione_') and ((i + 1 < len(tab) and tab[i + 1][0] == t[0]) or (i and tab[i - 1][0] == t[0])))]
         self.per_immagine[img.path] = (tab, [t[0] for t in tab])
         return self.per_immagine[img.path]
 
@@ -90,6 +101,17 @@ class Simboli:
         return tab[i] if i >= 0 else (ind - 256, "?")
 
 
+def uleb(d, at):
+    v = sh = 0
+    while True:
+        b = d[at]
+        at += 1
+        v |= (b & 0x7F) << sh
+        sh += 7
+        if b < 0x80:
+            return v, at
+
+
 def leggi_puntatore(cache, ind):
     try:
         return cache.pointer(ind)
@@ -105,6 +127,7 @@ def main(argv):
     sim = Simboli(cache, argv[2], argv[3])
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     md.detail = True
+    md.skipdata = True
     print(f"immagine {img.path.rsplit('/', 1)[-1]}, inizio {text.vmaddr:#x}, simboli locali {'sì' if sim.locali else 'no'}")
     for o in argv[5:]:
         rit = text.vmaddr + int(o, 16)
