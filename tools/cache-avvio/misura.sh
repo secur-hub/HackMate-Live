@@ -12,7 +12,7 @@
 set -uo pipefail
 MOT=$(cd "$1/motore" && pwd); L=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); O=$(mkdir -p "$3" && cd "$3" && pwd)
 Q=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); C=$T/cronometro
-GIRI=${GIRI:-3}; MODI=${MODI:-spento purge acceso anticipato}; PROGRAMMI=${PROGRAMMI:-notepad notepadpp 7zip paintnet libreoffice}
+GIRI=${GIRI:-3}; MODI=${MODI:-spento purge acceso anticipato}; PROGRAMMI=${PROGRAMMI:-notepad notepadpp 7zip sumatra libreoffice}
 export WINEPREFIX=$T/prefisso WINEMSYNC=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=fixme-all WINEDLLPATH_FIRST=$MOT/lib/wine-wined3d DOTNET_DISABLE_GUI_ERRORS=1
 [ "${CACHE_CARATTERI:-}" = si ] && export WINE_CACHE_CARATTERI=1
 WINE=$MOT/bin/wine WS=$MOT/bin/wineserver

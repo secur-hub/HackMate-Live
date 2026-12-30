@@ -24,7 +24,7 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   MOTORE_DA: "52749995713"        # wine-unito di F39 (commit 4146096)
-  PROGRAMMI: "notepad notepadpp 7zip paintnet libreoffice"
+  PROGRAMMI: "notepad notepadpp 7zip sumatra libreoffice"   # Paint.NET non si installa in Wine (il suo controllo dei file dice «danneggiati»)
   L: tools/programmi-windows/prove/freeware/elenco.tsv
 
 jobs:
