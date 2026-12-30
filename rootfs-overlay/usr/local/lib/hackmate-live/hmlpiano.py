@@ -25,6 +25,18 @@ WIRED = ("1", "re", "alc")
 NETWORK_CARD = {"1": "Intel", "re": "Realtek", "alc": "Killer/Atheros"}
 MACOS27, TAHOE = "macOS 27 Golden Gate (Anatema)", "macOS Tahoe 26"     # i nomi da mostrare
 
+
+def nome_hackmate(name: str) -> str:
+    """Il nome della versione che HackMate installa davvero, come lo consiglia hwprobe (doc["macos"]["recommended"]):
+    «macOS Sequoia (15)» → «macOS Sequoia 15», «macOS Ventura (13)» → «macOS Ventura 13». «macOS Tahoe 26» solo se è
+    davvero quella; senza consiglio, TAHOE (il massimo che HackMate prepara)."""
+    import re
+    name = " ".join(str(name or "").split())
+    if not name:
+        return TAHOE
+    name = re.sub(r"\s*\((\d+(?:\.\d+)?)\)$", r" \1", name)
+    return name if name.startswith("macOS") else f"macOS {name}"
+
 _CPU_WHY = {
     "one": ("c'è un solo thread", "there is only one thread"),
     "virtual": ("computer virtuale", "virtual machine"),
@@ -132,8 +144,9 @@ def _switch(sid: str, title: tuple[str, str], on: bool, can: bool, info: str) ->
     return {"id": sid, "titolo": L(*title), "acceso": bool(on), "modificabile": bool(can), "info": info}
 
 
-def impostazioni(plan: dict, cpu: dict, room: str, assist: bool, disco: dict) -> list[dict]:
-    """Gli interruttori della schermata «Impostazioni installazione» per macOS 27, accesi come vale per questo PC."""
+def impostazioni(plan: dict, cpu: dict, room: str, assist: bool, disco: dict, italiano: bool = True) -> list[dict]:
+    """Gli interruttori della schermata «Impostazioni installazione» per macOS 27, accesi come vale per questo PC.
+    italiano: macOS in italiano di base (macos_italian della guida: segue la lingua scelta nella guida)."""
     usable = intel_usable(plan)
     out = []
     if usable:
@@ -187,6 +200,13 @@ def impostazioni(plan: dict, cpu: dict, room: str, assist: bool, disco: dict) ->
                 f"Audio {plan.get('audio_codec') or ''}: altoparlanti, cuffie e l'uscita video. Provato nel simulatore.",
                 f"{plan.get('audio_codec') or ''} sound: speakers, headphones and the video output. Tested in the "
                 "simulator.")))
+        if plan.get("laptop"):
+            # come la guida: i driver da portatile vanno con i driver Intel; spenti, come la scelta «solo» (HML_PORTATILE=0)
+            out.append(_switch("portatile", ("Driver del portatile", "Laptop drivers"), True, True, L(
+                "Batteria, alimentatore, coperchio, tastiera e touchpad con i driver di Anathema. Provati solo nel "
+                "simulatore: se macOS si comporta male, spegnili e reinstalla.",
+                "Battery, charger, lid, keyboard and touchpad with Anathema's drivers. Tested only in the simulator: if "
+                "macOS misbehaves, switch them off and install again.")))
     all_cpu = str(cpu.get("default") or "1") == "tutti"
     why = L(*_CPU_WHY.get(cpu.get("why"), _CPU_WHY["old"]))
     out.append(_switch("processori", ("Tutti i processori", "All processors"), all_cpu, True, L(
@@ -199,6 +219,11 @@ def impostazioni(plan: dict, cpu: dict, room: str, assist: bool, disco: dict) ->
         "(vista su un PC vero). Si toglie anche dopo, dal menu F9 della guida.",
         "Without it, opening a program may freeze the screen for 10 seconds. The fix only shortens that wait (seen on a "
         "real PC). It can also be removed later, from the guide's F9 menu.")))
+    out.append(_switch("lingua_mac", ("macOS in italiano", "macOS in Italian"), italiano, True, L(
+        "Lingua italiana, paese Italia, fuso orario di Roma e, se in questa live usi la tastiera italiana, anche quella. "
+        "Spento: macOS in inglese, come esce dalla copia. Si cambia anche dopo, in Impostazioni di Sistema.",
+        "Italian language, Italy as region, Rome time zone and, if this live uses the Italian keyboard, that keyboard "
+        "too. Off: macOS in English, as it comes from the copy. It can also be changed later, in System Settings.")))
     if assist:
         out.append(_switch("assistenza", ("Assistenza a distanza", "Remote assistance"), True, True, L(
             "Se macOS 27 Golden Gate (Anatema) avrà problemi, potrai farti seguire a distanza anche da lì. Non parte da sola: resta spenta "
@@ -224,7 +249,8 @@ def pezzi(out: dict, plan: dict, nomi: dict, dischi: list[dict]) -> list[dict]:
     res = []
     gname = nomi.get("grafica") or (f"Intel {plan['name']}" if plan.get("name") else "")
     if route == "hackmate":
-        tahoe = L("lo prepara HackMate per macOS Tahoe 26", "HackMate prepares it for macOS Tahoe 26")
+        nome = out.get("sistema") or TAHOE
+        tahoe = L(f"lo prepara HackMate per {nome}", f"HackMate prepares it for {nome}")
         for tipo, name in (("processore", nomi.get("processore")), ("grafica", gname), ("rete", nomi.get("rete")),
                            ("wifi", nomi.get("wifi")), ("audio", nomi.get("audio") or plan.get("audio_codec"))):
             if name:
@@ -257,6 +283,12 @@ def pezzi(out: dict, plan: dict, nomi: dict, dischi: list[dict]) -> list[dict]:
                               "si" if wifi and on.get("rete") else "no",
                               "" if wifi else L("macOS 27 Golden Gate (Anatema) non ha un driver per questa scheda Wi-Fi",
                                                 "macOS 27 Golden Gate (Anatema) has no driver for this Wi-Fi card"), "rete" if wifi else ""))
+        if intel_usable(plan) and plan.get("laptop"):
+            res.append(_piece("portatile", L("Batteria, coperchio, tastiera e touchpad", "Battery, lid, keyboard and touchpad"),
+                              L("driver del portatile", "laptop drivers"),
+                              "si" if on.get("portatile") and on.get("driver_intel") else "no",
+                              "" if on.get("portatile") and on.get("driver_intel") else
+                              L("spento nelle impostazioni", "turned off in the settings"), "portatile"))
         aname = nomi.get("audio") or plan.get("audio_codec")
         if aname or plan.get("audio"):
             res.append(_piece("audio", aname or L("Audio", "Sound"),
@@ -291,6 +323,7 @@ def piano(dati: dict) -> dict:
     nomi = dati.get("nomi") or {}
     advice = doc.get("macos") or {}
     tahoe = (advice.get("recommended") or {}).get("name") or ""
+    hackmate = nome_hackmate(tahoe)            # la versione che HackMate installa su questo PC (non sempre Tahoe)
     tahoe_ok = advice.get("status") in ("ok", "compromise") and bool(tahoe) and doc.get("worst_level") != "block"
     pronto, uefi = bool(dati.get("pronto")), dati.get("uefi", True)
     intel_ok = intel_usable(plan)
@@ -298,7 +331,7 @@ def piano(dati: dict) -> dict:
     avvisi: list[str] = []
     out: dict = {"adatto": True, "esito": "ok", "strada": "", "sistema": "", "strada_perche": "", "driver": {},
                  "rete": {}, "audio": {}, "processori": {}, "disco": {}, "assistenza": bool(dati.get("assistenza")),
-                 "chiedi": [], "avvisi": avvisi, "esperti": [], "installa": {}, "macos_tahoe": tahoe,
+                 "chiedi": [], "avvisi": avvisi, "esperti": [], "installa": {}, "macos_tahoe": hackmate,
                  "impostazioni": [], "pezzi": []}
 
     # -- il sistema --------------------------------------------------------------------------------
@@ -309,9 +342,9 @@ def piano(dati: dict) -> dict:
                                  f"macOS 27 Golden Gate (Anatema) is ready on this stick and the Intel {plan.get('name', '')} graphics has its "
                                  "drivers.")
         if tahoe_ok:
-            out["esperti"].append(TAHOE)
+            out["esperti"].append(hackmate)
     elif tahoe_ok:
-        out.update(strada="hackmate", sistema=TAHOE)
+        out.update(strada="hackmate", sistema=hackmate)
         if plan.get("needs_mb"):
             why = L("per macOS 27 Golden Gate (Anatema) il BIOS dovrebbe riservare più memoria alla grafica",
                     "for macOS 27 Golden Gate (Anatema) the BIOS should reserve more memory for the graphics")
@@ -321,7 +354,7 @@ def piano(dati: dict) -> dict:
             why = L("il computer non è partito in UEFI", "the computer did not start in UEFI mode")
         else:
             why = L("macOS 27 Golden Gate (Anatema) non è pronto su questa chiavetta", "macOS 27 Golden Gate (Anatema) is not ready on this stick")
-        out["strada_perche"] = L(f"Consiglio macOS Tahoe 26: {why}.", f"I recommend macOS Tahoe 26: {why}.")
+        out["strada_perche"] = L(f"Consiglio {hackmate}: {why}.", f"I recommend {hackmate}: {why}.")
         if pronto and uefi and not plan.get("clash") and not intel_ok:
             out["esperti"].append(MACOS27)
     else:
@@ -345,7 +378,7 @@ def piano(dati: dict) -> dict:
     # -- macOS 27 ----------------------------------------------------------------------------------
     cpu = dati.get("cpu") or {}
     out["disco"] = scegli_disco(dati.get("dischi") or [])
-    out["impostazioni"] = impostazioni(plan, cpu, room, out["assistenza"], out["disco"])
+    out["impostazioni"] = impostazioni(plan, cpu, room, out["assistenza"], out["disco"], dati.get("italiano", True))
     if not plan.get("simulated"):
         avvisi.append(L("I driver di questa grafica non sono mai stati provati: lo schermo potrebbe restare nero.",
                         "The drivers for this graphics were never tested: the screen may stay black."))
@@ -362,8 +395,11 @@ def piano(dati: dict) -> dict:
     if avvisi and out["esito"] == "ok":
         out["esito"] = "avvisi"
     net = plan.get("network") or ""
-    out["rete"] = {"tipo": net, "wifi": net in WIFI_NETWORKS and bool(plan.get("wifi")),
-                   "wifi_driver": plan.get("wifi_driver", ""), "perche": _rete_text(plan)}
+    wifi_card = net in WIFI_NETWORKS and bool(plan.get("wifi"))
+    # la rete Wi-Fi della live, se macOS avrà il Wi-Fi: la stessa si può dare a macOS senza riscriverla (POST /api/installa
+    # «wifi»: {"stessa_della_live": true}); il nome e la password li prende il servizio, non passano dalla pagina
+    out["rete"] = {"tipo": net, "wifi": wifi_card, "wifi_driver": plan.get("wifi_driver", ""), "perche": _rete_text(plan),
+                   "wifi_live": str(dati.get("wifi_live") or "") if wifi_card else ""}
     codec = plan.get("audio_codec") or ""
     out["audio"] = {"driver": plan.get("audio", ""), "perche": L(f"Audio {codec}.", f"{codec} sound.")
                     if plan.get("audio") else L("Nessun audio che macOS 27 Golden Gate (Anatema) sappia guidare.", "No sound that macOS 27 Golden Gate (Anatema) can drive.")}
@@ -390,13 +426,34 @@ def installa_da(out: dict, valori: dict) -> dict:
     body = {"disco": disk.get("dev", ""), "modo": "intero" if whole else "", "processori": procs,
             "driver": {"intel": intel, "metal": metal, "opengl": opengl}, "rete": rete, "audio": audio,
             "attesa": state.get("attesa", True), "assistenza": state.get("assistenza", False)}
+    if "portatile" in state:
+        body["portatile"] = intel and state["portatile"]
+    if "lingua_mac" in state:
+        body["lingua_mac"] = state["lingua_mac"]
     wifi_card = (out.get("rete") or {}).get("wifi")
     chiedi = ["disco", "password"] + (["licenze"] if intel and not ready else []) + \
         (["wifi"] if rete and wifi_card else []) + ([] if whole else ["posto"])
     return {"installa": body, "chiedi": chiedi, "valori": state,
+            "licenze_voci": licenze_voci(metal, opengl) if "licenze" in chiedi else [],
             "driver": {"intel": intel, "metal": metal, "opengl": opengl, "pronti": ready,
                        "scelta": ("metal" if metal else "schermo") if intel else ""},
             "processori": dict(out.get("processori") or {}, valore=procs)}
+
+
+def licenze_voci(metal: bool, opengl: bool) -> list[dict]:
+    """I file gratuiti che si scaricano da Apple per preparare i driver (anathema/intel/chiavetta-intel.sh e, per Metal e
+    OpenGL, i pezzi di macOS Tahoe 26), per «Maggiori informazioni» delle licenze. La misura solo dove la sappiamo."""
+    out = [{"nome": L("Intestazioni del kernel dall'SDK di macOS", "Kernel headers from the macOS SDK"), "dimensione": 0},
+           {"nome": L("Kit di sviluppo del kernel (KDK) di macOS 27", "macOS 27 Kernel Debug Kit (KDK)"), "dimensione": 0},
+           {"nome": L("Kit di sviluppo del kernel (KDK) di macOS Tahoe 26", "macOS Tahoe 26 Kernel Debug Kit (KDK)"),
+            "dimensione": 0}]
+    if metal:
+        out.append({"nome": L("Pezzi del driver Metal da macOS Tahoe 26", "Metal driver parts from macOS Tahoe 26"),
+                    "dimensione": 0})
+    if opengl:
+        out.append({"nome": L("Programma di installazione di macOS Tahoe 26 (a pezzi, per il driver OpenGL)",
+                              "macOS Tahoe 26 installer (in pieces, for the OpenGL driver)"), "dimensione": 1_700_000_000})
+    return out
 
 
 def raccogli(hana, hs, dischi: list[dict] | None = None, nomi: dict | None = None) -> dict:
@@ -417,4 +474,13 @@ def raccogli(hana, hs, dischi: list[dict] | None = None, nomi: dict | None = Non
             room = hana.opengl_space(plan, net, plan.get("metal", "no") != "no", audio)
     return {"plan": plan, "cpu": hana.cpu_advice(), "doc": hs.cached_hardware() or {},
             "pronto": bool(hana.built()), "uefi": uefi, "dischi": dischi if dischi is not None else [],
-            "pronti": pronti, "opengl_spazio": room, "assistenza": bool(hana.assist_available()), "nomi": nomi or {}}
+            "pronti": pronti, "opengl_spazio": room, "assistenza": bool(hana.assist_available()), "nomi": nomi or {},
+            "italiano": (hana.macos_italian() or {}).get("HML_MACOS_LINGUA", "it") == "it",
+            "wifi_live": live_ssid(hs)}
+
+
+def live_ssid(hs) -> str:
+    """La rete Wi-Fi della live (hs.live_wifi), se si può dare a macOS 27: WPA/WPA2 con password o aperta (le stesse che
+    la guida chiede a mano, _ask_wifi_then_disk); '' altrimenti."""
+    live = hs.live_wifi() if hasattr(hs, "live_wifi") else {}
+    return str(live.get("ssid") or "") if live.get("security") in ("psk", "open") else ""

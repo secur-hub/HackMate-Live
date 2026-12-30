@@ -100,7 +100,7 @@ class TestProfili(Base):
         self.assertTrue(p["disco"]["deciso"])
         self.assertEqual(p["installa"], {"disco": "/dev/nvme0n1", "modo": "intero", "processori": "tutti",
                                          "driver": {"intel": True, "metal": True, "opengl": False}, "rete": True,
-                                         "audio": True, "attesa": True, "assistenza": True})
+                                         "audio": True, "attesa": True, "assistenza": True, "lingua_mac": True})
         self.assertEqual(p["esperti"], ["macOS Tahoe 26"])
 
     def test_nuc8_uhd620(self):
@@ -265,6 +265,94 @@ class TestDisco(Base):
         p = hmlpiano.piano(dati(plan_nuc8(), dischi=[disk("sda", ok=False, why="piccolo")]))
         self.assertFalse(p["adatto"])
         self.assertIn("Nessun disco adatto", p["strada_perche"])
+
+
+class TestRichiesteF36a(Base):
+    def test_portatile(self):
+        p = hmlpiano.piano(dati(PLAN_LATITUDE))
+        self.assertEqual(switches(p)["portatile"], (True, True))
+        self.assertTrue(p["installa"]["portatile"])
+        self.assertIn("portatile", [x["tipo"] for x in p["pezzi"]])
+        off = hmlpiano.installa_da(p, {"portatile": False})
+        self.assertFalse(off["installa"]["portatile"])
+        self.assertNotIn("portatile", switches(hmlpiano.piano(dati(plan_nuc8()))))
+
+    def test_lingua(self):
+        p = hmlpiano.piano(dati(plan_nuc8()))
+        self.assertEqual(switches(p)["lingua_mac"], (True, True))
+        d = dati(plan_nuc8())
+        d["italiano"] = False                # guida in inglese: macOS com'esce dalla copia
+        p = hmlpiano.piano(d)
+        self.assertEqual(switches(p)["lingua_mac"], (False, True))
+        self.assertFalse(p["installa"]["lingua_mac"])
+
+    def test_wifi_della_live(self):
+        d = dati(plan_nuc8())
+        d["wifi_live"] = "Casa"
+        self.assertEqual(hmlpiano.piano(d)["rete"]["wifi_live"], "Casa")
+        d = dati(plan_uhd630())             # niente Wi-Fi in macOS: non si propone
+        d["wifi_live"] = "Casa"
+        self.assertEqual(hmlpiano.piano(d)["rete"]["wifi_live"], "")
+
+    def test_live_ssid(self):
+        class Hs:
+            def __init__(self, live):
+                self.live = live
+
+            def live_wifi(self):
+                return self.live
+        self.assertEqual(hmlpiano.live_ssid(Hs({"ssid": "Casa", "security": "psk"})), "Casa")
+        self.assertEqual(hmlpiano.live_ssid(Hs({"ssid": "Casa", "security": "open"})), "Casa")
+        self.assertEqual(hmlpiano.live_ssid(Hs({"ssid": "Uni", "security": "eap"})), "")
+        self.assertEqual(hmlpiano.live_ssid(Hs({})), "")
+        self.assertEqual(hmlpiano.live_ssid(object()), "")
+
+    def test_licenze_voci(self):
+        p = hmlpiano.piano(dati(plan_nuc8(), pronti={"metal": False, "schermo": False}))
+        self.assertIn("licenze", p["chiedi"])
+        nomi = [v["nome"] for v in p["licenze_voci"]]
+        self.assertTrue(any("KDK" in n for n in nomi) and any("Metal" in n for n in nomi))
+        self.assertFalse(any("OpenGL" in n for n in nomi))        # chiavetta piena: OpenGL spento
+        p = hmlpiano.piano(dati(plan_nuc8()))
+        self.assertEqual((p["chiedi"].count("licenze"), p["licenze_voci"]), (0, []))
+
+
+class TestNomeHackmateEOrdine(Base):
+    """La strada HackMate si chiama con la versione che installa davvero; macOS 27 prima solo se si può installare."""
+    VENTURA = {"status": "ok", "recommended": {"name": "macOS Ventura (13)"}, "reasons": []}
+    SONOMA = {"status": "compromise", "recommended": {"name": "macOS Sonoma (14)"}, "reasons": []}
+
+    def test_nome_vero(self):
+        self.assertEqual(hmlpiano.nome_hackmate("macOS Ventura (13)"), "macOS Ventura 13")
+        self.assertEqual(hmlpiano.nome_hackmate("macOS Tahoe (26)"), "macOS Tahoe 26")
+        self.assertEqual(hmlpiano.nome_hackmate(""), "macOS Tahoe 26")
+
+    def test_fisso_vecchio_ventura(self):
+        # PC fisso di 4ª-6ª generazione senza driver per macOS 27: HackMate con Ventura, mai «Tahoe 26» nei testi
+        p = hmlpiano.piano(dati(PLAN_RX570, doc={"macos": self.VENTURA, "worst_level": "ok"}, nomi=NOMI))
+        self.assertEqual((p["strada"], p["sistema"], p["macos_tahoe"]), ("hackmate", "macOS Ventura 13", "macOS Ventura 13"))
+        self.assertIn("macOS Ventura 13", p["strada_perche"])
+        testo = str(p["strada_perche"]) + str(p["pezzi"]) + str(p["esperti"])
+        self.assertNotIn("Tahoe", testo)
+        self.assertTrue(all("macOS Ventura 13" in x["cosa"] for x in p["pezzi"]))
+
+    def test_chiavetta_completa_prima_macos27(self):
+        # macOS 27 pronto e grafica Intel con driver: macOS 27 per primo, tutti i driver accesi, HackMate come alternativa
+        p = hmlpiano.piano(dati(plan_nuc8(), doc={"macos": self.SONOMA, "worst_level": "ok"}, room=""))
+        self.assertEqual((p["strada"], p["sistema"]), ("anathema", hmlpiano.MACOS27))
+        self.assertEqual(p["esperti"], ["macOS Sonoma 14"])
+        sw = switches(p)
+        for k in ("driver_intel", "metal", "opengl", "rete", "audio", "processori", "attesa", "assistenza"):
+            self.assertTrue(sw[k][0], k)
+        self.assertEqual(p["installa"]["driver"], {"intel": True, "metal": True, "opengl": True})
+
+    def test_iso_semplice_niente_macos27(self):
+        # ISO semplice: macOS 27 non è pronto, quindi non è la proposta e non compare fra le alternative
+        p = hmlpiano.piano(dati(plan_nuc8(), pronto=False, doc={"macos": self.SONOMA, "worst_level": "ok"}))
+        self.assertEqual((p["strada"], p["sistema"]), ("hackmate", "macOS Sonoma 14"))
+        self.assertNotIn(hmlpiano.MACOS27, p["esperti"])
+        self.assertEqual(p["impostazioni"], [])
+        self.assertIn("non è pronto", p["strada_perche"])
 
 
 if __name__ == "__main__":

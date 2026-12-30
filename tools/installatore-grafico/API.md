@@ -155,8 +155,10 @@ domanda da mostrare (`"domanda"`), e non succede niente.
 {"lingua": "it", "lingue": [["it", "Italiano"], ["en", "English"]], "lingua_scelta": true,
  "tastiera": "it", "tastiere": [["it", "Italiana"], ["us", "Americana (US)"], ["…", "…"]],
  "modo": "", "strada": "", "prova": false, "versione": "HackMate-Live 1.14",
- "dopo_strumento": ""}
+ "dopo_strumento": "", "batteria": {"laptop": true, "ac": false, "percent": 41}}
 ```
+
+- `batteria`: `hs.on_battery()` della guida; con `laptop` vero e `ac` falso la pagina chiede di collegare l'alimentatore.
 
 - `modo`: `""` (non ancora scelto), `"automatico"` o `"esperti"` (resta nello stato della guida finché la live è accesa).
 - `strada`: l'ultima strada scelta (`"hackmate"`, `"stambha"`, `"anathema"`, `"soloefi"` o `""`).
@@ -185,7 +187,8 @@ se servono, le licenze Apple (con un clic: il servizio non le dà mai per lei).
 {"adatto": true, "esito": "ok", "strada": "anathema", "sistema": "macOS 27 Golden Gate (Anatema)",
  "strada_perche": "macOS 27 Golden Gate (Anatema) è pronto su questa chiavetta e la grafica Intel Iris Plus 655 ha i suoi driver.",
  "driver": {"intel": true, "metal": true, "opengl": false, "scelta": "metal", "pronti": true},
- "rete": {"tipo": "anawifi", "wifi": true, "wifi_driver": "anathema", "perche": "Wi-Fi Intel 9df0 e la rete Intel via cavo."},
+ "rete": {"tipo": "anawifi", "wifi": true, "wifi_driver": "anathema", "perche": "Wi-Fi Intel 9df0 e la rete Intel via cavo.",
+          "wifi_live": "Casa"},
  "audio": {"driver": "ioaudiohda", "perche": "Audio Realtek ALC233."},
  "processori": {"valore": "tutti", "perche": "Intel recente con contatore del tempo invariante: …"},
  "disco": {"dev": "/dev/nvme0n1", "modo": "intero", "deciso": true, "perche": "È l'unico disco adatto ed è vuoto.",
@@ -199,14 +202,32 @@ se servono, le licenze Apple (con un clic: il servizio non le dà mai per lei).
             "attesa": true, "assistenza": true, "disco_intero": true},
  "pezzi": [{"tipo": "grafica", "nome": "Intel Iris Plus 655", "cosa": "driver grafici con Metal", "stato": "si",
             "motivo": "", "interruttore": "driver_intel"}, "…"],
+ "licenze_voci": [],
  "installa": {"disco": "/dev/nvme0n1", "modo": "intero", "processori": "tutti",
               "driver": {"intel": true, "metal": true, "opengl": false}, "rete": true, "audio": true, "attesa": true,
-              "assistenza": true}}
+              "assistenza": true, "lingua_mac": true}}
 ```
 
-- `sistema`: solo `"macOS 27 Golden Gate (Anatema)"` (il nome scelto dal proprietario) o `"macOS Tahoe 26"` (`""` se
-  non adatto); lo stesso nome è nei testi it/en del piano. `strada` resta l'id tecnico (`"anathema"`,
-  `"hackmate"`). `esperti`: gli altri sistemi possibili, con gli stessi nomi.
+- `rete.wifi_live` (F36c): la rete Wi-Fi a cui è collegata la live, se macOS avrà il Wi-Fi e la rete è WPA/WPA2 con
+  password o aperta (`""` altrimenti). La pagina propone «Usa la stessa rete della live», acceso di base, e manda in
+  `POST /api/installa` `"wifi": {"stessa_della_live": true, "nome": "Casa"}`: nome e password li prende il servizio
+  (`hs.live_wifi()`, ricordati solo in memoria in `/run/hml/wifi-live.json`, 0600, quando la live si collega con la guida o
+  con la pagina); la password non passa mai dalla pagina. Se la live nel frattempo è su un'altra rete:
+  `codice: "wifi_live"`. La guida testuale offre la stessa scelta («La stessa rete della live»).
+- `licenze_voci` (F36c): con `"licenze"` in `chiedi`, i file gratuiti che si scaricano da Apple
+  (`[{"nome", "dimensione"}]`, `dimensione` 0 se non la sappiamo): intestazioni dell'SDK, KDK di macOS 27 e di Tahoe 26, i
+  pezzi di Metal da Tahoe se Metal è acceso, il programma di installazione di Tahoe (1,7 GB) se OpenGL è acceso.
+
+- `sistema`: `"macOS 27 Golden Gate (Anatema)"` (il nome scelto dal proprietario) oppure, per la strada HackMate, **la
+  versione che HackMate installa davvero su questo PC** (`hmlpiano.nome_hackmate` del consiglio di hwprobe,
+  `doc["macos"]["recommended"]["name"]`: «macOS Ventura 13» sui fissi di 4ª-6ª generazione, «macOS Sonoma 14», «macOS
+  Sequoia 15»…; «macOS Tahoe 26» solo quando è quella) (`""` se non adatto). Lo stesso nome è in `macos_tahoe`, nei testi
+  it/en del piano, nei pezzi («lo prepara HackMate per macOS Ventura 13») e nel `titolo` di `GET /api/strade`. `strada`
+  resta l'id tecnico (`"anathema"`, `"hackmate"`). `esperti`: gli altri sistemi possibili, con gli stessi nomi.
+- (F36c) Con la chiavetta completa (macOS 27 pronto) e la grafica Intel con i driver la proposta è macOS 27, con tutti i
+  driver accesi, e la versione di HackMate è l'alternativa (`esperti`). Con la ISO semplice (macOS 27 non pronto)
+  la proposta è HackMate e macOS 27 non è fra le alternative: nell'automatica la pagina non lo mostra come scelta, solo
+  il collegamento «Prepara macOS 27 Golden Gate (Anatema) nella guida testuale» (`POST /api/esci {"verso": "anathema"}`).
 - `esito`: `"ok"`, `"avvisi"` o `"non_adatto"` (con `adatto` falso: niente installazione automatica; la pagina mostra
   `strada_perche` e propone il modo per esperti).
 - Regole (in `hmlpiano.py`, le stesse della guida): driver grafici, rete e Wi-Fi, audio come `intel_plan()`; **Metal
@@ -241,8 +262,10 @@ HackMate).
    {"id": "opengl", "titolo": "OpenGL accelerato", "acceso": false, "modificabile": false, "info": "… qui non si può aggiungere …"},
    {"id": "rete", "titolo": "Rete e Wi-Fi", "acceso": true, "modificabile": true, "info": "…"},
    {"id": "audio", "titolo": "Audio", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "portatile", "titolo": "Driver del portatile", "acceso": true, "modificabile": true, "info": "…"},
    {"id": "processori", "titolo": "Tutti i processori", "acceso": true, "modificabile": true, "info": "…"},
    {"id": "attesa", "titolo": "Attesa della grafica accorciata", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "lingua_mac", "titolo": "macOS in italiano", "acceso": true, "modificabile": true, "info": "…"},
    {"id": "assistenza", "titolo": "Assistenza a distanza", "acceso": true, "modificabile": true, "info": "…"},
    {"id": "disco_intero", "titolo": "Usa tutto il disco", "acceso": true, "modificabile": true, "info": "…"}],
  "installa": {"…": "come in /api/piano"}, "chiedi": ["disco", "password"]}
@@ -251,7 +274,12 @@ HackMate).
 - `titolo`: breve, nella lingua della richiesta. `info`: il testo lungo per «Maggiori informazioni» (qui vanno anche gli
   avvisi: provato solo nel simulatore, mai provato, scarica da Apple…). `modificabile` falso: l'interruttore resta
   com'è (per esempio Metal senza AVX2, OpenGL senza posto). Gli interruttori che non valgono per il PC non ci sono
-  (`rete` senza una scheda guidabile, `audio` senza codec, `assistenza` se manca).
+  (`rete` senza una scheda guidabile, `audio` senza codec, `assistenza` se manca, `portatile` su un PC fisso).
+- (F36c) `portatile`: i driver di Anathema per batteria, coperchio, tastiera e touchpad, accesi con i driver Intel sui
+  portatili come nella guida; spenti = la scelta «solo» della guida (`start_intel(..., laptop="0")`, `HML_PORTATILE=0`).
+  `lingua_mac`: macOS in italiano (lingua, paese, fuso di Roma e, con la tastiera italiana nella live, anche quella),
+  acceso di base se la guida è in italiano (`macos_italian`); spento: `HML_MACOS_LINGUA=no`, `HML_MACOS_TASTIERA=no`. In
+  `POST /api/installa` arrivano come `portatile` e `lingua_mac` (booleani; senza, come la guida).
 - `POST /api/impostazioni {"valori": {"metal": false, "attesa": false}}` → la stessa risposta con `"ok": true`. Un id
   sconosciuto o un valore non booleano: `codice: "interruttore"`; cambiare uno non modificabile: `codice:
   "non_modificabile"`. Lo stato resta nel servizio finché la finestra è aperta e vale per `GET /api/piano`,
@@ -286,6 +314,9 @@ La schermata del rapporto hardware: ogni pezzo visto e che cosa si installa o ac
 ### Rete e Wi-Fi
 
 #### GET /api/rete
+
+(F36c) In più `"collegata": "Casa"`: il nome della rete Wi-Fi a cui è collegata adesso la live (`""` se nessuna).
+
 
 ```json
 {"internet": {"ok": false, "stage": "nolink", "message": "Nessun cavo di rete collegato…", "clock_fixed": "", "apple": true},
@@ -334,10 +365,16 @@ Rifà la rilevazione (come «Rileva di nuovo»).
 #### GET /api/rapporto/destinazioni
 
 ```json
-{"chiavette": [{"part": "/dev/sdc1", "label": "CHIAVETTA", "fstype": "vfat", "model": "SanDisk Ultra", "size": 15500000000}]}
+{"chiavette": [{"part": "/dev/sdc1", "disk": "sdc", "label": "CHIAVETTA", "fstype": "vfat", "model": "SanDisk Ultra",
+                "size": 15500000000, "ok": true, "why": "", "todo": "", "live": false},
+               {"part": "", "disk": "sdd", "label": "", "fstype": "", "model": "Verbatim", "size": 16008609792,
+                "ok": false, "why": "ha solo partizioni Linux (ext4)", "todo": "Usa un'altra chiavetta …", "live": false}]}
 ```
 
-`hs.save_targets()`: solo FAT32/exFAT, mai la chiavetta della live; non si cancella niente.
+(F36c) `hs.save_candidates()` della guida (F34): ogni chiavetta collegata; quelle che non vanno con `ok` falso, il motivo
+(`why`) e che cosa fare (`todo`); FAT32, exFAT e NTFS, anche sul disco intero; della chiavetta della live (`live`) solo
+uno spazio dati vero con il sistema in memoria. Non si formatta né si cancella niente. `POST /api/rapporto/salva` e
+`POST /api/assistenza/copia` accettano solo le voci con `ok` vero (altrimenti `codice: "chiavetta"`).
 
 #### POST /api/rapporto/salva
 
@@ -477,6 +514,11 @@ licenze.
 `/api/avanzamento`, fase «intel»), `{"ok": false, "codice": "licenze", "errore": "…", "domanda": "…"}` se servono le
 licenze e manca `AGREE`, o l'errore della guida (spazio, chiavetta da aggiornare, memoria del BIOS).
 
+(F36c) Dopo il via, `GET /api/avanzamento` ha in `previsti` i passi della preparazione: con le licenze prima
+`["intel-scarica", 6]` (i file gratuiti di Apple: nello script è la prima parte di `intel-driver`, e il servizio lo dà per
+finito quando nel registro compare il primo titolo dopo quello dei KDK), poi `intel-driver`, `metal-pezzi`,
+`intel-opengl` se scelti.
+
 #### POST /api/driver/togli `{"conferma": true}` → `{"ok": true, "messaggio": "…"}` (`remove_intel`).
 
 ### Utente e password di macOS 27
@@ -484,9 +526,12 @@ licenze e manca `AGREE`, o l'errore della guida (spazio, chiavetta da aggiornare
 #### GET /api/accesso
 
 ```json
-{"utente": "anathema", "password_proposta": "Hackmate2026!", "minimo": 8, "massimo": 64, "tastiera_italiana": true,
- "avviso": "Quella proposta è scritta in un progetto pubblico: la conoscono tutti…"}
+{"utente": "anathema", "utente_modificabile": false, "password_proposta": "Hackmate2026!", "minimo": 8, "massimo": 64,
+ "tastiera_italiana": true, "avviso": "Quella proposta è scritta in un progetto pubblico: la conoscono tutti…"}
 ```
+
+`utente_modificabile` (F36c) è sempre falso: lo script cambia solo la password, il nome è quello della copia di macOS
+(si cambia dopo, in Impostazioni di Sistema). La pagina mostra il campo in sola lettura.
 
 #### POST /api/accesso/controlla `{"password": "…"}`
 
@@ -562,6 +607,12 @@ concede: la pagina dice di usare la guida testuale, e se la persona risponde lo 
 
 #### POST /api/assistenza `{"azione": "avvia"}` / `{"azione": "ferma"}` / `{"azione": "indirizzo", "indirizzo": "https://…"}`
 
+#### POST /api/assistenza/copia `{"part": "/dev/sdc1"}` → `{"ok": true, "messaggio": "…"}` (F36c)
+
+HackMate Assistenza su una chiavetta, per un macOS 27 già installato (`hana.copy_assist`, come «Assistenza per macOS 27»
+del menu F9 della guida): va nella cartella dell'assistenza, da macOS la si trascina in Applicazioni. Sulla chiavetta non
+si cancella niente, i dischi con macOS non si toccano. Nella modalità di prova non si scrive.
+
 #### POST /api/assistenza/rispondi `{"rid": "r7", "si": true}`
 
 → `{"ok": true, "vai": "vai-computer"}`: se la richiesta era un passo accettato, `vai` dice alla pagina dove andare
@@ -585,28 +636,26 @@ informazioni» = `info`; licenze Apple con un clic; conferma scritta del nome de
 con `usa_impostazioni: true`. Esperti: le pagine di sempre, licenze con un clic nel riepilogo, `POST /api/driver/prepara`
 con `scelta`. L'installatore semplice di F35a resta invariato in `web/semplice.html` (+ `semplice.js`).
 
-**Richieste ancora aperte:**
+**Fatte in F36c** (ramo `prova/f36c`, servizio e piano, con i test in `tests/test_installatore_sistema.py`,
+`tests/test_hmlpiano.py`, `tests/test_hmlsys.py`, `tests/test_guide.py`): tutte e nove.
 
-1. **`GET /api/inizio`: `batteria`** (`hs.on_battery()`: `{"laptop", "ac", "percent"}`), per «collega l'alimentatore».
-2. **`GET /api/rete`: `collegata`**, lo SSID a cui è collegata la live (`""` se nessuno).
-3. **La stessa rete Wi-Fi della live in macOS**: in `GET /api/piano` `rete.wifi_live` (SSID della live se ci sarà il
-   Wi-Fi); in `POST /api/installa` `"wifi": {"stessa_della_live": true, "nome": "…"}`: nome e password li prende il
-   servizio dalla connessione della live, la password non passa dalla pagina. Acceso di base, la persona lo può spegnere.
-4. **`GET /api/piano`: `licenze_voci`** (facoltativo): `[{"nome", "dimensione"}]`, i file che si scaricano da Apple, da
-   elencare sotto «Maggiori informazioni» delle licenze. Nei `previsti` della preparazione dei driver il passo
-   `intel-scarica` (la pagina ha già il nome «File gratuiti di Apple per i driver»).
-5. **`GET /api/accesso`: `utente_modificabile`**: se vero la pagina lascia scrivere il nome utente e lo manda in
-   `accesso.utente`; altrimenti il campo è in sola lettura («è l'utente della copia»).
-6. **`GET /api/rapporto/destinazioni`: tutte le chiavette di `save_candidates()`** (ramo `prova/f34`), anche quelle non
-   usabili, con `ok`, `why`, `todo`, `live`: la pagina le mostra spente con il motivo e cosa fare.
-7. **`POST /api/assistenza/copia` `{"part"}`** → `{"ok", "messaggio"}`: la voce F9 «Assistenza per un macOS 27 già
-   installato: copiala su una chiavetta».
-8. **Interruttori in più** (se F36b è d'accordo; la pagina li mostra solo se arrivano in `/api/impostazioni`):
-   `portatile` (driver di Anathema per batteria, coperchio, tastiera e touchpad) e `lingua_mac` (macOS in italiano, con
-   tastiera e fuso di Roma; oggi segue la lingua della guida).
-9. Campi che la pagina manda già in `POST /api/installa` e il servizio può ignorare: `accesso: {"utente", "password"}`,
-   `identita` (se `GET /api/dischi` la dà), `percorso` (`"auto"`/`"esperti"`), `interruttori` (lo stato visto dalla
-   pagina), `rete_audio`, `portatile`, `lingua_mac`.
+1. `GET /api/inizio`: `batteria` (`hs.on_battery()`).
+2. `GET /api/rete`: `collegata`, lo SSID della live (`hs.wifi_current`, `""` se nessuno).
+3. La stessa rete Wi-Fi della live in macOS: `rete.wifi_live` nel piano e `"wifi": {"stessa_della_live": true}` in
+   `POST /api/installa`; nome e password dalla connessione della live (`hs.live_wifi()`), mai dalla pagina. Anche nella
+   guida testuale.
+4. `licenze_voci` nel piano e il passo `intel-scarica` nei `previsti` della preparazione dei driver.
+5. `utente_modificabile` in `GET /api/accesso` (sempre falso: lo script cambia solo la password).
+6. `GET /api/rapporto/destinazioni`: tutte le chiavette di `save_candidates()` (F34 unito in questo ramo).
+7. `POST /api/assistenza/copia`.
+8. Interruttori `portatile` (solo sui portatili) e `lingua_mac`.
+9. In `POST /api/installa` il servizio usa ora anche `portatile` e `lingua_mac`; `accesso`, `identita`, `percorso`,
+   `interruttori`, `rete_audio` restano informativi.
+
+La pagina non rifà più le regole del piano quando manca `/api/piano` (servizio di F35b) e propone la rete della live solo
+se la dà il servizio (`rete.wifi_live`). L'installatore semplice si apre dalla pagina iniziale («Installazione
+semplice»), da Strumenti, dal menu F9 della guida («Installatore semplice di macOS 27 Golden Gate (Anatema)») e con
+`hml.installatore=semplice` sulla riga di avvio.
 
 Domande di chi assiste (`assistenza.domanda`): la pagina controlla `GET /api/assistenza` ogni 3 secondi da ogni pagina e
 apre una finestra Sì/No per un `rid` nuovo; `vai` gestiti: `vai-internet`, `vai-computer` (rapporto), `vai-chiavetta`,

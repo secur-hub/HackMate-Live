@@ -77,6 +77,7 @@ class Refused(Exception):
 
 # i passi di «scrivi» (costruisci-in-alpine.sh) con i minuti tipici, per la barra della pagina
 LABELS = {
+    "intel-scarica": ("file gratuiti di Apple per i driver", "free Apple files for the drivers"),
     "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
     "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
     "intel-opengl": ("OpenGL accelerato Intel", "accelerated Intel OpenGL"),
@@ -155,6 +156,7 @@ class Service:
         self._stick_tried = False
         self._hw: dict[str, dict] = {}
         self._job: dict = {}                   # l'installazione chiesta da questa pagina: passi previsti, riepilogo
+        self._prep: dict = {}                  # la preparazione dei driver chiesta da questa pagina (POST /api/driver/prepara)
         self._stopped = False
 
     @property
@@ -277,9 +279,10 @@ class Service:
             return empty
         prog = dict(h.progress())
         done = [list(x) for x in prog.get("done") or []]
-        if self._job.get("summary_lines") is not None:
+        job = self._job if self._job.get("summary_lines") is not None else self._prep
+        if job.get("summary_lines") is not None:
             # solo i passi di questa installazione: il riepilogo della costruzione e delle scritture di prima resta lì
-            new = self._new_steps()
+            new = self._new_steps(job)
             done = [x for x in done if x[0] in new]
             if prog.get("failed") and prog["failed"] not in new:
                 prog["failed"] = ""
@@ -293,15 +296,46 @@ class Service:
             prog["failed"] = prog.get("failed") or self._job.get("error_step", "intel-driver")
         if self._job.get("steps") and h.load_state().get("phase") != "scrivi":
             prog["finished"] = False        # i driver sono finiti, la scrittura non ancora
+        if self._prep and not self._job.get("steps"):
+            self._prep_progress(prog)
         prog["disco_intero"] = h.disk_whole()
         return prog
+
+    # i titoli di chiavetta-intel.sh fino agli scaricamenti da Apple compresi (pacchetti, Anathema, Rust, SDK, KDK): il primo
+    # titolo diverso che segue quello dei KDK vuol dire che «intel-scarica» è finito
+    _DOWNLOAD = ("pacchetti", "Anathema ", "Rust", "intestazioni del kernel", "KDK di")
+
+    def _prep_progress(self, prog: dict) -> None:
+        """La preparazione dei driver con le licenze: i passi previsti e «intel-scarica», che nello script è la prima parte
+        di «intel-driver» (intestazioni dell'SDK e KDK scaricati da Apple, nel registro come titoli rientrati)."""
+        steps = self._prep.get("steps") or []
+        prog["previsti"] = steps
+        if not any(x[0] == "intel-scarica" for x in steps):
+            return
+        names = [x[0] for x in prog.get("done") or []]
+        for line in prog.get("tail") or []:
+            if not line.startswith("  "):
+                continue
+            title = line.strip()
+            if title.startswith("KDK di"):
+                self._prep["kdk"] = True
+            elif self._prep.get("kdk") and not title.startswith(self._DOWNLOAD):
+                self._prep["scaricato"] = True
+        downloaded = "intel-driver" in names or bool(self._prep.get("scaricato"))
+        if downloaded:
+            if "intel-scarica" not in names:
+                prog["done"] = [["intel-scarica", "OK", 0], *prog.get("done", [])]
+        elif prog.get("current") == "intel-driver" or (prog.get("running") and not prog.get("current")):
+            prog["current"] = "intel-scarica"
+        if prog.get("failed") == "intel-driver" and not downloaded:
+            prog["failed"] = "intel-scarica"
 
     def _summary_file(self) -> Path:
         return self.hana.work_dir() / "logs" / "riepilogo.txt"
 
-    def _new_steps(self) -> set[str]:
+    def _new_steps(self, job: dict | None = None) -> set[str]:
         lines = hs.read(str(self._summary_file())).splitlines()
-        start = self._job.get("summary_lines") or 0
+        start = (self._job if job is None else job).get("summary_lines") or 0
         return {m.group(1) for m in (re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+\d+ min", x) for x in lines[start:]) if m}
 
     @staticmethod
@@ -375,8 +409,8 @@ class Service:
             # gli interruttori (POST /api/impostazioni): se la pagina lo chiede, o se li ha cambiati e non manda i driver
             if body.get("usa_impostazioni") or (self._settings and "driver" not in body):
                 sw = self.piano().get("installa") or {}
-                body = dict(body, **{k: sw[k] for k in ("driver", "rete", "audio", "attesa", "processori", "assistenza")
-                                     if k in sw})
+                body = dict(body, **{k: sw[k] for k in ("driver", "rete", "audio", "attesa", "processori", "assistenza",
+                                                        "portatile", "lingua_mac") if k in sw})
             # i driver (guide _ask_write e _ask_intel): mai quelli di un altro computer
             plan, on = h.intel_plan() or {}, h.intel_state()
             want = body.get("driver") or {}
@@ -386,20 +420,22 @@ class Service:
                 net = (plan.get("network") or "0") if body.get("rete", True) else "0"
                 audio = plan.get("audio", "") if body.get("audio", True) else ""
                 metal = want.get("metal") and plan.get("metal", "no") != "no"
+                laptop = _laptop(body) if plan.get("laptop") else None
                 have = on and not h.loader_for_other_pc(plan, on) and (not metal or on.get("metal") == "1") \
-                    and (not want.get("opengl") or on.get("opengl") == "1")
+                    and (not want.get("opengl") or on.get("opengl") == "1") \
+                    and (laptop != "0" or on.get("portatile") != "1")
                 if not have:
-                    if want.get("opengl") or not h.intel_ready(plan, net, metal, audio):
+                    if want.get("opengl") or not h.intel_ready(plan, net, metal, audio, laptop):
                         raise Refused(409, L("Questi driver non sono pronti sulla chiavetta: vanno scaricati da Apple "
                                              "accettando le licenze, dalla guida testuale (macOS 27 con Anathema › Driver "
                                              "Intel). Oppure installa senza.",
                                              "These drivers are not ready on the stick: they must be downloaded from Apple "
                                              "accepting the licenses, from the text guide (macOS 27 with Anathema › Intel "
                                              "drivers). Or install without them."), "driver_non_pronti")
-                    no_room = h.drivers_space(plan, net, metal, audio)
+                    no_room = h.drivers_space(plan, net, metal, audio, laptop)
                     if no_room:
                         raise Refused(409, no_room, "driver_spazio")
-                    intel_job = (plan, net, metal, audio)
+                    intel_job = (plan, net, metal, audio, laptop)
             elif h.loader_for_other_pc(plan, on):
                 # senza driver: come «Installa senza driver» della guida, prima si rimette il caricatore di base
                 ok, why = h.remove_intel()
@@ -411,10 +447,25 @@ class Service:
             rete = (intel_job[1] if intel_job else on.get("rete"))
             if wifi and rete in h.WIFI_NETWORKS:
                 ssid, key = str(wifi.get("nome") or ""), str(wifi.get("password") or "")
+                if wifi.get("stessa_della_live") is True:
+                    # nome e password dalla connessione della live (hs.live_wifi): la password non passa dalla pagina
+                    live = self.hs.live_wifi() if hasattr(self.hs, "live_wifi") else {}
+                    if not live.get("ssid") or live.get("security") not in ("psk", "open") \
+                            or (ssid and ssid != live["ssid"]):
+                        raise Refused(409, L("La live non è più collegata a quella rete Wi-Fi: scrivi nome e password della "
+                                             "rete per macOS, oppure collega di nuovo la live.",
+                                             "The live is no longer connected to that Wi-Fi network: type the network name "
+                                             "and password for macOS, or connect the live again."), "wifi_live")
+                    ssid, key = live["ssid"], live.get("password", "") if live.get("security") == "psk" else ""
                 why = h.wifi_error(ssid, key)
                 if why:
                     raise Refused(400, why, "wifi")
                 extra.update(HML_WIFI_SSID=ssid, HML_WIFI_CHIAVE=key)
+            # la lingua di macOS (interruttore «lingua_mac»): senza, quella della guida (hana.macos_italian)
+            if isinstance(body.get("lingua_mac"), bool):
+                italian = body["lingua_mac"]
+                extra.update(HML_MACOS_LINGUA="it" if italian else "no",
+                             HML_MACOS_TASTIERA="it" if italian and self.hs.current_keymap() == "it" else "no")
             # l'attesa della grafica accorciata (anathema/attesa_grafica.py): di base sì, come l'interruttore dello script
             if body.get("attesa") is False:
                 extra["HML_ATTESA_GRAFICA"] = "0"
@@ -448,12 +499,14 @@ class Service:
                                          "opengl": gl}, "HML_WIFI_SSID" in extra, bool(assist))
             self._job = {"steps": steps, "summary_lines": len(hs.read(str(self._summary_file())).splitlines()),
                          "wifi_key": extra.get("HML_WIFI_CHIAVE", "")}
+            self._prep = {}
             self._stopped = False
             hs.log(f"installatore: scrivo {d['dev']} ({d.get('model', '')}, {d.get('size', 0)} byte), posto={mode}, "
                    f"driver={'si' if intel_job else 'no'}, processori={cpus}, assistenza={'si' if assist else 'no'}, "
                    f"wifi={'si' if 'HML_WIFI_SSID' in extra else 'no'}")
             if intel_job:
-                ok, why = h.start_intel(intel_job[0], intel_job[1], licenses=False, metal=intel_job[2], audio=intel_job[3])
+                ok, why = h.start_intel(intel_job[0], intel_job[1], licenses=False, metal=intel_job[2], audio=intel_job[3],
+                                        laptop=intel_job[4])
                 if not ok:
                     self._job = {}
                     raise Refused(409, why, "non_partito")
@@ -534,7 +587,8 @@ class Service:
                 "tastiera": self.hs.current_keymap(), "tastiere": [list(x) for x in self.hs.KEYMAPS],
                 "modo": st.get("modo_grafico", ""), "strada": st.get("route_grafica") or st.get("route", ""),
                 "prova": bool(getattr(self.hana, "prova", False)), "versione": self.hana.live_version(),
-                "dopo_strumento": last if last in ("hackmate", "stambha") else ""}
+                "dopo_strumento": last if last in ("hackmate", "stambha") else "",
+                "batteria": self.hs.on_battery()}       # per «collega l'alimentatore» (come la guida prima di scrivere)
 
     def lingua(self, body: dict) -> dict:
         code = str(body.get("lingua") or "")
@@ -601,8 +655,9 @@ class Service:
         ifs = self.hs.interfaces()
         quick = (query or {}).get("veloce") == "1"
         wifi = next((i["name"] for i in ifs if i.get("wifi")), "")
+        on = next((i["name"] for i in ifs if i.get("wifi") and i.get("ip")), "")
         return {"internet": None if quick else self.hs.check_internet(), "schede": ifs, "wifi": wifi,
-                "bloccato": self.hs.rfkill_state()}
+                "bloccato": self.hs.rfkill_state(), "collegata": self.hs.wifi_current(on) if on else ""}
 
     def wifi_reti(self, query: dict | None = None) -> list:
         iface = str((query or {}).get("scheda") or "")
@@ -638,14 +693,22 @@ class Service:
         return {"ok": True}
 
     def rapporto_destinazioni(self) -> dict:
-        return {"chiavette": self.hs.save_targets()}
+        """Ogni chiavetta collegata (save_candidates della guida): quelle che non vanno con 'ok' falso, il motivo ('why') e
+        che cosa fare ('todo'); 'live' è la chiavetta di HackMate-Live."""
+        return {"chiavette": self.hs.save_candidates()}
+
+    def _save_target(self, part: str) -> dict:
+        """La chiavetta scelta, se è ancora fra quelle su cui si salva; altrimenti il motivo (Refused)."""
+        items = self.hs.save_candidates()
+        target = next((t for t in items if t.get("ok") and t.get("part") == part), None)
+        if target:
+            return target
+        raise Refused(409, L("Quella chiavetta non c'è più o non si può usare: guarda l'elenco aggiornato e riprova.",
+                             "That stick is gone or cannot be used: look at the updated list and try again."), "chiavetta")
 
     def rapporto_salva(self, body: dict) -> dict:
         what, part = str(body.get("cosa") or "hackmate"), str(body.get("part") or "")
-        target = next((t for t in self.hs.save_targets() if t["part"] == part), None)
-        if not target:
-            raise Refused(409, L("Quella chiavetta non c'è più (o non è FAT32/exFAT): inseriscine una e riprova.",
-                                 "That stick is gone (or is not FAT32/exFAT): plug one in and try again."), "chiavetta")
+        target = self._save_target(part)
         if what == "anathema":
             doc = self.hs.anathema_report()
             if doc.get("error"):
@@ -670,7 +733,8 @@ class Service:
 
     # le strade (HwScreen._choose_route)
     def strade(self) -> dict:
-        """I sistemi da scegliere, con i nomi scelti dal proprietario («macOS Tahoe 26», «macOS 27 Golden Gate (Anatema)»);
+        """I sistemi da scegliere, con i nomi scelti dal proprietario: «macOS 27 Golden Gate (Anatema)» e, per HackMate, la
+        versione che installa davvero su questo PC (hmlpiano.nome_hackmate: «macOS Sonoma 14», «macOS Tahoe 26»…);
         gli avvisi stanno in «info»."""
         import hmlpiano
         doc = self._doc()
@@ -684,11 +748,12 @@ class Service:
         def esito(rid: str, ok: bool) -> str:
             return "consigliata" if rid == route else "possibile" if ok else "non_adatta"
         out = [
-            {"id": "hackmate", "titolo": "macOS Tahoe 26", "sottotitolo": L("con OpenCore, su una chiavetta",
+            {"id": "hackmate", "titolo": hmlpiano.nome_hackmate(best), "sottotitolo": L("con OpenCore, su una chiavetta",
                                                                              "with OpenCore, on a stick"),
              "esito": esito("hackmate", tahoe_ok),
              "perche": (p.get("strada_perche", "") if route == "hackmate" else
-                        L(f"Per questo computer HackMate propone {best}.", f"For this computer HackMate offers {best}.")
+                        L(f"Per questo computer HackMate propone {hmlpiano.nome_hackmate(best)}.",
+                          f"For this computer HackMate offers {hmlpiano.nome_hackmate(best)}.")
                         if tahoe_ok else L("Non c'è una versione adatta a questo hardware.",
                                            "There is no version that suits this hardware.")),
              "info": L("HackMate prepara una chiavetta OpenCore fatta su misura per questo computer e scarica macOS da "
@@ -935,7 +1000,7 @@ class Service:
                     raise Refused(409, L("I driver grafici sono spenti nelle impostazioni.",
                                          "The graphics drivers are off in the settings."), "scelta")
                 choice = (((plan.get("network") or "0") if sw.get("rete") else "0"), bool(want.get("metal")),
-                          plan.get("audio", "") if sw.get("audio") else "", None)
+                          plan.get("audio", "") if sw.get("audio") else "", _laptop(sw))
                 body = dict(body, opengl=bool(want.get("opengl")))
             else:
                 choice = self._choices(plan).get(str(body.get("scelta") or "")) if plan and not plan.get("clash") else None
@@ -957,6 +1022,12 @@ class Service:
             ok, why = h.start_intel(plan, net, licenses=licenses, metal=metal, audio=audio, opengl=opengl, laptop=laptop)
             hs.log(f"installatore: driver Intel {body.get('scelta')} opengl={int(opengl)} licenze={int(licenses)}: "
                    f"{'partiti' if ok else why}")
+            if ok:
+                # i passi che la pagina mostra; con le licenze prima si scaricano i file di Apple (dentro «intel-driver»)
+                steps = ([["intel-scarica", 6]] if licenses else []) + [["intel-driver", 3 if licenses else 2]] \
+                    + ([["metal-pezzi", 2]] if metal else []) + ([["intel-opengl", 8]] if opengl else [])
+                self._job = {}
+                self._prep = {"steps": steps, "summary_lines": len(hs.read(str(self._summary_file())).splitlines())}
             return {"ok": True} if ok else {"ok": False, "errore": why, "codice": "non_partito"}
 
     def driver_togli(self, body: dict) -> dict:
@@ -969,7 +1040,8 @@ class Service:
     def accesso(self) -> dict:
         h = self.hana
         user = h.copy_login()[0] if h.built() else ""
-        return {"utente": user, "password_proposta": h.LOGIN_BASE, "minimo": 8, "massimo": 64,
+        # il nome utente è quello della copia di macOS: lo script cambia solo la password (anathema/accesso-macos.py)
+        return {"utente": user, "utente_modificabile": False, "password_proposta": h.LOGIN_BASE, "minimo": 8, "massimo": 64,
                 "tastiera_italiana": h.macos_italian().get("HML_MACOS_TASTIERA") == "it",
                 "avviso": L("Quella proposta è scritta in un progetto pubblico: la conoscono tutti. Se nel Mac metterai dati "
                             "veri cambiala, qui o dopo in Impostazioni di Sistema › Utenti e gruppi.",
@@ -1117,12 +1189,33 @@ class Service:
             self.exit_now = True
         return {"ok": True, "vai": step if yes else ""}
 
+    def assistenza_copia(self, body: dict) -> dict:
+        """HackMate Assistenza su una chiavetta, per un macOS 27 già installato (guida: F9, assist_mac): lì la si trascina
+        in Applicazioni. Sulla chiavetta non si cancella niente; i dischi con macOS non si toccano."""
+        h = self.hana
+        if not h.assist_available():
+            raise Refused(409, L("In questa live non c'è HackMate Assistenza.", "This live has no HackMate Assistance."),
+                          "assistenza")
+        target = self._save_target(str(body.get("part") or ""))
+        if getattr(h, "prova", False):
+            hs.log(f"installatore prova: HackMate Assistenza NON copiata su {target['part']} (prova)")
+            return {"ok": True, "messaggio": L("(prova: niente scritto)", "(test: nothing written)")}
+        ok, msg = h.copy_assist(target["part"], target.get("fstype") or "vfat")
+        hs.log(f"installatore: HackMate Assistenza su {target['part']}: {'copiata' if ok else 'non copiata'}")
+        return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "copia"}
+
     def esci_verso(self, body: dict) -> str:
         way = str(body.get("verso") or "guida")
         if way not in EXIT_WAYS:
             raise Refused(400, L("Destinazione sconosciuta.", "Unknown destination."), "verso")
         write_exit(self.hs, way)
         return way
+
+
+def _laptop(values: dict) -> str | None:
+    """L'interruttore «portatile» per start_intel: acceso (o assente) = come la guida, i driver da portatile ci sono sui
+    portatili (None); spento = come la scelta «solo» della guida, senza ("0")."""
+    return "0" if values.get("portatile") is False else None
 
 
 def _probe_hardware() -> dict:
@@ -1165,7 +1258,7 @@ POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/ria
                "/api/driver/togli": "driver_togli", "/api/accesso/controlla": "accesso_controlla",
                "/api/processori": "processori", "/api/pause": "pause", "/api/soloefi/controlla": "soloefi_controlla",
                "/api/assistenza": "assistenza_azione", "/api/assistenza/rispondi": "assistenza_rispondi",
-               "/api/impostazioni": "impostazioni_cambia"}
+               "/api/impostazioni": "impostazioni_cambia", "/api/assistenza/copia": "assistenza_copia"}
 QUERY_GETS = {"rete", "wifi_reti", "chiavette", "anathema", "soloefi"}     # leggono anche i parametri dell'indirizzo
 # le letture nuove che montano partizioni in sola lettura, accendono il Wi-Fi, rifanno la rilevazione o mostrano il codice
 # dell'assistenza: anche per loro serve il token (o il biscotto), come per le POST
@@ -1407,7 +1500,7 @@ def main(argv: list[str] | None = None) -> int:
     service = Service()
     if a.prova or os.environ.get("HML_INSTALLATORE_PROVA") == "1":
         import installatore_prova
-        service = Service(installatore_prova.ProvaHana())
+        service = Service(installatore_prova.ProvaHana(pc=os.environ.get("HML_INSTALLATORE_PROVA_PC", "")))
         hs.log("installatore: MODALITÀ DI PROVA, nessuna scrittura sui dischi")
     srv = make_server(a.porta, Path(a.web), service, on_exit=lambda: srv.shutdown())
     port = srv.server_address[1]

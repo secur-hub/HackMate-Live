@@ -660,12 +660,17 @@ def graphic_installer_available() -> bool:
     return os.access(GRAPHIC_INSTALLER, os.X_OK)
 
 
-def open_graphic_installer(app) -> int:
-    """Apre l'installatore grafico e aspetta che si chiuda. 0 se si è visto; altrimenti la guida resta com'era."""
-    hs.log("guida: apro l'installatore grafico")
+GRAPHIC_SIMPLE = "semplice.html"           # l'installatore semplice (solo macOS 27), nella stessa finestra
+
+
+def open_graphic_installer(app, page: str = "") -> int:
+    """Apre l'installatore grafico e aspetta che si chiuda. 0 se si è visto; altrimenti la guida resta com'era.
+    page: GRAPHIC_SIMPLE per l'installatore semplice; di base la pagina completa."""
+    hs.log("guida: apro l'installatore grafico" + (" semplice" if page else ""))
+    env = dict(os.environ, HML_INSTALLATORE_PAGINA=page) if page == GRAPHIC_SIMPLE else None
     try:
         with app.suspend():
-            rc = subprocess.call([GRAPHIC_INSTALLER])
+            rc = subprocess.call([GRAPHIC_INSTALLER], env=env)
     except Exception as exc:  # noqa: BLE001 - senza grafica (o senza sospensione del terminale) si resta nella guida
         hs.log(f"guida: installatore grafico: {type(exc).__name__}: {exc}")
         return 1
@@ -2259,9 +2264,16 @@ class AnathemaScreen(StepScreen):
                     WifiPasswordModal(ssid, self.app.keymap_label(), L("Continua", "Continue")),  # type: ignore[attr-defined]
                     lambda key: go(ssid, key) if key else None)
 
+        # la stessa rete a cui è collegata la live (hmlsys.live_wifi, ricordata solo in memoria): niente da riscrivere
+        live = hs.live_wifi()
+        live = live if live.get("security") in ("psk", "open") and not hana.wifi_error(
+            live.get("ssid", ""), live.get("password", "") if live.get("security") == "psk" else "") else {}
+
         def chosen(kind: str) -> None:
             if kind == "senza":
                 self._ask_assist()
+            elif kind == "live":
+                go(live["ssid"], live.get("password", "") if live.get("security") == "psk" else "")
             elif kind:
                 self.app.push_screen(PasswordModal(
                     L("Nome della rete Wi-Fi", "Wi-Fi network name"),
@@ -2270,6 +2282,8 @@ class AnathemaScreen(StepScreen):
                     L("Continua", "Continue"), hidden=False, placeholder=L("nome della rete", "network name")),
                     lambda ssid: named(ssid, kind == "aperta"))
         self.app.push_screen(ChoiceModal(L("A quale Wi-Fi si collega macOS 27?", "Which Wi-Fi should macOS 27 join?"), [
+            *([("live", L(f"La stessa rete della live: «{escape(live['ssid'])}»",
+                          f"The same network as the live: «{escape(live['ssid'])}»"))] if live else []),
             ("password", L("Una rete con password (WPA o WPA2)", "A network with a password (WPA or WPA2)")),
             ("aperta", L("Una rete aperta, senza password", "An open network, no password")),
             ("senza", L("Nessuna: installa senza Wi-Fi", "None: install without Wi-Fi"))],
@@ -5474,6 +5488,8 @@ class Guide(App):
         if graphic_installer_available():
             choices.insert(1, ("grafica", L("Grafica completa: tutta la guida nell'installatore grafico",
                                             "Full graphics: the whole guide in the graphical installer")))
+            choices.insert(2, ("grafica-semplice", L("Installatore semplice di macOS 27 Golden Gate (Anatema), in grafica",
+                                                     "Simple installer of macOS 27 Golden Gate (Anatema), graphical")))
         if hana.assist_available():
             choices.append(("assist-mac", assist_mac_name()))
 
@@ -5507,6 +5523,8 @@ class Guide(App):
                     self.set_timer(0.1, lambda: self.push_screen(SoloEfiScreen()))
             elif key == "grafica":
                 self.set_timer(0.1, self.open_graphic)
+            elif key == "grafica-semplice":
+                self.set_timer(0.1, lambda: self.open_graphic(GRAPHIC_SIMPLE))
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":
@@ -5516,10 +5534,11 @@ class Guide(App):
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
 
-    def open_graphic(self) -> None:
+    def open_graphic(self, page: str = "") -> None:
         """«Grafica completa» del menu F9: l'installatore grafico per tutto (lingua, rete, computer, strade, installazione,
-        dopo, assistenza). Quando si chiude si torna qui, o si fa quello che la pagina ha chiesto."""
-        rc = open_graphic_installer(self)
+        dopo, assistenza); con page=GRAPHIC_SIMPLE l'installatore semplice di macOS 27. Quando si chiude si torna qui, o
+        si fa quello che la pagina ha chiesto."""
+        rc = open_graphic_installer(self, page)
         way = graphic_request()
         if way and way != "guida":
             apply_graphic_request(self, way)

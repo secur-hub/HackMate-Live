@@ -536,12 +536,52 @@ def wifi_connect(iface: str, ssid: str, password: str, security: str) -> tuple[b
                         "Could not connect: the signal is too weak or the network is unavailable.")
     # dhcpcd è già in esecuzione e nota il collegamento; lo sollecito comunque.
     run(["dhcpcd", "-n", iface], timeout=10)
+    _remember_live_wifi(iface, ssid, password, security)
     for _ in range(25):
         if any(i["name"] == iface and i["ip"] for i in interfaces()):
             return True, L(f"Collegato a «{ssid}».", f'Connected to "{ssid}".')
         time.sleep(1)
     return False, L(f"Collegato a «{ssid}», ma il router non assegna un indirizzo. Riprova tra poco.",
                     f'Connected to "{ssid}", but the router is not assigning an address. Try again shortly.')
+
+
+LIVE_WIFI = "wifi-live.json"          # in RUN
+
+
+def _remember_live_wifi(iface: str, ssid: str, password: str, security: str) -> None:
+    """La rete Wi-Fi a cui si è collegata la live, con la sua password, solo in memoria (/run, permessi 0600, mai nel
+    registro): serve a dare a macOS 27 la stessa rete senza riscriverla (live_wifi). Sparisce allo spegnimento."""
+    path = RUN / LIVE_WIFI
+    try:
+        path.unlink(missing_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump({"iface": iface, "ssid": ssid, "password": password, "security": security}, f)
+    except OSError as exc:
+        log(f"wifi della live: {type(exc).__name__}")
+
+
+def wifi_current(iface: str) -> str:
+    """Il nome della rete Wi-Fi a cui è collegata adesso la scheda ('' se nessuna), da wpa_cli status."""
+    rc, out = _wpa(iface, "status", timeout=4)
+    if rc != 0:
+        return ""
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    return _decode_ssid(fields.get("ssid", "")) if fields.get("wpa_state") == "COMPLETED" else ""
+
+
+def live_wifi() -> dict:
+    """La rete Wi-Fi della live, se la live è collegata adesso a quella che ha ricordato _remember_live_wifi:
+    {'iface', 'ssid', 'password', 'security'}; {} altrimenti (collegata a mano, con il cavo, o a un'altra rete)."""
+    try:
+        saved = json.loads((RUN / LIVE_WIFI).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict) or not saved.get("ssid") or not saved.get("iface"):
+        return {}
+    if wifi_current(str(saved["iface"])) != saved["ssid"]:
+        return {}
+    return {k: str(saved.get(k) or "") for k in ("iface", "ssid", "password", "security")}
 
 
 # --------------------------------------------------------------------------

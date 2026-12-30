@@ -408,6 +408,38 @@ class AnathemaHelpers(unittest.TestCase):
         self.assertIn("chiavetta", msg)
 
 
+class LiveWifi(unittest.TestCase):
+    """La rete Wi-Fi della live, per darla anche a macOS 27 (installatore grafico, «stessa rete della live»)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-wifi-"))
+        self._saved = (hs.RUN, hs._wpa)
+        hs.RUN = self.tmp
+        self.status = "wpa_state=COMPLETED\nssid=Casa\n"
+        hs._wpa = lambda iface, *a, timeout=10: (0, self.status if a[0] == "status" else "")
+
+    def tearDown(self):
+        hs.RUN, hs._wpa = self._saved
+
+    def test_ricordata_solo_in_memoria(self):
+        hs._remember_live_wifi("wlan0", "Casa", "segretissima", "psk")
+        f = self.tmp / hs.LIVE_WIFI
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(hs.live_wifi(), {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"})
+        self.assertEqual(hs.wifi_current("wlan0"), "Casa")
+
+    def test_collegata_a_un_altra_rete(self):
+        hs._remember_live_wifi("wlan0", "Casa", "segretissima", "psk")
+        self.status = "wpa_state=COMPLETED\nssid=Vicino\n"
+        self.assertEqual(hs.live_wifi(), {})
+        self.status = "wpa_state=SCANNING\n"
+        self.assertEqual(hs.wifi_current("wlan0"), "")
+        self.assertEqual(hs.live_wifi(), {})
+
+    def test_niente_ricordato(self):
+        self.assertEqual(hs.live_wifi(), {})
+
+
 if __name__ == "__main__":
     unittest.main()
 

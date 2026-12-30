@@ -123,6 +123,7 @@ class FakeSys:
         self.state = {}
         self.calls = []
         self.keymap = "it"
+        self.live = {}           # la rete Wi-Fi della live (live_wifi)
         self.usb = [{"name": "sdc", "dev": "/dev/sdc", "size": 16 * GB, "model": "Chiavetta", "boot": False,
                      "mounted": False, "parts": [{"name": "sdc1", "label": "", "fstype": "vfat", "size": 16 * GB}]},
                     {"name": "sdd", "dev": "/dev/sdd", "size": 2 * GB, "model": "Piccola", "boot": False,
@@ -192,8 +193,23 @@ class FakeSys:
     def probe_hardware(self):
         return self.doc
 
+    def save_candidates(self):
+        return [{"part": "/dev/sdc1", "disk": "sdc", "label": "", "fstype": "vfat", "model": "Chiavetta", "size": 16 * GB,
+                 "ok": True, "why": "", "todo": "", "live": False},
+                {"part": "", "disk": "sde", "label": "", "fstype": "", "model": "Vuota", "size": 8 * GB, "ok": False,
+                 "why": "è vuota", "todo": "formattala exFAT da Windows o dal Mac", "live": False}]
+
     def save_targets(self):
-        return [{"part": "/dev/sdc1", "label": "", "fstype": "vfat", "model": "Chiavetta", "size": 16 * GB}]
+        return [t for t in self.save_candidates() if t["ok"]]
+
+    def on_battery(self):
+        return {"laptop": True, "ac": False, "percent": 41}
+
+    def wifi_current(self, iface):
+        return self.live.get("ssid", "") if iface == "wlan0" else ""
+
+    def live_wifi(self):
+        return dict(self.live)
 
     def copy_files_to_partition(self, part, files, folder, fstype="vfat"):
         self.calls.append(("copy", part, folder, fstype))
@@ -668,6 +684,161 @@ class Assistenza(Sistema):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RichiesteF36a(Sistema):
+    """Le «Richieste di F36a» di API.md: batteria, SSID della live, stessa rete Wi-Fi in macOS, voci delle licenze e
+    passo «intel-scarica», nome utente, tutte le chiavette, copia di HackMate Assistenza, interruttori portatile e lingua."""
+
+    def wait_start(self):
+        for _ in range(200):
+            if self.starts():
+                return self.starts()[0]
+            threading.Event().wait(0.02)
+        self.fail("la scrittura non è partita")
+
+    def test_batteria(self):
+        self.assertEqual(self.get("/api/inizio")["batteria"], {"laptop": True, "ac": False, "percent": 41})
+
+    def test_collegata(self):
+        self.assertEqual(self.get("/api/rete?veloce=1")["collegata"], "")       # wlan0 senza indirizzo
+        self.sys.interfaces = lambda: [{"name": "wlan0", "wifi": True, "carrier": True, "ip": "10.0.0.9", "driver": "x"}]
+        self.sys.live = {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"}
+        self.assertEqual(self.get("/api/rete?veloce=1")["collegata"], "Casa")
+
+    def test_wifi_della_live_nel_piano(self):
+        self.hana.plan = dict(PLAN)
+        self.assertEqual(self.get("/api/piano")["rete"]["wifi_live"], "")
+        self.sys.live = {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"}
+        self.assertEqual(self.get("/api/piano")["rete"]["wifi_live"], "Casa")
+        self.sys.live["security"] = "eap"            # una rete aziendale non si può dare a macOS
+        self.assertEqual(self.get("/api/piano")["rete"]["wifi_live"], "")
+        self.hana.plan = dict(PLAN, network="1", wifi="")           # senza Wi-Fi in macOS non si propone
+        self.sys.live["security"] = "psk"
+        self.assertEqual(self.get("/api/piano")["rete"]["wifi_live"], "")
+
+    def test_installa_con_la_rete_della_live(self):
+        self.hana.plan = dict(PLAN)
+        self.hana.on = {"rete": "anawifi", "metal": "1", "opengl": "1"}       # driver già nel caricatore
+        self.sys.live = {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"}
+        d = self.hana.disks[1]
+        body = {"disco": d["dev"], "nome": d["name"], "modo": "intero", "driver": {"intel": True, "metal": True},
+                "wifi": {"stessa_della_live": True, "nome": "Casa"}}
+        self.assertTrue(self.post("/api/installa", body)["ok"])
+        extra = self.wait_start()[3]["extra"]
+        self.assertEqual((extra["HML_WIFI_SSID"], extra["HML_WIFI_CHIAVE"]), ("Casa", "segretissima"))
+        # la password non torna mai alla pagina, nemmeno nelle righe del registro
+        self.hana.progress = lambda: {"done": [], "current": "", "failed": "", "tail": ["wifi segretissima"],
+                                      "finished": False, "running": True}
+        self.assertNotIn("segretissima", str(self.get("/api/avanzamento")))
+
+    def test_rete_della_live_cambiata(self):
+        self.hana.plan = dict(PLAN)
+        self.hana.on = {"rete": "anawifi", "metal": "1"}
+        self.sys.live = {"iface": "wlan0", "ssid": "Ufficio", "password": "segretissima", "security": "psk"}
+        d = self.hana.disks[1]
+        r = self.post("/api/installa", {"disco": d["dev"], "nome": d["name"], "modo": "intero",
+                                        "driver": {"intel": True, "metal": True},
+                                        "wifi": {"stessa_della_live": True, "nome": "Casa"}})
+        self.assertEqual((r["ok"], r["codice"]), (False, "wifi_live"))
+        self.assertFalse(self.starts())
+
+    def test_licenze_voci_e_intel_scarica(self):
+        self.hana.plan = dict(PLAN)
+        voci = self.get("/api/piano")["licenze_voci"]
+        self.assertTrue(any("KDK" in v["nome"] for v in voci))
+        self.assertTrue(any("OpenGL" in v["nome"] for v in voci))          # OpenGL acceso: anche il programma di Tahoe
+        self.post("/api/impostazioni", {"valori": {"opengl": False}})
+        self.assertFalse(any("OpenGL" in v["nome"] for v in self.get("/api/piano")["licenze_voci"]))
+        self.assertTrue(self.post("/api/driver/prepara", {"usa_impostazioni": True, "licenze": "AGREE"})["ok"])
+        self.hana.progress = lambda: {"done": [], "current": "intel-driver", "failed": "", "running": True,
+                                      "tail": ["=== [10:00:00] intel-driver", "  KDK di macOS 27.3 (26C5056a)"],
+                                      "finished": False}
+        pr = self.get("/api/avanzamento")
+        self.assertEqual([x[0] for x in pr["previsti"]][:2], ["intel-scarica", "intel-driver"])
+        self.assertEqual(pr["current"], "intel-scarica")
+        self.assertIn("intel-scarica", pr["etichette"])
+        self.hana.progress = lambda: {"done": [], "current": "intel-driver", "failed": "", "running": True,
+                                      "tail": ["  KDK di macOS 27.3 (26C5056a)", "  HMLGraficaIntel"], "finished": False}
+        pr = self.get("/api/avanzamento")
+        self.assertEqual((pr["current"], pr["done"][0][0]), ("intel-driver", "intel-scarica"))
+
+    def test_senza_licenze_niente_intel_scarica(self):
+        self.hana.plan = dict(PLAN)
+        self.hana.ready = True
+        self.assertTrue(self.get("/api/piano")["licenze_voci"])     # OpenGL si scarica sempre da Apple
+        self.post("/api/impostazioni", {"valori": {"opengl": False}})
+        self.assertEqual(self.get("/api/piano")["licenze_voci"], [])
+        self.assertTrue(self.post("/api/driver/prepara", {"scelta": "schermo"})["ok"])
+        self.assertEqual([x[0] for x in self.get("/api/avanzamento")["previsti"]], ["intel-driver"])
+
+    def test_utente_non_modificabile(self):
+        self.assertIs(self.get("/api/accesso")["utente_modificabile"], False)
+
+    def test_tutte_le_chiavette(self):
+        ch = self.get("/api/rapporto/destinazioni")["chiavette"]
+        self.assertEqual([(c["ok"], c["why"]) for c in ch], [(True, ""), (False, "è vuota")])
+        self.assertTrue(ch[1]["todo"])
+        r = self.post("/api/rapporto/salva", {"cosa": "hackmate", "part": ""})
+        self.assertEqual(r["codice"], "chiavetta")
+
+    def test_copia_assistenza(self):
+        self.hana.copy_assist = lambda part, fstype="vfat": (self.hana.calls.append(("copy_assist", part, fstype))
+                                                             or (True, "Copiata."))
+        self.assertEqual(self.post("/api/assistenza/copia", {"part": "/dev/sda9"})["codice"], "chiavetta")
+        r = self.post("/api/assistenza/copia", {"part": "/dev/sdc1"})
+        self.assertEqual((r["ok"], r["messaggio"]), (True, "Copiata."))
+        self.assertIn(("copy_assist", "/dev/sdc1", "vfat"), self.hana.calls)
+        self.hana.prova = True                         # modalità di prova: niente scritto
+        self.hana.calls.clear()
+        self.assertTrue(self.post("/api/assistenza/copia", {"part": "/dev/sdc1"})["ok"])
+        self.assertFalse([c for c in self.hana.calls if c[0] == "copy_assist"])
+
+    def test_interruttore_portatile(self):
+        self.hana.plan = dict(PLAN, laptop=True)
+        by = {x["id"]: x for x in self.get("/api/impostazioni")["impostazioni"]}
+        self.assertTrue(by["portatile"]["acceso"] and by["portatile"]["modificabile"])
+        self.assertTrue(any(x["tipo"] == "portatile" for x in self.get("/api/pezzi")))
+        self.post("/api/impostazioni", {"valori": {"portatile": False}})
+        self.assertTrue(self.post("/api/driver/prepara", {"usa_impostazioni": True, "licenze": "AGREE"})["ok"])
+        call = [c for c in self.hana.calls if c[0] == "start_intel"][0]
+        self.assertEqual(call[2]["laptop"], "0")          # come la scelta «solo» della guida: HML_PORTATILE=0
+
+    def test_interruttore_lingua(self):
+        self.hana.plan = dict(PLAN)
+        self.hana.on = {"rete": "anawifi", "metal": "1", "opengl": "1"}
+        by = {x["id"]: x for x in self.get("/api/impostazioni")["impostazioni"]}
+        self.assertTrue(by["lingua_mac"]["acceso"])
+        self.assertNotIn("portatile", by)                  # un PC fisso non ha l'interruttore del portatile
+        self.post("/api/impostazioni", {"valori": {"lingua_mac": False}})
+        d = self.hana.disks[1]
+        self.assertTrue(self.post("/api/installa", {"disco": d["dev"], "nome": d["name"], "modo": "intero",
+                                                    "usa_impostazioni": True})["ok"])
+        extra = self.wait_start()[3]["extra"]
+        self.assertEqual((extra["HML_MACOS_LINGUA"], extra["HML_MACOS_TASTIERA"]), ("no", "no"))
+
+
+class PaginaSemplice(unittest.TestCase):
+    """L'installatore semplice si apre dalla guida (F9, HML_INSTALLATORE_PAGINA) o con hml.installatore=semplice."""
+
+    def test_prima_pagina(self):
+        import os
+        import installatore_finestra as fin
+        saved = os.environ.pop("HML_INSTALLATORE_PAGINA", None)
+        try:
+            self.assertEqual(fin.first_page("quiet hml.installatore"), "")
+            self.assertEqual(fin.first_page("quiet hml.installatore=semplice"), "semplice.html")
+            os.environ["HML_INSTALLATORE_PAGINA"] = "semplice.html"
+            self.assertEqual(fin.first_page(""), "semplice.html")
+            os.environ["HML_INSTALLATORE_PAGINA"] = "../../etc/passwd"
+            self.assertEqual(fin.first_page(""), "")
+        finally:
+            os.environ.pop("HML_INSTALLATORE_PAGINA", None)
+            if saved is not None:
+                os.environ["HML_INSTALLATORE_PAGINA"] = saved
+        guide_src = (Path(fin.__file__).parent / "guide.py").read_text(encoding="utf-8")
+        self.assertIn('GRAPHIC_SIMPLE = "semplice.html"', guide_src)
+        self.assertIn(("grafica-semplice"), guide_src)
 
 
 class GuidaDopoLaPagina(unittest.TestCase):

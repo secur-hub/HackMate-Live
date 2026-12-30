@@ -1764,6 +1764,23 @@ class GuideFlow(unittest.TestCase):
             ("start", "scrivi", "/dev/sdc", False, {"HML_WIFI_SSID": "Casa & figli", "HML_WIFI_CHIAVE": "parola segreta", "HML_CPUS": "tutti"})])
         self.assertIn("sudo sysctl -w net.anxwifi.ssid=", seen["question"], "the network can also change from macOS")
 
+    def test_wifi_same_network_as_the_live(self):
+        """La rete a cui è collegata la live si offre per prima: nome e password non si riscrivono."""
+        hs = self.guide.hs
+        saved = hs.live_wifi
+        hs.live_wifi = lambda: {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"}
+        seen = {}
+
+        async def same(app, pilot):
+            await pilot.press("enter")
+            await pilot.pause(0.4)
+        try:
+            calls = self._wifi_write(same, seen=seen)
+        finally:
+            hs.live_wifi = saved
+        self.assertEqual(calls, [("start", "scrivi", "/dev/sdc", False,
+                                  {"HML_WIFI_SSID": "Casa", "HML_WIFI_CHIAVE": "segretissima", "HML_CPUS": "tutti"})])
+
     def test_wifi_wrong_password_writes_nothing(self):
         self.assertEqual(self._wifi_write(self._wifi_answer("corta")), [])
 
