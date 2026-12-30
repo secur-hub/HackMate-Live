@@ -31,7 +31,7 @@ sed "s/@VERSIONE@/$V/" "$P/Info.plist" > "$A/Info.plist"; plutil -lint "$A/Info.
 Z="$A/Resources/Licenze"; cp "$N"/licenze/* "$N/CARATTERI.txt" "$Z/"; cp "$N/PATCH.txt" "$Z/correzioni-di-Wine.txt"; mkdir "$Z/correzioni"; cp "$N"/patches/* "$Z/correzioni/"
 # ogni correzione del motore deve stare nelle licenze, con la sua provenienza
 echo "correzioni di Wine nelle licenze: $(ls "$Z/correzioni" | wc -l | tr -d ' '), righe nell'elenco: $(wc -l < "$Z/correzioni-di-Wine.txt" | tr -d ' ')"
-for f in 58-d2d1-shader-condivisi 59-d2d1-curve-coincidenti 60-d2d1-shader-piccoli; do ls "$Z/correzioni" | grep -- "-$f.patch\$" || { echo "::error::manca $f"; exit 1; }; grep -q "$f" "$Z/correzioni-di-Wine.txt" || { echo "::error::$f non è nell'elenco"; exit 1; }; done
+for f in 58-d2d1-shader-condivisi 59-d2d1-curve-coincidenti 60-d2d1-shader-piccoli; do find "$Z/correzioni" -name "*-$f.patch" | grep . || { echo "::error::manca $f"; exit 1; }; grep -q "$f" "$Z/correzioni-di-Wine.txt" || { echo "::error::$f non è nell'elenco"; exit 1; }; done
 cp arrack/LICENSE "$Z/GPL-3.0.txt"; cp "$Q/LICENZE.txt" "$Z/00-LEGGIMI.txt"
 curl -fsSL --retry 4 -o "$Z/MPL-2.0-gecko.txt" https://www.mozilla.org/media/MPL/2.0/index.txt; echo "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  $Z/MPL-2.0-gecko.txt" | shasum -a 256 -c -
 curl -fsSL --retry 4 -o "$Z/mono.txt" https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/COPYING; echo "0265443ffc97c9450dbcf402c2430bf9fe87d7a6c92d5d7684fcecfe749bf75d  $Z/mono.txt" | shasum -a 256 -c -
