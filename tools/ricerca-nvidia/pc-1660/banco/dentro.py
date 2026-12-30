@@ -32,7 +32,7 @@ hs.RUN.mkdir(parents=True, exist_ok=True)
 
 
 def dico(*a):
-    print(*a, flush=True)
+    print(*a, flush=True, file=sys.__stdout__)              # sempre sulla seriale, anche mentre tastiera() raccoglie lo schermo
 
 
 def scheda(dev="0x2184"):

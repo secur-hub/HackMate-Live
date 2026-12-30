@@ -302,9 +302,12 @@ def main():
     # la corrente tolta mentre si scrive, su un disco lento come una chiavetta
     pronto = copia(vergine, W / "pronto.img")
     passo("(preparo il disco con il firmware)", "firmware", chi, (pronto, "usb"))
+    # un taglio vale solo se c'è stato: SCRIVO visto e FINITO no. Si contano, e quelli a metà devono essere quasi tutti
+    tagli = {"preparazione": [], "firmware": []}
     for t in (0.0, 0.1, 0.3, 0.8, 1.5, 2.5, 4.0, 5.5, 7.0):
         d = copia(pronto, W / "d.img")
         out = live("taglio_prepara", chi, (d, "usb"), taglio=t, lento=10 * MB)
+        tagli["preparazione"].append("SCRIVO" in out and "FINITO" not in out)
         e = efi(d)
         passo(f"corrente tolta {t} s dopo l'inizio della preparazione", "mai_a_meta,annulla,prepara", chi, (d, "usb"))
         print("   nella EFI dopo il taglio:", " ".join(sorted(e & {"xkc-try.bin", "xkc-try.tmp", "xargs-try.txt", "xreport", "xwatchdog-try", "hml-nvidia.json"})), "FINITO" if "FINITO" in out else "")
@@ -312,11 +315,14 @@ def main():
     for t in (0.0, 0.05, 0.3, 1.0, 2.0, 2.8, 3.5, 4.5):
         d = copia(vergine, W / "d.img")
         out = live("taglio_firmware", chi, (d, "usb"), taglio=t, lento=10 * MB)
+        tagli["firmware"].append("SCRIVO" in out and "FINITO" not in out)
         s, nota = apfs_sano(d)
-        v = passo(f"corrente tolta {t} s dopo l'inizio della scrittura del firmware", "firmware_tutto_o_niente", chi, (d, "usb"))
+        v = passo(f"corrente tolta {t} s dopo l'inizio della scrittura del firmware", "firmware_tutto_o_niente,firmware", chi, (d, "usb"))
         print("  ", [r for r in v.splitlines() if r.startswith("BANCO dopo") or r.startswith("BANCO il cont")], "FINITO" if "FINITO" in out else "")
         esito(f"  e il volume è sano per apfsck ({t} s)", s, nota)
 
+    for che, m in tagli.items():
+        esito(f"tagli davvero a metà della scrittura ({che}): {sum(m)} su {len(m)}", sum(m) >= len(m) - 2)
     esito("Windows e l'altro macOS sono identici a prima, bit per bit", {f: sha(f) for f in interni} == interni)
     male = [n for n, b, _ in ESITI if not b]
     righe = ["| esito | prova |", "|---|---|", *[f"| {'bene' if b else 'MALE'} | {n} |" for n, b, _ in ESITI]]
