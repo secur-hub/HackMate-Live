@@ -1,0 +1,147 @@
+name: prova-freeware-windows
+
+# I programmi freeware e liberi più comuni (7-Zip, Notepad++, VLC, LibreOffice, GIMP, KeePass, HandBrake...) nell'app
+# per macOS «Programmi Windows»: si scaricano dal sito ufficiale SOLO dentro la prova, con versione e sha256 fissati in
+# tools/programmi-windows/prove/freeware/elenco.tsv, si installano con l'app, si aprono e si prova un'azione semplice.
+# Gli installatori non finiscono mai nel repository, negli artifact o nelle cache: nei registri solo testo.
+#
+# Due giri: «senza» (nessun componente di Microsoft: l'app risponde «Non ora» e non deve scaricare niente) a ogni push,
+# e «con» (l'app installa da sola i componenti gratuiti di Microsoft che un programma chiede) SOLO a mano, con l'input
+#   licenze_microsoft=AGREE   scritto da chi lancia la prova.
+# Nel messaggio del commit: «trova versioni» cerca le ultime versioni e le loro impronte (solo Linux, niente Mac);
+# «solo controlli» non usa Mac.
+on:
+  push:
+    branches: [prova/f32d]
+    paths: [".github/workflows/prova-freeware-windows.yml", "tools/programmi-windows/prove/freeware/**"]
+  workflow_dispatch:
+    inputs:
+      licenze_microsoft:
+        description: "AGREE = accetto le licenze dei componenti gratuiti di Microsoft (giro «con»); vuoto = solo il giro «senza»"
+        required: false
+        default: ""
+      app_da:
+        description: "id di un giro che ha l'artifact programmi-windows da provare (vuoto = l'app si costruisce qui)"
+        required: false
+        default: ""
+      solo:
+        description: "solo questi programmi (id di elenco.tsv separati da spazi; vuoto = tutti)"
+        required: false
+        default: ""
+      trova:
+        description: "si = cerca solo le ultime versioni e le impronte (niente Mac)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-freeware-windows-${{ github.ref }}-${{ inputs.licenze_microsoft }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "1.0"
+  UNITO_DA: "52528201098"         # wine-unito, commit da6154b (come prova-programmi-windows)
+  UNITO_SHA: "c0cf6fcf32907112f69b0f9ba5963cc5d721b4650ef8b9513907b8ab8ac67483"
+  F: tools/programmi-windows/prove/freeware
+
+jobs:
+  controlli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script
+        run: shellcheck -S warning -e SC2034 $F/*.sh; for f in $F/*.sh; do bash -n "$f"; done
+      - name: L'elenco dei programmi
+        run: |
+          awk -F'\t' '!/^#/ && NF {
+              if (NF != 14) { print "::error::" $1 ": " NF " colonne invece di 14"; male = 1 }
+              if ($8 != "-" && $8 !~ /^[0-9a-f]{64}$/) { print "::error::" $1 ": sha256 sbagliata"; male = 1 }
+              if ($7 != "-" && $7 !~ /^https:\/\//) { print "::error::" $1 ": indirizzo non https"; male = 1 }
+              if ($8 == "-") senza++; n++ }
+            END { print n " programmi, " senza + 0 " senza impronta fissata"; exit male }' $F/elenco.tsv
+          bash tools/programmi-windows/prove/componenti/controlla.sh repository .
+      - name: Programmi e file di prova nostri
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 > /dev/null
+          mkdir -p nostri strumento
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o nostri/finestre.exe $F/finestre.c -luser32
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o strumento/strumento.exe tools/programmi-windows/windows/strumento.c -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32
+          python3 -I $F/file-prova.py nostri/file-prova; ls -lR nostri
+      - uses: actions/upload-artifact@v4
+        with: { name: freeware-nostri, path: nostri, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: strumento-freeware, path: strumento, retention-days: 7 }
+
+  trova:            # le ultime versioni e le loro impronte: si scaricano, si misurano e si cancellano subito
+    if: "github.event_name == 'push' || inputs.trova == 'si'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versioni e impronte
+        run: |
+          mkdir trovato; bash $F/trova-versioni.sh $F/elenco.tsv trovato/elenco.tsv | tee trovato/esiti.txt
+          { echo '### Versioni trovate'; echo '```'; cat trovato/esiti.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          ! find trovato -type f ! -name '*.t[sx][vt]' | grep .
+      - uses: actions/upload-artifact@v4
+        with: { name: elenco-trovato, path: trovato, retention-days: 7 }
+
+  app:
+    needs: controlli
+    if: "inputs.app_da == '' && inputs.trova != 'si' && !contains(github.event.head_commit.message, 'solo controlli') && !contains(github.event.head_commit.message, 'trova versioni')"
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: strumento-freeware, path: strumento }
+      - name: Il motore unito
+        run: |
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+          for i in 1 2 3 4; do gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done; ls unito
+      - name: L'app
+        run: bash tools/programmi-windows/costruisci.sh unito strumento/strumento.exe "$VERSIONE" uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-windows, path: uscita, retention-days: 7, compression-level: 0 }
+
+  giro:
+    needs: [controlli, app]
+    if: "!cancelled() && needs.controlli.result == 'success' && needs.app.result != 'failure' && inputs.trova != 'si' && !contains(github.event.head_commit.message, 'solo controlli') && !contains(github.event.head_commit.message, 'trova versioni')"
+    strategy:
+      fail-fast: false
+      matrix:
+        giro: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE') && '["senza", "con"]' || '["senza"]') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 330
+    steps:
+      - name: Chi lancia e con quali licenze
+        run: |
+          echo "evento ${{ github.event_name }}, giro ${{ matrix.giro }}, licenze_microsoft=${{ inputs.licenze_microsoft || 'no' }}"
+          if [ "${{ matrix.giro }}" = con ]; then echo "Licenze accettate: l'app scaricherà da Microsoft i componenti che i programmi chiedono."; fi
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: freeware-nostri, path: nostri }
+      - name: L'app da provare
+        run: |
+          if [ -n "${{ inputs.app_da }}" ]; then gh run download "${{ inputs.app_da }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app
+          else gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; fi
+          ls -l app
+      - name: Programmi freeware
+        env: { HML_LICENZE_MICROSOFT: "${{ matrix.giro == 'con' && inputs.licenze_microsoft || '' }}" }
+        run: bash $F/prova.sh "${{ matrix.giro }}" app/*.dmg nostri $F/elenco.tsv ${{ inputs.solo }}
+      - name: Le foto dello schermo, cifrate (solo per noi)
+        if: always()
+        run: |
+          [ -n "$(ls foto 2>/dev/null)" ] || exit 0; mkdir -p cifrate; tar cf foto.tar foto
+          openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out cifrate/foto.p7 tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-freeware-${{ matrix.giro }}", path: registri, retention-days: 7, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "PERSONALE-cifrato-foto-freeware-${{ matrix.giro }}", path: cifrate, retention-days: 7, if-no-files-found: ignore }
