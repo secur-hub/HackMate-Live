@@ -19,7 +19,8 @@
   "vcrun2017": "vcrun2022",
   "vcrun2019": "vcrun2022",
   "d3dx11_43": "d3dx11",
-  "msvcp140": "vcrun2022"
+  "msvcp140": "vcrun2022",
+  "dotnet10desktop": "dotnetdesktop10"
  },
  "gruppi": {
   "essenziali": {
@@ -49,13 +50,14 @@
     "en": ".NET"
    },
    "descrizione": {
-    "it": ".NET Framework 4.8 (toglie Wine Mono) e .NET Desktop Runtime 6 e 8.",
-    "en": ".NET Framework 4.8 (removes Wine Mono) and .NET Desktop Runtime 6 and 8."
+    "it": ".NET Framework 4.8 (toglie Wine Mono) e .NET Desktop Runtime 6, 8 e 10.",
+    "en": ".NET Framework 4.8 (removes Wine Mono) and .NET Desktop Runtime 6, 8 and 10."
    },
    "componenti": [
     "dotnet48",
     "dotnetdesktop6",
-    "dotnetdesktop8"
+    "dotnetdesktop8",
+    "dotnetdesktop10"
    ]
   }
  },
@@ -1150,6 +1152,103 @@
     },
     {
      "file": "Program Files/dotnet/shared/Microsoft.WindowsDesktop.App/8.*/PresentationFramework.dll"
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "dotnetdesktop10": {
+   "nome": "Microsoft .NET Desktop Runtime 10.0.16",
+   "descrizione": {
+    "it": "Il motore dei programmi fatti con .NET 10 (finestre WinForms e WPF), per esempio HandBrake 1.12.",
+    "en": "Runtime for programs built with .NET 10 (WinForms and WPF windows), for example HandBrake 1.12."
+   },
+   "categoria": "dotnet",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://github.com/dotnet/core/blob/main/license-information.md",
+    "nota": "Le librerie di .NET si distribuiscono con licenza MIT; vedi le informazioni di Microsoft."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "windowsdesktop-runtime-10.0.16-win-x86.exe",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x86.exe",
+     "sha256": "4c2f5f103cabe571433fd5dea6e8bea2bb7a9128580d4f379cd1cbe5c4e7c1a6",
+     "sha512": "3adf9d9441361e5cc1dc220ab89cc94cdf11a0edfa81991a8c7f543da555f6a30ed1f024cd873f70267b5d18e20c2ad22ca2833f39aa80ae40afe571f377e91d",
+     "dimensione": 55595352,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "windowsdesktop-runtime-10.0.16-win-x64.exe",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe",
+     "sha256": "cb64d47d25e65b95d9a33acacabc8742bf432db2cc687e0642765566fc3a3fd3",
+     "sha512": "1e4789b5cae57483bf4f2f1e8fe7580e0fec466fb440eefd39230765b2eed77f32bcbe661ca3bc68450446ffb082798c3e628a0388f53096a738a464bf13d58d",
+     "dimensione": 60025416,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "esegui",
+     "file": "windowsdesktop-runtime-10.0.16-win-x86.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1800
+    },
+    {
+     "fai": "esegui",
+     "file": "windowsdesktop-runtime-10.0.16-win-x64.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1800
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "hostfxr.dll"
+    ],
+    "runtimeconfig": [
+     {
+      "framework": "Microsoft.WindowsDesktop.App",
+      "versione": "10."
+     },
+     {
+      "framework": "Microsoft.NETCore.App",
+      "versione": "10."
+     }
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "Program Files (x86)/dotnet/shared/Microsoft.WindowsDesktop.App/10.*/PresentationFramework.dll"
+    },
+    {
+     "file": "Program Files/dotnet/shared/Microsoft.WindowsDesktop.App/10.*/PresentationFramework.dll"
     }
    ],
    "nascosto": false,
@@ -2502,6 +2601,7 @@
  },
  "note_versioni": {
   "vcrun2022": "14.44 (aka.ms/vs/17/release, la stessa di winetricks vcrun2022). aka.ms/vc14 porta già alla 2017-2026 (14.5x): si può passare a quella dopo averla provata.",
-  "dotnetdesktop8": "8.0.34, l'ultima del 30/12/2026 (release-metadata di builds.dotnet.microsoft.com)."
+  "dotnetdesktop8": "8.0.34, l'ultima del 30/12/2026 (release-metadata di builds.dotnet.microsoft.com).",
+  "dotnetdesktop10": "10.0.16, l'ultima del 30/12/2026 (releases.json di .NET 10, 8/12/2026, LTS): sha512 come quella pubblicata da Microsoft, sha256 e dimensione misurate dalla verifica (run 52732983510)."
  }
 }

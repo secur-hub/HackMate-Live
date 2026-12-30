@@ -67,7 +67,9 @@ final class Avviatore: NSObject, NSApplicationDelegate {
             guard !q.isRunning, processi(segno: segno).isEmpty else { continue }
             aperti[segno] = nil; pannello?.close(); pannello = nil; diario("chiuso \(p.nome) codice \(q.terminationStatus)")
             let fermato = q.terminationReason == .uncaughtSignal && [SIGKILL, SIGTERM].contains(q.terminationStatus)   // «Chiudi tutto» o la chiusura di Wine: non è un guasto
-            if !visti.contains(segno), q.terminationStatus != 0, !fermato {
+            // una finestra c'era, ma forse era solo l'avviso di Microsoft che manca .NET (se DOTNET_DISABLE_GUI_ERRORS non è arrivato)
+            let soloAvvisoNet = visti.contains(segno) && q.terminationStatus != 0 && registri[segno].map { dotnetRichiesto(codaDelRegistro($0, ultimi: 1_000_000)) != nil } == true
+            if !visti.contains(segno) || soloAvvisoNet, q.terminationStatus != 0, !fermato {
                 controlla(Guaio(titolo: "«\(p.nome)» non si è aperto", consiglio: "Riprova. Se succede ancora, usa «Ripara»: programmi e documenti restano. (codice \(q.terminationStatus))", registro: registri[segno], riparabile: true), documentoDi[segno])
             }
             documentoDi[segno] = nil

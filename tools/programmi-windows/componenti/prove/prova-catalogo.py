@@ -34,6 +34,7 @@ for id, c in C.items():
         if u.hostname not in MICROSOFT and c.get("ufficiale", True): no(f"{id}/{f['nome']}: {u.hostname} non è un server di Microsoft")
         if not c.get("ufficiale", True) and not c.get("motivo_non_ufficiale"): no(f"{id}: non ufficiale senza motivo")
         if not re.fullmatch(r"[0-9a-f]{64}", f["sha256"]) or set(f["sha256"]) == {"0"}: no(f"{id}/{f['nome']}: sha256 mancante o sbagliato")
+        if "sha512" in f and not re.fullmatch(r"[0-9a-f]{128}", f["sha512"]): no(f"{id}/{f['nome']}: sha512 sbagliata")
         if not isinstance(f.get("dimensione"), int) or f["dimensione"] <= 0: no(f"{id}/{f['nome']}: dimensione mancante")
         if f.get("arch") not in ("32", "64", "32+64"): no(f"{id}/{f['nome']}: arch sbagliata")
         if not re.fullmatch(r"[A-Za-z0-9._+-]+", f["nome"]): no(f"{id}/{f['nome']}: nome di file strano")
@@ -64,15 +65,16 @@ for g, v in cat["gruppi"].items():
 for a, id in cat.get("alias", {}).items():
     if id not in C or a in C: no(f"alias {a} sbagliato")
 # quello che è stato chiesto
-for id in ("vcrun2005", "vcrun2008", "vcrun2010", "vcrun2012", "vcrun2013", "vcrun2022", "dotnet40", "dotnet48", "dotnetdesktop6", "dotnetdesktop8",
+for id in ("vcrun2005", "vcrun2008", "vcrun2010", "vcrun2012", "vcrun2013", "vcrun2022", "dotnet40", "dotnet48", "dotnetdesktop6", "dotnetdesktop8", "dotnetdesktop10",
            "d3dx9", "d3dcompiler_43", "d3dcompiler_47", "xact", "d3dx10", "d3dx11", "corefonts", "msxml3", "msxml6", "vb6run"):
     if id not in C: no(f"manca il componente {id}")
 for dll, id in (("msvcp140.dll", "vcrun2022"), ("vcruntime140.dll", "vcrun2022"), ("d3dx9_43.dll", "d3dx9"), ("mscoree.dll", "dotnet48"),
-                ("hostfxr.dll", "dotnetdesktop8"), ("msvbvm60.dll", "vb6run"), ("xaudio2_7.dll", "xact"), ("d3dcompiler_47.dll", "d3dcompiler_47")):
+                ("hostfxr.dll", "dotnetdesktop8"), ("hostfxr.dll", "dotnetdesktop10"), ("msvbvm60.dll", "vb6run"), ("xaudio2_7.dll", "xact"), ("d3dcompiler_47.dll", "d3dcompiler_47")):
     if dll not in C.get(id, {}).get("riconosci", {}).get("dll", []): no(f"{id} non si riconosce da {dll}")
 if set(cat["gruppi"]["essenziali"]["componenti"]) != {"vcrun2005", "vcrun2008", "vcrun2010", "vcrun2012", "vcrun2013", "vcrun2022", "d3dx9", "d3dcompiler_47", "corefonts"}:
     no("il gruppo essenziali non è quello chiesto")
-if "dotnet48" not in cat["gruppi"]["dotnet"]["componenti"]: no("il gruppo dotnet non ha dotnet48")
+if not {"dotnet48", "dotnetdesktop8", "dotnetdesktop10"} <= set(cat["gruppi"]["dotnet"]["componenti"]): no("il gruppo dotnet non ha dotnet48, dotnetdesktop8 e dotnetdesktop10")
+if any("sha512" not in f for f in C.get("dotnetdesktop10", {}).get("file", [])): no("dotnetdesktop10 senza la sha512 di Microsoft")
 if "wine-mono" not in C["dotnet48"]["conflitti"] or not any(p["fai"] == "togli_mono" for p in C["dotnet48"]["passi"]): no("dotnet48 deve togliere Wine Mono")
 
 # niente di Microsoft nella cartella: solo file di testo nostri, nessun programma, libreria, pacchetto o carattere

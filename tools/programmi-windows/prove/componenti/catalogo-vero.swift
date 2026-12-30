@@ -15,6 +15,11 @@ func ok(_ n: String, _ b: Bool) { print(b ? "ok   \(n)" : "NO   \(n)"); if !b { 
     }
     let wine = "err:module:import_dll Library msvbvm60.dll (which is needed by L\"Z:\\\\Users\\\\x\\\\Desktop\\\\chiede.exe\") not found"
     ok("il messaggio di Wine per chiede.exe porta a vb6run", componentiPer(dll: dllMancanti(wine), catalogo: c).map(\.componente.id) == ["vb6run"])
+    let net10 = "You must install .NET to run this application.\n\nApp: C:\\Program Files\\HandBrake\\HandBrake.exe\nArchitecture: x64\nApp host version: 10.0.1\n.NET location: Not found\n"
+    ok("un programma per .NET 10 (come HandBrake 1.12) porta a dotnetdesktop10", componentiPer(dll: dllMancanti(net10), catalogo: c).map(\.componente.id) == ["dotnetdesktop10"])
+    let net8 = "You must install or update .NET to run this application.\nFramework: 'Microsoft.WindowsDesktop.App', version '8.0.0' (x64)\n"
+    ok("e quello di un programma per .NET 8 a dotnetdesktop8", componentiPer(dll: dllMancanti(net8), catalogo: c).map(\.componente.id) == ["dotnetdesktop8"])
+    ok("dotnetdesktop10 è nel gruppo .NET", c.first { $0.id == "dotnetdesktop10" }?.dotnet == true)
     ok("gli essenziali hanno il gruppo", c.first { $0.id == "vcrun2022" }?.essenziale == true)
     print(male == 0 ? "CATALOGO VERO: tutto bene" : "CATALOGO VERO: \(male) non riuscite"); exit(male == 0 ? 0 : 1)
 } }

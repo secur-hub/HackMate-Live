@@ -5,7 +5,7 @@ name: prova-programmi-windows
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
 on:
   push:
-    branches: [prova/programmi-windows, prova/f32b]
+    branches: [prova/programmi-windows, prova/f32b, prova/f32f]
     paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
 
 permissions:

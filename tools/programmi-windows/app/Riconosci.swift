@@ -78,7 +78,8 @@ func leggiInstallati(_ dati: Data) -> Set<String> {
     return dentro(j)
 }
 
-/// Le DLL che mancano, lette nei messaggi di Wine di un avvio, in ordine e senza doppioni (minuscole).
+/// Le DLL che mancano, lette nei messaggi di Wine di un avvio, in ordine e senza doppioni (minuscole). Un .NET 5 o più
+/// nuovo che manca si scrive «dotnetdesktopN» (N = versione maggiore), al posto della DLL.
 /// «err:module:import_dll Library MSVCP140.dll (which is needed by L"…") not found», le funzioni che mancano
 /// («Call from … to unimplemented function d3dx9_43.dll.D3DXCreateFont…») e i messaggi di mscoree, che vuol dire .NET Framework.
 func dllMancanti(_ testo: String) -> [String] {
@@ -91,11 +92,42 @@ func dllMancanti(_ testo: String) -> [String] {
         guard let e = try? NSRegularExpression(pattern: m) else { continue }
         for x in e.matches(in: testo, range: tutto) { if let g = Range(x.range(at: 1), in: testo) { trovati.append((x.range.location, String(testo[g]))) } }
     }
-    for x in [#"err:mscoree:"#, #"\.NET Framework[^\n]* (?:is )?(?:required|richiesto|not installed)"#] {
-        if let e = try? NSRegularExpression(pattern: x), let m = e.firstMatch(in: testo, range: tutto) { trovati.append((m.range.location, "mscoree.dll")) }
+    // un programma .NET 5 o più nuovo senza il suo .NET: lo dice il suo .exe (l'apphost di .NET), non Wine. Allora non è .NET Framework
+    if let n = dotnetRichiesto(testo) { trovati.append((n.dove, "dotnetdesktop\(n.versione)")) }
+    else {
+        for x in [#"err:mscoree:"#, #"\.NET Framework[^\n]* (?:is )?(?:required|richiesto|not installed)"#] {
+            if let e = try? NSRegularExpression(pattern: x), let m = e.firstMatch(in: testo, range: tutto) { trovati.append((m.range.location, "mscoree.dll")) }
+        }
     }
     trovati.sorted { $0.0 < $1.0 }.forEach { metti($0.1) }
     return r
+}
+
+/// L'ultima parte di un registro (al massimo `ultimi` byte), come testo.
+func codaDelRegistro(_ f: URL, ultimi: UInt64 = 4_000_000) -> String {
+    guard let h = try? FileHandle(forReadingFrom: f) else { return "" }
+    let n = (try? h.seekToEnd()) ?? 0; try? h.seek(toOffset: n > ultimi ? n - ultimi : 0); let d = (try? h.readToEnd()) ?? Data(); try? h.close()
+    return String(decoding: d, as: UTF8.self)
+}
+
+/// Quale .NET (5, 6, 8, 10…) chiede un programma che non parte, dal messaggio che il suo .exe scrive quando .NET manca o è vecchio:
+/// «You must install or update .NET to run this application.» con «Framework: 'Microsoft.WindowsDesktop.App', version '10.0.0' (x64)»,
+/// oppure, se di .NET non c'è niente, «You must install .NET to run this application.» (o «… .NET Desktop Runtime …») con
+/// «App host version: 10.0.1»; nel link di Microsoft «framework_version=10.0.0» o «apphost_version=10.0.1».
+/// Vale la versione maggiore; il Desktop Runtime contiene anche Microsoft.NETCore.App. nil se il messaggio non c'è.
+func dotnetRichiesto(_ testo: String) -> (versione: Int, dove: Int)? {
+    let tutto = NSRange(testo.startIndex..., in: testo)
+    func cerca(_ m: String) -> (versione: Int, dove: Int)? {
+        guard let e = try? NSRegularExpression(pattern: m), let x = e.firstMatch(in: testo, range: tutto), let g = Range(x.range(at: 1), in: testo),
+              let n = Int(testo[g]), n >= 5 else { return nil }
+        return (n, x.range.location)
+    }
+    guard let e = try? NSRegularExpression(pattern: #"You must install (?:or update )?\.NET(?: Desktop Runtime)? to run this application|aka\.ms/dotnet-core-applaunch\?"#),
+          let avviso = e.firstMatch(in: testo, range: tutto)?.range.location else { return nil }
+    let quale = cerca(#"Framework: 'Microsoft\.(?:WindowsDesktop|NETCore)\.App', version '(\d+)\."#)
+        ?? cerca(#"framework=Microsoft\.(?:WindowsDesktop|NETCore)\.App&framework_version=(\d+)\."#)
+        ?? cerca(#"App host version: (\d+)\."#) ?? cerca(#"apphost_version=(\d+)\."#)
+    return quale.map { (versione: $0.versione, dove: avviso) }
 }
 
 /// La tabella DLL → componente. Per ogni gruppo di DLL (inizio del nome) gli id possibili nel catalogo, nell'ordine:
@@ -108,7 +140,7 @@ let dllComponenti: [(dll: [String], id: [String], nome: String)] = [
     (["msvcr90", "msvcp90", "mfc90", "vcomp90"], ["vcrun2008", "vcredist2008", "vc2008"], "Visual C++ 2008"),
     (["msvcr80", "msvcp80", "mfc80", "vcomp"], ["vcrun2005", "vcredist2005", "vc2005"], "Visual C++ 2005"),
     (["mscoree", "mscorwks", "mscorlib", "clr.dll"], ["dotnet48", "netfx48", "dotnet-framework-48", "dotnetfx48", "dotnet"], ".NET Framework 4.8"),
-    (["hostfxr", "hostpolicy", "coreclr"], ["dotnetdesktop8", "dotnet-desktop-8", "windowsdesktop8", "dotnet8", "dotnetdesktop6", "dotnet-desktop-6", "windowsdesktop6", "dotnet6"], ".NET Desktop Runtime"),
+    (["hostfxr", "hostpolicy", "coreclr"], ["dotnetdesktop10", "dotnet-desktop-10", "windowsdesktop10", "dotnet10", "dotnetdesktop8", "dotnet-desktop-8", "windowsdesktop8", "dotnet8", "dotnetdesktop6", "dotnet-desktop-6", "windowsdesktop6", "dotnet6"], ".NET Desktop Runtime"),
     (["d3dx9_", "d3dx10", "d3dx11", "d3dxof"], ["d3dx9", "directx-d3dx9", "directx9", "directx"], "DirectX (d3dx9)"),
     (["d3dcompiler_"], ["d3dcompiler_47", "d3dcompiler", "d3dcompiler_43", "directx-d3dcompiler", "d3dx9", "directx"], "DirectX (d3dcompiler)"),
     (["xaudio2_", "x3daudio1_", "xactengine", "xapofx"], ["xact", "xaudio", "xaudio2", "xaudio2_7", "directx-xaudio", "directx"], "DirectX (XAudio)"),
@@ -121,6 +153,13 @@ let dllComponenti: [(dll: [String], id: [String], nome: String)] = [
 func componentiPer(dll: [String], catalogo: [Componente]) -> [(dll: String, componente: Componente)] {
     var r: [(dll: String, componente: Componente)] = []
     for d in dll.map({ $0.lowercased() }) {
+        // «dotnetdesktop10»: il .NET che il programma ha chiesto (dotnetRichiesto). Proprio quella versione: un programma
+        // per .NET 8 non parte con .NET 10, quindi se il catalogo non l'ha resta fuori
+        if d.hasPrefix("dotnetdesktop"), let n = Int(d.dropFirst("dotnetdesktop".count)) {
+            let id = ["dotnetdesktop\(n)", "dotnet\(n)desktop", "dotnet-desktop-\(n)", "windowsdesktop\(n)", "dotnet\(n)"]
+            if let c = id.lazy.compactMap({ i in catalogo.first { $0.id.lowercased() == i } }).first, !r.contains(where: { $0.componente.id == c.id }) { r.append((d, c)) }
+            continue
+        }
         let c = catalogo.first { $0.dll.contains(d) } ?? dllComponenti.first { $0.dll.contains(where: d.hasPrefix) }.flatMap { t in
             t.id.lazy.compactMap { id in catalogo.first { $0.id.lowercased() == id } }.first }
         if let c, !r.contains(where: { $0.componente.id == c.id }) { r.append((d, c)) }

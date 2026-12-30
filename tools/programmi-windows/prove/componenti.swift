@@ -45,6 +45,55 @@ func ok(_ n: String, _ b: Bool, _ d: Any = "") { print(b ? "ok   \(n)" : "NO   \
     ok("versioni vecchie di Visual C++", componentiPer(dll: ["msvcr100.dll", "mfc140u.dll"], catalogo: catalogo).map(\.componente.id) == ["vcrun2010", "vcrun2022"])
     ok("niente se il catalogo non c'è", componentiPer(dll: d, catalogo: []).isEmpty)
 
+    // i programmi .NET 5 e più nuovi senza il loro .NET: il messaggio del loro .exe (apphost), non di Wine
+    let net = [Componente(id: "dotnet48", nome: ".NET Framework 4.8"), Componente(id: "dotnetdesktop6", nome: ".NET 6", dll: ["hostfxr.dll"]),
+               Componente(id: "dotnetdesktop8", nome: ".NET 8", dll: ["hostfxr.dll"]), Componente(id: "dotnetdesktop10", nome: ".NET 10", dll: ["hostfxr.dll"])]
+    // .NET non c'è proprio: il messaggio dell'apphost di .NET 10 (per esempio HandBrake 1.12)
+    let nienteNet = """
+    0024:fixme:ntdll:NtQuerySystemInformation info_class SYSTEM_PERFORMANCE_INFORMATION
+    You must install .NET to run this application.\r
+
+    App: C:\\Program Files\\HandBrake\\HandBrake.exe\r
+    Architecture: x64\r
+    App host version: 10.0.1\r
+    .NET location: Not found\r
+
+    Learn more:
+    https://aka.ms/dotnet/app-launch-failed
+
+    Download the .NET runtime:
+    https://aka.ms/dotnet-core-applaunch?missing_runtime=true&arch=x64&rid=win-x64&os=win10&apphost_version=10.0.1
+    0060:err:mscoree:CLRRuntimeInfo_GetRuntimeHost Wine Mono is not installed
+    """
+    ok(".NET che non c'è: dalla versione dell'apphost", dotnetRichiesto(nienteNet)?.versione == 10 && dllMancanti(nienteNet) == ["dotnetdesktop10"], dllMancanti(nienteNet))
+    ok(".NET 10 → dotnetdesktop10 (e non .NET Framework)", componentiPer(dll: dllMancanti(nienteNet), catalogo: net).map(\.componente.id) == ["dotnetdesktop10"])
+    // c'è .NET 8, ma il programma vuole il Desktop Runtime 6
+    let vecchio = """
+    You must install or update .NET to run this application.
+
+    App: C:\\Prova\\vecchio.exe
+    Architecture: x86
+    Framework: 'Microsoft.WindowsDesktop.App', version '6.0.0' (x86)
+    .NET location: C:\\Program Files (x86)\\dotnet\\
+
+    The following frameworks were found:
+      8.0.34 at [C:\\Program Files (x86)\\dotnet\\shared\\Microsoft.WindowsDesktop.App]
+
+    Learn more:
+    https://aka.ms/dotnet/app-launch-failed
+
+    To install missing framework, download:
+    https://aka.ms/dotnet-core-applaunch?framework=Microsoft.WindowsDesktop.App&framework_version=6.0.0&arch=x86&rid=win-x86&os=win10
+    """
+    ok("framework troppo vecchio: vale la versione del framework", dllMancanti(vecchio) == ["dotnetdesktop6"] && componentiPer(dll: ["dotnetdesktop6"], catalogo: net).first?.componente.id == "dotnetdesktop6", dllMancanti(vecchio))
+    ok("la finestra di Microsoft («You must install .NET Desktop Runtime»)", dotnetRichiesto("You must install .NET Desktop Runtime to run this application.\n\nArchitecture: x64\nApp host version: 10.0.1\n")?.versione == 10)
+    ok("Microsoft.NETCore.App conta come il Desktop Runtime", dotnetRichiesto("You must install or update .NET to run this application.\nFramework: 'Microsoft.NETCore.App', version '8.0.0' (x64)\n")?.versione == 8)
+    ok("solo il link di Microsoft", dotnetRichiesto("https://aka.ms/dotnet-core-applaunch?framework=Microsoft.WindowsDesktop.App&framework_version=10.0.0&arch=x64")?.versione == 10)
+    ok("senza l'avviso di .NET niente", dotnetRichiesto("App host version: 10.0.1\nFramework: 'Microsoft.WindowsDesktop.App', version '10.0.0'") == nil && dotnetRichiesto(registro) == nil)
+    ok("una versione che il catalogo non ha resta fuori", componentiPer(dll: ["dotnetdesktop9"], catalogo: net).isEmpty)
+    ok(".NET Framework resta .NET Framework", componentiPer(dll: dllMancanti("0060:err:mscoree:CLRRuntimeInfo_GetRuntimeHost Wine Mono is not installed"), catalogo: net).map(\.componente.id) == ["dotnet48"])
+    ok("insieme a una DLL che manca, in ordine", dllMancanti("0024:err:module:import_dll Library MSVCP140.dll (which is needed by L\"C:\\\\x.exe\") not found\n" + nienteNet) == ["msvcp140.dll", "dotnetdesktop10"])
+
     // ordine e dipendenze
     ok("prima le dipendenze", daInstallare(["dotnet48"], catalogo: catalogo, installati: []).map(\.id) == ["vcrun2022", "dotnet48"])
     ok("quelli installati si saltano", daInstallare(["dotnet48", "d3dx9"], catalogo: catalogo, installati: ["vcrun2022"]).map(\.id) == ["dotnet48", "d3dx9"])

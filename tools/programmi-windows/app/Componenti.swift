@@ -111,9 +111,7 @@ extension Motore {
     }
     /// Che cosa manca a un programma che si è chiuso senza finestra: dalle DLL nei messaggi di Wine ai componenti del catalogo non ancora installati.
     func componentiMancanti(registro: URL) -> [Componente] {
-        guard let h = try? FileHandle(forReadingFrom: registro) else { return [] }
-        let n = (try? h.seekToEnd()) ?? 0; try? h.seek(toOffset: n > 4_000_000 ? n - 4_000_000 : 0); let d = (try? h.readToEnd()) ?? Data(); try? h.close()
-        let dll = dllMancanti(String(decoding: d, as: UTF8.self)); guard !dll.isEmpty else { return [] }
+        let dll = dllMancanti(codaDelRegistro(registro)); guard !dll.isEmpty else { return [] }
         let trovati = componentiPer(dll: dll, catalogo: Componenti.catalogo()), gia = componentiInstallati()
         diario("riconosciuto \(dll.joined(separator: ",")) -> \(trovati.map { "\($0.dll)=\($0.componente.id)" }.joined(separator: ","))")
         return trovati.map(\.componente).filter { !gia.contains($0.id) }
