@@ -546,7 +546,12 @@ DOMANDE = re.compile(r"^(supports|is[A-Z]|has[A-Z]|max|min[A-Z]|recommended|read
                      r"programmableSample|accelerator|acceleratorPort|hasUnifiedMemory|requiresIOSurface)")
 
 
+def pulito(t):
+    return t if t and re.fullmatch(r"[\x21-\x7e]{1,200}", t) else None
+
+
 def tipo_ritorno(t):
+    t = pulito(t)
     if not t:
         return "?"
     c = t.lstrip("rnNoORV")[:2]
@@ -776,7 +781,7 @@ def main():
              "ritorno": rit, "protocolli": sorted(info["protocolli"]), "classi": classi,
              "usi": {k: list(v) for k, v in per.items()}, "dove": dove, "peso": peso(s, info)}
         righe.append(r)
-        print(f"  {s}  [{'obbligatorio' if info['obbligatorio'] else 'facoltativo'}; ritorno {rit} {info['tipi'] or ''}]"
+        print(f"  {s}  [{'obbligatorio' if info['obbligatorio'] else 'facoltativo'}; ritorno {rit} {pulito(info['tipi']) or ''}]"
               f" protocolli {','.join(sorted(info['protocolli']))[:120]}; classi {','.join(classi)[:160]}")
         if per:
             print("      usi: " + "; ".join(f"{k} {n} (controllati {kk})" for k, (n, kk) in per.items()) +
@@ -797,7 +802,7 @@ def main():
              "ritorno": rit, "protocolli": sorted(v["protocolli"]), "classi": sorted(set(v["classi"])),
              "usi": {k: list(x) for k, x in per.items()}, "dove": dove, "peso": peso(s, {})}
         righe.append(r)
-        print(f"  {s}  [{v['esito']}: {v['dettaglio']}; da {v['madre']}; ritorno {rit} {v['tipi'] or ''}]"
+        print(f"  {s}  [{v['esito']}: {v['dettaglio']}; da {v['madre']}; ritorno {rit} {pulito(v['tipi']) or ''}]"
               f" classi {','.join(sorted(set(v['classi'])))[:120]}")
         print("      usi: " + "; ".join(f"{k} {n} (controllati {kk})" for k, (n, kk) in per.items()) +
               " | " + " | ".join(dove[:4]))
