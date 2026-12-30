@@ -182,8 +182,8 @@ automatica è acceso di base **tutto quello che vale per questo PC**; la persona
 se servono, le licenze Apple (con un clic: il servizio non le dà mai per lei).
 
 ```json
-{"adatto": true, "esito": "ok", "strada": "anathema", "sistema": "macOS 27",
- "strada_perche": "macOS 27 è pronto su questa chiavetta e la grafica Intel Iris Plus 655 ha i suoi driver.",
+{"adatto": true, "esito": "ok", "strada": "anathema", "sistema": "macOS 27 Golden Gate (Anatema)",
+ "strada_perche": "macOS 27 Golden Gate (Anatema) è pronto su questa chiavetta e la grafica Intel Iris Plus 655 ha i suoi driver.",
  "driver": {"intel": true, "metal": true, "opengl": false, "scelta": "metal", "pronti": true},
  "rete": {"tipo": "anawifi", "wifi": true, "wifi_driver": "anathema", "perche": "Wi-Fi Intel 9df0 e la rete Intel via cavo."},
  "audio": {"driver": "ioaudiohda", "perche": "Audio Realtek ALC233."},
@@ -204,7 +204,8 @@ se servono, le licenze Apple (con un clic: il servizio non le dà mai per lei).
               "assistenza": true}}
 ```
 
-- `sistema`: solo `"macOS 27"` o `"macOS Tahoe 26"` (`""` se non adatto). `strada` resta l'id tecnico (`"anathema"`,
+- `sistema`: solo `"macOS 27 Golden Gate (Anatema)"` (il nome scelto dal proprietario) o `"macOS Tahoe 26"` (`""` se
+  non adatto); lo stesso nome è nei testi it/en del piano. `strada` resta l'id tecnico (`"anathema"`,
   `"hackmate"`). `esperti`: gli altri sistemi possibili, con gli stessi nomi.
 - `esito`: `"ok"`, `"avvisi"` o `"non_adatto"` (con `adatto` falso: niente installazione automatica; la pagina mostra
   `strada_perche` e propone il modo per esperti).
@@ -352,11 +353,11 @@ rapporto per gli sviluppatori di Anathema, cartella «Anathema-Rapporto»). → 
 #### GET /api/strade
 
 ```json
-{"consigliata": "anathema", "sistema": "macOS 27",
+{"consigliata": "anathema", "sistema": "macOS 27 Golden Gate (Anatema)",
  "strade": [
   {"id": "hackmate", "titolo": "macOS Tahoe 26", "sottotitolo": "con OpenCore, su una chiavetta", "esito": "possibile",
    "perche": "Per questo computer HackMate propone macOS Tahoe 26.", "info": "…"},
-  {"id": "anathema", "titolo": "macOS 27", "sottotitolo": "su un disco di questo computer", "esito": "consigliata",
+  {"id": "anathema", "titolo": "macOS 27 Golden Gate (Anatema)", "sottotitolo": "su un disco di questo computer", "esito": "consigliata",
    "perche": "…", "info": "Usa Anathema, un progetto di ricerca: … Alcuni driver sono stati provati solo in un simulatore."},
   {"id": "stambha", "titolo": "macOS 27", "sottotitolo": "su una chiavetta, altro metodo di avvio", "esito": "non_adatta",
    "perche": "Questo computer non ha i requisiti.", "info": "Usa Stambha: …"},
@@ -364,8 +365,8 @@ rapporto per gli sviluppatori di Anathema, cartella «Anathema-Rapporto»). → 
    "esito": "possibile", "perche": "…", "info": "…"}]}
 ```
 
-Nomi dei sistemi: solo «macOS Tahoe 26» e «macOS 27». Nomi dei progetti e avvisi (ricerca, sperimentale, simulatore)
-stanno solo in `info` («Maggiori informazioni»). `esito`: `consigliata`, `possibile`, `non_adatta`. Nel modo automatico
+Nomi dei sistemi: «macOS Tahoe 26» e «macOS 27 Golden Gate (Anatema)» (Stambha resta «macOS 27», con il suo
+sottotitolo). Avvisi e altre parole (ricerca, sperimentale, simulatore) stanno solo in `info` («Maggiori informazioni»). `esito`: `consigliata`, `possibile`, `non_adatta`. Nel modo automatico
 si vede solo la consigliata e, più piccolo, «Scegli un altro sistema (esperti)».
 
 #### POST /api/strada `{"strada": "stambha", "anche_se_non_adatta": false}`

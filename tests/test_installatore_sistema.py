@@ -366,7 +366,7 @@ class Piano(Sistema):
         self.assertIn("licenze", p["chiedi"])          # i driver non sono pronti sulla chiavetta finta
         self.assertFalse(p["disco"]["deciso"])          # tre dischi adatti
         self.assertEqual(p["installa"]["driver"], {"intel": True, "metal": True, "opengl": True})
-        self.assertEqual(p["sistema"], "macOS 27")
+        self.assertEqual(p["sistema"], "macOS 27 Golden Gate (Anatema)")
         p = self.get("/api/piano?lingua=en")
         self.assertIn("suitable disks", p["disco"]["perche"])
 
@@ -383,10 +383,13 @@ class Piano(Sistema):
         self.assertEqual(by["stambha"]["esito"], "non_adatta")
         self.assertEqual(by["hackmate"]["esito"], "possibile")
         self.assertEqual((by["hackmate"]["titolo"], by["anathema"]["titolo"], by["stambha"]["titolo"]),
-                         ("macOS Tahoe 26", "macOS 27", "macOS 27"))
+                         ("macOS Tahoe 26", "macOS 27 Golden Gate (Anatema)", "macOS 27"))
         for item in d["strade"]:
-            for word in ("Anathema", "perimental", "prova", "ricerca"):
-                self.assertNotIn(word, item["titolo"] + item["sottotitolo"] + item["perche"])
+            shown = item["titolo"] + item["sottotitolo"] + item["perche"]
+            for word in ("perimental", "prova", "ricerca"):
+                self.assertNotIn(word, shown)
+            for word in ("Anathema", "Anatema"):
+                self.assertNotIn(word, shown.replace("macOS 27 Golden Gate (Anatema)", ""))
             self.assertTrue(item["info"])
 
     def test_impostazioni(self):

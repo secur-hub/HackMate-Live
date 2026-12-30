@@ -88,7 +88,7 @@ class TestProfili(Base):
     def test_nuc8_iris_tutto_acceso(self):
         p = hmlpiano.piano(dati(plan_nuc8("3ea5"), nomi=NOMI))
         self.assertTrue(p["adatto"])
-        self.assertEqual((p["strada"], p["sistema"]), ("anathema", "macOS 27"))
+        self.assertEqual((p["strada"], p["sistema"]), ("anathema", "macOS 27 Golden Gate (Anatema)"))
         self.assertEqual(p["driver"], dict(p["driver"], intel=True, metal=True, opengl=False, scelta="metal"))
         sw = switches(p)
         self.assertEqual(sw["metal"], (True, True))
@@ -144,7 +144,7 @@ class TestProfili(Base):
         p = hmlpiano.piano(dati(PLAN_RX570))
         self.assertEqual(p["strada"], "hackmate")
         self.assertIn("non ha driver", p["strada_perche"])
-        self.assertEqual(p["esperti"], ["macOS 27"])
+        self.assertEqual(p["esperti"], ["macOS 27 Golden Gate (Anatema)"])
 
     def test_latitude(self):
         p = hmlpiano.piano(dati(PLAN_LATITUDE))
@@ -204,8 +204,11 @@ class TestRegole(Base):
             short = [p["sistema"], *p["esperti"]] + [s["titolo"] for s in p["impostazioni"]] + \
                 [x["cosa"] + x["motivo"] + x["nome"] for x in p["pezzi"]]
             for text in short:
-                for word in ("Anathema", "sperimental", "prova", "ricerca"):
+                for word in ("sperimental", "prova", "ricerca"):
                     self.assertNotIn(word, text)
+                # «Anatema» solo dentro il nome scelto dal proprietario
+                for word in ("Anathema", "Anatema"):
+                    self.assertNotIn(word, text.replace("macOS 27 Golden Gate (Anatema)", ""))
 
     def test_pezzi_nuc8(self):
         p = hmlpiano.piano(dati(plan_nuc8(), nomi=NOMI, dischi=[disk("nvme0n1"), disk("sdz", ok=False, why="piccolo")]))

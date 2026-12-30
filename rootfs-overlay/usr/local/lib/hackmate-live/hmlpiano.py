@@ -23,7 +23,7 @@ from hmli18n import L
 WIFI_NETWORKS = ("wifi", "anawifi")         # come hmlanathema.WIFI_NETWORKS
 WIRED = ("1", "re", "alc")
 NETWORK_CARD = {"1": "Intel", "re": "Realtek", "alc": "Killer/Atheros"}
-MACOS27, TAHOE = "macOS 27", "macOS Tahoe 26"
+MACOS27, TAHOE = "macOS 27 Golden Gate (Anatema)", "macOS Tahoe 26"     # i nomi da mostrare
 
 _CPU_WHY = {
     "one": ("c'è un solo thread", "there is only one thread"),
@@ -34,10 +34,10 @@ _CPU_WHY = {
     "tsc": ("il contatore del tempo non è invariante: con più processori macOS può fermarsi",
             "the time counter is not invariant: with more processors macOS may stop"),
     "old": ("su un processore così non è mai stato provato con tutti", "never tried with all on a processor like this"),
-    "intel": ("Intel recente con contatore del tempo invariante: macOS 27 parte con tutti i core",
-              "recent Intel with an invariant time counter: macOS 27 starts with all cores"),
-    "amd": ("AMD Ryzen con contatore del tempo invariante: macOS 27 parte con tutti i core",
-            "AMD Ryzen with an invariant time counter: macOS 27 starts with all cores"),
+    "intel": ("Intel recente con contatore del tempo invariante: macOS 27 Golden Gate (Anatema) parte con tutti i core",
+              "recent Intel with an invariant time counter: macOS 27 Golden Gate (Anatema) starts with all cores"),
+    "amd": ("AMD Ryzen con contatore del tempo invariante: macOS 27 Golden Gate (Anatema) parte con tutti i core",
+            "AMD Ryzen with an invariant time counter: macOS 27 Golden Gate (Anatema) starts with all cores"),
 }
 
 
@@ -77,7 +77,7 @@ def _rete_text(plan: dict) -> str:
         ids = f" ({plan['network_id']})" if plan.get("network_id") else ""
         return L(f"Scheda Ethernet {NETWORK_CARD.get(net, 'Intel')}{ids}: collega il cavo di rete.",
                  f"{NETWORK_CARD.get(net, 'Intel')} Ethernet card{ids}: plug in the network cable.")
-    return L("Nessuna rete che macOS 27 sappia guidare.", "No network that macOS 27 can drive.")
+    return L("Nessuna rete che macOS 27 Golden Gate (Anatema) sappia guidare.", "No network that macOS 27 Golden Gate (Anatema) can drive.")
 
 
 def _has_system(d: dict) -> bool:
@@ -190,9 +190,9 @@ def impostazioni(plan: dict, cpu: dict, room: str, assist: bool, disco: dict) ->
     all_cpu = str(cpu.get("default") or "1") == "tutti"
     why = L(*_CPU_WHY.get(cpu.get("why"), _CPU_WHY["old"]))
     out.append(_switch("processori", ("Tutti i processori", "All processors"), all_cpu, True, L(
-        f"macOS 27 usa tutti i core: molto più veloce. Qui: {why}. Se non parte, dalla live si torna a un processore "
+        f"macOS 27 Golden Gate (Anatema) usa tutti i core: molto più veloce. Qui: {why}. Se non parte, dalla live si torna a un processore "
         "(menu F9 della guida).",
-        f"macOS 27 uses all cores: much faster. Here: {why}. If it does not start, the live goes back to one processor "
+        f"macOS 27 Golden Gate (Anatema) uses all cores: much faster. Here: {why}. If it does not start, the live goes back to one processor "
         "(guide's F9 menu).")))
     out.append(_switch("attesa", ("Attesa della grafica accorciata", "Shorter graphics wait"), True, True, L(
         "Senza, aprendo un programma lo schermo può fermarsi 10 secondi. La correzione accorcia solo quell'attesa "
@@ -201,15 +201,15 @@ def impostazioni(plan: dict, cpu: dict, room: str, assist: bool, disco: dict) ->
         "real PC). It can also be removed later, from the guide's F9 menu.")))
     if assist:
         out.append(_switch("assistenza", ("Assistenza a distanza", "Remote assistance"), True, True, L(
-            "Se macOS 27 avrà problemi, potrai farti seguire a distanza anche da lì. Non parte da sola: resta spenta "
+            "Se macOS 27 Golden Gate (Anatema) avrà problemi, potrai farti seguire a distanza anche da lì. Non parte da sola: resta spenta "
             "finché non la apri tu.",
-            "If macOS 27 has trouble, you can get remote help from there too. It does not start by itself: it stays off "
+            "If macOS 27 Golden Gate (Anatema) has trouble, you can get remote help from there too. It does not start by itself: it stays off "
             "until you open it.")))
     if disco.get("dev"):
         out.append(_switch("disco_intero", ("Usa tutto il disco", "Use the whole disk"), True, True, L(
-            "macOS 27 prende tutto il disco scelto: quello che c'è sopra si cancella (lo confermi scrivendo il nome del "
+            "macOS 27 Golden Gate (Anatema) prende tutto il disco scelto: quello che c'è sopra si cancella (lo confermi scrivendo il nome del "
             "disco). Spento, scegli lo spazio libero o una partizione, e gli altri sistemi restano.",
-            "macOS 27 takes the whole chosen disk: what is on it is erased (you confirm by typing the disk's name). "
+            "macOS 27 Golden Gate (Anatema) takes the whole chosen disk: what is on it is erased (you confirm by typing the disk's name). "
             "Switched off, you choose the free space or a partition, and the other systems stay.")))
     return out
 
@@ -240,7 +240,7 @@ def pezzi(out: dict, plan: dict, nomi: dict, dischi: list[dict]) -> list[dict]:
         elif gname or plan.get("intel_gpu"):
             why = plan.get("needs_mb") and L("il BIOS riserva troppa poca memoria alla grafica",
                                               "the BIOS reserves too little memory for the graphics") or \
-                L("macOS 27 non ha un driver per questa scheda", "macOS 27 has no driver for this card")
+                L("macOS 27 Golden Gate (Anatema) non ha un driver per questa scheda", "macOS 27 Golden Gate (Anatema) has no driver for this card")
             res.append(_piece("grafica", gname or L("Scheda grafica", "Graphics card"), L("niente", "nothing"), "no", why))
         net = plan.get("network") or ""
         wired = net in WIRED or (net == "anawifi" and plan.get("network_id"))
@@ -248,22 +248,22 @@ def pezzi(out: dict, plan: dict, nomi: dict, dischi: list[dict]) -> list[dict]:
             res.append(_piece("rete", nomi.get("rete") or plan.get("network_id") or L("Rete", "Network"),
                               L("driver di rete", "network driver") if wired else L("niente", "nothing"),
                               "si" if wired and on.get("rete") else "no",
-                              "" if wired else L("macOS 27 non ha un driver per questa scheda",
-                                                 "macOS 27 has no driver for this card"), "rete" if wired else ""))
+                              "" if wired else L("macOS 27 Golden Gate (Anatema) non ha un driver per questa scheda",
+                                                 "macOS 27 Golden Gate (Anatema) has no driver for this card"), "rete" if wired else ""))
         wifi = net in WIFI_NETWORKS and plan.get("wifi")
         if nomi.get("wifi") or wifi:
             res.append(_piece("wifi", nomi.get("wifi") or f"Wi-Fi Intel {plan.get('wifi')}",
                               L("driver Wi-Fi", "Wi-Fi driver") if wifi else L("niente", "nothing"),
                               "si" if wifi and on.get("rete") else "no",
-                              "" if wifi else L("macOS 27 non ha un driver per questa scheda Wi-Fi",
-                                                "macOS 27 has no driver for this Wi-Fi card"), "rete" if wifi else ""))
+                              "" if wifi else L("macOS 27 Golden Gate (Anatema) non ha un driver per questa scheda Wi-Fi",
+                                                "macOS 27 Golden Gate (Anatema) has no driver for this Wi-Fi card"), "rete" if wifi else ""))
         aname = nomi.get("audio") or plan.get("audio_codec")
         if aname or plan.get("audio"):
             res.append(_piece("audio", aname or L("Audio", "Sound"),
                               L("driver audio", "sound driver") if plan.get("audio") else L("niente", "nothing"),
                               "si" if plan.get("audio") and on.get("audio") else "no",
-                              "" if plan.get("audio") else L("macOS 27 non ha un driver per questo audio",
-                                                             "macOS 27 has no driver for this sound"),
+                              "" if plan.get("audio") else L("macOS 27 Golden Gate (Anatema) non ha un driver per questo audio",
+                                                             "macOS 27 Golden Gate (Anatema) has no driver for this sound"),
                               "audio" if plan.get("audio") else ""))
     disk = out.get("disco") or {}
     for d in dischi or []:
@@ -273,7 +273,7 @@ def pezzi(out: dict, plan: dict, nomi: dict, dischi: list[dict]) -> list[dict]:
         if not d.get("ok"):
             res.append(_piece("disco", name, L("niente", "nothing"), "no", d.get("why") or ""))
         elif disk.get("deciso") and d.get("dev") == disk.get("dev"):
-            res.append(_piece("disco", name, L("macOS 27 su tutto il disco", "macOS 27 on the whole disk"), "si", "",
+            res.append(_piece("disco", name, L("macOS 27 Golden Gate (Anatema) su tutto il disco", "macOS 27 Golden Gate (Anatema) on the whole disk"), "si", "",
                               "disco_intero"))
         else:
             res.append(_piece("disco", name, L("si può installare qui", "it can be installed here"), "da_scegliere", "",
@@ -304,23 +304,23 @@ def piano(dati: dict) -> dict:
     # -- il sistema --------------------------------------------------------------------------------
     if pronto and uefi and intel_ok:
         out.update(strada="anathema", sistema=MACOS27)
-        out["strada_perche"] = L(f"macOS 27 è pronto su questa chiavetta e la grafica Intel {plan.get('name', '')} ha i "
+        out["strada_perche"] = L(f"macOS 27 Golden Gate (Anatema) è pronto su questa chiavetta e la grafica Intel {plan.get('name', '')} ha i "
                                  "suoi driver.",
-                                 f"macOS 27 is ready on this stick and the Intel {plan.get('name', '')} graphics has its "
+                                 f"macOS 27 Golden Gate (Anatema) is ready on this stick and the Intel {plan.get('name', '')} graphics has its "
                                  "drivers.")
         if tahoe_ok:
             out["esperti"].append(TAHOE)
     elif tahoe_ok:
         out.update(strada="hackmate", sistema=TAHOE)
         if plan.get("needs_mb"):
-            why = L("per macOS 27 il BIOS dovrebbe riservare più memoria alla grafica",
-                    "for macOS 27 the BIOS should reserve more memory for the graphics")
+            why = L("per macOS 27 Golden Gate (Anatema) il BIOS dovrebbe riservare più memoria alla grafica",
+                    "for macOS 27 Golden Gate (Anatema) the BIOS should reserve more memory for the graphics")
         elif not intel_ok:
-            why = L("macOS 27 non ha driver per questa scheda grafica", "macOS 27 has no drivers for this graphics card")
+            why = L("macOS 27 Golden Gate (Anatema) non ha driver per questa scheda grafica", "macOS 27 Golden Gate (Anatema) has no drivers for this graphics card")
         elif not uefi:
             why = L("il computer non è partito in UEFI", "the computer did not start in UEFI mode")
         else:
-            why = L("macOS 27 non è pronto su questa chiavetta", "macOS 27 is not ready on this stick")
+            why = L("macOS 27 Golden Gate (Anatema) non è pronto su questa chiavetta", "macOS 27 Golden Gate (Anatema) is not ready on this stick")
         out["strada_perche"] = L(f"Consiglio macOS Tahoe 26: {why}.", f"I recommend macOS Tahoe 26: {why}.")
         if pronto and uefi and not plan.get("clash") and not intel_ok:
             out["esperti"].append(MACOS27)
@@ -350,8 +350,8 @@ def piano(dati: dict) -> dict:
         avvisi.append(L("I driver di questa grafica non sono mai stati provati: lo schermo potrebbe restare nero.",
                         "The drivers for this graphics were never tested: the screen may stay black."))
     if plan.get("hdmi_native"):
-        avvisi.append(L("Collega il monitor a una DisplayPort: le prese HDMI di questa scheda madre restano spente con macOS 27.",
-                        "Connect the monitor to a DisplayPort: this motherboard's HDMI ports stay off with macOS 27."))
+        avvisi.append(L("Collega il monitor a una DisplayPort: le prese HDMI di questa scheda madre restano spente con macOS 27 Golden Gate (Anatema).",
+                        "Connect the monitor to a DisplayPort: this motherboard's HDMI ports stay off with macOS 27 Golden Gate (Anatema)."))
     if plan.get("memory"):
         avvisi.append(L(f"Il BIOS riserva alla grafica solo {plan.get('stolen_mb')} MB: un monitor esterno arriva al massimo "
                         "a 2560x1440.",
@@ -366,7 +366,7 @@ def piano(dati: dict) -> dict:
                    "wifi_driver": plan.get("wifi_driver", ""), "perche": _rete_text(plan)}
     codec = plan.get("audio_codec") or ""
     out["audio"] = {"driver": plan.get("audio", ""), "perche": L(f"Audio {codec}.", f"{codec} sound.")
-                    if plan.get("audio") else L("Nessun audio che macOS 27 sappia guidare.", "No sound that macOS 27 can drive.")}
+                    if plan.get("audio") else L("Nessun audio che macOS 27 Golden Gate (Anatema) sappia guidare.", "No sound that macOS 27 Golden Gate (Anatema) can drive.")}
     why = L(*_CPU_WHY.get(cpu.get("why"), _CPU_WHY["old"]))
     out["processori"] = {"perche": why[:1].upper() + why[1:] + "."}
     out["pronti"] = dati.get("pronti") or {}

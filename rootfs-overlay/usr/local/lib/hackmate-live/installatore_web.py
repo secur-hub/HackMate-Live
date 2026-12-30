@@ -670,7 +670,9 @@ class Service:
 
     # le strade (HwScreen._choose_route)
     def strade(self) -> dict:
-        """I sistemi da scegliere, con i nomi semplici («macOS Tahoe 26», «macOS 27»); gli avvisi stanno in «info»."""
+        """I sistemi da scegliere, con i nomi scelti dal proprietario («macOS Tahoe 26», «macOS 27 Golden Gate (Anatema)»);
+        gli avvisi stanno in «info»."""
+        import hmlpiano
         doc = self._doc()
         advice = doc.get("macos") or {}
         best = (advice.get("recommended") or {}).get("name") or ""
@@ -693,11 +695,12 @@ class Service:
                        "Apple. È la strada più collaudata.",
                        "HackMate prepares an OpenCore stick tailored to this computer and downloads macOS from Apple. It "
                        "is the best proven route.")},
-            {"id": "anathema", "titolo": "macOS 27", "sottotitolo": L("su un disco di questo computer",
+            {"id": "anathema", "titolo": hmlpiano.MACOS27, "sottotitolo": L("su un disco di questo computer",
                                                                        "on a disk of this computer"),
              "esito": esito("anathema", route == "anathema" or self.hana.built()),
              "perche": p.get("strada_perche", "") if route == "anathema" else
-             L("macOS 27 si installa su un SSD o un disco che scegli.", "macOS 27 is installed on an SSD or disk you choose."),
+             L(f"{hmlpiano.MACOS27} si installa su un SSD o un disco che scegli.",
+               f"{hmlpiano.MACOS27} is installed on an SSD or disk you choose."),
              "info": L("Usa Anathema, un progetto di ricerca: macOS 27 per i Mac con processore Intel ricostruito per i PC. "
                        "Alcuni driver sono stati provati solo in un simulatore. Se non è pronto sulla chiavetta, si "
                        "costruisce sul disco in alcune ore.",
