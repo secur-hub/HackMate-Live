@@ -43,6 +43,8 @@ jobs:
       - name: Le pagine di un installatore finto, con il Wine di Linux
         if: always()
         run: xvfb-run -a -s "-screen 0 1280x800x24" bash tools/programmi-windows/prove/steam/prova-linux.sh nostri
+      - name: Il controllo della firma, su un programma firmato da altri
+        run: python3 -m venv py; py/bin/pip install -q asn1crypto certifi; curl -fsSL -o py.exe https://www.python.org/ftp/python/3.12.4/python-3.12.4-amd64.exe; py/bin/python -I tools/programmi-windows/prove/steam/firma.py py.exe 'Python Software Foundation' "$(py/bin/python -c 'import certifi; print(certifi.where())')"; ! py/bin/python -I tools/programmi-windows/prove/steam/firma.py py.exe 'Valve Corp.' "$(py/bin/python -c 'import certifi; print(certifi.where())')"
       - uses: actions/upload-artifact@v4
         with: { name: programmi-steam, path: nostri, retention-days: 7 }
 
@@ -61,6 +63,7 @@ jobs:
       - name: L'app
         run: gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; shasum -a 256 app/*
       - name: SteamSetup.exe dal sito di Valve
+        timeout-minutes: 5
         run: bash tools/programmi-windows/prove/steam/scarica.sh "$RUNNER_TEMP/steam"
       - name: Prova
         run: STEAM_SETUP="$RUNNER_TEMP/steam/SteamSetup.exe" ALTRE_PROVE="$PWD/tools/programmi-windows/prove/steam/steam.sh" bash tools/programmi-windows/prove/prova.sh steam_app app/*.dmg nostri
