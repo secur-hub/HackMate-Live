@@ -781,6 +781,8 @@ jobs:
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
           if [ -s HMLMetal.log ]; then echo "== righe delle texture dell'adattatore in WindowServer"; grep -a 'texture' HMLMetal.log | cut -c1-300 | head -150 | tee /work/rapporto/texture-windowserver.txt; fi
           for f in serial-*.log; do [ -f "$f" ] || continue; echo "== programma delle texture ($f)"
+            echo "-- rapporti d'arresto"; grep -a -E 'HMLBN (altro rapporto|rapporto|ESITO Meteo)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -40
+            grep -a -A12 'HMLBN altro rapporto Weather' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | grep -a 'altro-arresto' | head -40
             grep -a 'HMLBN tex-' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | grep -aE 'CADUTO|NIL|FERMO|riassunto|validazione|ripiego [a-z]|ESITO texture|ambiente: dispositivo|has |must be|not a supported|unknown bits|does not support' | cut -c1-220 | awk '!v[$0]++' | head -250; done
           [ $PARTE = texture ] || exit 0      # l'analisi si fa una volta, nella parte texture
           mkdir -p /work/dsc /work/drv; am ls /System/Library/dyld > /work/dsc.txt 2>&1 || true
