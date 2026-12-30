@@ -104,6 +104,12 @@ def _gpu_rows(facts: dict) -> list[tuple[str, str]]:
     return rows
 
 
+def _nvidia(facts: dict) -> str:
+    """Su quale uscita della NVIDIA Turing è il monitor e cosa dare a NVClean (macOS 27); "" senza la scheda."""
+    from . import nvidia                    # qui, come in collect.py: «python3 -m hwprobe.nvidia» lo carica da sé
+    return nvidia.summary_value(facts.get("nvidia") or {})
+
+
 def _audio(facts: dict) -> str:
     audio = facts.get("audio") or {}
     codec = audio.get("onboard")
@@ -224,6 +230,7 @@ def summary(facts: dict, profile: dict | None = None) -> list[tuple[str, str]]:
     add(_("Modello"), lambda: _model(facts))
     add(_("Processore"), lambda: _processor(facts, profile))
     add(_("Scheda grafica"), lambda: _gpu_rows(facts))
+    add(_("Monitor sulla NVIDIA"), lambda: _nvidia(facts))
     add(_("Audio"), lambda: _audio(facts))
     add(_("Rete cablata"), lambda: _ethernet(facts))
     add("Wi-Fi", lambda: _wifi(facts))

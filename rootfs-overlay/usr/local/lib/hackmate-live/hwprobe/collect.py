@@ -68,6 +68,8 @@ def collect(root: str = "/", extra_pci_ids: tuple[str, ...] = ()) -> dict:
     facts["power"] = guarded(errors, "power", lambda: firmware.collect_power(tree),
                              {"system_batteries": [], "has_system_battery": False, "source": ""})
     facts["gpus"] = guarded(errors, "gpus", lambda: devices.collect_gpus(pci_devices, facts["cpu"]), [])
+    # NVIDIA Turing (GTX 1660 e sorelle) per NVClean in macOS 27: su quale uscita è il monitor ({} senza la scheda)
+    facts["nvidia"] = guarded(errors, "nvidia", lambda: _nvidia(tree.root), {})
     facts["audio"] = guarded(errors, "audio", lambda: audio.collect_audio(tree, pci_devices),
                              {"controllers": [], "codecs": [], "onboard": None, "note": ""})
     facts["network"] = guarded(errors, "network", lambda: devices.collect_network(tree, pci_devices),
@@ -94,6 +96,12 @@ def collect(root: str = "/", extra_pci_ids: tuple[str, ...] = ()) -> dict:
     facts["platform"] = guarded(errors, "platform", lambda: _platform(facts), {
         "form_factor": "", "confidence": "", "reason": "", "conflict": False})
     return facts
+
+
+def _nvidia(root: str) -> dict:
+    # importato qui: «python3 -m hwprobe.nvidia» (per gli script di prova) non deve trovarlo già caricato
+    from . import nvidia
+    return nvidia.display_output(root)
 
 
 def _platform(facts: dict) -> dict:

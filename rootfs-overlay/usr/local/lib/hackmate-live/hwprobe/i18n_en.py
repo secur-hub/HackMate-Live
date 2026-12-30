@@ -36,6 +36,32 @@ EN: dict[str, str] = {
     "B, C e D (tabella incompleta)": "B, C and D (incomplete table)",
     "Il BIOS indica un convertitore LSPCON: è l'uscita HDMI che con i driver di Apple ha bisogno di una correzione.":
         "The BIOS lists an LSPCON converter: that is the HDMI output that needs a fix with Apple's drivers.",
+    # ------------------------------------------------------------------ nvidia.py: NVIDIA Turing output for NVClean
+    "Monitor sulla NVIDIA": "Monitor on the NVIDIA card",
+    "HDMI o DVI": "HDMI or DVI",
+    "nessun monitor": "no monitor",
+    "non determinata": "not determined",
+    "prese del driver video": "connectors of the video driver",
+    "registri della scheda": "card registers",
+    "prese della scheda nella VBIOS": "card outputs in the VBIOS",
+    "EDID del monitor": "monitor EDID",
+    "sicuro": "certain",
+    "probabile": "likely",
+    "modo preferito {w}x{h} a {hz} Hz, {mhz} MHz": "preferred mode {w}x{h} at {hz} Hz, {mhz} MHz",
+    "per NVClean: da chiedere (HDMI: {arg})": "for NVClean: ask the user (HDMI: {arg})",
+    "per NVClean: {args}": "for NVClean: {args}",
+    "per NVClean: nessun argomento": "for NVClean: no argument",
+    "collega il monitor alla scheda NVIDIA": "connect the monitor to the NVIDIA card",
+    "Non lo so": "I don't know",
+    "Il monitor è collegato alla scheda NVIDIA con un cavo HDMI o DisplayPort?":
+        "Is the monitor connected to the NVIDIA card with an HDMI or a DisplayPort cable?",
+    "Nessuna scheda NVIDIA Turing.": "No NVIDIA Turing card.",
+    "Uscita della scheda NVIDIA Turing e argomenti di NVClean.": "Output of the NVIDIA Turing card and NVClean arguments.",
+    "albero da leggere (prove)": "tree to read (tests)",
+    "risultato completo in JSON": "full result as JSON",
+    "aggiunge gli argomenti consigliati a FILE (xargs-try.txt)": "adds the advised arguments to FILE (xargs-try.txt)",
+    "cosa fare se l'uscita non si sa (default: come HDMI)": "what to do if the output is unknown (default: as HDMI)",
+
     # ------------------------------------------------------------------ __main__.py
     "[BLOCCO]": "[BLOCKER]",
     "[ATTENZIONE]": "[WARNING]",
