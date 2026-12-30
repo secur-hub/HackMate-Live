@@ -2,7 +2,8 @@
 # HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
 # Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
 # (come breve, più la grafica Intel), attesa (cinque programmi, i blocchi dello schermo e otto minuti di carico), calda, accesa e dmg (dischi.sh), accesso (niente accesso
-# automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
+# automatico: la password la scrive l'host sulla tastiera finta), suono (F41: Impostazioni di Sistema, pannelli Monitor, Sfondo,
+# Salvaschermo e Suono, e chi cade; i rapporti d'arresto riassunti in testo da arresto.js). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
 riapri() { exec >/dev/console 2>&1; }
 riapri
 # il kernel scrive sulla stessa console e può spezzare una riga: gli esiti si ripetono tutti alla fine
@@ -147,6 +148,50 @@ porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l
   fi ;;
 calda|calda-sveglia|accesa|dmg) . $Q/dischi.sh ;;
 cestino) . $Q/cestino.sh ;;
+suono)
+  # F41: il NUC8 BE vero perde WindowServer aprendo Impostazioni di Sistema -> Suono. Si aprono i pannelli come li apre
+  # l'amico (prima Monitor, Sfondo e Salvaschermo, poi Suono) e si conta chi cade; i rapporti d'arresto in testo (arresto.js)
+  u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+  /usr/bin/sudo -u "$u" /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 0; /usr/bin/pmset -a displaysleep 0 sleep 0 | p energia
+  /usr/bin/caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
+  ws_rapporti() { /bin/ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -c '^WindowServer.*\.ips$'; }
+  /usr/sbin/system_profiler SPAudioDataType 2>/dev/null | grep -vE 'Serial|UUID' | sed 's/^ *//' | grep -v '^$' | head -40 | p audio
+  for c in IOAudioHDAController IOAudioHDAHDMI IOAudioEngine AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IODisplayConnect AppleHDAController; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
+  /usr/sbin/sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | grep -E '^-iahda|^cpus=|^-v$' | tr '\n' ' ' | p argomenti; echo
+  # basta aprire un'uscita Core Audio? afplay e say come l'utente, prima dei pannelli (anche Telegram è caduto sul NUC vero)
+  for x in "afplay /System/Library/Sounds/Ping.aiff" "say prova" "afplay /System/Library/Sounds/Glass.aiff"; do riapri
+    c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); k=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')
+    fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/$x 2>&1 | p "${x%% *}"; sleep 8
+    k1=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')
+    echo "HMLBN ESITO audio ${x%% *} ${x##*/}: WindowServer caduto $([ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ] && echo SI || echo NO), rapporti nuovi $((k1 - k))"; done
+  w0=$(/usr/bin/pgrep -x WindowServer); echo "HMLBN WindowServer prima dei pannelli: $([ -n "$w0" ] && echo acceso || echo spento), rapporti $(ws_rapporti)"
+  for x in $(cat $Q/pannelli 2>/dev/null || echo "Displays Wallpaper ScreenSaver Sound"); do riapri
+    u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+    if [ "$u" = root ] || [ -z "$n" ]; then echo "HMLBN ESITO pannello $x non provato: nessuno alla scrivania"; continue; fi
+    c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); t=$(dall)
+    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "x-apple.systempreferences:com.apple.$x-Settings.extension" 2>&1 | p "$x"
+    i=0; while [ $i -lt 120 ]; do sleep 5; i=$((i + 5)); [ "$(ws_rapporti)" -gt "$c0" ] && break; [ "$(/usr/bin/pgrep -x WindowServer)" = "$w" ] || break; done
+    sleep 10; c1=$(ws_rapporti); w1=$(/usr/bin/pgrep -x WindowServer)
+    /bin/ps -axo comm 2>/dev/null | grep -iE 'Settings|Sound|Audio|coreaudiod' | sed 's|.*/||' | sort | uniq -c | tr '\n' ';' | p "$x"; echo
+    if [ "$c1" -gt "$c0" ] || [ "$w1" != "$w" ]; then echo "HMLBN ESITO pannello $x: WindowServer caduto SI (rapporti nuovi $((c1 - c0)), dopo $(($(dall) - t)) s)"
+    else echo "HMLBN ESITO pannello $x: WindowServer caduto NO ($(vivo 'System Settings' && echo 'Impostazioni aperte' || echo 'Impostazioni non aperte'))"; fi
+    /usr/bin/pkill -x 'System Settings'; sleep 15
+  done
+  # Meteo (sul NUC vero cade con MTLReportFailure nel driver KBL): anche lui come l'utente
+  riapri; u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+  if [ "$u" != root ] && [ -n "$n" ]; then c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer)
+    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Weather 2>&1 | p Meteo; sleep 90
+    echo "HMLBN ESITO Meteo: WindowServer caduto $([ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ] && echo SI || echo NO), Meteo $(vivo Weather && echo acceso || echo spento)"
+    /usr/bin/pkill -x Weather; fi
+  riapri; sleep 20
+  for f in /Library/Logs/DiagnosticReports/WindowServer*.ips; do [ -f "$f" ] || continue
+    echo "HMLBN rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'
+    fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | p ws-arresto; done
+  for f in /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips; do [ -f "$f" ] || continue; case ${f##*/} in WindowServer*|JetsamEvent*) continue ;; esac
+    echo "HMLBN altro rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'; fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | head -30 | p altro-arresto; done
+  fermo 120 /usr/bin/log show --last 30m --style compact --predicate '(process == "WindowServer" AND (messageType == error OR messageType == fault)) OR (process == "coreaudiod" AND messageType == fault) OR (sender == "IOAudioHDA")' 2>/dev/null \
+    | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40 | p ws-registro
+  /usr/bin/log show --last boot --style compact --predicate 'senderImagePath CONTAINS "IOAudioHDA"' 2>/dev/null | cut -c25- | head -60 | p ioaudiohda ;;
 accesso) dopo_accesso ;;
 accesso-italiano|accesso-inglese) dopo_accesso; lingua ;;
 breve) finestre; webkit ;;
