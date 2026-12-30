@@ -1,0 +1,5 @@
+Immagini dello schermo della live vera (ISO del ramo prova/f35b) in QEMU, run 52659310149 del workflow
+prova-installatore-grafico: voce «Installa macOS 27 (grafico)» con hml.installatore=auto (modalità di prova: la
+scrittura è finta, la pagina avanza da sola), dischi finti di prova-qemu/dischi-finti.sh. 1280x800 e una a 1920x1080.
+Ridotte a 64 colori. Solo la nostra interfaccia: niente di Apple, nessun dato personale (utente e password sono quelli
+proposti, pubblici).
