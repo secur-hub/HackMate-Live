@@ -1,0 +1,75 @@
+/*
+ * F41c (incluso da f41c.c): i ripieghi scritti a mano.
+ */
+typedef unsigned long f41c_ul;
+#define F41C_MSG(tipo, ...) ((tipo)objc_msgSend)(__VA_ARGS__)
+#define F41C_S(n) sel_registerName(n)
+extern id objc_msgSend(id, SEL, ...);
+
+/* -[MTLIGAccelDevice newTextureWithBytesNoCopy:length:descriptor:deallocator:] (MTLDeviceSPI di macOS 27, il driver di
+   Tahoe non l'ha; QuartzCore lo chiama: senza, «unrecognized selector» e abort). Solo texture 2D: un buffer sugli stessi
+   byte (se puntatore, lunghezza e righe sono allineati come vuole il driver) e una texture dal buffer; altrimenti una
+   copia in un buffer nuovo con le righe allineate (il deallocatore allora non si chiama: i byte restano di chi li ha
+   dati, non si liberano mai per sbaglio). Ogni altro caso: nil. */
+static id f41c_texture_da_byte(id self, SEL cmd, void *byte, f41c_ul lunghezza, id desc, id deallocatore)
+{
+	f41c_conta(cmd);
+	if (!desc || !byte || !lunghezza) return 0;
+	f41c_ul tipo = F41C_MSG(f41c_ul (*)(id, SEL), desc, F41C_S("textureType"));
+	f41c_ul alto = F41C_MSG(f41c_ul (*)(id, SEL), desc, F41C_S("height"));
+	f41c_ul formato = F41C_MSG(f41c_ul (*)(id, SEL), desc, F41C_S("pixelFormat"));
+	if (tipo != 2 || !alto || lunghezza % alto) { /* MTLTextureType2D */
+		scrivi("F41c: newTextureWithBytesNoCopy: texture non 2D o righe irregolari, nil", "", "");
+		return 0;
+	}
+	id d = F41C_MSG(id (*)(id, SEL), desc, F41C_S("copy"));
+	if (!d) return 0;
+	f41c_ul memoria = F41C_MSG(f41c_ul (*)(id, SEL), d, F41C_S("storageMode"));
+	if (memoria == 2 || memoria == 3) /* privata o senza memoria: un buffer deve essere leggibile dalla CPU */
+		F41C_MSG(void (*)(id, SEL, f41c_ul), d, F41C_S("setStorageMode:"), 0);
+	f41c_ul opzioni = F41C_MSG(f41c_ul (*)(id, SEL), d, F41C_S("resourceOptions"));
+	f41c_ul allineamento = F41C_MSG(f41c_ul (*)(id, SEL, f41c_ul), self, F41C_S("minimumLinearTextureAlignmentForPixelFormat:"), formato);
+	if (!allineamento || (allineamento & (allineamento - 1))) allineamento = 256;
+	f41c_ul riga = lunghezza / alto;
+	id buf = 0;
+	if (!((uintptr_t_)byte & 4095) && !(lunghezza & 4095) && !(riga & (allineamento - 1)))
+		buf = F41C_MSG(id (*)(id, SEL, void *, f41c_ul, f41c_ul, id), self,
+		               F41C_S("newBufferWithBytesNoCopy:length:options:deallocator:"), byte, lunghezza, opzioni, deallocatore);
+	if (!buf) {
+		f41c_ul nuova = (riga + allineamento - 1) & ~(allineamento - 1);
+		buf = F41C_MSG(id (*)(id, SEL, f41c_ul, f41c_ul), self, F41C_S("newBufferWithLength:options:"), nuova * alto, opzioni);
+		char *dst = buf ? F41C_MSG(char *(*)(id, SEL), buf, F41C_S("contents")) : 0;
+		if (!dst) {
+			if (buf) F41C_MSG(void (*)(id, SEL), buf, F41C_S("release"));
+			F41C_MSG(void (*)(id, SEL), d, F41C_S("release"));
+			scrivi("F41c: newTextureWithBytesNoCopy: buffer non creato, nil", "", "");
+			return 0;
+		}
+		for (f41c_ul i = 0; i < alto; i++)
+			memcpy(dst + i * nuova, (const char *)byte + i * riga, riga);
+		riga = nuova;
+		static int detto;
+		if (!detto++) scrivi("F41c: newTextureWithBytesNoCopy: byte non allineati, texture su una copia", "", "");
+	}
+	id tex = F41C_MSG(id (*)(id, SEL, id, f41c_ul, f41c_ul), buf, F41C_S("newTextureWithDescriptor:offset:bytesPerRow:"), d, 0, riga);
+	F41C_MSG(void (*)(id, SEL), buf, F41C_S("release")); /* la texture tiene il suo buffer */
+	F41C_MSG(void (*)(id, SEL), d, F41C_S("release"));
+	if (!tex) scrivi("F41c: newTextureWithBytesNoCopy: il driver non ha fatto la texture, nil", "", "");
+	return tex;
+}
+
+/* -[MTLIGRenderPipelineState maxTotalThreadsPerThreadgroup]: il driver non lo ridefinisce e _MTLRenderPipelineState di
+   macOS 27 risponde 0. Valore da HMLMetalAdattatoreF41cFili (numero), altrimenti 256. */
+static f41c_ul f41c_fili_valore;
+static f41c_ul f41c_fili(id self, SEL cmd)
+{
+	(void)self;
+	f41c_conta(cmd);
+	if (!f41c_fili_valore) {
+		const char *e = getenv("HMLMetalAdattatoreF41cFili");
+		f41c_ul v = 0;
+		for (; e && *e >= '0' && *e <= '9'; e++) v = v * 10 + (f41c_ul)(*e - '0');
+		f41c_fili_valore = v ? v : 256;
+	}
+	return f41c_fili_valore;
+}

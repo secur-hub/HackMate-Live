@@ -6,7 +6,9 @@ set -eu
 cd "$(dirname "$0")"
 out=${1:-.}
 mkdir -p "$out"
-clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -fblocks -c adattatore.c -o "$out/adattatore.o"
+# HML_F41C=1: i ripieghi F41c (f41c.c) accesi di base (solo per le prove); altrimenti servono HMLMetalAdattatoreF41c=1
+clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -fblocks $([ "${HML_F41C:-0}" = 1 ] && echo -DHML_F41C) \
+	-c adattatore.c -o "$out/adattatore.o"
 # schermo.c: la diagnosi HML_SCHERMO=1 (acceleratore dello schermo e compositore), un file a parte
 clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -fno-builtin -Wall -c schermo.c -o "$out/schermo.o"
 # Si collega a libSystem e libobjc tramite due descrizioni testuali (stub/*.tbd) con i soli simboli usati: nessun

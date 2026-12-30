@@ -1,0 +1,32 @@
+/*
+ * F41c: le voci dei ripieghi (incluso da f41c.c). Elenco da metal-mancanti.py (prova-metal-analisi sul ramo prova/f41c,
+ * run 52812856613: cache x86_64 della copia Anathema 0.1.5 contro il driver KBL di Tahoe 25G342). Sono i selettori dei
+ * protocolli Metal di macOS 27 che nessuno implementa (driver, classi madri di macOS 27, adattatore) e che QuartzCore,
+ * CoreDisplay, SkyLight, CoreImage o Metal usano davvero; in testa quelli di QuartzCore.
+ */
+static const struct f41c_voce F41C_VOCI[] = {
+	/* QuartzCore (1 uso ciascuno) */
+	{"MTLIGAccelDevice", "newTextureWithBytesNoCopy:length:descriptor:deallocator:", "@48@0:8^v16Q24@32@?40", F41C_PROPRIO, 0, 4,
+	 (IMP)f41c_texture_da_byte, 0},
+	{"MTLIGAccelRenderCommandEncoder", "dispatchThreadsPerTile:inRegion:", "v72@0:8{?=QQQ}16{?={?=QQQ}{?=QQQ}}40", F41C_ZERO, 0, 2, 0, 0},
+	/* risposta 0 della classe madre di macOS 27, 6 usi in QuartzCore */
+	{"MTLIGRenderPipelineState", "maxTotalThreadsPerThreadgroup", "Q16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_fili, 1},
+	/* solo Metal: le «progress bins» di MTL4 sull'encoder di calcolo (nessun effetto: il driver non le conosce) */
+	{"MTLIGAccelComputeCommandEncoder", "setSubstream:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
+	{"MTLIGAccelComputeCommandEncoder", "waitForProgress:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
+	{"MTLIGAccelComputeCommandEncoder", "waitForVirtualSubstream:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
+	{"MTLIGAccelComputeCommandEncoder", "signalProgress:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
+	{"MTLIGAccelComputeCommandEncoder", "beginVirtualSubstream", "Q16@0:8", F41C_ZERO, 0, 0, 0, 0},
+	{"MTLIGAccelComputeCommandEncoder", "endVirtualSubstream", "v16@0:8", F41C_ZERO, 0, 0, 0, 0},
+	{"MTLIGAccelComputeCommandEncoder", "nextVirtualSubstream", "Q16@0:8", F41C_ZERO, 0, 0, 0, 0},
+	/* solo Metal: obbligatori nei protocolli di macOS 27 */
+	{"MTLIGComputePipelineState", "forwardProgressUsage", "q16@0:8", F41C_ZERO, 0, 0, 0, 0},
+	{"MTLIGAccelParallelRenderCommandEncoder", "barrierAfterQueueStages:beforeStages:", "v32@0:8Q16Q24", F41C_ZERO, 0, 2, 0, 0},
+	{"MTLIGAccelTexture", "sparseSurfaceDefaultValue", "Q16@0:8", F41C_ZERO, 0, 0, 0, 0},
+	{"MTLIGAccelTexture", "writeAccessPattern", "q16@0:8", F41C_ZERO, 0, 0, 0, 0},
+	/* solo Metal: buffer figli (MTLBufferSPI) */
+	{"MTLIGAccelBuffer", "parentGPUAddress", "Q16@0:8", F41C_INOLTRA, "gpuAddress", 0, 0, 0},   /* senza padre: sé stesso */
+	{"MTLIGAccelBuffer", "parentGPUSize", "Q16@0:8", F41C_INOLTRA, "length", 0, 0, 0},
+	{"MTLIGAccelBuffer", "setParentGPUAddress:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
+	{"MTLIGAccelBuffer", "setParentGPUSize:", "v24@0:8Q16", F41C_ZERO, 0, 1, 0, 0},
+};

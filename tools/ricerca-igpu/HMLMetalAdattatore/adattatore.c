@@ -164,6 +164,7 @@ static void imposta(id self, SEL sel, uint64_t val)
 	}
 }
 
+static void f41c_aggiungi(void); /* f41c.c, in fondo */
 static int aggiungi(const char *classe, const char *const *nomi, int n)
 {
 	Class c = objc_getClass(classe);
@@ -292,6 +293,7 @@ static void prova(const void *mh, intptr_t slide)
 			scrivi("  caricata nel compilatore: ", info.fname, "");
 	}
 	trappole();
+	f41c_aggiungi();
 	if (pronto)
 		return;
 	int r = aggiungi("_MTLRenderPipelineState", RENDER, 10);
@@ -3021,3 +3023,6 @@ __attribute__((constructor)) static void avvio(void)
 	/* Chiamata subito per ogni libreria già caricata, poi per ogni nuova. */
 	_dyld_register_func_for_add_image(prova);
 }
+
+/* F41c: i ripieghi per i metodi di Metal che macOS 27 chiama e il driver di Tahoe non ha (spenti di base) */
+#include "f41c.c"
