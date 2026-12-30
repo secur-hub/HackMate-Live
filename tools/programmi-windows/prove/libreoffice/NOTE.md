@@ -63,7 +63,7 @@ Workflow `prova-libreoffice-f37.yml` (parte a ogni push di `prova/f37a`), script
 ## CAUSA TROVATA (30/12, run 52713858796, job «unito 25.8.7» con registro +seh)
 
 **È un difetto di `__C_specific_handler` in ntdll di Wine 11.23, già corretto a monte**: commit di Wine
-`5981c270876f88ce405791b54391e8391bca696e` (Jacek Caban, 14/12/2026) «ntdll: Stop at the target __except record when unwinding
+`5981c270876f88ce405791b54391e8391bca696e` (Wine di sviluppo, 14/12/2026) «ntdll: Stop at the target __except record when unwinding
 in __C_specific_handler», dentro `wine-12.0-rc3`. Toglie anche quattro `todo_wine` dai test di ntdll. Diff: 3 righe uguali per
 x86_64, arm64ec e arm64 in `dlls/ntdll/unwind.c`:
 
