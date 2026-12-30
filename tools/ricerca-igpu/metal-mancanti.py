@@ -538,6 +538,7 @@ def costante_driver(dm, imp, cs):
     return None
 
 
+LINEARI = re.compile(r"Linear|TextureBuffer|bytesPerRow|newTextureWithDescriptor:offset|sizeAndAlign|SizeAndAlign")
 DOMANDE = re.compile(r"^(supports|is[A-Z]|has[A-Z]|max|min[A-Z]|recommended|readWrite|argumentBuffers|location|"
                      r"registryID|name$|family|sparse|currentAllocated|are[A-Z]|should|peerGroup|lowPower|removable|"
                      r"headless|maxThreads|counterSets|architecture|queryTimestamp|sizeOf|heapBufferSizeAndAlign|"
@@ -731,7 +732,8 @@ def main():
                 continue
             domande.append((-(100 * per.get("QuartzCore", (0, 0))[0] + 50 * per.get("CoreDisplay", (0, 0))[0] +
                               sum(v[0] for v in per.values())), sel, per))
-        for _, sel, per in sorted(domande):
+        # prima le texture lineari e da buffer (il crash di Meteo: validateTextureDescriptor con un MTLBuffer)
+        for _, sel, per in sorted(domande, key=lambda d: (not LINEARI.search(d[1]), d[0])):
             usi_t = "; ".join(f"{k} {n}" + (f" (controllati {kk})" if kk else "") for k, (n, kk) in per.items())
             if sel not in imp_da:
                 risposta = "NESSUNO la implementa"
@@ -746,6 +748,23 @@ def main():
             t = (nel_protocollo.get(sel) or (None, None))[1] or (imp_da.get(sel) or (0, 0, 0, None))[3]
             print(f"  {sel} [{tipo_ritorno(t)}] -> {risposta} | {usi_t}")
             righe.append({"selettore": sel, "tipo": "domanda", "risposta": risposta, "usi": {k: list(v) for k, v in per.items()}})
+
+    print("\n== Texture lineari e da buffer: chi le chiede e chi le fa (classi del driver)")
+    for sel in sorted({x for u in usi.values() for x in u.per_sel if LINEARI.search(x)}):
+        per = "; ".join(f"{k} {len(u.per_sel[sel])}" for k, u in usi.items() if u.per_sel.get(sel))
+        chi = []
+        for nome in sorted(dclassi):
+            for n, or_, met, _ in catena(nome):
+                if sel in met:
+                    imp, t = met[sel]
+                    v = costante_driver(dm, imp, cs) if or_ == "driver" else None
+                    if or_ == "driver":
+                        chi.append(f"{nome}<-{n}" + (f" (sempre {v})" if v is not None else ""))
+                    else:
+                        e, dt = esame_implementazione(o, imp, cs)
+                        chi.append(f"{nome}<-{n} macOS 27 ({e})")
+                    break
+        print(f"  {sel}: {per} | {', '.join(chi)[:400] or 'nessuna classe del driver'}")
 
     print("\n== Selettori dei protocolli che nessuno implementa (driver di Tahoe + classi madri di macOS 27 + adattatore),"
           " in ordine di probabilità")
