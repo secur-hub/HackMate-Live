@@ -109,7 +109,8 @@ te lo dice, con il nome del kext e cosa non funzionerebbe (vedi
 [Il controllo dei driver](#il-controllo-dei-driver-kext)).
 Con «Salva rapporto» copia sulla chiavetta il rapporto completo
 dell'hardware (cartella `HackMate-Live-Rapporto`), utile se dovrai chiedere
-aiuto.
+aiuto. Se la chiavetta preparata non c'è, lo salva su un'altra a tua scelta
+(FAT32, exFAT o NTFS).
 
 ### Una chiavetta sola o due?
 
@@ -507,8 +508,10 @@ Anathema». La guida:
    funziona (provato su un PC reale), in parte, c'è un driver ma nessuno
    l'ha provato, nessun driver;
 3. con «Salva su chiavetta USB» scrive tre file in una cartella
-   `Anathema-Rapporto` su una chiavetta formattata FAT32 o exFAT (non quella
-   di HackMate-Live). Non cancella nulla di ciò che c'è già.
+   `Anathema-Rapporto` su una chiavetta formattata FAT32, exFAT o NTFS, anche
+   senza partizioni. Nell'elenco compaiono tutte le chiavette collegate (una
+   inserita dopo compare da sola): quelle che non si possono usare hanno il
+   motivo e cosa fare. Non cancella e non formatta nulla.
 
 Da un computer con Internet apri `anathema-segnalazione.html` e premi il
 collegamento: si apre su GitHub la segnalazione già compilata nel loro
@@ -928,7 +931,10 @@ in Applicazioni:
   di accesso (hotel) e quelle aziendali con nome utente non sono supportate.
 - **La chiavetta non compare nell'elenco** → prova un'altra porta USB
   (meglio una porta posteriore/USB 2.0). Le schede SD nei lettori interni
-  non sono utilizzabili.
+  compaiono, ma HackMate non le usa: serve una chiavetta o un lettore USB.
+  Per salvare un rapporto vanno bene anche loro; una chiavetta vuota (mai
+  formattata) o con solo Linux o Mac compare con il motivo: formattala
+  FAT32 o exFAT da un altro computer.
 - **macOS 27 (Anathema) non mostra una chiavetta o un disco USB** → con lo schermo
   bloccato macOS rifiuta le chiavette nuove: sbloccalo prima di infilarle. Se l'avevi già
   infilata, toglila e rimettila. macOS non avvisa nemmeno quando un disco non è leggibile. Apri Utility Disco → Vista → «Mostra tutti i

@@ -259,6 +259,108 @@ class ChoiceModal(ModalScreen[str]):
         self.dismiss("")
 
 
+class SaveTargetModal(ModalScreen[dict]):
+    """Su quale chiavetta salvo? Compaiono tutte le chiavette collegate, anche quelle che non si possono usare (con il
+    motivo e cosa fare); l'elenco si aggiorna da solo quando se ne inserisce o se ne toglie una. Restituisce la
+    destinazione scelta (una voce di hs.save_candidates()) oppure {}."""
+
+    BINDINGS = [Binding("escape", "cancel", show=False)]
+
+    def __init__(self, title: str, text: str = "") -> None:
+        super().__init__()
+        self._title, self._text = title, text
+        self._items: list[dict] = []
+        self._signature: list | None = None
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self._title, classes="dialog-title")
+            if self._text:
+                yield Static(self._text)
+            yield OptionList(id="save-list")
+            yield Static("", id="save-detail", classes="note")
+            yield Static(L("Frecce per scegliere, Invio per confermare, Esc per annullare. Se inserisci una chiavetta "
+                           "adesso, compare qui da sola.",
+                           "Arrow keys to choose, Enter to confirm, Esc to cancel. If you plug in a stick now, it "
+                           "shows up here by itself."), classes="note")
+
+    def on_mount(self) -> None:
+        self.query_one("#save-list", OptionList).focus()
+        self.poll()
+        self.set_interval(1.5, self.poll)
+
+    @work(thread=True, exclusive=True, group="save-targets")
+    def poll(self) -> None:
+        items = hs.save_candidates()
+        self.app.call_from_thread(self._show, items)
+
+    def _show(self, items: list[dict]) -> None:
+        try:
+            lst = self.query_one("#save-list", OptionList)
+        except NoMatches:
+            return
+        signature = [(t.get("part"), t.get("disk"), t.get("ok", True), t.get("why"), t.get("size")) for t in items]
+        if signature == self._signature:
+            return
+        self._signature = signature
+        previous = None
+        if lst.highlighted is not None and lst.highlighted < len(self._items):
+            previous = self._items[lst.highlighted].get("part") or self._items[lst.highlighted].get("disk")
+        self._items = list(items)
+        lst.clear_options()
+        for i, t in enumerate(self._items):
+            lst.add_option(Option(self._label(t), id=f"t{i}"))
+        if not self._items:
+            self.query_one("#save-detail", Static).update(L(
+                "Nessuna chiavetta collegata. Inseriscine una (FAT32, exFAT o NTFS): non viene cancellato nulla.",
+                "No stick plugged in. Plug one in (FAT32, exFAT or NTFS): nothing is erased."))
+            return
+        index = next((i for i, t in enumerate(self._items) if t.get("ok", True)), 0)
+        for i, t in enumerate(self._items):      # resta dov'era, se lì si può salvare (o se non c'è niente di meglio)
+            if previous and (t.get("part") or t.get("disk")) == previous and (
+                    t.get("ok", True) or not self._items[index].get("ok", True)):
+                index = i
+        lst.highlighted = index
+        self._detail(index)
+
+    def _label(self, t: dict) -> str:
+        kind = hs.SAVE_FS.get(t.get("fstype") or "", t.get("fstype") or "")
+        name = t.get("label") or t.get("model") or ""
+        size = hs.human_size(int(t.get("size") or 0))
+        if t.get("ok", True):
+            extra = f"  [{C_DIM}]" + L("(chiavetta di HackMate-Live)", "(HackMate-Live stick)") + "[/]" if t.get("live") else ""
+            return f"{escape(t['part'])}  {escape(name)}  {kind}  ({size}){extra}"
+        dev = f"/dev/{t.get('disk', '')}"
+        return f"[{C_DIM}]{escape(dev)}  {escape(t.get('model') or '')}  ({size})[/]  [{C_BAD}]" + L(
+            "(non si può usare)", "(cannot be used)") + "[/]"
+
+    def _detail(self, index: int) -> None:
+        if not 0 <= index < len(self._items):
+            return
+        t = self._items[index]
+        if t.get("ok", True):
+            text = L("Ci scrivo una cartella nuova; il resto della chiavetta non si tocca.",
+                     "I write a new folder there; the rest of the stick is not touched.")
+        else:
+            text = L(f"Non si può usare: {t.get('why', '')}.", f"Cannot be used: {t.get('why', '')}.")
+            if t.get("todo"):
+                text += " " + t["todo"]
+        self.query_one("#save-detail", Static).update(escape(text))
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self._detail(event.option_index)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        index = event.option_index
+        if 0 <= index < len(self._items) and self._items[index].get("ok", True):
+            self.dismiss(dict(self._items[index]))
+        else:
+            self._detail(index)
+
+    def action_cancel(self) -> None:
+        self.dismiss({})
+
+
 class WifiPasswordModal(ModalScreen[str]):
     """Chiede la password del Wi-Fi; restituisce '' se annullato."""
 
@@ -299,6 +401,16 @@ class WifiPasswordModal(ModalScreen[str]):
 
     def action_cancel(self) -> None:
         self.dismiss("")
+
+
+def pick_save_target(app, title: str, then, text: str = "", ask: bool = False) -> None:
+    """Sceglie dove salvare: con una sola chiavetta utilizzabile (e nessun'altra collegata) la usa senza chiedere,
+    altrimenti mostra l'elenco di tutte, che si aggiorna da solo."""
+    items = hs.save_candidates()
+    if not ask and len(items) == 1 and items[0].get("ok", True):
+        then(items[0])
+        return
+    app.push_screen(SaveTargetModal(title, text), lambda t: then(t) if t else None)
 
 
 class AnathemaModal(ModalScreen[None]):
@@ -354,22 +466,8 @@ class AnathemaModal(ModalScreen[None]):
             self.dismiss(None)
 
     def choose_target(self) -> None:
-        targets = hs.save_targets()
-        if not targets:
-            self.query_one("#ana-msg", Static).update(f"{self.app.sym.badge('warn')} " + L(
-                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e premi di "
-                "nuovo «Salva». Non viene cancellato nulla.",
-                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and press \"Save\" "
-                "again. Nothing is erased."))
-            return
-        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
-        if len(targets) == 1:
-            self.save(targets[0]["part"], kinds[targets[0]["part"]])
-            return
-        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})")
-                   for t in targets]
-        self.app.push_screen(ChoiceModal(L("Su quale chiavetta salvo?", "Which stick should I save to?"), choices),
-                             lambda part: self.save(part, kinds[part]) if part else None)
+        pick_save_target(self.app, L("Su quale chiavetta salvo?", "Which stick should I save to?"),
+                         lambda t: self.save(t["part"], t.get("fstype") or "vfat"))
 
     @work(thread=True, exclusive=True, group="anathema-save")
     def save(self, part: str, fstype: str = "vfat") -> None:
@@ -2990,7 +3088,7 @@ class WelcomeScreen(StepScreen):
                 "Internet: no network adapter detected. At the next step I explain the alternatives.")
         self.set_text("#req-net", net)
 
-        others = [d for d in disks if not d["boot"]]
+        others = [d for d in disks if not d["boot"] and d.get("usb", True)]     # le schede SD interne no
         boot_is_usb = any(d["boot"] for d in disks)
         if others:
             d = others[0]
@@ -3724,6 +3822,18 @@ class UsbScreen(StepScreen):
         if d["boot"] and hs.live_mode() != "ram":
             return False, L("è la chiavetta da cui sta funzionando HackMate-Live: non si può cancellare",
                             "it is the stick HackMate-Live is running from: it cannot be erased")
+        if d.get("live") and not d["boot"] and hs.live_mode() != "ram" and not hs.boot_disk():
+            # Il sistema legge ancora dalla chiavetta, ma non la ritrova per nome (staccata e riattaccata da sola?):
+            # una chiavetta con HackMate-Live potrebbe essere proprio lei.
+            return False, L("contiene HackMate-Live e potrebbe essere la chiavetta da cui sta funzionando: non la "
+                            "propongo. Se è un'altra copia, riavvia con quella che vuoi tenere",
+                            "it holds HackMate-Live and may be the stick it is running from: I do not offer it. "
+                            "If it is another copy, restart from the one you want to keep")
+        if not d.get("usb", True):
+            return False, L(f"è una scheda SD nel lettore del computer, e {tool_of(self.app)} lavora solo con "
+                            "dispositivi USB: usa una chiavetta o un lettore di schede USB",
+                            f"it is an SD card in the computer's reader, and {tool_of(self.app)} only works with "
+                            "USB devices: use a USB stick or a USB card reader")
         route = route_of(self.app)
         if d["size"] < hs.min_usb_bytes(route):
             gb = 8 if route == "stambha" else 4
@@ -3736,7 +3846,8 @@ class UsbScreen(StepScreen):
             lst = self.query_one("#usb-list", OptionList)
         except NoMatches:
             return
-        signature = [(d["name"], d["size"], d["boot"], len(d["parts"])) for d in disks]
+        signature = [(d["name"], d["size"], d["boot"], d.get("live"), d.get("fstype"),
+                      tuple((p.get("name"), p.get("fstype"), p.get("label")) for p in d["parts"])) for d in disks]
         if signature == self._signature:
             return
         self._signature = signature
@@ -3751,8 +3862,14 @@ class UsbScreen(StepScreen):
             tag = ""
             if d["boot"]:
                 tag = f"  [{C_WARN}]" + L("(chiavetta di avvio)", "(boot stick)") + "[/]"
+            elif not usable and d.get("live"):
+                tag = f"  [{C_BAD}]" + L("(HackMate-Live)", "(HackMate-Live)") + "[/]"
+            elif not usable and not d.get("usb", True):
+                tag = f"  [{C_BAD}]" + L("(scheda SD, non USB)", "(SD card, not USB)") + "[/]"
             elif not usable:
                 tag = f"  [{C_BAD}]" + L("(troppo piccola)", "(too small)") + "[/]"
+            elif d.get("live"):
+                tag = f"  [{C_WARN}]" + L("(contiene HackMate-Live)", "(holds HackMate-Live)") + "[/]"
             lst.add_option(Option(
                 f"{escape(d['model'])}   {hs.human_size(d['size'])}   [{C_DIM}]{d['dev']}[/]{tag}", id=d["name"]))
         if not self._disks:
@@ -3794,6 +3911,10 @@ class UsbScreen(StepScreen):
                  escape(hs.describe_contents(d))]
         if not usable:
             lines.append(f"{s.badge('block')} " + L(f"Non utilizzabile: {why}.", f"Cannot be used: {why}."))
+        elif d.get("live") and not d["boot"]:
+            lines.append(f"{s.badge('warn')} " + L(
+                "Contiene un'altra copia di HackMate-Live: se la scegli, verrà cancellata.",
+                "It holds another copy of HackMate-Live: if you choose it, it will be erased."))
         elif d["boot"]:
             lines.append(f"{s.badge('warn')} " + L(
                 "Se la scegli, HackMate-Live verrà cancellato dalla chiavetta. Continuerà "
@@ -4163,6 +4284,7 @@ class PostScreen(StepScreen):
                 'If you were only having a look, choose "Reopen Stambha" or "Start over". '
                 "If Stambha reported an error instead, check the Internet and try again."))
         verdict.add_class("warn")
+        self.query_one("#report", Button).disabled = False
         self.set_text("#post-steps", "")
         self.set_text("#post-checks", "")
         self._audio_section({})
@@ -4285,6 +4407,8 @@ class PostScreen(StepScreen):
                 'If you were only having a look, choose "Reopen HackMate" or "Start over". '
                 "If HackMate reported an error instead, check the Internet and try again."))
             verdict.add_class("warn")
+            self.query_one("#report", Button).disabled = False      # il rapporto si salva su un'altra chiavetta
+            self._report_part = ""
             self.set_text("#post-steps", "")
             self.set_text("#post-checks", "")
             self._audio_section({})
@@ -4583,11 +4707,14 @@ class PostScreen(StepScreen):
         self.set_text("#post-steps", "\n".join(lines))
 
     @work(thread=True, exclusive=True, group="report")
-    def save_report(self) -> None:
+    def save_report(self, part: str = "", fstype: str = "vfat") -> None:
         self.app.call_from_thread(self.set_text, "#post-msg", f"{self.sym.badge('wait')} " + L("Salvo il rapporto...", "Saving the report..."))
         if not hs.REPORT_DIR.is_dir():
             hs.probe_hardware()
-        ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, getattr(self, "_report_part", ""))
+        if part:
+            ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, part, fstype)
+        else:
+            ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, getattr(self, "_report_part", ""))
         self.app.call_from_thread(self.set_text, "#post-msg",
                                   f"{self.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
 
@@ -4595,7 +4722,11 @@ class PostScreen(StepScreen):
         bid = event.button.id
         app = self.app
         if bid == "report":
-            self.save_report()
+            if getattr(self, "_report_part", ""):
+                self.save_report()          # sulla chiavetta appena preparata
+            else:                           # nessuna chiavetta preparata: una qualsiasi, scelta da chi usa la live
+                pick_save_target(app, L("Su quale chiavetta salvo il rapporto?", "Which stick should I save the report to?"),
+                                 lambda t: self.save_report(t["part"], t.get("fstype") or "vfat"))
         elif bid == "fix-revert":
             self.ask_fix_revert()
         elif bid in ("audio-apply", "audio-revert"):
@@ -5142,21 +5273,12 @@ class Guide(App):
     def assist_mac(self) -> None:
         """Copia HackMate Assistenza su una chiavetta FAT32/exFAT: dal macOS 27 che c'è già si trascina in Applicazioni.
         Si potrebbe scrivere direttamente in quel disco, ma toccarlo mentre ha i dati di qualcuno è un rischio inutile."""
-        title, targets = assist_mac_name(), hs.save_targets()
-        if not targets:
-            self.push_screen(ConfirmModal(title, L(
-                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e scegli di nuovo questa "
-                "voce. Non viene cancellato nulla.",
-                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and pick this entry again. "
-                "Nothing is erased."), L("Ho capito", "OK")))
-            return
-        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
-        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})") for t in targets]
-        self.push_screen(ChoiceModal(title, choices, L(
+        title = assist_mac_name()
+        pick_save_target(self, title, lambda t: self._assist_mac_copy(t["part"], t.get("fstype") or "vfat"), L(
             f"Ci metto HackMate Assistenza, nella cartella «{hana.ASSIST_FOLDER}». Poi, da macOS 27, trascinala in Applicazioni "
             "e aprila con un doppio clic. Sulla chiavetta non viene cancellato nulla.",
             f'HackMate Assistenza goes in the "{hana.ASSIST_FOLDER}" folder. Then, from macOS 27, drag it into Applications and '
-            "double-click it. Nothing on the stick is erased.")), lambda part: self._assist_mac_copy(part, kinds[part]) if part else None)
+            "double-click it. Nothing on the stick is erased."), ask=True)
 
     @work(thread=True, exclusive=True, group="assist-mac")
     def _assist_mac_copy(self, part: str, fstype: str) -> None:

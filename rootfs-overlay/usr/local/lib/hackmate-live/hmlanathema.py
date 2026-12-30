@@ -1538,8 +1538,9 @@ def disk_identity(d: dict) -> dict:
 
 
 def usb_targets() -> list[dict]:
-    """Dischi USB abbastanza grandi per il disco costruito (mai quello della live)."""
-    return [d for d in hs.usb_disks() if not d.get("boot") and int(d.get("size") or 0) >= TARGET_BYTES]
+    """Dischi USB abbastanza grandi per il disco costruito (mai quello della live, né una scheda SD)."""
+    return [d for d in hs.usb_disks() if not d.get("boot") and not d.get("live") and d.get("kind", "usb") == "usb"
+            and int(d.get("size") or 0) >= TARGET_BYTES]
 
 
 
