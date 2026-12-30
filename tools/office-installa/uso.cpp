@@ -194,6 +194,14 @@ static BOOL CALLBACK trova(HWND h, LPARAM l)
     return TRUE;
 }
 static HWND cerca(const WCHAR *classe, int *n = NULL) { Cerca c = { classe, NULL, 0 }; EnumWindows(trova, (LPARAM)&c); if (n) *n = c.n; return c.h; }
+struct Dialogo { DWORD pid; HWND h; };
+static BOOL CALLBACK trova_dialogo(HWND h, LPARAM l)
+{
+    Dialogo *d = (Dialogo *)l; WCHAR k[80] = L""; DWORD p = 0; GetClassNameW(h, k, 80); GetWindowThreadProcessId(h, &p);
+    if (p != d->pid || !IsWindowVisible(h) || (lstrcmpiW(k, L"NUIDialog") && lstrcmpiW(k, L"#32770"))) return TRUE;
+    d->h = h; return FALSE;
+}
+static HWND dialogo_di(HWND h) { Dialogo d = {}; GetWindowThreadProcessId(h, &d.pid); EnumWindows(trova_dialogo, (LPARAM)&d); return d.h; }     // solo dello stesso programma
 static bool viva(HWND h) { DWORD_PTR r; return SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 8000, &r) != 0; }
 static int limite = 200; static bool piano;      // «piano»: come una persona, che aspetta la fine di un'operazione prima di farne un'altra
 static void respiro(HWND h) { if (!piano) return; for (int i = 0; i < 24 && !viva(h); i++) Sleep(500); Sleep(700); }
@@ -402,7 +410,7 @@ int main()
         HWND h, ultima = NULL; for (int i = 0; i < 120; i++, Sleep(500))
         {
             if (!(h = cerca(v[2]))) { printf("CHIUSO normalmente dopo %d s\n", i / 2); return 0; }
-            HWND q = cerca(L"NUIDialog"); if (!q) q = cerca(L"#32770"); if (q) { WCHAR t[200] = L""; InternalGetWindowText(q, t, 200); printf("NON CHIUSO: Office chiede '%s', non rispondo\n", utf(t).c_str()); return 0; }
+            HWND q = dialogo_di(h); if (q) { WCHAR t[200] = L""; InternalGetWindowText(q, t, 200); printf("NON CHIUSO: Office chiede '%s', non rispondo\n", utf(t).c_str()); return 0; }
             if (h != ultima) { PostMessageW(h, WM_CLOSE, 0, 0); ultima = h; }
         }
         puts("NON CHIUSO: la finestra è ancora aperta dopo 60 s"); return 0;
