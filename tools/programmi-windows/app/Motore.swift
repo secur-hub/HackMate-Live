@@ -140,7 +140,7 @@ final class Motore {
     func prepara(crea: Bool, passo: @escaping (String) -> Void, fermati: (() -> Bool)? = nil) throws {
         if let s = Serratura(ambiente, esclusiva: false) {   // il caso di tutti i giorni
             defer { withExtendedLifetime(s) {} }
-            if esiste, sano, archivioStato.leggi().motore == Self.versione { try stessoMotore(); if !acceso { copiaRegistro(); try? archivioAcceso.scrivi(Self.versione) }; return }
+            if esiste, sano, archivioStato.leggi().motore == Self.versione { try stessoMotore(); if !acceso { copiaRegistro(); try? archivioAcceso.scrivi(Self.versione) } else if copiaIndietro { copiaRegistro(sempre: true) }; return }
         }
         passo("Aspetto che finisca un'altra operazione su «\(ambiente.nome)»…")
         guard let s = Serratura(ambiente, esclusiva: true, aspetta: 600) else {
@@ -226,6 +226,13 @@ final class Motore {
             guard ["system.reg", "user.reg"].allSatisfy({ registroSano(parte.appendingPathComponent($0)) }), !fm.fileExists(atPath: qui.path) else { try? fm.removeItem(at: parte); return }
             try fm.moveItem(at: parte, to: qui); vecchie.dropLast(5).forEach { try? fm.removeItem(at: $0) }
         } catch { try? fm.removeItem(at: parte) }
+    }
+    /// Vero se dall'ultima copia sono arrivati programmi nuovi: il servizio di Office tiene Wine sempre acceso, e se l'app si chiude subito dopo
+    /// l'installazione la copia non si farebbe più. Wine scrive il registro sul disco entro mezzo minuto.
+    private var copiaIndietro: Bool {
+        func data(_ u: URL, _ k: FileAttributeKey) -> Date? { (try? fm.attributesOfItem(atPath: u.path)[k]) as? Date }
+        guard let i = data(prefisso.appendingPathComponent("programmi.json"), .modificationDate)?.addingTimeInterval(35), Date() > i else { return false }
+        return (copie().last.flatMap { data($0, .creationDate) } ?? .distantPast) < i
     }
     private func copie() -> [URL] {
         ((try? fm.contentsOfDirectory(at: Posti.copie(ambiente), includingPropertiesForKeys: nil)) ?? []).filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.lastPathComponent < $1.lastPathComponent }

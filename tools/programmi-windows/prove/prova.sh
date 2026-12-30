@@ -107,7 +107,8 @@ robusta() {
   prova "l'app si accorge della finestra di installazione" dopo 'finestra di Installa Prova Lenta'
   sessione "un installatore che lascia accesi dei programmi senza finestre"
   spegni; prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Residua.exe" Programmi "Prova Residua" 200; prova "l'app dice che cosa è rimasto acceso, senza quelli di Windows" dopo "Installa Prova Residua.exe ha lasciato acceso: vicino orologio.exe\$"
-  prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"; prova "il programma si apre" apri "Prova Residua" ff00ff; spegni
+  prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"
+  chiudi_app; sleep 40; prova "il registro con il programma nuovo non è ancora fra le copie" test -z "$(copie_con 'Prova Residua')"; prova "il programma si apre" apri "Prova Residua" ff00ff; prova "e aprendolo si fa la copia, anche con Wine sempre acceso" test -n "$(copie_con 'Prova Residua')"; spegni
   sessione "percorsi difficili"; : > "$P/risposte.txt"
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
@@ -159,6 +160,8 @@ aggiorna() {
   chiudi_app; spegni; mv "$APP" "/Applications/Programmi Windows.app"; APP="/Applications/Programmi Windows.app"; posti
 }
 
+copie_con() { grep -l "$1" "$B/Copie del registro/Programmi"/*/system.reg 2>/dev/null; }     # le copie del registro che conoscono già quel programma
+registra() { /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"; sleep 3; }     # quello che fa il Finder quando si sposta un'app
 # Le icone fatte dall'app di prima, in ~/Applications, passano in Applicazioni. Prova Programma è aperto, Prova Gioco no
 passaggio() {
   local s1; sessione "le icone passano da ~/Applications ad Applicazioni"
@@ -176,7 +179,7 @@ passaggio() {
 # Dove vanno le icone se la cartella in Applicazioni è di un altro utente, o se in Applicazioni non si può scrivere
 posti() {
   local s1; sessione "la cartella delle icone è di un altro utente"
-  chiudi_app; spegni; sudo mv "$AVC" "$T/mie"; sudo mkdir "$AVC"; sudo cp -R "$T/mie/Prova Programma.app" "$AVC/"; sudo chown -R root:wheel "$AVC"; s1=$(impronte "$AVC"); : > "$D"; AV=$AVM
+  chiudi_app; spegni; registra; sudo mv "$AVC" "$T/mie"; sudo mkdir "$AVC"; sudo cp -R "$T/mie/Prova Programma.app" "$AVC/"; sudo chown -R root:wheel "$AVC"; s1=$(impronte "$AVC"); : > "$D"; AV=$AVM
   prova "le nostre vanno in ~/Applications" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"; prova "tutte" test -d "$AVM/Prova Programma.app"; prova "quelle dell'altro utente non si toccano" test "$(impronte "$AVC")" = "$s1"; prova "si aprono" apri "Prova Pacchetto" ffff00
   segna; rispondi "rimuovi=Rimuovi"; comando "rimuovi Prova Programma"; aspetta 120 dopo 'rimozione di Prova Programma: tolto'; prova "togliendo un programma sparisce solo la nostra" test ! -e "$AVM/Prova Programma.app" -a "$(impronte "$AVC")" = "$s1"
   sessione "in Applicazioni non si può scrivere"
