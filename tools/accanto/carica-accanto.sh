@@ -16,7 +16,7 @@
 #   sh carica-accanto.sh torna-indietro      rimette i file della 1.13
 set -u
 VERSIONE=1.13
-COMMIT=b056ae80f888e789f4547b220eeb3492345a5a97
+COMMIT=fdd6812192ce8ffdd40f17fcae3744a8058c5850
 BASE=https://raw.githubusercontent.com/secur-hub/HackMate-Live/$COMMIT
 R=${HML_RADICE:-}                                  # solo per le prove automatiche: una radice finta
 LIB=$R/usr/local/lib/hackmate-live
@@ -27,14 +27,15 @@ HML=$RUN/anathema/alpine/hml                       # la copia di anathema/ nella
 # file nella live | file nel repository | sha256 nella 1.13 (- = non c'è) | sha256 nuova | permessi
 elenco() {
 	cat <<'FILE'
-anathema/accanto.py|rootfs-overlay/usr/local/lib/hackmate-live/anathema/accanto.py|-|8a7eddad494ccbdeb72ecc71aeb10bce46c76f68debf3d2482c557e0c3dc414c|644
-anathema/costruisci-in-alpine.sh|rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh|563f56fa8f4e55c4829e7186dcbed698eebd550e3e08c0f3d90a7a8c59b5720e|9f635ce3398cfc7d6e8d2abb06118d314b862a220086d50026c0d846ea895c2e|755
+anathema/accanto.py|rootfs-overlay/usr/local/lib/hackmate-live/anathema/accanto.py|-|be53908884a69cb084628ae6833724459f486c91acef976657a5886bef307fdd|644
+anathema/blocca.py|tools/accanto/blocca.py|-|84a2d6a11dfd886bda6e83322812db0e27de9d3fab2d57d38afc921babd77f82|644
+anathema/costruisci-in-alpine.sh|rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh|563f56fa8f4e55c4829e7186dcbed698eebd550e3e08c0f3d90a7a8c59b5720e|5466a63334dbfdc251276fd007ed12f9f2cd8fdf57e6b101b21ba651259793c5|755
 anathema/intel/metal-installa.py|tools/ricerca-igpu/metal-installa.py|dabbc6545bbb8f795b8bd5b97d31b00f43ab7bb1aeaf4deb43c0119e9f0dfbbe|4bbf5e5512ba414edc981231fe804883805eb5803ad278b63e005cb2f439affe|644
 anathema/intel/metal-iop.py|tools/ricerca-igpu/metal-iop.py|227c207b6fdbc29c2cfee21f2b08a3ad1ff83d1c517fd78ef6297a91d95d8ef9|14d5b6f512bab878aabedcea75c556e900b492894bffad7464088de25bd29821|644
 anathema/intel/opengl-intel.sh|tools/ricerca-igpu/opengl-intel.sh|513088e9447afab206e8fa363b4a359c52c99e5b13f38bcad37172a27037e7ea|333bc775a1cf5c74253d7278613cca35d248cd89e8568df833afdf76f3f553e1|755
 hmlsys.py|rootfs-overlay/usr/local/lib/hackmate-live/hmlsys.py|8dc5a88909fceb21398ed7f593164eedef53aacd57653ab707ff16ca6688e326|b3fe0feff4f7b50e77cf16c16961fd1a36b81fa4245c82fbee08be9848a5022a|644
-hmlanathema.py|rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py|0eb2f3df9339ec9b49f3349511bc2215186d8ce46c8eed3bf12988563348f060|0c8e34c763e0de0830ffe367948485ef89072b0f92f59e03c3fd7c0bc3f90c68|644
-guide.py|rootfs-overlay/usr/local/lib/hackmate-live/guide.py|ba95a161f5800ff78106995b75516268abb23df0d52d41cdf244991f13da1db5|b48b2e1a103319fc6f1415a1404cfdbeec143b9080e25d7646fd097f9826fa62|644
+hmlanathema.py|rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py|0eb2f3df9339ec9b49f3349511bc2215186d8ce46c8eed3bf12988563348f060|20da99c9618317b4dd7e1c5ab990a81a794006bea76b5a858e5d12b4a2d8e67e|644
+guide.py|rootfs-overlay/usr/local/lib/hackmate-live/guide.py|ba95a161f5800ff78106995b75516268abb23df0d52d41cdf244991f13da1db5|b3bd22df2202cb01cc597e296e6b205d3617dcf17e52728ee72f7b3fb064fc6a|644
 FILE
 }
 
