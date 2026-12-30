@@ -84,7 +84,7 @@ if [ -n "$PRIMA" ]; then echo "== prima: $PRIMA"; bash -c "$PRIMA" 2>&1 | tee "$
 # ---------------------------------------------------------------- una misura
 # misura ID SCENARIO MODO GIRO PREFISSO  (usa EXE, EXEW, ICONA, TESTI, CARTELLA)
 misura() {
-  local id=$1 sc=$2 mo=$3 g=$4 p=$5 acc=false out log c=() extra=()
+  local id=$1 sc=$2 mo=$3 g=$4 p=$5 acc=false out log; local -a c extra; c=(); extra=()
   server_vivo "$p" && acc=true
   mkdir -p "$R/registri/$id"; log=$R/registri/$id/$sc-$mo-$g.log
   if [ "$mo" = diretto ]; then
@@ -95,10 +95,11 @@ misura() {
   else
     rispondi; if [ -n "$ICONA" ]; then c=(open "$ICONA"); else c=(open "$EXE"); fi
   fi
-  out=$(cd "$CARTELLA" && "$OROLOGIO" misura "$p" "$LIMITE" "$TESTI" "$DOPO" "$log" -- "${c[@]}")
+  out=$(cd "$CARTELLA" && "$OROLOGIO" misura "$p" "$LIMITE" "$TESTI" "$DOPO" "$log" -- "${c[@]}" 2> "$log.orologio.txt")
+  [ -s "$log.orologio.txt" ] && head -40 "$log.orologio.txt" | sed 's/^/    /' || rm -f "$log.orologio.txt"
   [ -n "$out" ] || out='{"esito":"orologio senza risposta"}'
   [ ! -s "$log.ciao.txt" ] || extra=(ciao=@"$log.ciao.txt")
-  scrivi "$M" "$out" programma="$id" scenario="$sc" modo="$mo" giro="$g" server_acceso_prima="$acc" "${extra[@]}"
+  scrivi "$M" "$out" programma="$id" scenario="$sc" modo="$mo" giro="$g" server_acceso_prima="$acc" ${extra[@]+"${extra[@]}"}
   echo "  $id $sc $mo $g: $(tail -1 "$M" | "${AN[@]}" breve)"
 }
 chiudi_programma() { "$OROLOGIO" chiudi "$1" > /dev/null; aspetta 15 bash -c "! pgrep -f 'Contents/MacOS/avvia'"; sleep 1; }
@@ -124,7 +125,7 @@ scenari() { # ID PREFISSO MODELLO(vuoto = niente scenario a)
 
 # la scomposizione per un programma: registro, server a freddo e a caldo, DLL caricate con i tempi
 scomponi() { # ID PREFISSO
-  local id=$1 p=$2 f c1=() c2=() k
+  local id=$1 p=$2 f k; local -a c1 c2; c1=(); c2=()
   [ "$ANALISI" = si ] || return 0
   for k in 1 2 3; do spegni "$p"; c1+=("$(cronometra vino "$p" "$WINE" cmd /c exit 0)"); done
   persistente "$p"; for k in 1 2 3; do c2+=("$(cronometra vino "$p" "$WINE" cmd /c exit 0)"); done; spegni "$p"
@@ -156,12 +157,12 @@ if [ "$ANALISI" = si ]; then
 fi
 if [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]]; then
   echo "== ciao: primissimo avvio con un prefisso che non c'è (wine lo crea da solo)"
-  for g in $(seq 1 "$RIPETIZIONI"); do x=$T/pfx-nuovo; spegni "$x"; rm -rf "$x"; LIMITE=600 misura ciao a diretto "$g" "$x"; spegni "$x"; done; rm -rf "$x"
+  for g in $(seq 1 "$RIPETIZIONI"); do x=$T/pfx-nuovo; spegni "$x"; rm -rf "$x"; LIMITE=300 misura ciao a diretto "$g" "$x"; spegni "$x"; done; rm -rf "$x"
 fi
 echo "== ciao: l'app crea l'ambiente Programmi e apre il programma"
 for g in $(seq 1 "$RIPETIZIONI"); do
   spegni; rm -rf "$PFX" "$B/.Programmi.acceso.json" "$B/Copie del registro/Programmi"
-  if [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]] && [[ " $MODI " = *" app "* ]]; then LIMITE=600 misura ciao a app "$g" "$PFX"
+  if [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]] && [[ " $MODI " = *" app "* ]]; then LIMITE=300 misura ciao a app "$g" "$PFX"
   else rispondi; segna; open "$EXE"; aspetta 600 test -f "$PFX/system.reg"; aspetta 120 server_vivo; sleep 5; fi
   spegni; [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]] && [[ " $MODI " = *" app "* ]] || break
 done

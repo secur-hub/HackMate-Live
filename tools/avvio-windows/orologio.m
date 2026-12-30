@@ -25,14 +25,16 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <sys/time.h>
 
 extern char **environ;
 static mach_timebase_info_data_t tb;
 static double ora(void) { return (double)mach_absolute_time() * tb.numer / tb.denom / 1e6; }   // millisecondi
 
-typedef struct { int del_prefisso; char comando[512]; uint64_t inizio; } Info;
+typedef struct { int del_prefisso; char comando[512]; uint64_t inizio; double letto; } Info;
 static NSMutableDictionary<NSNumber *, NSValue *> *visti;
 
+static uint64_t adesso_us(void) { struct timeval t; gettimeofday(&t, NULL); return (uint64_t)t.tv_sec * 1000000 + t.tv_usec; }
 static uint64_t inizio_di(pid_t p) {
     struct proc_bsdinfo b; if (proc_pidinfo(p, PROC_PIDTBSDINFO, 0, &b, sizeof b) != sizeof b) return 0;
     return (uint64_t)b.pbi_start_tvsec * 1000000 + b.pbi_start_tvusec;
@@ -67,7 +69,10 @@ static NSDictionary<NSNumber *, NSString *> *processi(const char *prefisso) {
         pid_t p = l[i]; if (p <= 1 || p == getpid()) continue;
         NSValue *v = visti[@(p)]; Info x;
         if (v) { [v getValue:&x]; if (x.inizio != inizio_di(p)) v = nil; }
-        if (!v) { x = leggi(p, prefisso); visti[@(p)] = [NSValue valueWithBytes:&x objCType:@encode(Info)]; }
+        // chi non era del prefisso si rilegge ogni mezzo secondo se è partito da meno di due minuti: con exec (env, il
+        // caricatore di Wine) il pid e l'ora di partenza restano, ma cambiano comando e variabili
+        if (v && !x.del_prefisso && ora() - x.letto > 500 && adesso_us() - x.inizio < 120000000ULL) v = nil;
+        if (!v) { x = leggi(p, prefisso); x.letto = ora(); visti[@(p)] = [NSValue valueWithBytes:&x objCType:@encode(Info)]; }
         if (x.del_prefisso) d[@(p)] = @(x.comando);
     }
     return d;
@@ -163,6 +168,12 @@ static int misura(int argc, char **argv) {
         usleep(25000);
     }
     dispatch_sync(q, ^{});
+    if (t_finestra < 0) {   // per capire perché: chi ha finestre e chi è del prefisso (sull'errore, non nella riga JSON)
+        NSDictionary *p = processi(prefisso);
+        for (NSNumber *pid in p) fprintf(stderr, "diagnosi: del prefisso %d %s\n", pid.intValue, [p[pid] UTF8String]);
+        for (NSDictionary *w in schermo()) { CGRect r; CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+            fprintf(stderr, "diagnosi: finestra di %d %s livello %d %.0fx%.0f\n", [w[(id)kCGWindowOwnerPID] intValue], [w[(id)kCGWindowOwnerName] UTF8String] ?: "?", [w[(id)kCGWindowLayer] intValue], r.size.width, r.size.height); }
+    }
     double t_fine = ora() - t0;
     NSString *esito = t_finestra >= 0 ? @"ok" : (mai_visti ? @"nessun processo" : (visto_vuoto >= 0 ? @"chiuso senza finestra" : @"nessuna finestra"));
     NSMutableDictionary *j = [@{ @"esito": esito, @"finestra_ms": t_finestra >= 0 ? @(round(t_finestra)) : NSNull.null,
