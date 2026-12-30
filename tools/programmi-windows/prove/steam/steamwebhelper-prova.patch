@@ -1,0 +1,27 @@
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -560,6 +560,24 @@
+         app_name = name;
+     }
+ 
++    /* only for our tests: options for the browser of Steam, not for its child processes */
++    {
++        const WCHAR *base = wcsrchr( app_name, '\\' );
++        WCHAR options[512], *line;
++        DWORD len = GetEnvironmentVariableW( L"HML_STEAMWEBHELPER", options, ARRAY_SIZE(options) );
++
++        if (len && len < ARRAY_SIZE(options) && base && !wcsicmp( base + 1, L"steamwebhelper.exe" ) &&
++            !wcsstr( tidy_cmdline, L"--type=" ) &&
++            (line = RtlAllocateHeap( GetProcessHeap(), 0, (lstrlenW( tidy_cmdline ) + len + 2) * sizeof(WCHAR) )))
++        {
++            lstrcpyW( line, tidy_cmdline );
++            lstrcatW( line, L" " );
++            lstrcatW( line, options );
++            if (tidy_cmdline != cmd_line) RtlFreeHeap( GetProcessHeap(), 0, tidy_cmdline );
++            tidy_cmdline = line;
++        }
++    }
++
+     /* Warn if unsupported features are used */
+ 
+     if (flags & (IDLE_PRIORITY_CLASS | HIGH_PRIORITY_CLASS | REALTIME_PRIORITY_CLASS |

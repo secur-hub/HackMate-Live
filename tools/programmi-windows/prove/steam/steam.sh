@@ -1,6 +1,7 @@
 #!/bin/bash
 # Steam per Windows dentro l'app: lo carica prove/prova.sh con ALTRE_PROVE, gruppo «steam_app». STEAM_SETUP: l'installatore, scaricato da Valve nella
-# stessa corsa. PARTE: com-e (l'app così com'è) | corretta (l'app con i sorgenti di adesso, Mac in italiano).
+# stessa corsa. PARTE: com-e (l'app così com'è) | corretta (l'app con i sorgenti di adesso, Mac in italiano) |
+# opzioni, motore (solo Steam avviato in modi diversi, per capire che cosa lo ferma; «motore» con la kernelbase di kernelbase.sh).
 # Ci si ferma alla pagina di accesso: nessun account, nessuna casella riempita. Di Steam non esce niente: numeri, nomi e foto cifrate.
 S="$(dirname "${BASH_SOURCE[0]}")"; GI="$B/Giochi"; ST="$GI/drive_c/Program Files (x86)/Steam"; W='C:\Program Files (x86)\Steam\steam.exe'
 giochi_qui() { WINEPREFIX="$GI" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d' "$APP/Contents/Resources/motore/bin/wine" "$@" 2> /dev/null < /dev/null; }
@@ -32,21 +33,39 @@ veglia() { # nome secondi: resta aperta: quanti processi muoiono, quanto process
   local c0 c1 t0 i; di_steam | tipo | sort > "$T/a.txt"; c0=$(di_steam | tipo | secondi); t0=$(date +%s)
   while i=$(($(date +%s) - t0)); [ $i -lt "$2" ]; do sleep 5; di_steam | tipo >> "$T/pid-$1.txt"; done; c1=$(di_steam | tipo | secondi); di_steam | tipo | sort > "$T/b.txt"
   local morti nuovi; morti=$(comm -23 <(cut -d' ' -f1,3 "$T/a.txt" | sort) <(cut -d' ' -f1,3 "$T/b.txt" | sort) | wc -l | tr -d ' '); nuovi=$(comm -13 <(cut -d' ' -f1,3 "$T/a.txt" | sort) <(cut -d' ' -f1,3 "$T/b.txt" | sort) | wc -l | tr -d ' ')
-  nota "$1, aperta $i s: processi spariti $morti, nuovi $nuovi; processore $(awk "BEGIN {printf \"%.0f\", ($c1 - $c0) * 100 / $i}")% di un core; processi visti dall'avvio: $(awk '{print $1, $3}' "$T/pid-$1.txt" | sort -u | cut -d' ' -f2 | sort | uniq -c | awk '{printf "%s %s, ", $1, $2}')"
+  c0=$(echo "$c0 $c1 $i" | awk '{printf "%.0f", ($2 - $1) * 100 / $3}')
+  nota "$1, aperta $i s: processi spariti $morti, nuovi $nuovi; processore $c0% di un core; processi visti dall'avvio: $(awk '{print $1, $3}' "$T/pid-$1.txt" | sort -u | cut -d' ' -f2 | sort | uniq -c | awk '{printf "%s %s, ", $1, $2}')"
   if misura "$1-dopo"; then ok "$1: dopo $i s la finestra è ancora disegnata" "$MIS"; else no "$1: dopo $i s la finestra non è disegnata" "$MIS"; fi; }
 registri_steam() { # solo gli errori di Chromium e i conti, senza indirizzi né identificativi
   local f; for f in "$ST"/logs/cef_log.txt "$ST"/logs/webhelper*.txt "$ST"/logs/bootstrap_log.txt; do [ -f "$f" ] || continue; echo "-- $(basename "$f"): $(wc -l < "$f" | tr -d ' ') righe"
     LC_ALL=C grep -aiE 'error|fatal|gpu|crash|fail|exit|unexpected' "$f" | sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]+)?/IP/g; s#https?://[^ "]*#URL#g; s/^\[?[0-9: .\/-]+\]? *//; s/\[[0-9]+[:.\/0-9]*:/[/; s/0x[0-9a-fA-F]+/0x/g; s/[0-9]{5,}/N/g' | cut -c1-210 | sort | uniq -c | sort -rn | head -"${1:-14}"; done
   [ -z "$(ls "$ST/dumps" 2>/dev/null)" ] || echo "-- cadute registrate: $(find "$ST/dumps" -name '*.dmp' | wc -l | tr -d ' ')"; }
 chiudi_steam() { # con la X, e quanto ci mette
-  local t i=0; t=$(ora_ms); tocca chiudi steamwebhelper.exe | tr -d '\r'; while [ -n "$(pidi)" ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+  local t i=0; t=$(ora_ms); { tocca chiudi steamwebhelper.exe; tocca chiudi steam.exe; } | tr -d '\r' | tr '\n' ' '; while [ -n "$(pidi)" ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
   if [ -z "$(pidi)" ]; then ok "$1: con la X Steam si chiude del tutto" "$(passati "$t") s"; else nota "$1: 60 s dopo la X restano: $(di_steam | tipo | cut -d' ' -f3 | sort | uniq -c | tr '\n' ' ')"; return 1; fi; }
 ferma_giochi() { WINEPREFIX="$GI" "$APP/Contents/Resources/motore/bin/wineserver" -k; WINEPREFIX="$GI" "$APP/Contents/Resources/motore/bin/wineserver" -w; pkill -f 'Steam.app/Contents/MacOS/avvia'; sleep 2; }
 steam_qui() { # variante: le stesse variabili dell'app in Giochi, più opzioni e registri
-  WINEPREFIX="$GI" WINEMSYNC=1 WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG="${DB:--all}" DYLD_INSERT_LIBRARIES="$APP/Contents/Resources/motore/lib/winbridge.dylib" DXMT_LOG_PATH="${DX:-none}" ARRACK_CPUS=0 "$APP/Contents/Resources/motore/bin/wine" "$W" "$@" > "$T/variante.log" 2>&1 < /dev/null & }
+  WINEPREFIX="$GI" WINEMSYNC="${MS:-1}" WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG="${DB:--all}" HML_STEAMWEBHELPER="${WH:-}" DYLD_INSERT_LIBRARIES="$APP/Contents/Resources/motore/lib/winbridge.dylib" DXMT_LOG_PATH="${DX:-none}" ARRACK_CPUS=0 "$APP/Contents/Resources/motore/bin/wine" "$W" "$@" > "$T/variante.log" 2>&1 < /dev/null & }
+dove_ferma() { # che cosa fanno i processi di Steam: i fili e le funzioni in cui stanno
+  local p t _; di_steam | tipo | while read -r p _ t; do sample "$p" 2 -file "$T/s.txt" > /dev/null 2>&1; echo "-- $t: $(grep -cE '^ +[0-9]+ Thread_' "$T/s.txt") fili"; sed -n '/Sort by top of stack/,/^$/p' "$T/s.txt" | sed 1d | awk 'NF' | cut -c1-110 | head -8; done; echo "-- Wine"; righe_wine; }
+righe_wine() { grep -aE 'err:|fixme:|warn:' "$T/variante.log" | sed -E 's/0x[0-9a-fA-F]+/0x/g; s/[0-9A-F]{8,}/N/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -"${1:-14}"; }
+prova_varianti() { # lo stesso Steam avviato in modi diversi, ognuno da zero
+  segui_pagine_steam || return; sleep 25; ferma_giochi; chiudi_app; echo "impostazioni di Steam nel registro:"; giochi_qui reg query 'HKCU\Software\Valve\Steam' | tr -d '\r' | grep REG_ | awk '{print $1, $2, ($2 == "REG_DWORD" ? $3 : "")}' | tr '\n' ';'; echo
+  DB=err+all,fixme-all
+  if [ "$PARTE" = opzioni ]; then
+    GUARDA=1 variante di-serie; MS=0 GUARDA=1 variante senza-msync; variante due-opzioni -cef-disable-gpu -cef-disable-gpu-compositing
+    giochi_qui reg add 'HKCU\Software\Valve\Steam' /v GPUAccelWebViewsV3 /t REG_DWORD /d 0 /f > /dev/null; GUARDA=1 variante registro; variante registro-ancora; giochi_qui reg delete 'HKCU\Software\Valve\Steam' /v GPUAccelWebViewsV3 /f > /dev/null; variante due-opzioni-ancora -cef-disable-gpu -cef-disable-gpu-compositing
+  else
+    WH=--disable-stack-profiler GUARDA=1 variante senza-profilo; WH=--in-process-gpu GUARDA=1 variante gpu-dentro; WH='--disable-gpu --disable-gpu-compositing' variante senza-gpu
+    WH='--no-sandbox --in-process-gpu --disable-gpu --disable-stack-profiler' variante ricetta; WH=--disable-stack-profiler variante senza-profilo-ancora; WH='--disable-gpu --disable-gpu-compositing --disable-stack-profiler' variante senza-gpu-senza-profilo
+  fi; }
+segui_pagine_steam() { # l'installazione, senza misure: serve alle varianti
+  mv "$STEAM_SETUP" "$HOME/Downloads/SteamSetup.exe"; : > "$D"; app; rispondi "ambiente=Giochi"; segna; open "$HOME/Downloads/SteamSetup.exe"; aspetta 420 dopo 'finestra di SteamSetup.exe'
+  segui_pagine SteamSetup.exe 420 | grep -vE '^(spenta|accesa)\|'; [ "${PIPESTATUS[0]}" = 0 ] || { no "installatore"; return 1; }
+  aspetta 600 eval "di_steam | grep -q -- '--type=gpu-process'" || { no "Steam non arriva al suo browser"; return 1; }; ok "Steam installato e aggiornato"; }
 variante() { # nome opzioni...: un avvio, le opzioni che arrivano a steamwebhelper, disegnata sì o no, processore
   local n=$1; shift; sessione "variante: $n"; rm -f "$ST"/logs/cef_log.txt "$ST"/logs/webhelper*.txt; steam_qui "$@"
-  if fino_accesso "$n" 150; then nota "variante $n: disegnata dopo $QUANDO s, $MIS"; veglia "$n" 40; else nota "variante $n: NON disegnata in $QUANDO s, $MIS"; fi
+  if fino_accesso "$n" 150; then nota "variante $n: disegnata dopo $QUANDO s, $MIS"; veglia "$n" 40; else nota "variante $n: NON disegnata in $QUANDO s, $MIS"; [ -z "${GUARDA:-}" ] || dove_ferma; fi
   echo "  opzioni di steamwebhelper: $(opzioni)"; registri_steam 6; chiudi_steam "$n" || true; ferma_giochi; }
 
 app_nuova() { # i sorgenti di questo ramo dentro la stessa app, con lo stesso motore
@@ -57,6 +76,8 @@ steam_app() {
   local t i a t_inst x=SteamSetup.exe
   clang -arch x86_64 -fobjc-arc -O2 -Wno-deprecated-declarations -o "$T/vista" "$S/vista.m" -framework Cocoa -framework Metal -framework Vision || { no "vista"; return; }; . "$S/pagine.sh"
   nota "schede con Metal di questo Mac: $(v metal x | tr '\n' ' ')"; echo "schermo: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Chipset' | tr -s ' ' | tr '\n' ' ')"
+  if [ "$PARTE" = motore ]; then for i in x86_64 i386; do cp "$N/kernelbase/$i.dll" "$APP/Contents/Resources/motore/lib/wine/$i-windows/kernelbase.dll"; done; codesign -s - -f "$APP" 2>/dev/null; fi
+  case "$PARTE" in opzioni|motore) prova_varianti; return ;; esac
   if [ "$PARTE" = corretta ]; then
     defaults write -g AppleLanguages -array it-IT; defaults write -g AppleLocale it_IT; prova "app con i sorgenti di adesso" app_nuova
     sessione "un installatore nostro che alla fine apre il programma"; prova "l'app dice che ha finito, con il programma aperto" installa "Installa Prova Aperta.exe" Giochi "Prova Aperta" 240; prova "e il programma è rimasto aperto" vede ff00ff; ferma_giochi; chiudi_app

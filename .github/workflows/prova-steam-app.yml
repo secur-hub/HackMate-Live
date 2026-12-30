@@ -18,6 +18,7 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   APP_DA: "52750852776"
+  UNITO_DA: "52658185481"         # il motore che c'è nell'app
 
 jobs:
   controlli:
@@ -48,10 +49,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-steam, path: nostri, retention-days: 7 }
 
+  kernelbase:       # solo per le prove: la stessa libreria del motore, che sa dare opzioni al browser di Steam
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 flex bison > /dev/null
+          gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito; bash tools/programmi-windows/prove/steam/kernelbase.sh unito uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: kernelbase-prova, path: uscita, retention-days: 7 }
+
   steam:
-    needs: controlli
+    needs: [controlli, kernelbase]
     if: "!contains(github.event.head_commit.message, 'solo controlli')"
-    strategy: { fail-fast: false, matrix: { parte: [com-e, corretta] } }
+    strategy: { fail-fast: false, matrix: { parte: [opzioni, motore] } }
     name: steam ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 100
@@ -60,6 +72,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: programmi-steam, path: nostri }
+      - uses: actions/download-artifact@v4
+        with: { name: kernelbase-prova, path: nostri/kernelbase }
       - name: L'app
         run: gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; shasum -a 256 app/*
       - name: SteamSetup.exe dal sito di Valve
