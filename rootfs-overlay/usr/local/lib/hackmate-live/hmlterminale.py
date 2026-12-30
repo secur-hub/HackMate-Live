@@ -50,7 +50,7 @@ class Terminale:
         self.chiuso = False
         self.codice: int | None = None
         self.ultimo = time.monotonic()
-        cartella = cartella if os.path.isdir(cartella) else "/"
+        cartella = cartella if os.path.isdir(cartella) and os.access(cartella, os.X_OK) else "/"     # /root: solo da root
         env = _ambiente(cartella)
         setsid = shutil.which("setsid")
         if setsid:
