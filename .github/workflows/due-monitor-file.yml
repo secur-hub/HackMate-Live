@@ -1,0 +1,189 @@
+# Prova «due monitor» per un solo PC fisso con HD 530, installato con la chiavetta 1.12 (Anathema d7a1104): due xkc-try.bin,
+# che valgono per un avvio. Il primo è la collezione di quel PC con in più AAPL,GfxYTile; il secondo anche con
+# due-monitor.py. Si parte dalla nostra chiavetta (artifact cifrato) e ci si ferma se kernel e collezione non sono quelli del
+# PC. Da Apple solo i KDK e le intestazioni dell'SDK che servono a quella collezione (licenze_apple=AGREE). L'uscita è un 7z
+# cifrato con CHIAVE_PERSONALE. Poi un avvio per file nel simulatore, senza scaricare altro. Vedi tools/due-monitor-file.
+name: due-monitor-file
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3 e di Tahoe, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      xkernel_atteso:
+        description: "sha256 di \\anathema\\xkernel del PC"
+        type: string
+        required: true
+      xkc_atteso:
+        description: "sha256 di \\anathema\\xkc.bin del PC (quella corretta, attesa a 1 ms)"
+        type: string
+        required: true
+      chiavetta_da:
+        description: "Numero della prova chiavetta-completa con cui è stato installato il PC"
+        type: string
+        default: "52224618671"
+      minuti:
+        description: "Minuti di macOS nel simulatore"
+        type: string
+        default: "15"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+  CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
+  CARICATORE: skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst
+  XKC_ATTESO: ${{ inputs.xkc_atteso }}
+  XKERNEL_ATTESO: ${{ inputs.xkernel_atteso }}
+  MINUTI: ${{ inputs.minuti }}
+
+jobs:
+  costruisci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Licenza, password e dati
+        env:
+          LICENZE: ${{ inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          for h in "$XKC_ATTESO" "$XKERNEL_ATTESO"; do
+            [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Le due impronte vanno intere: 64 cifre esadecimali minuscole."; exit 1; }
+          done
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Gli script della chiavetta 1.12
+        uses: actions/checkout@v4
+        with:
+          ref: 021ea896b473f143f2be32fd746d561e0323c4b8
+          path: base
+          persist-credentials: false
+
+      - name: Spazio di lavoro
+        run: bash tools/due-monitor-file/spazio.sh
+
+      - name: La chiavetta con cui è stato installato il PC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: bash tools/due-monitor-file/apri-chiavetta.sh "$PWD/base"
+
+      - name: Kernel e collezione sono quelli del PC (altrimenti ci si ferma, prima di scaricare da Apple)
+        run: |
+          set -euo pipefail
+          export MTOOLS_SKIP_CHECK=1
+          M=/work/ch/alpine/work/m27; mkdir -p /work/inst /work/m27/stick
+          sudo zstd -dqcf "$M/corredo/$CARICATORE" > /work/inst/stick.img
+          sudo cat $M/stick/stick.img > /work/m27/stick/stick.img; sudo cat $M/target_uuid > /work/m27/target_uuid
+          sudo umount /work/ch; sudo losetup -d "$(cat /work/loop)"; rm -f /work/arc/hackmate-live-macos27.img
+          cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py /work/hml/
+          mcopy -n -i /work/inst/stick.img ::/anathema/xkernel /work/inst/xkernel
+          mcopy -n -i /work/inst/stick.img ::/anathema/xkc.bin /work/inst/xkc-prima.bin
+          python3 -I /work/hml/attesa_grafica.py immagine correggi /work/inst/stick.img
+          mcopy -n -i /work/inst/stick.img ::/anathema/xkc.bin /work/inst/xkc.bin
+          (cd /work/inst && sha256sum xkernel xkc-prima.bin xkc.bin)
+          bad=0
+          [ "$(sha256sum < /work/inst/xkernel | cut -d' ' -f1)" = "$XKERNEL_ATTESO" ] || { echo "::error::xkernel non è quello del PC"; bad=1; }
+          [ "$(sha256sum < /work/inst/xkc.bin | cut -d' ' -f1)" = "$XKC_ATTESO" ] || { echo "::error::xkc.bin non è quella del PC"; bad=1; }
+          [ $bad = 0 ] && echo "kernel e collezione: gli stessi del PC"
+
+      - name: Le tre collezioni (normale, con AAPL,GfxYTile, e con in più due-monitor.py)
+        run: |
+          set -euo pipefail
+          # gli script della 1.12, con i soli interruttori nuovi; HMLGraficaIntel nuova solo nelle due prove
+          for v in normale ytile ytile-due; do
+            cp -R base/tools/ricerca-igpu "/work/ric-$v"
+            cp tools/ricerca-igpu/chiavetta-intel.sh tools/ricerca-igpu/due-monitor.py "/work/ric-$v/"
+            [ $v = normale ] || cp tools/ricerca-igpu/HMLGraficaIntel/HMLGraficaIntel.cpp "/work/ric-$v/HMLGraficaIntel/"
+          done
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -v /work:/work -v /work/hml:/hml:ro \
+            -v "$PWD/tools/due-monitor-file:/dm:ro" alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /dm/costruisci.sh'
+          sudo rm -rf /work/kci/kdk /work/kci/sdk
+
+      - name: I due file e i controlli
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u)" /work/fatte /work/inst
+          bash tools/due-monitor-file/controlla.sh
+          { echo; echo "PC, xkc.bin di sempre: $XKC_ATTESO"; echo "PC, xkernel: $XKERNEL_ATTESO"; } >> /work/uscita/IMPRONTE.txt
+          cp tools/due-monitor-file/LEGGIMI.txt /work/uscita/
+
+      - name: Archivio 7z cifrato (CHIAVE_PERSONALE)
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna && cd /work/uscita
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" a -t7z -mx=5 -mhe=on -bso0 -p"$CHIAVE" /work/consegna/due-monitor-hd530.7z .
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" t -p"$CHIAVE" /work/consegna/due-monitor-hd530.7z | tail -3
+          ! LC_ALL=C.UTF-8 "$SETTE_ZIP" t -pnonquesta /work/consegna/due-monitor-hd530.7z >/dev/null 2>&1 || { echo "::error::archivio non cifrato"; exit 1; }
+          ls -l /work/consegna; sha256sum /work/consegna/*.7z
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-due-monitor-hd530
+          path: /work/consegna/due-monitor-hd530.7z
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  # niente da Apple: la chiavetta è la nostra. Se la macchina è Intel si rilancia solo questo pezzo (gh run rerun --failed)
+  avvio:
+    needs: costruisci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [1-ytile, 2-ytile-e-due-monitor]
+    steps:
+      - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
+        run: |
+          grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-
+          grep -q AuthenticAMD /proc/cpuinfo || { echo "::error::Macchina Intel: rilanciare i pezzi non riusciti."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Gli script della chiavetta 1.12
+        uses: actions/checkout@v4
+        with:
+          ref: 021ea896b473f143f2be32fd746d561e0323c4b8
+          path: base
+          persist-credentials: false
+
+      - name: Spazio di lavoro
+        run: bash tools/due-monitor-file/spazio.sh
+
+      - name: QEMU 11.1.4 con la finta grafica Intel
+        run: |
+          rustup target add x86_64-unknown-uefi >/dev/null
+          (cd tools/simulatore-igpu/gop && cargo build -q --release)
+          python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom 8086 1912
+          sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
+
+      - name: La chiavetta con cui è stato installato il PC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          bash tools/due-monitor-file/apri-chiavetta.sh "$PWD/base"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-due-monitor-hd530 -D /work/prova
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" x -y -bso0 -p"$CHIAVE" -o/work/prova /work/prova/due-monitor-hd530.7z
+          (cd /work/prova && grep xkc-try.bin IMPRONTE.txt | sha256sum -c -)
+
+      - name: Un avvio (un monitor, la scheda finta non disegna)
+        run: |
+          cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py /work/attesa_grafica.py
+          bash tools/due-monitor-file/avvio.sh "/work/prova/${{ matrix.file }}/xkc-try.bin"
