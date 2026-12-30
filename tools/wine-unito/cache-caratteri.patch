@@ -5,26 +5,28 @@ Che cosa fa:
   Si accende con WINE_CACHE_CARATTERI=1 (spenta di base). Ogni processo di Wine, quando parte, apre e legge tutti i file dei
   caratteri: C:\windows\Fonts (dove Office e altri programmi mettono i loro), i caratteri di Wine e, nel primo processo di ogni
   accensione di Wine, quelli del Mac (V_FONT di veloce.patch tiene poi i nomi per gli altri processi della stessa accensione).
-  Con la cache il risultato di ogni file e faccia sta in C:\windows\fontfiles.dat e vale finché il file ha la stessa grandezza,
-  la stessa data di cambio (ctime) e lo stesso inode: al posto di aprire e leggere il file basta guardarne la data. Un file
-  cambiato si rilegge, uno sparito si toglie, uno nuovo si aggiunge; la cache si riscrive solo se qualcosa è cambiato, tutta
-  insieme (file nuovo e poi rename), con un controllo sul contenuto: se è rovinata, di un'altra lingua o di un altro formato
-  si ignora e si rifà da sola. Vale solo per i caratteri caricati alla partenza del processo, non per quelli che un programma
-  aggiunge per sé.
+  E un programma che chiede l'elenco dei caratteri (EnumFontFamilies: Office, LibreOffice, i menu dei caratteri) fa caricare a
+  FreeType la prima faccia di ogni famiglia per misurarla.
+  Con la cache i due risultati stanno in C:\windows\fontfiles.dat e valgono finché il file ha la stessa grandezza, la stessa
+  data di cambio (ctime) e lo stesso inode: al posto di aprire e leggere il file basta guardarne la data. Un file cambiato si
+  rilegge, uno sparito si toglie, uno nuovo si aggiunge; la cache si riscrive solo se qualcosa è cambiato, tutta insieme (file
+  nuovo e poi rename), con un controllo sul contenuto: se è rovinata, di un'altra lingua o di un altro formato si ignora e si
+  rifà da sola. Vale solo per i caratteri caricati alla partenza del processo, non per quelli che un programma aggiunge per sé.
 
 --- a/dlls/win32u/freetype.c
 +++ b/dlls/win32u/freetype.c
-@@ -1249,6 +1249,308 @@
+@@ -1249,6 +1249,433 @@
  
  #endif
  
-+/* Disk cache of the faces of the font files read when a process starts (WINE_CACHE_CARATTERI=1).
-+ * Every process opens and parses every file of C:\windows\fonts, of the Wine fonts and of the Mac fonts. The result
-+ * only depends on the file, so it's kept in C:\windows\fontfiles.dat, one entry per file and face, valid while the
-+ * file has the same size, change time and inode. A file that changes is read again, a file that's gone is dropped,
-+ * a damaged or foreign cache is ignored and written again. Only the fonts loaded by font_init are cached. */
++/* Disk cache of the fonts read when a process starts, and of their enumeration data (WINE_CACHE_CARATTERI=1).
++ * Every process opens and parses every file of C:\windows\fonts, of the Wine fonts and of the Mac fonts, and a program that
++ * lists the fonts (EnumFontFamilies) makes FreeType load the first face of every family to measure it. Both results only
++ * depend on the file, so they are kept in C:\windows\fontfiles.dat, valid while the file has the same size, change time and
++ * inode. A file that changes is read again, a file that's gone is dropped, a damaged or foreign cache is ignored and written
++ * again. Only the fonts loaded by font_init are cached, not those a program adds for itself. */
 +
-+#define FILE_CACHE_MAGIC 0x31464648  /* HFF1 */
++#define FILE_CACHE_MAGIC 0x32464648  /* HFF2 */
 +
 +struct file_cache_header
 +{
@@ -35,54 +37,105 @@ Che cosa fa:
 +    UINT      count;
 +};
 +
-+struct file_cache_record
++struct file_cache_id           /* the file, as it was when the record was made */
 +{
++    LONGLONG  dev, ino, file_size, ctime_sec, ctime_nsec;
++};
++
++struct file_cache_record       /* type 1: a face (or no face) of a font file */
++{
++    UINT      type;
 +    UINT      size;            /* of this record, a multiple of 8 */
 +    UINT      index;
 +    UINT      bits;            /* 1: there is a face, 2: bitmap fonts allowed, 4: scalable */
 +    UINT      num_faces;
-+    LONGLONG  dev, ino, file_size, mtime_sec, mtime_nsec;
 +    UINT      ntm_flags, weight, version;
++    struct file_cache_id id;
 +    FONTSIGNATURE fs;
 +    struct bitmap_font_size bitmap_size;
 +    UINT      len[5];          /* family, second, style, full name (WCHARs with the final 0, 0 = none), path (bytes with the 0) */
 +    WCHAR     text[1];
 +};
 +
++struct enum_cache_record       /* type 2: what EnumFontFamilies says about a face */
++{
++    UINT      type;
++    UINT      size;
++    UINT      index;
++    UINT      vertical;
++    struct file_cache_id id;
++    ENUMLOGFONTEXW elf;
++    NEWTEXTMETRICEXW ntm;
++    UINT      len[2];          /* NT path of the face (WCHARs with the 0), Unix path (bytes with the 0) */
++    WCHAR     text[1];
++};
++
 +struct file_cache_entry
 +{
 +    struct file_cache_entry *next;
-+    BOOL      used;
-+    struct file_cache_record rec;  /* a copy of the record, with its strings */
++    BOOL      used;            /* seen or made by this process: valid */
++    union
++    {
++        struct { UINT type, size; } hdr;
++        struct file_cache_record file;
++        struct enum_cache_record en;
++    } rec;                     /* a copy of the record, with its strings */
 +};
 +
 +static struct
 +{
 +    struct file_cache_entry *hash[4096];
 +    char     *name;
-+    UINT      count, used, added;
++    BOOL      loading;         /* inside font_init */
++    BOOL      dirty;           /* something to write */
 +} *file_cache;
 +
-+static UINT file_cache_hash( const char *path, UINT index )
++static UINT file_cache_hash_a( const char *path, UINT index )
 +{
 +    UINT h = 2166136261u ^ index;
 +    while (*path) h = (h ^ (unsigned char)*path++) * 16777619u;
 +    return h % ARRAY_SIZE(file_cache->hash);
 +}
 +
-+static const char *file_cache_path( const struct file_cache_record *rec )
++static UINT file_cache_hash_w( const WCHAR *path, UINT index, UINT vertical )
++{
++    UINT h = 2166136261u ^ index ^ (vertical << 16) ^ 0x5bd1e995;
++    while (*path) h = (h ^ *path++) * 16777619u;
++    return h % ARRAY_SIZE(file_cache->hash);
++}
++
++static const char *file_record_path( const struct file_cache_record *rec )
 +{
 +    return (const char *)(rec->text + rec->len[0] + rec->len[1] + rec->len[2] + rec->len[3]);
 +}
 +
-+static BOOL file_cache_same( const struct file_cache_record *rec, const struct stat *st )
++static const char *enum_record_unix( const struct enum_cache_record *rec )
 +{
-+    return rec->dev == st->st_dev && rec->ino == st->st_ino && rec->file_size == st->st_size &&
++    return (const char *)(rec->text + rec->len[0]);
++}
++
++static void file_cache_get_id( const struct stat *st, struct file_cache_id *id )
++{
++    id->dev = st->st_dev;
++    id->ino = st->st_ino;
++    id->file_size = st->st_size;
 +#ifdef __APPLE__
-+           rec->mtime_sec == st->st_ctimespec.tv_sec && rec->mtime_nsec == st->st_ctimespec.tv_nsec;
++    id->ctime_sec = st->st_ctimespec.tv_sec;
++    id->ctime_nsec = st->st_ctimespec.tv_nsec;
 +#else
-+           rec->mtime_sec == st->st_ctime;
++    id->ctime_sec = st->st_ctime;
++    id->ctime_nsec = 0;
 +#endif
++}
++
++static BOOL file_cache_same( const struct file_cache_id *id, const char *path )
++{
++    struct file_cache_id now;
++    struct stat st;
++
++    if (stat( path, &st )) return FALSE;
++    file_cache_get_id( &st, &now );
++    return !memcmp( id, &now, sizeof(now) );
 +}
 +
 +static ULONGLONG file_cache_checksum( const char *data, UINT size )
@@ -99,19 +152,42 @@ Che cosa fa:
 +    return ret;
 +}
 +
-+static BOOL file_cache_insert( const struct file_cache_record *rec )
++static struct file_cache_entry *file_cache_insert( const void *rec, UINT size, BOOL used )
 +{
 +    struct file_cache_entry *entry;
 +    UINT h;
 +
-+    if (!(entry = malloc( offsetof( struct file_cache_entry, rec ) + rec->size ))) return FALSE;
-+    memcpy( &entry->rec, rec, rec->size );
-+    entry->used = FALSE;
-+    h = file_cache_hash( file_cache_path( &entry->rec ), rec->index );
++    if (!(entry = malloc( offsetof( struct file_cache_entry, rec ) + size ))) return NULL;
++    memcpy( &entry->rec, rec, size );
++    entry->used = used;
++    if (entry->rec.hdr.type == 1) h = file_cache_hash_a( file_record_path( &entry->rec.file ), entry->rec.file.index );
++    else h = file_cache_hash_w( entry->rec.en.text, entry->rec.en.index, entry->rec.en.vertical );
 +    entry->next = file_cache->hash[h];
 +    file_cache->hash[h] = entry;
-+    file_cache->count++;
-+    return TRUE;
++    return entry;
++}
++
++static BOOL file_cache_record_ok( const char *data, UINT size )
++{
++    const struct file_cache_record *file = (const void *)data;
++    const struct enum_cache_record *en = (const void *)data;
++    UINT i, total;
++
++    if (file->type == 1)
++    {
++        if (size < offsetof( struct file_cache_record, text )) return FALSE;
++        for (i = total = 0; i < 4; i++) total += file->len[i];
++        return total < size && file->len[4] && offsetof( struct file_cache_record, text[total] ) + file->len[4] <= size &&
++               !file_record_path( file )[file->len[4] - 1];
++    }
++    if (en->type == 2)
++    {
++        if (size < offsetof( struct enum_cache_record, text )) return FALSE;
++        return en->len[0] && en->len[1] && en->len[0] < size &&
++               offsetof( struct enum_cache_record, text[en->len[0]] ) + en->len[1] <= size &&
++               !en->text[en->len[0] - 1] && !enum_record_unix( en )[en->len[1] - 1];
++    }
++    return FALSE;
 +}
 +
 +static void file_cache_read(void)
@@ -120,7 +196,7 @@ Che cosa fa:
 +    const struct file_cache_record *rec;
 +    struct stat st;
 +    char *data;
-+    UINT pos, i, total;
++    UINT pos;
 +    int fd;
 +
 +    if ((fd = open( file_cache->name, O_RDONLY )) == -1) return;
@@ -134,16 +210,14 @@ Che cosa fa:
 +        header->lcid != system_lcid || header->checksum != file_cache_checksum( data, header->size ))
 +    {
 +        WARN( "ignoring %s\n", debugstr_a(file_cache->name) );
++        file_cache->dirty = TRUE;
 +        goto done;
 +    }
-+    for (pos = sizeof(*header); pos + offsetof( struct file_cache_record, text ) <= header->size; pos += rec->size)
++    for (pos = sizeof(*header); pos + 8 <= header->size; pos += rec->size)
 +    {
 +        rec = (const struct file_cache_record *)(data + pos);
-+        if (rec->size % 8 || rec->size < offsetof( struct file_cache_record, text ) || rec->size > header->size - pos) break;
-+        for (i = total = 0; i < 4; i++) total += rec->len[i];
-+        if (offsetof( struct file_cache_record, text[total] ) + rec->len[4] > rec->size || !rec->len[4] ||
-+            file_cache_path( rec )[rec->len[4] - 1]) break;
-+        if (!file_cache_insert( rec )) break;
++        if (rec->size % 8 || rec->size > header->size - pos || !file_cache_record_ok( data + pos, rec->size )) break;
++        if (!file_cache_insert( rec, rec->size, FALSE )) break;
 +    }
 +done:
 +    free( data );
@@ -165,57 +239,66 @@ Che cosa fa:
 +        return;
 +    }
 +    file_cache_read();
++    file_cache->loading = TRUE;
 +}
 +
-+static void file_cache_end(void)
++/* write the cache again if something has changed: what this process has seen, and what the others saw that is still valid */
++static void file_cache_save(void)
 +{
 +    struct file_cache_header header = { FILE_CACHE_MAGIC };
-+    struct file_cache_entry *entry, *next;
++    struct file_cache_entry *entry;
 +    char *data = NULL, *tmp;
 +    UINT i, pos = sizeof(header), size = sizeof(header);
 +    int fd;
 +
-+    if (!file_cache) return;
-+    TRACE( "%u entries, %u used, %u added\n", file_cache->count, file_cache->used, file_cache->added );
-+    /* write it again only if something changed */
-+    if (file_cache->added || file_cache->used < file_cache->count)
-+    {
-+        for (i = 0; i < ARRAY_SIZE(file_cache->hash); i++)
-+            for (entry = file_cache->hash[i]; entry; entry = entry->next) if (entry->used) size += entry->rec.size;
-+        if ((data = malloc( size )) && (tmp = malloc( strlen( file_cache->name ) + 20 )))
++    if (!file_cache || !file_cache->dirty) return;
++    file_cache->dirty = FALSE;
++    for (i = 0; i < ARRAY_SIZE(file_cache->hash); i++)
++        for (entry = file_cache->hash[i]; entry; entry = entry->next)
 +        {
-+            for (i = 0; i < ARRAY_SIZE(file_cache->hash); i++)
-+                for (entry = file_cache->hash[i]; entry; entry = entry->next)
-+                {
-+                    if (!entry->used) continue;
-+                    memcpy( data + pos, &entry->rec, entry->rec.size );
-+                    pos += entry->rec.size;
-+                    header.count++;
-+                }
-+            header.size = size;
-+            header.lcid = system_lcid;
-+            memcpy( data, &header, sizeof(header) );
-+            header.checksum = file_cache_checksum( data, size );
-+            memcpy( data, &header, sizeof(header) );
-+            sprintf( tmp, "%s.%u", file_cache->name, (int)getpid() );
-+            if ((fd = open( tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644 )) != -1)
++            if (!entry->used)
 +            {
-+                BOOL ok = write( fd, data, size ) == size;
-+                if (close( fd ) || !ok || rename( tmp, file_cache->name )) unlink( tmp );
++                if (entry->rec.hdr.type == 1) entry->used = file_cache_same( &entry->rec.file.id, file_record_path( &entry->rec.file ) );
++                else entry->used = file_cache_same( &entry->rec.en.id, enum_record_unix( &entry->rec.en ) );
++                if (!entry->used) entry->rec.hdr.type |= 0x80;  /* gone or changed: dropped */
 +            }
-+            free( tmp );
++            if (entry->used) size += entry->rec.hdr.size;
 +        }
++    if (!(data = malloc( size )) || !(tmp = malloc( strlen( file_cache->name ) + 20 )))
++    {
 +        free( data );
++        return;
 +    }
 +    for (i = 0; i < ARRAY_SIZE(file_cache->hash); i++)
-+        for (entry = file_cache->hash[i]; entry; entry = next)
++        for (entry = file_cache->hash[i]; entry; entry = entry->next)
 +        {
-+            next = entry->next;
-+            free( entry );
++            if (!entry->used) continue;
++            memcpy( data + pos, &entry->rec, entry->rec.hdr.size );
++            pos += entry->rec.hdr.size;
++            header.count++;
 +        }
-+    free( file_cache->name );
-+    free( file_cache );
-+    file_cache = NULL;
++    header.size = size;
++    header.lcid = system_lcid;
++    memcpy( data, &header, sizeof(header) );
++    header.checksum = file_cache_checksum( data, size );
++    memcpy( data, &header, sizeof(header) );
++    sprintf( tmp, "%s.%u", file_cache->name, (int)getpid() );
++    if ((fd = open( tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644 )) != -1)
++    {
++        BOOL ok = write( fd, data, size ) == size;
++        if (close( fd ) || !ok || rename( tmp, file_cache->name )) unlink( tmp );
++    }
++    TRACE( "wrote %u records, %u bytes\n", header.count, size );
++    free( tmp );
++    free( data );
++}
++
++static void file_cache_end(void)
++{
++    if (!file_cache) return;
++    file_cache->loading = FALSE;
++    file_cache_save();
++    /* the cache stays in memory for the enumeration data */
 +}
 +
 +static WCHAR *file_cache_strdup( const WCHAR *str, UINT len )
@@ -231,21 +314,22 @@ Che cosa fa:
 +{
 +    struct file_cache_entry *entry;
 +    struct file_cache_record *rec;
++    struct file_cache_id id;
 +    struct unix_face *face;
 +    const WCHAR *text[4];
 +    UINT h, i, len[5], total, bits = (flags & ADDFONT_ALLOW_BITMAP) ? 2 : 0;
 +    struct stat st;
 +
-+    if (!file_cache || !unix_name || stat( unix_name, &st ))
++    if (!file_cache || !file_cache->loading || !unix_name || stat( unix_name, &st ))
 +        return unix_face_create( unix_name, data_ptr, data_size, face_index, flags );
++    file_cache_get_id( &st, &id );
 +
-+    h = file_cache_hash( unix_name, face_index );
++    h = file_cache_hash_a( unix_name, face_index );
 +    for (entry = file_cache->hash[h]; entry; entry = entry->next)
 +    {
-+        rec = &entry->rec;
-+        if (rec->index != face_index || (rec->bits & 2) != bits || strcmp( file_cache_path( rec ), unix_name )) continue;
-+        if (!file_cache_same( rec, &st )) break;  /* changed: read it again, the old entry stays unused */
-+        if (!entry->used) file_cache->used++;
++        rec = &entry->rec.file;
++        if (rec->type != 1 || rec->index != face_index || (rec->bits & 2) != bits || strcmp( file_record_path( rec ), unix_name )) continue;
++        if (memcmp( &rec->id, &id, sizeof(id) )) continue;  /* changed: read it again, the old record will be dropped */
 +        entry->used = TRUE;
 +        if (!(rec->bits & 1)) return NULL;
 +        if (!(face = calloc( 1, sizeof(*face) ))) return NULL;
@@ -281,18 +365,11 @@ Che cosa fa:
 +    len[4] = strlen( unix_name ) + 1;
 +    h = (offsetof( struct file_cache_record, text[total] ) + len[4] + 7) & ~7;
 +    if (!(rec = calloc( 1, h ))) return face;
++    rec->type = 1;
 +    rec->size = h;
 +    rec->index = face_index;
 +    rec->bits = bits | (face ? 1 : 0) | (face && face->scalable ? 4 : 0);
-+    rec->dev = st.st_dev;
-+    rec->ino = st.st_ino;
-+    rec->file_size = st.st_size;
-+#ifdef __APPLE__
-+    rec->mtime_sec = st.st_ctimespec.tv_sec;
-+    rec->mtime_nsec = st.st_ctimespec.tv_nsec;
-+#else
-+    rec->mtime_sec = st.st_ctime;
-+#endif
++    rec->id = id;
 +    if (face)
 +    {
 +        rec->num_faces = face->num_faces;
@@ -309,21 +386,70 @@ Che cosa fa:
 +    }
 +    rec->len[4] = len[4];
 +    memcpy( (char *)(rec->text + total), unix_name, len[4] );
-+    if (file_cache_insert( rec ))
-+    {
-+        h = file_cache_hash( unix_name, face_index );
-+        file_cache->hash[h]->used = TRUE;
-+        file_cache->used++;
-+        file_cache->added++;
-+    }
++    if (file_cache_insert( rec, rec->size, TRUE )) file_cache->dirty = TRUE;
 +    free( rec );
 +    return face;
++}
++
++/* the enumeration data of a face, if the cache has it for the file as it is now; called with font_lock held */
++BOOL font_cache_get_enum_data( const WCHAR *file, UINT index, UINT vertical, ENUMLOGFONTEXW *elf, NEWTEXTMETRICEXW *ntm )
++{
++    struct file_cache_entry *entry;
++    struct enum_cache_record *rec;
++
++    if (!file_cache || !file) return FALSE;
++    for (entry = file_cache->hash[file_cache_hash_w( file, index, vertical )]; entry; entry = entry->next)
++    {
++        rec = &entry->rec.en;
++        if (rec->type != 2 || rec->index != index || rec->vertical != vertical || wcscmp( rec->text, file )) continue;
++        if (!entry->used && !(entry->used = file_cache_same( &rec->id, enum_record_unix( rec ) ))) continue;
++        *elf = rec->elf;
++        *ntm = rec->ntm;
++        return TRUE;
++    }
++    return FALSE;
++}
++
++void font_cache_put_enum_data( const WCHAR *file, UINT index, UINT vertical, const ENUMLOGFONTEXW *elf, const NEWTEXTMETRICEXW *ntm )
++{
++    struct enum_cache_record *rec;
++    char *unix_name = NULL;
++    struct stat st;
++    UINT size, len0, len1;
++
++    if (!file_cache || !file) return;
++    if (ntdll_get_unix_file_name( file, &unix_name, FILE_OPEN ) || !unix_name || stat( unix_name, &st )) goto done;
++    len0 = lstrlenW( file ) + 1;
++    len1 = strlen( unix_name ) + 1;
++    size = (offsetof( struct enum_cache_record, text[len0] ) + len1 + 7) & ~7;
++    if (!(rec = calloc( 1, size ))) goto done;
++    rec->type = 2;
++    rec->size = size;
++    rec->index = index;
++    rec->vertical = vertical;
++    file_cache_get_id( &st, &rec->id );
++    rec->elf = *elf;
++    rec->ntm = *ntm;
++    rec->len[0] = len0;
++    rec->len[1] = len1;
++    memcpy( rec->text, file, len0 * sizeof(WCHAR) );
++    memcpy( (char *)(rec->text + len0), unix_name, len1 );
++    if (file_cache_insert( rec, size, TRUE )) file_cache->dirty = TRUE;
++    free( rec );
++done:
++    free( unix_name );
++}
++
++/* after an enumeration: write what's new */
++void font_cache_flush(void)
++{
++    if (file_cache && !file_cache->loading) file_cache_save();
 +}
 +
  static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_ptr, SIZE_T data_size,
                            DWORD face_index, DWORD flags, DWORD *num_faces )
  {
-@@ -1257,7 +1559,7 @@
+@@ -1257,7 +1684,7 @@
  
      if (num_faces) *num_faces = 0;
  
@@ -332,7 +458,7 @@ Che cosa fa:
          return 0;
  
      if (unix_face->family_name[0] == '.') /* Ignore fonts with names beginning with a dot */
-@@ -1809,6 +2111,7 @@
+@@ -1809,6 +2236,7 @@
  #elif defined(__ANDROID__)
      ReadFontDir("/system/fonts", TRUE);
  #endif
@@ -340,11 +466,95 @@ Che cosa fa:
  }
  
  /* Some fonts have large usWinDescent values, as a result of storing signed short
-@@ -4166,6 +4469,7 @@
+@@ -4166,6 +4594,7 @@
      init_fontconfig();
  #endif
      NtQueryDefaultLocale( FALSE, &system_lcid );
 +    file_cache_begin();  /* until the end of freetype_load_fonts */
      return &font_funcs;
  }
+ 
+@@ -4176,4 +4605,17 @@
+     return NULL;
+ }
+ 
++BOOL font_cache_get_enum_data( const WCHAR *file, UINT index, UINT vertical, ENUMLOGFONTEXW *elf, NEWTEXTMETRICEXW *ntm )
++{
++    return FALSE;
++}
++
++void font_cache_put_enum_data( const WCHAR *file, UINT index, UINT vertical, const ENUMLOGFONTEXW *elf, const NEWTEXTMETRICEXW *ntm )
++{
++}
++
++void font_cache_flush(void)
++{
++}
++
+ #endif /* SONAME_LIBFREETYPE */
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -3389,11 +3389,18 @@
+     {
+         struct gdi_font_enum_data *data;
+ 
+-        if (!(data = calloc( 1, sizeof(*data) )) ||
+-            !get_face_enum_data( face, &data->elf, &data->ntm ))
++        UINT vertical = !!(face->flags & ADDFONT_VERTICAL_FONT);
++
++        if (!(data = calloc( 1, sizeof(*data) ))) return TRUE;
++        /* the disk cache of the font files (WINE_CACHE_CARATTERI=1) may have it, measured by another process */
++        if (!font_cache_get_enum_data( face->file, face->face_index, vertical, &data->elf, &data->ntm ))
+         {
+-            free( data );
+-            return TRUE;
++            if (!get_face_enum_data( face, &data->elf, &data->ntm ))
++            {
++                free( data );
++                return TRUE;
++            }
++            if (!face->data_ptr) font_cache_put_enum_data( face->file, face->face_index, vertical, &data->elf, &data->ntm );
+         }
+         face->cached_enum_data = data;
+     }
+@@ -3475,7 +3482,7 @@
+             {
+                 if (!face_matches( family->family_name, face, face_name )) continue;
+                 if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name ))
+-                    return FALSE; /* enum_face_charsets() unlocked font_lock */
++                    goto stopped; /* enum_face_charsets() unlocked font_lock */
+ 	    }
+ 	}
+     }
+@@ -3486,11 +3493,18 @@
+         {
+             face = LIST_ENTRY( list_head(get_family_face_list(family)), struct gdi_font_face, entry );
+             if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL ))
+-                return FALSE; /* enum_face_charsets() unlocked font_lock */
++                goto stopped; /* enum_face_charsets() unlocked font_lock */
+ 	}
+     }
++    font_cache_flush();
+     pthread_mutex_unlock( &font_lock );
+     return TRUE;
++
++stopped:
++    pthread_mutex_lock( &font_lock );
++    font_cache_flush();
++    pthread_mutex_unlock( &font_lock );
++    return FALSE;
+ }
+ 
+ 
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -351,6 +351,9 @@
+ extern UINT font_init(void);
+ extern BOOL font_session_started;
+ extern const struct font_backend_funcs *init_freetype_lib(void);
++extern BOOL font_cache_get_enum_data( const WCHAR *file, UINT index, UINT vertical, ENUMLOGFONTEXW *elf, NEWTEXTMETRICEXW *ntm );
++extern void font_cache_put_enum_data( const WCHAR *file, UINT index, UINT vertical, const ENUMLOGFONTEXW *elf, const NEWTEXTMETRICEXW *ntm );
++extern void font_cache_flush(void);
+ 
+ /* opentype.c */
  
