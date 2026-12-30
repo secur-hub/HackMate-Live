@@ -4,6 +4,8 @@ name: prova-programmi-windows
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
 # Office di Microsoft si prova a parte, con prova-programmi-office.yml.
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office.
+# Senza queste parole si provano tutti i gruppi: base, robusta, aggiorna, componenti, script e office (finto). Attenzione: basta
+# che le parole compaiano in un punto qualsiasi del messaggio, anche citate.
 on:
   push:
     branches: [prova/programmi-windows, prova/f32b, prova/f32f, prova/f38, prova/f39]
