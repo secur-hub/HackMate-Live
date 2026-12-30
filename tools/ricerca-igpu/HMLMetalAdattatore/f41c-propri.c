@@ -78,7 +78,7 @@ __attribute__((unused)) static f41c_ul f41c_fili(id self, SEL cmd)
    di Metal), mentre il driver di Tahoe controlla le texture lineari con il suo minLinearTextureAlignmentForPixelFormat:.
    Se Metal dichiara un allineamento più piccolo, i programmi creano texture da buffer che il driver poi rifiuta (Meteo:
    abort in validateTextureDescriptor). Qui: il più grande dei due, e una riga per ogni formato in cui differiscono. */
-static f41c_ul f41c_allineamento(id self, SEL cmd, f41c_ul formato)
+__attribute__((unused)) static f41c_ul f41c_allineamento(id self, SEL cmd, f41c_ul formato)
 {
 	static IMP madre;
 	static SEL vecchio;
