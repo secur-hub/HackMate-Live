@@ -14,7 +14,8 @@ ultimo() { sort -V | tail -1; }
 gh_rel() {
   local r=$1 re=$2 j
   j=$(gh api "repos/$r/releases/latest") || return 1
-  jq -r --arg re "$re" '.tag_name as $t | [.assets[] | select(.name|test($re))][0] | select(.) | [$t, .browser_download_url, (.digest // "-" | sub("^sha256:"; ""))] | @tsv' <<< "$j"
+  jq -r --arg re "$re" '.tag_name as $t | [.assets[] | select(.name|test($re))][0] | select(.) | [$t, .browser_download_url, (.digest // "-" | sub("^sha256:"; ""))] | @tsv' <<< "$j" | grep . && return 0
+  echo "  $r $(jq -r .tag_name <<< "$j"): $(jq -r '[.assets[].name] | join(" ")' <<< "$j" | cut -c1-600)" >&2; return 1
 }
 # sf:progetto:cartella:regex -> versione url -
 sf_rel() {
@@ -29,8 +30,8 @@ risolvi() { # fonte -> versione<TAB>url<TAB>impronta-pubblicata
   case $f in
     gh:*) IFS=: read -r _ r re <<< "$f"; gh_rel "$r" "$re" ;;
     sf:*) IFS=: read -r _ p d re <<< "$f"; sf_rel "$p" "$d" "$re" ;;
-    vlc) n=$(pagina https://get.videolan.org/vlc/last/win64/ | grep -oE 'vlc-[0-9.]+-win64\.exe' | head -1); v=$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+')
-         s=$(pagina "https://get.videolan.org/vlc/$v/win64/$n.sha256" | awk '{print $1}'); printf '%s\t%s\t%s\n' "$v" "https://get.videolan.org/vlc/$v/win64/$n" "${s:--}" ;;
+    vlc) n=$(pagina https://download.videolan.org/pub/videolan/vlc/last/win64/ | grep -oE 'vlc-[0-9.]+-win64\.exe' | head -1); v=$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+')
+         s=$(pagina "https://download.videolan.org/pub/videolan/vlc/$v/win64/$n.sha256" | grep -oE '^[0-9a-f]{64}'); printf '%s\t%s\t%s\n' "$v" "https://download.videolan.org/pub/videolan/vlc/$v/win64/$n" "${s:--}" ;;
     sumatra) n=$(pagina https://www.sumatrapdfreader.org/download-free-pdf-viewer | grep -oE '/dl/rel/[0-9.]+/SumatraPDF-[0-9.]+-64-install\.exe' | head -1)
          v=$(echo "$n" | cut -d/ -f4); printf '%s\t%s\t-\n' "$v" "https://www.sumatrapdfreader.org$n" ;;
     gimp) d=$(pagina https://download.gimp.org/gimp/ | grep -oE 'href="v[0-9]+\.[0-9]+/"' | grep -oE '[0-9]+\.[0-9]+' | ultimo)
@@ -41,7 +42,12 @@ risolvi() { # fonte -> versione<TAB>url<TAB>impronta-pubblicata
     putty-msi|putty-32) v=$(pagina https://the.earth.li/~sgtatham/putty/latest/w64/ | grep -oE 'putty-64bit-[0-9.]+-installer\.msi' | head -1 | grep -oE '[0-9]+\.[0-9]+')
          [ "$f" = putty-msi ] && n="w64/putty-64bit-$v-installer.msi" || n=w32/putty.exe
          s=$(pagina "https://the.earth.li/~sgtatham/putty/$v/sha256sums" | awk -v n="$n" '$2==n || $2=="*"n {print $1}'); printf '%s\t%s\t%s\n' "$v" "https://the.earth.li/~sgtatham/putty/$v/$n" "${s:--}" ;;
-    cpuz) n=$(pagina https://www.cpuid.com/softwares/cpu-z.html | grep -oE 'https://download\.cpuid\.com/cpu-z/cpu-z_[0-9.]+-en\.zip' | head -1); printf '%s\t%s\t-\n' "$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+')" "$n" ;;
+    cpuz) n=$(pagina https://www.cpuid.com/softwares/cpu-z.html | grep -oE 'cpu-z_[0-9.]+-en\.zip' | sort -uV | tail -1); [ -n "$n" ] || return 1
+         printf '%s\t%s\t-\n' "$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+')" "https://download.cpuid.com/cpu-z/$n" ;;
+    keepass) v=$(pagina https://keepass.info/download.html | grep -oE 'KeePass-2\.[0-9]+-Setup\.exe' | sort -uV | tail -1 | grep -oE '2\.[0-9]+'); [ -n "$v" ] || return 1
+         printf '%s\t%s\t-\n' "$v" "https://downloads.sourceforge.net/project/keepass/KeePass%202.x/$v/KeePass-$v-Setup.exe" ;;
+    qbittorrent) v=$(pagina https://www.qbittorrent.org/download | grep -oE 'qbittorrent_[0-9.]+_x64_setup\.exe' | sort -uV | tail -1 | grep -oE '[0-9]+(\.[0-9]+)+'); [ -n "$v" ] || return 1
+         printf '%s\t%s\t-\n' "$v" "https://downloads.sourceforge.net/project/qbittorrent/qbittorrent-win32/qbittorrent-$v/qbittorrent_${v}_x64_setup.exe" ;;
     everything) n=$(pagina https://www.voidtools.com/downloads/ | grep -oE 'Everything-[0-9.]+\.x86-Setup\.exe' | head -1); printf '%s\t%s\t-\n' "$(echo "$n" | grep -oE '[0-9]+(\.[0-9]+)+')" "https://www.voidtools.com/$n" ;;
     irfanview) n=$(pagina https://www.irfanview.com/main_download_engl.htm | grep -oE 'iview[0-9]+_setup\.exe' | head -1); v=$(echo "$n" | grep -oE '[0-9]+' | head -1)
          printf '%s\t%s\t-\n' "${v:0:1}.${v:1}" "https://www.irfanview.info/files/$n" ;;
@@ -62,7 +68,7 @@ while IFS= read -r riga; do
   if ! curl -fsSL --retry 4 -A "$UA" -o "$T/file" "$u"; then echo "NO   $id: $u non si scarica"; no=$((no + 1)); echo "$riga" >> "$OUT"; continue; fi
   s=$(sha256sum "$T/file" | cut -c1-64); m=$(( $(stat -c %s "$T/file") / 1048576 )); tf=$(file -b "$T/file" | cut -c1-60); rm -f "$T/file"
   if [ "$pubblicata" != - ] && [ -n "$pubblicata" ] && [ "$pubblicata" != "$s" ]; then echo "NO   $id: impronta diversa da quella pubblicata ($pubblicata)"; no=$((no + 1)); echo "$riga" >> "$OUT"; continue; fi
-  echo "ok   $id $v, $m MB, $tf, sha256 $s$([ "$pubblicata" = - ] || echo ", uguale a quella pubblicata dal progetto")"; ok=$((ok + 1))
+  echo "ok   $id $v $u, $m MB, $tf, sha256 $s$([ "$pubblicata" = - ] || echo ", uguale a quella pubblicata dal progetto")"; ok=$((ok + 1))
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$nome" "$bit" "$tipo" "$fonte" "${v#v}" "$u" "$s" "$resto" >> "$OUT"
 done < "$IN"
 echo "== trovati $ok, non trovati $no"

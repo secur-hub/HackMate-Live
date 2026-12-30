@@ -10,22 +10,21 @@ notepadpp	Notepad++	64	exe	gh:notepad-plus-plus/notepad-plus-plus:^npp\.[0-9.]+\
 notepadpp32	Notepad++ portatile	32	zip	gh:notepad-plus-plus/notepad-plus-plus:^npp\.[0-9.]+\.portable\.zip$	-	-	-	-	notepad++.exe	Notepad\+\+	"{E}" "{F}\a.txt"	finestra:a\.txt	zip portatile a 32 bit
 vlc	VLC	64	exe	vlc	-	-	-	/S	vlc.exe	VLC	"{E}" -I dummy --play-and-exit "{F}\prova.wav" "--sout=#transcode{acodec=s16l,channels=1}:std{access=file,mux=wav,dst={O}\vlc.wav}"	esiste:vlc.wav	NSIS
 sumatra	SumatraPDF	64	exe	sumatra	-	-	-	-install -s -all-users	SumatraPDF.exe	SumatraPDF	"{E}" "{F}\prova.pdf"	finestra:prova\.pdf	installatore proprio
-audacity	Audacity	64	exe	gh:audacity/audacity:^audacity-win-[0-9.]+-64bit\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	Audacity.exe	Audacity	-	-	Inno Setup
+audacity	Audacity	64	exe	gh:audacity/audacity:(?i)^audacity.*win.*64.*\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	Audacity.exe	Audacity	-	-	Inno Setup
 gimp	GIMP	64	exe	gimp	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	gimp-3*.exe	GIMP|GNU Image	-	-	Inno Setup, grande
 libreoffice	LibreOffice	64	msi	libreoffice	-	-	-	/qn	soffice.exe	LibreOffice	"{E}" --headless --convert-to pdf --outdir "{O}" "{F}\prova.html"	esiste:prova.pdf	MSI grande
-keepass	KeePass	32	exe	sf:keepass:/:KeePass-2\.[0-9]+-Setup\.exe	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	KeePass.exe	KeePass	-	-	Inno, vuole .NET Framework 4.8
-qbittorrent	qBittorrent	64	exe	sf:qbittorrent:/qbittorrent-win32:qbittorrent_[0-9.]+_x64_setup\.exe	-	-	-	/S	qbittorrent.exe	qBittorrent	-	-	NSIS, Qt 6
+keepass	KeePass	32	exe	keepass	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	KeePass.exe	KeePass	-	-	Inno, vuole .NET Framework 4.8
+qbittorrent	qBittorrent	64	exe	qbittorrent	-	-	-	/S	qbittorrent.exe	qBittorrent	-	-	NSIS, Qt 6
 handbrake	HandBrake	64	exe	gh:HandBrake/HandBrake:^HandBrake-[0-9.]+-x86_64-Win_GUI\.exe$	-	-	-	/S	HandBrake.exe	HandBrake	-	-	NSIS, vuole .NET 8 desktop
 greenshot	Greenshot	32	exe	gh:greenshot/greenshot:^Greenshot-INSTALLER-.*-RELEASE\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	Greenshot.exe	Greenshot	-	-	Inno, .NET Framework, solo icona vicino all'orologio
-sharex	ShareX	64	exe	gh:ShareX/ShareX:^ShareX-[0-9.]+-setup\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS /NORUN	ShareX.exe	ShareX	-	-	Inno, .NET
+sharex	ShareX	64	exe	gh:ShareX/ShareX:(?i)^sharex.*setup.*\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS /NORUN	ShareX.exe	ShareX	-	-	Inno, .NET
 paintnet	Paint.NET	64	zipexe:paint\.net.*install.*\.exe$	gh:paintdotnet/release:^paint\.net\.[0-9.]+\.install\.x64\.zip$	-	-	-	/auto	paintdotnet.exe	paint\.net	-	-	zip con dentro l'installatore; .NET compreso
 putty	PuTTY	64	msi	putty-msi	-	-	-	/qn	plink.exe	PuTTY	"{E}" -V	stampa:Release|plink	MSI
 putty32	PuTTY portatile	32	file	putty-32	-	-	-	-	putty.exe	PuTTY	-	-	un solo .exe a 32 bit
 cpuz	CPU-Z	32	zip	cpuz	-	-	-	-	cpuz_x32.exe	CPU-Z	-	-	zip portatile; vuole un driver di Windows
 winmerge	WinMerge	64	exe	gh:WinMerge/winmerge:^WinMerge-[0-9.]+-x64-Setup\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	WinMergeU.exe	WinMerge	"{E}" /noninteractive /minimize /or "{O}\confronto.html" "{F}\a.txt" "{F}\b.txt"	esiste:confronto.html	Inno
 mpchc32	MPC-HC	32	exe	gh:clsid2/mpc-hc:^MPC-HC\.[0-9.]+\.x86\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	mpc-hc.exe	MPC-HC|Media Player Classic	"{E}" "{F}\prova.wav"	finestra:prova\.wav	Inno a 32 bit
-keepassxc	KeePassXC	64	msi	gh:keepassxreboot/keepassxc:^KeePassXC-[0-9.]+-Win64\.msi$	-	-	-	/qn	keepassxc-cli.exe	KeePassXC	"{E}" generate -L 20	stampa:^[[:alnum:]]{20}	MSI, Qt
+keepassxc	KeePassXC	64	msi	gh:keepassxreboot/keepassxc:(?i)^keepassxc.*(win64|x64).*\.msi$	-	-	-	/qn	keepassxc-cli.exe	KeePassXC	"{E}" generate -L 20	stampa:^[[:alnum:]]{20}	MSI, Qt
 git	Git per Windows	64	exe	gh:git-for-windows/git:^Git-[0-9.]+-64-bit\.exe$	-	-	-	/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS	git.exe	-	"{E}" --version	stampa:git version	Inno, a riga di comando
 everything32	Everything	32	exe	everything	-	-	-	/S	Everything.exe	Everything	-	-	NSIS a 32 bit
-irfanview32	IrfanView	32	exe	irfanview	-	-	-	/silent /group=1 /allusers=1 /assoc=0	i_view32.exe	IrfanView	"{E}" "{F}\prova.bmp" "/convert={O}\prova.png"	esiste:prova.png	installatore proprio, 32 bit
 firefox	Firefox	64	exe	firefox	-	-	-	/S	firefox.exe	Mozilla Firefox	-	-	NSIS, pesante
