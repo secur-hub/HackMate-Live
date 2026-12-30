@@ -369,7 +369,6 @@
       this._rAF = requestAnimationFrame(() => { this._rAF = 0; this._disegnaOra(); });
     }
     _disegnaOra() {
-      const fondo = this.el.scrollHeight - this.el.clientHeight - this.el.scrollTop < this.ch * 2;
       if (this._tutto || this.schermo.childElementCount !== this.righe) {
         this.schermo.textContent = "";
         for (let r = 0; r < this.righe; r++) this.schermo.append(this._rigaEl(this.righeS[r], r));
@@ -379,7 +378,9 @@
       }
       this._sporco.clear();
       this._cursoreVisto = this.y;
-      if (fondo) this.el.scrollTop = this.el.scrollHeight;
+      // si resta in fondo se la persona non è salita a rileggere (le righe uscite in alto allungano la pagina già
+      // durante la lettura dei dati, prima di questo disegno: per questo conta «segui», aggiornato dallo scorrimento)
+      if (this.segui) this.el.scrollTop = this.el.scrollHeight;
     }
     _classi(a, span) {
       let fg = a.fg, bg = a.bg;
@@ -436,6 +437,10 @@
         if (!sel || sel.isCollapsed) this.fuoco();
       });
       this.el.addEventListener("focus", () => this.fuoco());
+      this.segui = true;
+      this.el.addEventListener("scroll", () => {
+        this.segui = this.el.scrollHeight - this.el.clientHeight - this.el.scrollTop < (this.ch || 17) * 1.5;
+      }, { passive: true });
       this.tastiera.addEventListener("focus", () => this.el.classList.add("attivo"));
       this.tastiera.addEventListener("blur", () => this.el.classList.remove("attivo"));
       this.tastiera.addEventListener("keydown", (ev) => this._tasto(ev));
@@ -458,7 +463,7 @@
         this._ro.observe(this.el);
       }
     }
-    _manda(s) { this.el.scrollTop = this.el.scrollHeight; if (this.chiamate.dati) this.chiamate.dati(s); }
+    _manda(s) { this.segui = true; this.el.scrollTop = this.el.scrollHeight; if (this.chiamate.dati) this.chiamate.dati(s); }
     _tasto(ev) {
       ev.stopPropagation();
       if (ev.isComposing || ev.key === "Dead" || ev.key === "Process") return;
