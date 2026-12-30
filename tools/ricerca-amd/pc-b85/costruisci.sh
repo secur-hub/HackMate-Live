@@ -107,5 +107,5 @@ am get /usr/local/hackmate/rx570/xkc-amd.bin --out /work/riletta.bin >/dev/null;
 [ "$(leggi "$L@@20480" xkc.bin | impronta)" = "$STABILE" ] || { echo "la collezione nella EFI non è quella stabile"; exit 6; }
 mdir -b -i "$L@@20480" ::/anathema > /work/efi.txt; cat /work/efi.txt
 ! grep -qiE 'xkc-try|xkc-tried|xwatchdog|xreport' /work/efi.txt || { echo "nella EFI c'è già qualcosa della prova"; exit 6; }
-libero=$(mdir -i "$L@@20480" ::/ | tail -1 | tr -dc '0-9'); [ "$libero" -gt $(($(stat -c %s /work/xkc-amd.bin) * 2 + 8388608)) ] || { echo "poco posto nella EFI: $libero byte"; exit 6; }
+libero=$(mdir -i "$L@@20480" ::/ | sed -n 's/^ *\([0-9 ]*\) bytes free$/\1/p' | tr -d ' '); echo "liberi nella EFI: $libero byte"; [ "$libero" -gt $(($(stat -c %s /work/xkc-amd.bin) * 2 + 8388608)) ] || { echo "poco posto nella EFI: $libero byte"; exit 6; }
 sync; losetup -d "$L"; trap - EXIT; ls -ls $I; log "fatto: $I"
