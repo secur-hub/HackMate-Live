@@ -4,7 +4,7 @@ name: prova-wine-unito
 # Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
 on:
   push:
-    branches: [prova/wine-unito, prova/f37b]
+    branches: [prova/wine-unito, prova/f37b, prova/f39]
     paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
 
 permissions:
