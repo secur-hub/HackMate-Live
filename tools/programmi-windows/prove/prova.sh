@@ -147,7 +147,7 @@ aggiorna() {
   mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"; pkill -f 'Contents/MacOS/avvia'; sleep 1; : > "$D"; rispondi "avviatore=Chiudi"; open "$AV/Prova Programma.app"; prova "con il programma ancora aperto chiede di chiuderlo" aspetta 40 grep -q 'Chiudi prima i programmi' "$D"; prova "il programma aperto non è stato toccato" vede ff00ff
   for a in Programmi Giochi; do WINEPREFIX="$B/$a" "$T/vecchia.app/Contents/Resources/motore/bin/wineserver" -k; done; sleep 4; : > "$D"
   prova "l'avviatore di prima funziona con l'app nuova" apri "Prova Programma" ff00ff 300; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"
-  for a in system32:x86_64 syswow64:i386; do for d in d2d1 kernelbase user32; do prova "${a%:*}/$d.dll è quella del motore nuovo" cmp "$B/Programmi/drive_c/windows/${a%:*}/$d.dll" "$APP/Contents/Resources/motore/lib/wine/${a#*:}-windows/$d.dll"; done; done
+  for a in system32:x86_64 syswow64:i386; do for d in d2d1 kernelbase user32 ntdll ucrtbase; do prova "${a%:*}/$d.dll è quella del motore nuovo" cmp "$B/Programmi/drive_c/windows/${a%:*}/$d.dll" "$APP/Contents/Resources/motore/lib/wine/${a#*:}-windows/$d.dll"; done; done
   prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
   prova "l'avviatore non è stato rifatto" test "$s0" = "$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")"
   [ -z "${VECCHIA:-}" ] || passaggio
