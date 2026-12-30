@@ -1,4 +1,5 @@
 # Lo legge prova.sh (prove «quinto» e «quinto-finto»): l'ultimo giro con Office, un Mac per domanda. PARTE = licenza | aspetto | menu
+# Provato prima con i programmi finti: 52686433825 e 52691146573.
 #   licenza: PowerPoint non salva per la licenza o per la nostra d2d1? Quattro partenze: nuova, vecchia, vecchia, nuova
 #   aspetto: la finestra di Excel è disegnata uguale con le due librerie? Si confrontano solo foto con la stessa misura e gli stessi avvisi
 #   menu:    il menu del tasto destro di Excel, partenza dopo partenza, sempre con chiusure pulite e senza automazione
