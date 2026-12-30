@@ -663,7 +663,7 @@ jobs:
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
             for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
-            grep -a 'HMLBN ESITO pannello' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
+            grep -a 'HMLBN ESITO \(pannello\|audio\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== WindowServer: rapporti d'arresto (testo)"; grep -a 'HMLBN \(rapporto\|ws-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -200
             [ -z "${male:-}" ] ;;
           metal*|attesa-*)

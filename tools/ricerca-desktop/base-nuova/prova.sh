@@ -158,6 +158,12 @@ suono)
   /usr/sbin/system_profiler SPAudioDataType 2>/dev/null | grep -vE 'Serial|UUID' | sed 's/^ *//' | grep -v '^$' | head -40 | p audio
   for c in IOAudioHDAController IOAudioHDAHDMI IOAudioEngine AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IODisplayConnect AppleHDAController; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
   /usr/sbin/sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | grep -E '^-iahda|^cpus=|^-v$' | tr '\n' ' ' | p argomenti; echo
+  # basta aprire un'uscita Core Audio? afplay e say come l'utente, prima dei pannelli (anche Telegram è caduto sul NUC vero)
+  for x in "afplay /System/Library/Sounds/Ping.aiff" "say prova" "afplay /System/Library/Sounds/Glass.aiff"; do riapri
+    c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); k=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')
+    fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/$x 2>&1 | p "${x%% *}"; sleep 8
+    k1=$(/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$')
+    echo "HMLBN ESITO audio ${x%% *} ${x##*/}: WindowServer caduto $([ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ] && echo SI || echo NO), rapporti nuovi $((k1 - k))"; done
   w0=$(/usr/bin/pgrep -x WindowServer); echo "HMLBN WindowServer prima dei pannelli: $([ -n "$w0" ] && echo acceso || echo spento), rapporti $(ws_rapporti)"
   for x in $(cat $Q/pannelli 2>/dev/null || echo "Displays Wallpaper ScreenSaver Sound"); do riapri
     u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
@@ -175,7 +181,7 @@ suono)
   for f in /Library/Logs/DiagnosticReports/WindowServer*.ips; do [ -f "$f" ] || continue
     echo "HMLBN rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'
     fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | p ws-arresto; done
-  for f in /Library/Logs/DiagnosticReports/*.ips; do [ -f "$f" ] || continue; case ${f##*/} in WindowServer*|JetsamEvent*) continue ;; esac
+  for f in /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips; do [ -f "$f" ] || continue; case ${f##*/} in WindowServer*|JetsamEvent*) continue ;; esac
     echo "HMLBN altro rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'; fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | head -30 | p altro-arresto; done
   fermo 120 /usr/bin/log show --last 30m --style compact --predicate '(process == "WindowServer" AND (messageType == error OR messageType == fault)) OR (process == "coreaudiod" AND messageType == fault) OR (sender == "IOAudioHDA")' 2>/dev/null \
     | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40 | p ws-registro
