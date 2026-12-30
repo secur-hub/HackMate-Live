@@ -81,6 +81,9 @@ final class Motore {
         // i programmi .NET 5 e più nuovi senza il loro .NET: niente finestra di Microsoft «scarica .NET», solo il messaggio nel registro,
         // così l'app riconosce quale .NET manca e lo installa lei (dotnetRichiesto)
         v["DOTNET_DISABLE_GUI_ERRORS"] = "1"
+        // la cache dei caratteri del motore (cache-caratteri.patch): ogni processo guarda solo la data dei file dei caratteri invece di
+        // aprirli e leggerli tutti, e l'elenco dei caratteri chiesto dai programmi si prende già misurato (C:\windows\fontfiles.dat)
+        v["WINE_CACHE_CARATTERI"] = "1"
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"
