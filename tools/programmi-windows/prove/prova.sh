@@ -131,14 +131,20 @@ robusta() {
 }
 
 aggiorna() {
+  if [ -n "${VECCHIA:-}" ]; then   # l'immagine dell'app di prima, con il suo motore: l'aggiornamento è quello vero
+    sessione "si parte dall'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
+    echo "da: $(cat "$APP/Contents/Resources/motore/versione.txt")"; echo "a:  $(cat "$T/nuova.app/Contents/Resources/motore/versione.txt")"; prova "i due motori sono diversi" bash -c "! cmp -s '$APP/Contents/Resources/motore/versione.txt' '$T/nuova.app/Contents/Resources/motore/versione.txt'"
+  fi
   sessione "due ambienti con la versione di adesso"
   prova "Programmi" installa "Installa Prova Programma.exe" Programmi "Prova Programma"; prova "Giochi" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "avviatore prima" apri "Prova Programma" ff00ff
   chiudi_app; local s0; s0=$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")
   sessione "app nuova con un motore diverso, mentre un programma è aperto"
-  ditto "$APP" "$T/nuova.app"; local M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; plutil -replace CFBundleShortVersionString -string 1.1 "$T/nuova.app/Contents/Info.plist"; codesign -s - -f "$T/nuova.app"
+  [ -n "${VECCHIA:-}" ] || { ditto "$APP" "$T/nuova.app"; local M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; plutil -replace CFBundleShortVersionString -string 1.1 "$T/nuova.app/Contents/Info.plist"; codesign -s - -f "$T/nuova.app"; }
   mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"; pkill -f 'Contents/MacOS/avvia'; sleep 1; : > "$D"; rispondi "avviatore=Chiudi"; open "$AV/Prova Programma.app"; prova "con il programma ancora aperto chiede di chiuderlo" aspetta 40 grep -q 'Chiudi prima i programmi' "$D"; prova "il programma aperto non è stato toccato" vede ff00ff
   for a in Programmi Giochi; do WINEPREFIX="$B/$a" "$T/vecchia.app/Contents/Resources/motore/bin/wineserver" -k; done; sleep 4; : > "$D"
-  prova "l'avviatore di prima funziona con l'app nuova" apri "Prova Programma" ff00ff 300; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"; prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
+  prova "l'avviatore di prima funziona con l'app nuova" apri "Prova Programma" ff00ff 300; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"
+  for a in system32:x86_64 syswow64:i386; do for d in d2d1 kernelbase user32; do prova "${a%:*}/$d.dll è quella del motore nuovo" cmp "$B/Programmi/drive_c/windows/${a%:*}/$d.dll" "$APP/Contents/Resources/motore/lib/wine/${a#*:}-windows/$d.dll"; done; done
+  prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
   prova "l'avviatore non è stato rifatto" test "$s0" = "$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")"
   app; prova "l'app nuova vede i programmi installati" bash -c "sleep 2; [ \$(grep -c '\"id\"' '$B/Programmi/programmi.json') = 1 ]"; prova "e ne installa altri" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
   sessione "app spostata"

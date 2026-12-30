@@ -19,8 +19,11 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52528201098"         # wine-unito, commit da6154b
-  UNITO_SHA: "c0cf6fcf32907112f69b0f9ba5963cc5d721b4650ef8b9513907b8ab8ac67483"
+  UNITO_DA: "52658185481"         # wine-unito, commit b594bba: in più le correzioni 58, 59 e 60 di Direct2D
+  UNITO_SHA: "4b5052ef5b328ba0bdbc0c05fade960bbbd9280e54dcff74c30557557fca1fa2"
+
+  APP_DI_PRIMA: "52632321086"     # commit 2ba714d, motore 52528201098
+  APP_DI_PRIMA_SHA: "6826b0eb129a9db2bd2a67fdb0e990f983c6b007719d4a998597568dc8781dbc"
 
 jobs:
   controlli:        # tutto quello che si può controllare senza un Mac
@@ -72,7 +75,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: programmi-windows, path: app }
       - name: Prove
-        run: bash tools/programmi-windows/prove/prova.sh "${{ matrix.gruppo }}" app/*.dmg nostri
+        run: |
+          if [ "${{ matrix.gruppo }}" = aggiorna ]; then   # si parte dall'app vera di prima, con il motore di prima
+            gh run download "$APP_DI_PRIMA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima; VECCHIA=$(ls "$PWD"/prima/*.dmg); echo "$APP_DI_PRIMA_SHA  $VECCHIA" | shasum -a 256 -c -; export VECCHIA
+          fi
+          bash tools/programmi-windows/prove/prova.sh "${{ matrix.gruppo }}" app/*.dmg nostri
       - name: Le foto della nostra finestra, cifrate
         if: always()
         run: |
@@ -98,7 +105,7 @@ jobs:
       - name: Office dal sito di Microsoft, e il disegno senza scheda grafica
         run: |
           bash tools/programmi-windows/prove/office/scarica.sh "$RUNNER_TEMP/office"
-          gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n programmi-prove -D "$RUNNER_TEMP/prove"; tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
+          gh run download 52528201098 -R "$GITHUB_REPOSITORY" -n programmi-prove -D "$RUNNER_TEMP/prove"; tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
           echo "LIBRERIA=$(find "$RUNNER_TEMP/prove" -name opengl-processore.dylib | head -1)" >> "$GITHUB_ENV"
       - name: Prove
         run: OFFICE_SORGENTE="$RUNNER_TEMP/office" OFFICE_XML="$PWD/tools/programmi-windows/prove/office/prova.xml" bash tools/programmi-windows/prove/prova.sh office-vero app/*.dmg nostri

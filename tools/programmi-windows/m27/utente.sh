@@ -18,9 +18,9 @@ app() { open "$APP"; aspetta 180 grep -q 'app pronta' "$D"; }
 chiudi_app() { pkill -f 'MacOS/Programmi Windows'; aspetta 20 eval '! pgrep -f "MacOS/Programmi Windows"'; }
 spegni() { for a in Programmi Giochi; do [ ! -d "$B/$a" ] || WINEPREFIX="$B/$a" "$APP/Contents/Resources/motore/bin/wineserver" -k; done; pkill -f 'Contents/MacOS/avvia'; sleep 4; }
 installa() { rispondi "ambiente=$2"; segna; open "$HOME/Downloads/$1"; aspetta 900 dopo "finito $1" && [ -d "$AV/$3.app" ]; }
-avviato() { [ "$(wc -l < "$1" 2>/dev/null || echo 0)" -gt "$2" ]; }
+avviato() { [ "$(cat "$1" 2>/dev/null | wc -l)" -gt "$2" ]; }
 apri() { # nome colore cartella-del-programma
-  local f="$3/avvii.txt" n; n=$(wc -l < "$f" 2>/dev/null || echo 0); open "$AV/$1.app"; aspetta 240 avviato "$f" "$n"; local e=$?; sleep 6; [ $e = 0 ] && vedi "$2" "$1"; return $e; }
+  local f="$3/avvii.txt" n; n=$(cat "$f" 2>/dev/null | wc -l); open "$AV/$1.app"; aspetta 240 avviato "$f" "$n"; local e=$?; sleep 6; [ $e = 0 ] && vedi "$2" "$1"; return $e; }
 
 echo "immagine .dmg: $(hdiutil attach -nobrowse -mountpoint "$T/dmg" "$W"/*.dmg 2>&1 | tail -1 | cut -c1-150)"; hdiutil detach -quiet "$T/dmg" 2>/dev/null
 if ditto -x -k "$W"/*.zip /Applications; then echo "ok app aperta dal file .zip"
@@ -49,6 +49,7 @@ prova "Prova Programma" apri "Prova Programma" ff00ff "$PP"; pkill -f 'Prova Pro
 prova "Prova Gioco" apri "Prova Gioco" 0000ff "$B/Giochi/drive_c/Program Files/Prova Gioco"; pkill -f 'Prova Gioco.programma.exe'; sleep 5
 prova "Prova Pacchetto, 32 bit" apri "Prova Pacchetto" ffff00 "$B/Programmi/drive_c/Program Files (x86)/Prova Pacchetto"; pkill -f 'Prova Pacchetto.programma.exe'; sleep 5
 tail -qn 1 "$PP/avvii.txt" "$B/Giochi/drive_c/Program Files/Prova Gioco/avvii.txt" | tr -d '\r'
+if [ ! -f "$W/breve" ]; then     # il controllo breve salta documenti e «Ripara»
 echo "== 4 documento con Apri con"
 mkdir -p "$HOME/Documents/Cartella d'è prova"; X="$HOME/Documents/Cartella d'è prova/Perché no.docx"; printf mio > "$X"
 prova "Apri con propone il programma" eval 'g apri-con docx | grep -q "Prova Programma.app"'
@@ -60,6 +61,7 @@ prova "l'app si riapre" app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; s
 prova "Ripara riesce" eval "aspetta 900 dopo 'elenco Programmi|guaio Programmi'; dopo 'riparato Programmi'"
 prova "registro rimesso dalla copia" dopo 'registro rimesso'; prova "l'icona buttata è tornata" test -d "$AV/Prova Programma.app"
 prova "dopo Ripara si apre" apri "Prova Programma" ff00ff "$PP"
+fi
 echo "== 6 come appena scaricata"      # con il segno di macOS per i file presi da Internet. Se compare un avviso non si preme niente
 chiudi_app; spegni; xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$APP"; : > "$D"; open "$APP" 2>&1 | head -3
 if aspetta 60 grep -q 'app pronta' "$D"; then echo "si apre senza avvisi"; else echo "non si apre da sola"; fi; g elenco x | sort | uniq -c | sed 's/^/  finestra /'
