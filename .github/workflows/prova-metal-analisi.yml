@@ -21,6 +21,10 @@ on:
         description: "Funzioni da raccontare, IMMAGINE:0xDISTANZA separate da virgole (per esempio QuartzCore:0x2980f0)"
         type: string
         default: ""
+      sel:
+        description: "Selettori le cui funzioni d'uso in QuartzCore, CoreDisplay e SkyLight si raccontano, separati da virgole"
+        type: string
+        default: ""
       metodo27:
         description: "Metodi di macOS 27 da raccontare, CLASSE:selettore separati da virgole"
         type: string
@@ -145,10 +149,12 @@ jobs:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
           INTORNO: ${{ inputs.intorno }}
           METODO27: ${{ inputs.metodo27 }}
+          SEL: ${{ inputs.sel }}
         run: |
           set -o pipefail
           [[ "$INTORNO" =~ ^[A-Za-z0-9:,x]*$ ]] || { echo "::error::intorno non valido"; exit 1; }
           [[ "$METODO27" =~ ^[A-Za-z0-9_:,]*$ ]] || { echo "::error::metodo27 non valido"; exit 1; }
+          [[ "$SEL" =~ ^[A-Za-z0-9_:,]*$ ]] || { echo "::error::sel non valido"; exit 1; }
           git init -q /work/hao && cd /work/hao
           git remote add origin https://github.com/lythka/hao && git config core.sparseCheckout true
           echo release/host-tools/cache-dylib/ > .git/info/sparse-checkout
@@ -161,7 +167,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rapporto"
           timeout 80m "$RUNNER_TEMP/venv/bin/python" -I tools/ricerca-igpu/metal-mancanti.py \
             --hao /work/hao/release/host-tools/cache-dylib --cache /work/cache27 \
-            --driver /work/pezzi/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib --json "$RUNNER_TEMP/rapporto/mancanti.json" --intorno "$INTORNO" --metodo27 "$METODO27" 2>&1 |
+            --driver /work/pezzi/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib --json "$RUNNER_TEMP/rapporto/mancanti.json" --intorno "$INTORNO" --metodo27 "$METODO27" --sel "$SEL" 2>&1 |
             cut -c1-2000 | tee "$RUNNER_TEMP/rapporto/rapporto-metal-mancanti.txt"
 
       - name: Rapporto (solo testo)

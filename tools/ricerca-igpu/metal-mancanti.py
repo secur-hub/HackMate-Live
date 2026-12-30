@@ -638,6 +638,7 @@ def main():
     ap.add_argument("--cache", required=True)
     ap.add_argument("--driver", required=True)
     ap.add_argument("--json")
+    ap.add_argument("--sel", default="", help="selettori,... : le funzioni di QuartzCore e CoreDisplay che li usano, raccontate")
     ap.add_argument("--metodo27", default="", help="CLASSE:selettore,... metodi di macOS 27 da raccontare")
     ap.add_argument("--intorno", default="", help="IMMAGINE:0xDISTANZA,... funzioni da raccontare (selettori e chiamate)")
     a = ap.parse_args()
@@ -898,6 +899,21 @@ def main():
         if not u:
             continue
         racconta(u, u.img.address + int(dist, 16))
+
+    for sel in filter(None, a.sel.split(",")):
+        for nome in ("QuartzCore", "CoreDisplay", "SkyLight"):
+            u = usi.get(nome)
+            if not u:
+                continue
+            l = sorted(u.per_sel.get(sel, []))
+            print(f"\n== {sel} in {nome}: {len(l)} usi: " + ", ".join(f"{nome}+{x - u.img.address:#x}" for x in l[:12]))
+            fatte = set()
+            for x in l[:6]:
+                ini = inizi_funzioni(u)
+                i = bisect.bisect_right(ini, x) - 1
+                if i >= 0 and ini[i] not in fatte:
+                    fatte.add(ini[i])
+                    racconta(u, x)
 
     for voce in filter(None, a.metodo27.split(",")):
         cl, _, sel = voce.partition(":")
