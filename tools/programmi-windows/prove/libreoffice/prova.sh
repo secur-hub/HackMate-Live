@@ -52,7 +52,7 @@ prova() {  # prova NOME [ENV=...] -- [argomenti in più]
   local n=$1; shift; local e=() a=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do e+=("$1"); shift; done; [ "${1:-}" != -- ] || shift; a=("$@")
   local o=$T/uscite/$n doc=${DOC:-prova.odt}; mkdir -p "$o"; local l=$R/$n.txt t c pdf=no es
   t=$(date +%s)
-  env ${e[@]+"${e[@]}"} WINEDLLOVERRIDES="winemenubuilder.exe=d${OV:+;$OV}" entro "${TEMPO:-240}" "$WINE" "C:\\Program Files\\LibreOffice\\program\\soffice.exe" \
+  entro "${TEMPO:-240}" env ${e[@]+"${e[@]}"} WINEDLLOVERRIDES="winemenubuilder.exe=d${OV:+;$OV}" "$WINE" "C:\\Program Files\\LibreOffice\\program\\soffice.exe" \
     "-env:UserInstallation=file:///C:/profili/${PROF:-$n}" --headless --norestore --nolockcheck ${a[@]+"${a[@]}"} \
     --convert-to pdf --outdir "$(win "$o")" "$(win "$T/doc/$doc")" > "$l" 2>&1; c=$?; t=$(( $(date +%s) - t ))
   spegni

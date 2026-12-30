@@ -5,7 +5,7 @@
 set -euo pipefail
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 S=https://download.documentfoundation.org/libreoffice/stable A=https://downloadarchive.documentfoundation.org/libreoffice/old
-elenco() { curl -fsSL --retry 3 -A "$UA" "$1/" | grep -oE 'href="[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?/"' | cut -d'"' -f2 | tr -d / | sort -uV; }
+elenco() { curl -sSL --retry 3 -A "$UA" -w '\n%{http_code}\n' "$1/" | tee >(tail -1 | sed "s|^|$1: HTTP |" >&2) | grep -oE 'href="[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?/"' | cut -d'"' -f2 | tr -d / | sort -uV; }
 stabili=$(elenco $S || true); vecchie=$(elenco $A || true)
 echo "stabili: $(echo $stabili)" >&2
 righe=()
