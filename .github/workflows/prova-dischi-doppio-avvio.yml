@@ -161,6 +161,9 @@ jobs:
           MTOOLS_SKIP_CHECK=1 mcopy -o -i /work/pilota.raw $Q/lib/.ramo ::/lib/.ramo
       - name: La live in QEMU con tutti i dischi, guidata da pilota.py
         run: |
+          # NVRAM vera: senza «secure=on» sulla flash. Con quell opzione questo OVMF (senza SMM nelle variabili) non riesce a
+          # scrivere la flash e tiene le variabili in memoria (più il file NvVars nella prima FAT): le voci di avvio fatte
+          # da Linux si perdono allo spegnimento (visto nella prova: al riavvio Boot0002/0003 non c erano più)
           cd /work; sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
           disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1,discard=unmap,detect-zeroes=unmap -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
           DISCHI="$(disco A 0) $(disco B 1) $(disco C 2) $(disco D 3) $(disco E 4) $(disco F 5)"
@@ -168,7 +171,6 @@ jobs:
           touch serial-live.log; t0=$(date +%s)
           sudo docker run -d --name live --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 6000 qemu-system-x86_64 \
             -machine q35,accel=kvm,smm=on -cpu host -smp 4 -m 8G -display none -vga std -no-reboot -nic none \
-            -global driver=cfi.pflash01,property=secure,value=on \
             -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
             -kernel live/vmlinuz -initrd live/initramfs -append "$APP" \
             -chardev socket,id=s0,path=/work/seriale.sock,server=on,wait=off,logfile=/work/serial-live.log -serial chardev:s0 \
@@ -233,18 +235,20 @@ jobs:
           if [ "$DISCO" = C ]; then DISCHI="$(disco C 2)"; else DISCHI="$(disco C 2) $(disco $DISCO $(( $(printf %d "'$DISCO") - 65 )))"; fi
           win() {
             sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 240 qemu-system-x86_64 \
-              -machine q35,accel=kvm,smm=on -cpu host -m 2G -display none -no-reboot -nic none -global driver=cfi.pflash01,property=secure,value=on \
+              -machine q35,accel=kvm,smm=on -cpu host -m 2G -display none -no-reboot -nic none \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -serial file:/work/serial-windows.log $DISCHI || true
             sudo chmod a+r serial-windows.log; tr -d '\r' < serial-windows.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -aE 'BdsDxe|HMLDOPPIO|Shell>' | cut -c1-200 | head -10
-            if grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log; then echo "WINDOWS FINTO: parte dalla sua voce"; else echo "::error::il Windows finto non è partito"; rc=1; fi
+            if grep -aq 'loading Boot[0-9A-F]* "Windows Boot Manager"' serial-windows.log && grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log; then
+              echo "WINDOWS FINTO: parte dalla sua voce «Windows Boot Manager»"
+            else echo "::error::il Windows finto non è partito dalla sua voce"; rc=1; fi
           }
           mac() {
             local t0; t0=$(date +%s); touch serial-mac.log
             ( fine=0; while sleep 30; do if sudo grep -aqE 'HMLDOPPIO CHIUSO|^panic\(cpu' serial-mac.log; then fine=$((fine + 1)); [ $fine -lt 4 ] || { echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; fi; done ) & g=$!
             sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout "$((MINUTI * 60))" qemu-system-x86_64 \
               -machine q35,accel=kvm,smm=on -cpu "$CPU" -smp "$SMP" -m 8G -display none -no-reboot \
-              -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+              -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-mac.log -vga none \
               -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
@@ -254,7 +258,7 @@ jobs:
             tr -d '\r' < serial-mac.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -a 'BdsDxe' | head -5
             grep -a HMLDOPPIO serial-mac.log | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' | awk '!v[$0]++' | cut -c1-230 | head -150
             echo "== arresti e panic"; grep -a -m1 -A20 'panic(cpu' serial-mac.log | cut -c1-200 || true
-            if grep -aq 'loading Boot[0-9A-F]* "macOS 27 (Anathema)"' serial-mac.log; then echo "AVVIO: dalla voce «macOS 27 (Anathema)»"; else echo "::warning::nel registro del firmware non si vede la voce «macOS 27 (Anathema)»"; fi
+            if grep -aq 'loading Boot[0-9A-F]* "macOS 27 (Anathema)"' serial-mac.log; then echo "AVVIO: dalla voce «macOS 27 (Anathema)»"; else echo "::error::il firmware non è partito dalla voce «macOS 27 (Anathema)»"; rc=1; fi
             grep -aq 'HMLDOPPIO ESITO scrivania SI' serial-mac.log || { echo "::error::macOS 27 non è arrivato alla scrivania"; rc=1; }
             grep -aq 'HMLDOPPIO ESITO Safari aperto' serial-mac.log || echo "::warning::Safari non si è aperto"
           }
