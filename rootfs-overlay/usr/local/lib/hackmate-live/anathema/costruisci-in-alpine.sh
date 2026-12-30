@@ -347,6 +347,7 @@ accanto_partizioni() {  # accanto_partizioni DISCO: le partizioni nuove (e quell
 }
 accanto_copia() {  # accanto_copia DISCO IMMAGINE: il solo contenitore APFS, dal disco costruito alla partizione nuova
 	local dst=$((ACC_APFS_INIZIO * 512))
+	python3 -I "$(accanto_qui)/accanto.py" zona "$1" "$ACC_APFS_INIZIO" "$ACC_CONTENITORE" || return 1
 	qemu-img convert -p -n --image-opts --target-image-opts \
 		"driver=raw,offset=$ACC_SORGENTE,size=$ACC_CONTENITORE,file.driver=qcow2,file.file.driver=file,file.file.filename=$2" \
 		"driver=raw,offset=$dst,size=$ACC_CONTENITORE,file.driver=$(accanto_driver "$1"),file.filename=$1" || return 1
@@ -730,6 +731,9 @@ if [ "$FASE" = scrivi ]; then
 	# dove: «intero» cancella tutto il disco (come sempre); «libero» e «partizione» lasciano le altre partizioni come sono
 	DOVE=${HML_DOVE:-intero}
 	case $DOVE in intero|libero|partizione) ;; *) echo "HML_DOVE: intero, libero o partizione"; exit 2 ;; esac
+	# il blocco (accanto.py): solo la partizione indicata prima. Qui, prima di tutto; poi di nuovo subito prima di sgdisk
+	# (accanto.py applica) e subito prima della copia (accanto.py zona)
+	python3 -I "$(accanto_qui)/accanto.py" blocco "$DEV" "$DOVE" "${HML_DOVE_PARTE:-0}" || { echo "Non è stato scritto niente: il disco è come prima."; exit 2; }
 	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
 	for t in qemu-img sgdisk mcopy python3 blockdev mkfs.vfat; do
 		command -v $t >/dev/null || { passo usb-pacchetti apk add --no-cache qemu-img sgdisk mtools python3 util-linux efibootmgr dosfstools; break; }
@@ -867,6 +871,11 @@ if [ "$FASE" = scrivi ]; then
 	else echo "hackmate-installato.json non scritto: macOS parte lo stesso, ma quel disco non si potrà aggiornare senza reinstallare"
 		echo "installato=0" >>"$M/scritto.txt"; fi
 	sync
+	if [ "$DOVE" != intero ]; then
+		if passo usb-altre python3 -I "$(accanto_qui)/accanto.py" altre "$DEV"; then echo "altre=uguali" >>"$M/scritto.txt"
+		else echo "altre=cambiate" >>"$M/scritto.txt"
+			echo "ATTENZIONE: fuori dalla partizione di macOS qualcosa non è più come prima (vedi sopra). Non riavviare: guarda questo registro."; exit 8; fi
+	fi
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi

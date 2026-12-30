@@ -66,7 +66,10 @@ for d in esito["elenco"]:
          "|", {k: v for k, v in d.items() if k not in ("dev", "name", "model", "size", "kind", "contents", "why", "ok", "lettera", "usb")})
 salva()
 
+import pilota_blocco  # noqa: E402
+
 b = compito.get("bersaglio") or ""
+modo = compito.get("modo") or "intero"
 if not b:
     dici("fine: solo l'elenco")
     salva()
@@ -99,6 +102,10 @@ if hasattr(hana, "install_places"):
                  "EFI:", p.get("esp"), [f"{x['n']} {x['what']} {'ok' if x['ok'] else x['why']}" for x in p.get("parts", [])]) if isinstance(p, dict) else p)
     salva()
 dici("efibootmgr prima:\n" + esito["efibootmgr_prima"])
+if modo == "rifiuti":
+    pilota_blocco.rifiuti(disco, dici, esito)
+    salva()
+    sys.exit(0)
 
 # 3. la voce di avvio di «Windows» (il bootmgfw.efi finto del disco C), come se ci fosse già da prima
 if compito.get("finestre"):
@@ -109,22 +116,25 @@ if compito.get("finestre"):
 
 # 4. «Installa su un disco», come _ask_disk/_write: identità del disco scelto, niente password nuova (resta quella della
 #    copia: l'accesso automatico della prova la conosce)
-if (compito.get("modo") or "") == "tolta":              # G: la FAT32 «MACOS» si toglie a mano, poi si usa lo spazio libero
-    dici("tolgo la 4:", cmd("sgdisk", f"--backup=/root/prima-di-togliere.gpt", disco["dev"])[-200:], "|", cmd("sgdisk", "-d", "4", disco["dev"])[-200:])
-    cmd("sync")
-    time.sleep(3)
-    disco = next(d for d in hana.install_targets() if lettera(d) == b)
-extra = dict(hana.disk_identity(disco))
-modo = compito.get("modo") or "intero"
-if modo in ("libero", "partizione", "tolta"):
-    import pilota_f33b                                  # come F33b chiede lo spazio libero: in un file a parte
-    args, extra = pilota_f33b.scelta(hana, disco, extra, esito)
+if modo in ("partizione", "interrotta"):                # il blocco, salva-prima, e la guida vera che lancia l'installazione
+    t0 = time.time()
+    ok, why, guida = pilota_blocco.prepara(disco, dici, esito)
+    if ok and modo == "interrotta":
+        guida.disco = disco
+        ok, guida = pilota_blocco.spezza(guida, dici, esito)
+    if ok:
+        pilota_blocco.interrompi(guida, dici, esito)
 else:
-    args = (disco["dev"],)
-dici("scrivi", modo, args, json.dumps(extra))
-ok, why = hana.start("scrivi", *args, extra=extra)
+    extra = dict(hana.disk_identity(disco))
+    if modo == "libero":
+        import pilota_f33b                              # come F33b chiede lo spazio libero: in un file a parte
+        args, extra = pilota_f33b.scelta(hana, disco, extra, esito)
+    else:
+        args = (disco["dev"],)
+    dici("scrivi", modo, args, json.dumps(extra))
+    t0 = time.time()
+    ok, why = hana.start("scrivi", *args, extra=extra)
 dici("avviata:", ok, why)
-t0 = time.time()
 while ok and hana.running() and time.time() - t0 < 3 * 3600:
     time.sleep(20)
     pr = hana.progress()
@@ -147,6 +157,10 @@ except Exception as exc:        # noqa: BLE001
 if hasattr(hana, "side_written"):
     esito["accanto"] = hana.side_written()
     dici("accanto:", esito["accanto"])
+if modo in ("partizione", "interrotta"):
+    esito["confronta"], testo = pilota_blocco.carica("confronta")
+    dici("CONFRONTA uscita", esito["confronta"], testo)
+    dici("dischi dopo:", json.dumps(pilota_blocco.guida("guarda", disco["dev"]).get("dischi")))
 # gli avvii dopo la live, tutti dalle voci del firmware: quello che NON è primo nell'ordine si sceglie una volta con
 # BootNext (come dal menu F11), poi parte l'altro da solo (BootOrder). Così si provano tutte e due le voci.
 import re  # noqa: E402

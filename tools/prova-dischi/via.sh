@@ -14,12 +14,11 @@ chi() { for p in /proc/[0-9]*; do [ "$(tr '\0' ' ' <$p/cmdline 2>/dev/null)" = "
 i=0; while [ -z "$(chi)" ] && [ $i -lt 30 ]; do sleep 2; i=$((i + 1)); done
 echo "PILOTA guida della 1.13 accesa: processo $(chi), $([ -e /run/hml/text-mode ] && echo testo || echo grafica)"
 fai stato
-[ -z "${caso%%G*}" ] || fai controlla /dev/sda
 fai controlla
 # con G la partizione della chiavetta è già aperta dalla 1.13, come se la guida avesse già preparato i driver
 [ -n "${caso%%G*}" ] || PYTHONPATH=$LIB python3 -c 'import hmlanathema as h; print("PILOTA HML-MACOS27 aperta dalla 1.13:", h.open_stick_copy(), hasattr(h, "install_places"))'
 fai applica
-if [ -n "${caso%%G*}" ]; then fai torna-indietro; fai stato; fai applica; fi
+if [ "$caso" = G:rifiuti ]; then fai torna-indietro; fai stato; fai applica; fi
 fai stato
 g=$(chi); fai riavvia-guida; sleep 15; n=$(chi)
 if [ -n "$n" ] && [ "$n" != "$g" ]; then echo "PILOTA GUIDA RIAVVIATA: da $g a $n, $([ -e /run/hml/text-mode ] && echo testo || echo grafica)"; else echo "PILOTA ERRORE: guida non riavviata ($g, $n)"; fi

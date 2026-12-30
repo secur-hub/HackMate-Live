@@ -2240,7 +2240,7 @@ class AnathemaScreen(StepScreen):
                      f"which system to start when the PC starts.")
             small = [f for f in places["free"] if not f["ok"]]
             if small:
-                info += "\n" + L("Spazio libero troppo piccolo: ", "Free space too small: ") + \
+                info += "\n" + L("Spazio libero che non si può usare: ", "Free space that cannot be used: ") + \
                     "; ".join(f"{hs.human_size(f['size'])} ({f['why']})" for f in small)
 
             def where(key: str) -> None:

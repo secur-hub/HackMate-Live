@@ -26,6 +26,8 @@ sys.path.insert(0, str(LIB))
 sys.path.insert(0, str(LIB / "anathema"))
 import accanto  # noqa: E402
 
+accanto.BLOCCO = False               # le prove di prima; quelle del blocco (class Blocco) lo riaccendono
+
 SCRIPT = LIB / "anathema/costruisci-in-alpine.sh"
 MIB = 2**20
 SERVE = ("sgdisk", "sfdisk", "qemu-img", "mcopy", "mdir", "mdeltree", "mkfs.vfat")
@@ -143,7 +145,7 @@ def file_caricatore(cartella: Path) -> Path:
 
 
 @unittest.skipIf(MANCA, f"mancano {', '.join(MANCA)}")
-class AccantoDisco(unittest.TestCase):
+class Attrezzi(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hml-accanto-"))
         self.w = self.tmp / "w"
@@ -152,6 +154,14 @@ class AccantoDisco(unittest.TestCase):
         self.qcow, self.corpo = costruito(self.tmp)
         self.esp = file_caricatore(self.tmp)
         self.img = self.tmp / "disco.img"
+        self.qui = self.tmp / "qui"
+        self.copia_accanto(False)
+
+    def copia_accanto(self, blocco: bool) -> None:
+        self.qui.mkdir(exist_ok=True)
+        text = (LIB / "anathema/accanto.py").read_text(encoding="utf-8")
+        self.assertEqual(text.count("\nBLOCCO = True "), 1)
+        (self.qui / "accanto.py").write_text(text if blocco else text.replace("\nBLOCCO = True ", "\nBLOCCO = False "), encoding="utf-8")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -160,7 +170,7 @@ class AccantoDisco(unittest.TestCase):
         """Gli stessi passi della fase «scrivi» accanto agli altri sistemi, con le funzioni dello script."""
         prog = funzioni() + f"""
 set -u
-ACC_QUI={LIB / 'anathema'}
+ACC_QUI={self.qui}
 accanto_prepara "$DISCO" "$COSTRUITO" "$ESPDIR" || exit 11
 accanto_variabili "$ESPDIR" || exit 12
 accanto_tabella "$DISCO" "$W/tabelle/prima.gpt" || exit 13
@@ -193,6 +203,9 @@ printf 'ESP_OFF=%s\\nM27_PARTE=%s\\nESP_N=%s\\nCARICATORE=%s\\nLIBERO=%s\\n' "$E
         self.assertEqual((p["fine"] - p["inizio"] + 1) * 512, CONTENITORE)
         self.assertEqual(impronta_zona(self.img, p["inizio"], p["fine"]), hashlib.sha256(self.corpo).hexdigest())
 
+
+@unittest.skipIf(MANCA, f"mancano {', '.join(MANCA)}")
+class AccantoDisco(Attrezzi):
     def test_windows_spazio_libero(self):
         zone = disco(self.img, 256, [(1, 2048, 83967, "EF00", "EFI system partition"),
                                      (2, 83968, 116735, "0C01", "Microsoft reserved"),
@@ -352,6 +365,120 @@ printf 'ESP_OFF=%s\\nM27_PARTE=%s\\nESP_N=%s\\nCARICATORE=%s\\nLIBERO=%s\\n' "$E
 
 
 @unittest.skipIf(MANCA, f"mancano {', '.join(MANCA)}")
+@unittest.skipIf(MANCA, f"mancano {', '.join(MANCA)}")
+class Blocco(Attrezzi):
+    """Solo la partizione indicata prima: gli stessi passi di «scrivi», con il blocco acceso."""
+    PARTI = [(1, 2048, 83967, "EF00", "EFI system partition"), (2, 83968, 116735, "0C01", "Microsoft reserved"),
+             (3, 116736, 239615, "0700", "Basic data partition"), (4, 239616, 460799, "0700", "MACOS"), (5, 460800, 481279, "2700", "Recovery")]
+
+    def setUp(self):
+        super().setUp()
+        self.copia_accanto(True)
+        self.zona = disco(self.img, 256, self.PARTI)
+        fat(self.img, 2048, 83967, {"EFI/Microsoft/Boot/bootmgfw.efi": b"w" * 5000, "EFI/BOOT/BOOTX64.EFI": b"b" * 5000})
+        for n in (2, 3, 4, 5):
+            riempi(self.img, *self.zona[n], f"p{n}")
+        with open(self.img, "r+b") as f:
+            f.seek(self.zona[3][0] * 512 + 3)
+            f.write(b"NTFS    ")
+        self.tutto = lambda: impronta_zona(self.img, 0, 256 * 2048 - 1)
+
+    def blocca(self, n: int = 4, **altro) -> dict:
+        tab = accanto.leggi_tabella(str(self.img))
+        p = next(p for p in tab["parti"] if p["n"] == n)
+        b = {"disco": tab["guid"], "n": n, "partuuid": p["guid"], "inizio": p["inizio"], "fine": p["fine"], "tipo": p["tipo"],
+             "etichetta": "MACOS", "tabella": accanto.impronta(tab), "altre": accanto.impronte_altre(str(self.img), tab, p["inizio"], p["fine"])}
+        b.update(altro)
+        (self.qui / "blocco.json").write_text(json.dumps(b))
+        return b
+
+    def accanto_py(self, *a) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-I", str(self.qui / "accanto.py"), *map(str, a)], capture_output=True, text=True)
+
+    def rifiutata(self, ambiente: dict, parola: str) -> None:
+        prima = self.tutto()
+        r = self.scrivi(ambiente, attesa=11)
+        self.assertIn(parola, r.stderr + r.stdout)
+        self.assertEqual(self.tutto(), prima, "neanche un byte")
+
+    def test_senza_blocco_niente(self):
+        self.rifiutata({"HML_DOVE": "partizione", "HML_DOVE_PARTE": "4"}, "nessuna partizione è stata indicata")
+
+    def test_solo_quella(self):
+        self.blocca()
+        a, b = self.zona[4]
+        self.rifiutata({"HML_DOVE": "partizione", "HML_DOVE_PARTE": "3"}, "non è permessa")
+        self.rifiutata({"HML_DOVE": "partizione", "HML_DOVE_PARTE": "5"}, "non è permessa")
+        self.rifiutata({"HML_DOVE": "libero", "HML_DOVE_INIZIO": "481280", "HML_DOVE_FINE": "524254"}, "lo spazio libero non è permesso")
+        self.assertIn("tutto il disco non è permesso", self.accanto_py("blocco", self.img, "intero", 0).stderr)
+        self.assertEqual(self.accanto_py("blocco", self.img, "partizione", 4).returncode, 0)
+        prima = self.zone({n: self.zona[n] for n in (2, 3, 5)})
+        self.scrivi({"HML_DOVE": "partizione", "HML_DOVE_PARTE": "4"})
+        self.controlla_macos(4, a)
+        self.assertEqual(self.zone({n: self.zona[n] for n in (2, 3, 5)}), prima)
+        r = self.accanto_py("altre", self.img)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(leggi_fat(self.img, 2048, "EFI/Microsoft/Boot/bootmgfw.efi"), b"w" * 5000)
+        # la copia può andare solo dentro la 4
+        self.assertEqual(self.accanto_py("zona", self.img, a, CONTENITORE).returncode, 0)
+        for inizio, byte in ((a - 8, CONTENITORE), (a, (b - a + 2) * 512), (self.zona[3][0], CONTENITORE)):
+            self.assertNotEqual(self.accanto_py("zona", self.img, inizio, byte).returncode, 0)
+
+    def test_blocco_falso_o_vecchio(self):
+        for altro, parola in (({"inizio": 239624}, "non è più quella bloccata"), ({"partuuid": "0" * 36}, "non è più quella bloccata"),
+                              ({"disco": "0" * 36}, "non è il disco bloccato"), ({"tabella": "0" * 16}, "è cambiata dopo il blocco"),
+                              ({"altre": []}, "il blocco non si legge")):
+            self.blocca(**altro)
+            self.rifiutata({"HML_DOVE": "partizione", "HML_DOVE_PARTE": "4"}, parola)
+        for n, parola in ((1, "partizione di avvio"), (2, "riservata di Microsoft"), (3, "è di Windows"), (5, "ripristino di Windows")):
+            self.blocca(n)
+            self.rifiutata({"HML_DOVE": "partizione", "HML_DOVE_PARTE": str(n)}, parola)
+
+    def test_applica_ricontrolla(self):
+        """Il blocco cambia fra il piano e sgdisk: «applica» non scrive."""
+        self.blocca()
+        tab = accanto.leggi_tabella(str(self.img))
+        p = accanto.piano(tab, "partizione", CONTENITORE, {"n": 1, "inizio": 2048}, parte=3)
+        (self.tmp / "p.json").write_text(json.dumps({"tabella": tab, "piano": p}))
+        prima = self.tutto()
+        r = self.accanto_py("applica", self.img, self.tmp / "p.json")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("non è permessa", r.stderr)
+        self.assertEqual(self.tutto(), prima)
+
+    def test_altre_cambiate(self):
+        self.blocca()
+        riempi(self.img, self.zona[3][1] - 10, self.zona[3][1] - 9, "x")
+        r = self.accanto_py("altre", self.img)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("la partizione 3 è cambiata: coda", r.stdout)
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0, "serve root per montare")
+    def test_efi_letta_nei_due_modi(self):
+        """Montata (nella live) o con mtools (nell'Alpine della chiavetta): gli stessi file con le stesse impronte."""
+        dev = sh("losetup", "-P", "--find", "--show", str(self.img)).stdout.strip()
+        try:
+            subprocess.run(["udevadm", "settle"])
+            p = accanto.leggi_tabella(dev)["parti"][0]
+            con = accanto.file_efi(dev, p)
+            with mock.patch.object(accanto.shutil, "which", return_value=None):
+                senza = accanto.file_efi(dev, p)
+        finally:
+            subprocess.run(["losetup", "-d", dev])
+        self.assertEqual(con, senza)
+        self.assertEqual(sorted(con), ["efi/boot/bootx64.efi", "efi/microsoft/boot/bootmgfw.efi"])
+
+    def test_misura_del_caricatore(self):
+        with open(self.tmp / "s.img", "wb") as f:
+            f.truncate(200 * MIB)
+        sh("mkfs.vfat", "-F", "32", "-s", "1", str(self.tmp / "s.img"))
+        vuota = accanto.fat_usati(str(self.tmp / "s.img"))
+        subprocess.run(["mcopy", "-i", str(self.tmp / "s.img"), "-", "::/x"], input=b"x" * (43 * MIB), check=True,
+                       env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+        self.assertLess(vuota, MIB)
+        self.assertEqual(accanto.fat_usati(str(self.tmp / "s.img")) - vuota, 43 * MIB)
+
+
 class VoceDiAvvio(unittest.TestCase):
     def test_ordine_resta_com_era(self):
         tmp = Path(tempfile.mkdtemp(prefix="hml-voce-"))
@@ -417,6 +544,7 @@ class DallaGuida(unittest.TestCase):
 
     def test_windows_mbr_e_efi(self):
         import hmlanathema as hana
+        hana._accanto().BLOCCO = False
         tmp = Path(tempfile.mkdtemp(prefix="hml-posti-"))
         try:
             img = tmp / "sda"

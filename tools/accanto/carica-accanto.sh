@@ -1,11 +1,16 @@
 #!/bin/sh
-# HackMate-Live 1.13 già accesa: aggiunge l'installazione di macOS 27 accanto agli altri sistemi (nello spazio libero di un
-# disco GPT, o al posto di una sola partizione), senza rifare la chiavetta. Cambia solo file della live, che sta in memoria:
-# al riavvio del PC torna tutto come prima. Non scrive mai sui dischi interni e non installa niente da solo.
+# HackMate-Live 1.13 già accesa: aggiunge l'installazione di macOS 27 al posto di UNA SOLA partizione, indicata prima con
+# «blocca», lasciando le altre come sono (tutto il disco e lo spazio libero non si possono scegliere). Senza rifare la chiavetta. Cambia solo file della live, che sta in memoria:
+# al riavvio del PC torna tutto come prima. Non installa niente da solo, e sui dischi interni scrive solo «rimetti-tabella».
 #
 #   sh carica-accanto.sh controlla [DISCO]   sola lettura: partizioni, EFI, BitLocker, che cosa proporrebbe la guida
 #   sh carica-accanto.sh applica             controlla la live, scarica i file cambiati (impronte fisse), salva quelli di
 #                                            prima e li sostituisce. Se qualcosa non torna non cambia niente
+#   sh carica-accanto.sh blocca /dev/sdaN [ETICHETTA]   l'unica partizione che si potrà cancellare: la mostra e, se è adatta
+#                                            e se ne riscrive l'etichetta, la guida e lo script accettano solo quella
+#   sh carica-accanto.sh salva-prima CARTELLA|chiavetta   tabella delle partizioni ed EFI, copiate su un altro disco
+#   sh carica-accanto.sh confronta           le altre partizioni sono come al momento del blocco? (sola lettura)
+#   sh carica-accanto.sh rimetti-tabella     dopo un'installazione interrotta, la tabella di prima (scrive la sola tabella)
 #   sh carica-accanto.sh riavvia-guida       riapre la guida con i file nuovi (l'assistenza resta collegata)
 #   sh carica-accanto.sh stato               quali file ci sono adesso
 #   sh carica-accanto.sh torna-indietro      rimette i file della 1.13
@@ -126,6 +131,7 @@ EOF
 	echo "FATTO: $NUOVI file nuovi nella live (commit $(echo $COMMIT | cut -c1-7)); quelli di prima sono in $CASA/prima."
 	copia_chiavetta nuovi
 	echo "I dischi del PC non sono stati toccati."
+	echo "Finché non si indica la partizione con «blocca», non si installa da nessuna parte."
 	echo "La guida aperta usa ancora i file vecchi: va riavviata, con «sh $0 riavvia-guida»."
 }
 
@@ -139,11 +145,13 @@ torna_indietro() {
 	done <<EOF
 $(elenco)
 EOF
+	rm -f "$LIB/anathema/blocco.json" "$HML/blocco.json"
 	cambia "$LIB" "$CASA/prima" prima || ferma "non tutti i file sono tornati: riavvia il PC dalla chiavetta e la live torna quella di partenza."
 	togli_pyc
 	conta "$LIB"; [ "$VECCHI" = "$(quanti)" ] || ferma "riletti male: riavvia il PC dalla chiavetta."
 	echo "FATTO: rimessi i file della $VERSIONE. La guida va riavviata, con «sh $0 riavvia-guida»."
 	copia_chiavetta prima
+	echo "ATTENZIONE: la guida della $VERSIONE sa solo cancellare TUTTO il disco, e il blocco non c'è più."
 }
 
 guida() {  # il numero del processo della guida
@@ -171,7 +179,17 @@ stato() {
 	conta "$LIB"; echo "live $VERSIONE: $VECCHI file della $VERSIONE, $NUOVI nuovi, $ALTRI diversi"
 	if [ -d "$HML" ]; then conta "$HML" anathema; echo "HML-MACOS27: $VECCHI file della $VERSIONE, $NUOVI nuovi, $ALTRI diversi"
 	else echo "HML-MACOS27: non aperta"; fi
+	if [ -f "$LIB/anathema/blocco.json" ]; then echo "blocco: $(sed -n 's/^ "\(dev\|n\|etichetta\|partuuid\)": *//p' "$LIB/anathema/blocco.json" | tr -d '",' | tr '\n' ' ')"
+	else echo "blocco: nessuna partizione indicata"; fi
 	if occupata; then echo "scrittura o costruzione in corso"; fi
+}
+
+blocco() {  # blocca.py, che c'è solo dopo «applica»
+	la_live
+	conta "$LIB" >/dev/null
+	[ "$NUOVI" = "$(quanti)" ] || ferma "prima serve «applica»."
+	if [ "$1" != confronta ]; then occupata && ferma "è in corso una costruzione o una scrittura di macOS: aspetta che finisca."; fi
+	HML_CASA=$CASA PYTHONPATH=$LIB python3 -B "$LIB/anathema/blocca.py" "$@"
 }
 
 controlla() {  # sola lettura: usa una copia della live con i file nuovi, in memoria, senza cambiare quella vera
@@ -183,6 +201,7 @@ import os, struct, sys
 import hmlanathema as hana
 import hmlsys as hs
 acc = hana._accanto()
+acc.BLOCCO = False                         # qui si guarda tutto; che cosa si può davvero scegliere lo decide «blocca»
 MISURA = 51                                # MiB che servono davvero nella EFI: caricatore 43 MB (misurato) e 8 di margine
 GB, MIB = 1 << 30, 1 << 20
 
@@ -204,12 +223,7 @@ def dentro(dev, tipo):
         hs.run(["umount", str(m)], timeout=30)
 
 
-def firma(disco, inizio, settore):
-    with open(disco, "rb") as f:
-        f.seek(inizio * settore)
-        b = f.read(4096)
-    return "BitLocker" if b[3:11] == b"-FVE-FS-" else "NTFS" if b[3:11] == b"NTFS    " else \
-        "exFAT" if b[3:11] == b"EXFAT   " else "APFS" if b[32:36] == b"NXSB" else "FAT32" if b[82:87] == b"FAT32" else ""
+firma = acc.firma
 
 
 vuole = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -248,7 +262,8 @@ for d in scelti:
         bit = bit or fs == "BitLocker"
         print(f"  {p['n']:>2}  {p['inizio']:>10}-{p['fine']:<10} {(p['fine'] - p['inizio'] + 1) * s / GB:8.2f} GiB  tipo {acc.TIPI.get(p['tipo'], p['tipo'])}"
               f"  dentro: {fs or 'non riconosciuto'}  «{q.get('label') or p['nome']}»  libero subito dopo: {(dopo - p['fine'] - 1) * s / MIB:.0f} MiB")
-        print("      la guida la fa scegliere:", "SI" if q.get("ok") else "no, " + q.get("why", "?"))
+        no = acc.divieto(d["dev"], tab, p) or ("" if q.get("ok") else q.get("why", "?"))
+        print("      si può indicare con «blocca»:", "no, " + no if no else "SI, se non contiene file di Windows")
         if q.get("dev", "").startswith("/dev/") and fs in ("FAT32", "exFAT"):
             v = dentro(q["dev"], "vfat" if fs == "FAT32" else "exfat")
             if v is None:
@@ -259,23 +274,18 @@ for d in scelti:
                       f"cartella anathema: {'GIA PRESENTE' if gia else 'no'}")
             else:
                 print(f"      contiene {len(v[0])} voci in radice, {v[2] / MIB:.0f} MiB usati")
-        if q.get("ok") and fs in ("NTFS", "BitLocker"):
-            print("      ATTENZIONE: qui può esserci Windows. NON va scelta")
     print("  BitLocker:", "SI: serve la chiave di ripristino a portata di mano" if bit or posti["bitlocker"] else "no")
     print("  EFI:", posti["esp_why"])
     for f in posti["free"]:
-        print(f"  spazio libero {f['start']}-{f['end']} ({f['size'] / GB:.1f} GiB): {'SI' if f['ok'] else 'no, ' + f['why']}")
+        print(f"  spazio libero {f['start']}-{f['end']} ({f['size'] / GB:.1f} GiB): non si può scegliere, con il blocco")
     esp = next((p for p in tab["parti"] if posti["esp"] and p["n"] == posti["esp"]["n"]), None)
     for p in tab["parti"]:
-        if not parti.get(p["n"], {}).get("ok") or firma(d["dev"], p["inizio"], s) in ("NTFS", "BitLocker"):
+        if not parti.get(p["n"], {}).get("ok") or acc.divieto(d["dev"], tab, p):
             continue
         print(f"  -- se si usa la {p['n']} (solo un conto, non è stato scritto niente):")
-        senza = dict(tab, parti=[x for x in tab["parti"] if x["n"] != p["n"]])
-        buco = next(x for x in acc.spazi_liberi(senza) if x[0] <= p["fine"] and x[1] >= p["fine"])
-        for nome, dove in (("«una partizione che c'è già»", dict(tab=tab, dove="partizione", parte=p["n"])),
-                           ("tolta prima, poi «spazio libero»", dict(tab=senza, dove="libero", inizio=buco[0], fine=buco[1]))):
+        for nome in ("«una partizione che c'è già»",):
             try:
-                x = acc.piano(contenitore_byte=hana.CONTAINER_BYTES, esp=esp, **dove)
+                x = acc.piano(tab, "partizione", hana.CONTAINER_BYTES, esp, parte=p["n"])
                 print(f"     {nome}: macOS nella {x['apfs_n']}, settori {x['apfs_inizio']}-{x['apfs_fine']}, poi cresce fino a "
                       f"{x['fine_spazio']}; sgdisk {' '.join(acc.sgdisk_argomenti(x))}")
             except acc.Errore as exc:
@@ -291,5 +301,6 @@ controlla) controlla "${2:-}" ;;
 riavvia-guida) riavvia_guida ;;
 stato) stato ;;
 torna-indietro) torna_indietro ;;
-*) sed -n '2,12p' "$0"; exit 2 ;;
+blocca|salva-prima|confronta|rimetti-tabella) blocco "$@" ;;
+*) sed -n '2,17p' "$0"; exit 2 ;;
 esac

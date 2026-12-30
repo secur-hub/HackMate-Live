@@ -29,14 +29,26 @@ Uso (costruisci-in-alpine.sh, fase scrivi; la guida usa le stesse funzioni da hm
                                             Con HML_ACCANTO_JSON=FILE scrive lì tabella e piano, per «controlla»
   accanto.py applica DISCO FILE.json        le partizioni del piano con una sola chiamata di sgdisk, poi il controllo
   accanto.py controlla DISCO FILE.json      le altre partizioni sono identiche a prima?
+
+Il blocco (BLOCCO): macOS 27 va SOLO nella partizione scritta in blocco.json, accanto a questo file (lo scrive blocca.py
+dopo aver guardato la partizione e fatto riscrivere la sua etichetta). Senza quel file, su un altro disco, in tutto il
+disco, nello spazio libero o in un'altra partizione non si scrive niente. Lo controllano la guida, l'inizio della fase
+scrivi, «applica» subito prima di sgdisk e la copia del contenitore:
+  accanto.py blocco DISCO DOVE [PARTE]      0 = è proprio la partizione bloccata, come quando è stata bloccata
+  accanto.py zona DISCO INIZIO BYTE         0 = i byte da scrivere stanno tutti dentro la partizione bloccata
+  accanto.py altre DISCO                    le altre partizioni sono ancora come al momento del blocco? (misure, tipo, codici,
+                                            primi e ultimi 64 MiB; nella EFI tutti i file, tranne la cartella \\anathema)
 """
 import hashlib
 import json
 import os
 import re
+import stat
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import uuid as _uuid
 
 SETTORE = 512
@@ -52,6 +64,10 @@ TIPI = {GPT_EFI: "EFI", GPT_APFS: "APFS (macOS)", GPT_MSR: "riservata di Microso
 ESP_NUOVA_MIB = 300
 NOME_APFS = "macOS 27"
 NOME_ESP = "EFI macOS 27"
+GPT_RIPRISTINO = "de94bba4-06d1-4d40-a16a-bfd50179d6ac"
+BLOCCO = True                      # si installa solo nella partizione di blocco.json
+FILE_BLOCCO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blocco.json")
+PEZZO = 64 * 2**20                 # quanto si legge in testa e in coda alle altre partizioni
 
 
 def _guid(raw: bytes) -> str:
@@ -69,7 +85,7 @@ def leggi_tabella(percorso: str, settore: int = SETTORE) -> dict:
         mbr = f.read(settore)
         f.seek(settore)
         h = f.read(settore)
-        out = {"tipo": "vuoto", "settori": settori, "primo": 0, "ultimo": 0, "parti": [], "settore": settore}
+        out = {"tipo": "vuoto", "settori": settori, "primo": 0, "ultimo": 0, "parti": [], "settore": settore, "guid": ""}
         if h[:8] != b"EFI PART":
             voci = [mbr[446 + 16 * i:462 + 16 * i] for i in range(4)] if mbr[510:512] == b"\x55\xaa" else []
             if any(v[4] not in (0, 0xEE) for v in voci):
@@ -79,7 +95,7 @@ def leggi_tabella(percorso: str, settore: int = SETTORE) -> dict:
         tabella, quante, lunga = struct.unpack_from("<QII", h, 72)
         f.seek(tabella * settore)
         dati = f.read(quante * lunga)
-    out.update(tipo="gpt", primo=primo, ultimo=ultimo)
+    out.update(tipo="gpt", primo=primo, ultimo=ultimo, guid=_guid(h[56:72]))
     for i in range(quante):
         e = dati[i * lunga:(i + 1) * lunga]
         if len(e) < 128 or e[:16] == b"\0" * 16:
@@ -220,7 +236,220 @@ def confronta(prima: dict, dopo: dict, p: dict) -> list[str]:
     return problemi
 
 
+# ----------------------------------------------------------------------------- il blocco: una sola partizione permessa
+def firma(disco: str, inizio: int, settore: int = SETTORE) -> str:
+    """Che cosa c'è in una partizione, dai suoi primi byte (non da lsblk, che può ricordare quello di prima).
+    'vuota' = il primo MiB è tutto zeri; '' = non riconosciuto."""
+    with open(disco, "rb") as f:
+        f.seek(inizio * settore)
+        b = f.read(2**20)
+    if b[3:11] == b"-FVE-FS-" or bytes.fromhex("3bd66749292ed84a8399f6a339e3d001") in b[:512]:
+        return "BitLocker"
+    if b[3:11] == b"NTFS    ":
+        return "NTFS"
+    if b[3:7] == b"ReFS":
+        return "ReFS"
+    if b[3:11] == b"EXFAT   ":
+        return "exFAT"
+    if b[82:87] == b"FAT32":
+        return "FAT32"
+    if b[54:58] == b"FAT1":
+        return "FAT16"
+    if b[32:36] == b"NXSB":
+        return "APFS"
+    return "" if b.strip(b"\0") else "vuota"
+
+
+def nodo(disco: str, n: int) -> str:
+    """Il dispositivo della partizione n: /dev/sda4, /dev/nvme0n1p4."""
+    return f"{disco}{'p' if disco[-1:].isdigit() else ''}{n}"
+
+
+def aperta(disco: str, n: int) -> bool:
+    """La partizione è in uso (montata, swap, dentro un RAID...)? Lo dice il kernel, che a chi la vuole tutta per sé risponde no."""
+    dev = nodo(disco, n)
+    try:
+        if not stat.S_ISBLK(os.stat(dev).st_mode):
+            return False
+        os.close(os.open(dev, os.O_RDONLY | os.O_EXCL))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def divieto(disco: str, tab: dict, p: dict) -> str:
+    """Perché la partizione p non può mai essere cancellata ('' = si può)."""
+    if p["tipo"] == GPT_EFI:
+        return "è la partizione di avvio (EFI), serve a Windows"
+    if p["tipo"] == GPT_MSR:
+        return "è la partizione riservata di Microsoft"
+    if p["tipo"] == GPT_RIPRISTINO:
+        return "è il ripristino di Windows"
+    if p["attr"] & 1:
+        return "è segnata come necessaria al computer"
+    f = firma(disco, p["inizio"], tab["settore"])
+    if f in ("NTFS", "BitLocker", "ReFS"):
+        return f"è di Windows ({f})"
+    return "è aperta: qualcosa la sta usando" if aperta(disco, p["n"]) else ""
+
+
+def leggi_blocco() -> dict | None:
+    """Il blocco scritto da blocca.py; None se non c'è. Errore se c'è ma non è leggibile."""
+    try:
+        with open(FILE_BLOCCO, encoding="utf-8") as f:
+            b = json.load(f)
+        if any(not b[k] for k in ("disco", "partuuid", "n", "inizio", "fine", "tipo", "tabella", "altre")):
+            raise ValueError("incompleto")
+        return b
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Errore(f"il blocco non si legge ({exc}): rifallo con «blocca»") from None
+
+
+def controlla_blocco(disco: str, dove: str, parte: int = 0) -> dict:
+    """Il blocco, se «dove» e «parte» su questo disco sono proprio la partizione bloccata e niente è cambiato da allora.
+    Altrimenti Errore: non si deve scrivere. Sola lettura."""
+    b = leggi_blocco()
+    if not b:
+        raise Errore("nessuna partizione è stata indicata (manca il blocco): non si installa da nessuna parte")
+    solo = f"si può installare solo nella partizione {b['n']} «{b.get('etichetta', '')}»"
+    if dove != "partizione":
+        raise Errore(f"{'tutto il disco' if dove == 'intero' else 'lo spazio libero'} non è permesso: {solo}")
+    if parte != b["n"]:
+        raise Errore(f"la partizione {parte} non è permessa: {solo}")
+    tab = leggi_tabella(disco)
+    if tab["tipo"] != "gpt" or tab["guid"] != b["disco"]:
+        raise Errore(f"{disco} non è il disco bloccato")
+    p = next((p for p in tab["parti"] if p["n"] == parte), None)
+    if not p or (p["guid"], p["inizio"], p["fine"], p["tipo"]) != (b["partuuid"], b["inizio"], b["fine"], b["tipo"]):
+        raise Errore(f"la partizione {parte} non è più quella bloccata (codice, inizio, fine o tipo diversi)")
+    if impronta(tab) != b["tabella"]:
+        raise Errore("la tabella delle partizioni è cambiata dopo il blocco")
+    no = divieto(disco, tab, p)
+    if no:
+        raise Errore(f"la partizione {parte} {no}")
+    return b
+
+
+def controlla_zona(disco: str, inizio: int, byte: int) -> None:
+    """Subito prima della copia: i byte da scrivere stanno nella partizione di macOS, e dentro i confini di quella bloccata."""
+    b, tab = leggi_blocco(), leggi_tabella(disco)
+    if not b or tab["guid"] != b["disco"]:
+        raise Errore("manca il blocco, o il disco non è quello bloccato")
+    fine = inizio + -(-byte // tab["settore"]) - 1
+    if byte <= 0 or inizio < b["inizio"] or fine > b["fine"]:
+        raise Errore(f"i settori {inizio}-{fine} escono dalla partizione bloccata ({b['inizio']}-{b['fine']})")
+    p = next((p for p in tab["parti"] if p["inizio"] <= fine and p["fine"] >= inizio), None)
+    if not p or p["tipo"] != GPT_APFS or inizio < p["inizio"] or fine > p["fine"]:
+        raise Errore(f"i settori {inizio}-{fine} non sono quelli della partizione nuova di macOS")
+
+
+def _sha_zona(f, inizio: int, byte: int) -> str:
+    h = hashlib.sha256()
+    if hasattr(os, "posix_fadvise"):                 # si rilegge dal disco, non dalla memoria
+        os.posix_fadvise(f.fileno(), inizio, byte, os.POSIX_FADV_DONTNEED)
+    f.seek(inizio)
+    while byte > 0:
+        b = f.read(min(byte, 2**20))
+        if not b:
+            raise OSError("lettura incompleta")
+        h.update(b)
+        byte -= len(b)
+    return h.hexdigest()
+
+
+def file_efi(disco: str, p: dict, settore: int = SETTORE) -> dict:
+    """{percorso minuscolo: sha256} dei file di una partizione EFI, tranne \\anathema. Sola lettura: con mtools se c'è
+    (l'Alpine della chiavetta), altrimenti montandola un momento in sola lettura (la live)."""
+    with tempfile.TemporaryDirectory(prefix="hml-efi.", dir="/dev/shm" if os.path.isdir("/dev/shm") else None) as t:
+        montata = False
+        try:
+            if shutil.which("mcopy"):
+                r = _mtools("copy", "-s", "-n", "-i", f"{disco}@@{p['inizio'] * settore}", "::/", t)
+                if r.returncode != 0:
+                    raise Errore(f"la partizione EFI {p['n']} non si legge: {r.stderr.decode(errors='replace').strip()[:200]}")
+            else:
+                r = subprocess.run(["mount", "-t", "vfat", "-o", "ro", nodo(disco, p["n"]), t], capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise Errore(f"la partizione EFI {p['n']} non si apre in sola lettura: {r.stderr.strip()[:200]}")
+                montata = True
+            out = {}
+            for radice, _cartelle, nomi in os.walk(t):
+                for nome in nomi:
+                    q = os.path.join(radice, nome)
+                    k = os.path.relpath(q, t).replace(os.sep, "/").lower()
+                    if not k.startswith("anathema/"):
+                        with open(q, "rb") as f:
+                            out[k] = hashlib.sha256(f.read()).hexdigest()
+            return out
+        finally:
+            if montata:
+                subprocess.run(["umount", t], capture_output=True)
+
+
+def impronte_altre(disco: str, tab: dict, inizio: int, fine: int) -> list[dict]:
+    """Le partizioni fuori da inizio-fine: posizione, tipo, codici, e l'impronta dei primi e degli ultimi 64 MiB. Della EFI,
+    dove si aggiunge il caricatore, l'impronta di ogni file che non è in \\anathema."""
+    out, s = [], tab["settore"]
+    with open(disco, "rb") as f:
+        for p in tab["parti"]:
+            if inizio <= p["inizio"] and p["fine"] <= fine:
+                continue
+            q, byte = dict(p), (p["fine"] - p["inizio"] + 1) * s
+            if p["tipo"] == GPT_EFI:
+                q["file"] = file_efi(disco, p, s)
+            else:
+                n = min(byte, PEZZO)
+                q["testa"] = _sha_zona(f, p["inizio"] * s, n)
+                q["coda"] = _sha_zona(f, (p["fine"] + 1) * s - n, n)
+            out.append(q)
+    return out
+
+
+def confronta_altre(disco: str) -> list[str]:
+    """Che cosa è cambiato fuori dalla partizione bloccata da quando è stata bloccata: [] se niente."""
+    b = leggi_blocco()
+    tab = leggi_tabella(disco)
+    if not b or tab["tipo"] != "gpt" or tab["guid"] != b["disco"]:
+        raise Errore("manca il blocco, o il disco non è quello bloccato")
+    prima = {p["n"]: p for p in b["altre"]}
+    dopo = {p["n"]: p for p in impronte_altre(disco, tab, b["inizio"], b["fine"])}
+    out = []
+    for n in sorted(set(prima) | set(dopo)):
+        x, y = prima.get(n), dopo.get(n)
+        if not x or not y:
+            out.append(f"la partizione {n} {'non c’è più' if x else 'prima non c’era'}")
+            continue
+        out += [f"la partizione {n} è cambiata: {k}" for k in ("inizio", "fine", "tipo", "guid", "nome", "attr", "testa", "coda")
+                if x.get(k) != y.get(k)]
+        fx, fy = x.get("file") or {}, y.get("file") or {}
+        out += [f"nella EFI {n}: {k} {'è cambiato' if k in fx and k in fy else 'non c’è più' if k in fx else 'è nuovo'}"
+                for k in sorted(set(fx) | set(fy)) if fx.get(k) != fy.get(k)]
+    return out
+
+
 # ----------------------------------------------------------------------------- la partizione EFI che c'è già
+def fat_usati(immagine: str) -> int:
+    """Byte occupati in un'immagine FAT32 o FAT16 (il caricatore già pronto, stick.img): dalla sua tabella, senza aprirla."""
+    with open(immagine, "rb") as f:
+        b = f.read(512)
+        ss, cl, ris, quante, radice = struct.unpack_from("<HBHBH", b, 11)
+        tot = struct.unpack_from("<H", b, 19)[0] or struct.unpack_from("<I", b, 32)[0]
+        lunga = struct.unpack_from("<H", b, 22)[0] or struct.unpack_from("<I", b, 36)[0]
+        if b[510:512] != b"\x55\xaa" or ss != 512 or not cl or not lunga:
+            raise ValueError("non è una FAT")
+        gruppi = (tot - ris - quante * lunga - -(-radice * 32 // ss)) // cl
+        if gruppi < 4085:
+            raise ValueError("è una FAT12")
+        f.seek(ris * ss)
+        dati = f.read(lunga * ss)
+    voci = struct.unpack_from(f"<{gruppi}I", dati, 8) if gruppi >= 65525 else struct.unpack_from(f"<{gruppi}H", dati, 4)
+    return sum(1 for v in voci if v & 0x0FFFFFFF) * cl * ss
+
+
 def _mtools(*args: str, entrata: bytes | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(["m" + args[0], *args[1:]], input=entrata, capture_output=True,
                           env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
@@ -284,6 +513,11 @@ def applica(disco: str, file_json: str) -> int:
     if impronta(leggi_tabella(disco)) != impronta(prima):
         print("accanto: la tabella è cambiata dopo il piano: non scrivo niente", file=sys.stderr)
         return 3
+    if BLOCCO:                       # l'ultimo punto prima di sgdisk: solo la partizione bloccata
+        b = controlla_blocco(disco, "partizione", p["cancella"])
+        for a, z in [(p["apfs_inizio"], p["apfs_fine"])] + ([(p["esp_inizio"], p["esp_fine"])] if p["esp_nuova"] else []):
+            if a < b["inizio"] or z > b["fine"]:
+                raise Errore(f"i settori {a}-{z} escono dalla partizione bloccata: non scrivo niente")
     r = subprocess.run(["sgdisk", *sgdisk_argomenti(p), disco], capture_output=True, text=True)
     print((r.stdout + r.stderr).strip())
     problemi = confronta(prima, leggi_tabella(disco), p)
@@ -324,6 +558,8 @@ def main(argv: list) -> int:
                 raise Errore("il contenitore è più grande della sua partizione nel disco costruito")
             dove = os.environ.get("HML_DOVE", "")
             parte = int(os.environ.get("HML_DOVE_PARTE") or 0)
+            if BLOCCO:
+                controlla_blocco(disco, dove, parte)
             serve = int(os.environ.get("HML_ESP_SERVE") or 0) or esp_serve(os.environ.get("HML_ESP_CARTELLA", ""))
             esp, perche = scegli_esp(disco, tab, serve,
                                      os.environ.get("HML_M27_UUID", ""), parte if dove == "partizione" else 0)
@@ -347,6 +583,22 @@ def main(argv: list) -> int:
             with open(argv[1], "rb") as f:
                 print(sorgente(f.read())["inizio"] * SETTORE)
             return 0
+        if len(argv) in (3, 4) and argv[0] == "blocco":
+            if BLOCCO:
+                b = controlla_blocco(argv[1], argv[2], int(argv[3] or 0) if len(argv) == 4 else 0)
+                print(f"blocco: è la partizione {b['n']} «{b.get('etichetta', '')}», settori {b['inizio']}-{b['fine']}")
+            return 0
+        if len(argv) == 4 and argv[0] == "zona":
+            if BLOCCO:
+                controlla_zona(argv[1], int(argv[2]), int(argv[3]))
+            return 0
+        if len(argv) == 2 and argv[0] == "altre":
+            problemi = confronta_altre(argv[1]) if BLOCCO else []
+            for r in problemi:
+                print(f"ATTENZIONE: {r}")
+            if BLOCCO and not problemi:
+                print("le altre partizioni sono identiche a prima: posizione, tipo, codici, primi e ultimi 64 MiB, file della EFI")
+            return 1 if problemi else 0
         if len(argv) == 3 and argv[0] == "applica":
             return applica(argv[1], argv[2])
         if len(argv) == 3 and argv[0] == "controlla":

@@ -46,6 +46,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -794,6 +795,12 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     if phase in ("completa", "intel") and not licenses and not ready:
         return False, L("Senza l'accettazione delle licenze Apple la costruzione non parte.",
                         "Without accepting Apple's licenses the build does not start.")
+    if phase == "scrivi" and _accanto().BLOCCO:
+        acc, ex = _accanto(), extra or {}
+        try:
+            acc.controlla_blocco(args[0], ex.get("HML_DOVE", "intero"), int(ex.get("HML_DOVE_PARTE") or 0))
+        except (acc.Errore, OSError, ValueError, IndexError) as exc:
+            return False, L(f"Non scrivo niente: {exc}.", f"Nothing is written: {exc}.")
     if phase == "scrivi" and password:      # quale delle due, mai la password: serve già alle aggiunte (HML_NEL_DISCO)
         extra = dict(extra or {}, HML_ACCESSO="base" if password == LOGIN_BASE else "scelta")
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
@@ -1012,7 +1019,7 @@ def install_targets() -> list[dict]:
     chiude con release_disk(), non sono un motivo per non mostrare il disco. Non si scrive niente."""
     release_copy()
     with _ESP_LOCK:     # cpu_disks() e cpu_damaged() montano le EFI un momento: non si scambiano per partizioni aperte
-        return _install_targets()
+        return _only_locked(_install_targets())
 
 
 def _install_targets() -> list[dict]:
@@ -1147,7 +1154,7 @@ def _accanto():
 
 
 CONTAINER_BYTES = 8_861_686 * 4096   # il contenitore APFS del disco costruito (passo 82 di Anathema: 8861686 blocchi)
-ESP_NEED = 208 * 2**20               # libero in una EFI che c'è già per il caricatore (la sua EFI è di 200 MiB)
+ESP_NEED = 56 * 2**20                # libero in una EFI che c'è già per il caricatore, se non si riesce a misurarlo (43 MB misurati)
 ESP_NEW = 300 * 2**20                # una EFI nuova (accanto.ESP_NUOVA_MIB)
 ROOMY = 60 * 10**9                   # sotto questa misura macOS parte, ma resta poco posto per i programmi
 
@@ -1157,6 +1164,14 @@ def _part_number(name: str) -> int:
         return int((hs.SYS / "class/block" / name / "partition").read_text().strip())
     except (OSError, ValueError):
         return 0
+
+
+def _esp_need() -> int:
+    """Byte che servono nella EFI: il caricatore pronto (stick.img) più lo stesso margine dello script (accanto.esp_serve)."""
+    try:
+        return _accanto().fat_usati(str(work_dir() / "m27/stick/stick.img")) + 8 * 2**20
+    except (OSError, ValueError, struct.error):
+        return ESP_NEED
 
 
 def _esp_room(part: str) -> tuple[int | None, str | None]:
@@ -1214,6 +1229,13 @@ def install_places(d: dict) -> dict:
         return out
     out["gpt"], out["table"] = True, acc.impronta(tab)
     sector = tab["settore"]
+    lock, no_lock = None, ""
+    if acc.BLOCCO:                           # solo la partizione indicata prima (accanto.controlla_blocco)
+        try:
+            lock = acc.leggi_blocco()
+            acc.controlla_blocco(d["dev"], "partizione", lock["n"] if lock else 0)
+        except (acc.Errore, OSError) as exc:
+            lock, no_lock = None, str(exc)
     names = {}
     for p in _lsblk():
         if p.get("type") == "part" and p.get("_disk", {}).get("name") == d["name"]:
@@ -1232,10 +1254,10 @@ def install_places(d: dict) -> dict:
         elif other is not None and (not other or other != target_uuid):
             reasons.append(L(f"nella partizione EFI {p['n']} c'è già il caricatore di un altro macOS 27",
                              f"EFI partition {p['n']} already holds another macOS 27's loader"))
-        elif other is None and free < ESP_NEED:
+        elif other is None and free < _esp_need():
             reasons.append(L(f"la partizione EFI {p['n']} ha solo {hs.human_size(free)} liberi (ne servono "
-                             f"{hs.human_size(ESP_NEED)})", f"EFI partition {p['n']} has only {hs.human_size(free)} free "
-                             f"({hs.human_size(ESP_NEED)} needed)"))
+                             f"{hs.human_size(_esp_need())})", f"EFI partition {p['n']} has only {hs.human_size(free)} free "
+                             f"({hs.human_size(_esp_need())} needed)"))
         else:
             out["esp"] = {"n": p["n"], "dev": dev, "free": free}
             break
@@ -1256,6 +1278,8 @@ def install_places(d: dict) -> dict:
             continue                         # i buchi di pochi MiB fra una partizione e l'altra non si mostrano
         why = "" if size >= need else L(f"troppo piccolo (servono {hs.human_size(need)})",
                                           f"too small ({hs.human_size(need)} needed)")
+        if acc.BLOCCO:
+            why = _lock_text(lock, no_lock)
         out["free"].append({"start": a, "end": b, "size": size, "ok": not why, "why": why})
     for p in tab["parti"]:
         info = names.get(p["n"], {})
@@ -1279,9 +1303,35 @@ def install_places(d: dict) -> dict:
             why = L("fa parte di un RAID o di un volume di più dischi", "it is part of a RAID or multi-disk volume")
         elif size < need:
             why = L(f"troppo piccola (servono {hs.human_size(need)})", f"too small ({hs.human_size(need)} needed)")
+        elif acc.BLOCCO and (not lock or p["n"] != lock["n"] or p["guid"] != lock["partuuid"]):
+            why = _lock_text(lock, no_lock)
         out["parts"].append({"n": p["n"], "dev": dev, "size": size, "what": what, "label": label, "ok": not why, "why": why,
                              "start": p["inizio"], "end": p["fine"]})
     return out
+
+
+def _lock_text(lock: dict | None, why: str = "") -> str:
+    if lock:
+        return L(f"BLOCCATO: si può usare solo la partizione {lock['n']} «{lock.get('etichetta', '')}», le altre non si toccano",
+                 f"LOCKED: only partition {lock['n']} «{lock.get('etichetta', '')}» can be used, the others are not touched")
+    return L(f"BLOCCATO: {why or 'nessuna partizione è stata indicata'}", f"LOCKED: {why or 'no partition was chosen'}")
+
+
+def _only_locked(disks: list[dict]) -> list[dict]:
+    """Con il blocco (accanto.BLOCCO) nessun disco si può cancellare tutto; quello bloccato si può usare solo «accanto»
+    (side_only), nella partizione indicata: tutto il resto lo toglie install_places. Senza blocco non si sceglie niente."""
+    acc = _accanto()
+    if not acc.BLOCCO:
+        return disks
+    for d in disks:
+        try:
+            lock = acc.leggi_blocco()
+            acc.controlla_blocco(d["dev"], "partizione", lock["n"] if lock else 0)
+            usable = d["ok"] or d["side_only"]
+            d.update(ok=False, side_only=usable, why=_lock_text(lock) if usable else d["why"])
+        except (acc.Errore, OSError) as exc:
+            d.update(ok=False, side_only=False, why=d["why"] or _lock_text(None, str(exc)))
+    return [d for d in disks if d["side_only"]] + [d for d in disks if not d["side_only"]]
 
 
 def _sector(d: dict) -> int:

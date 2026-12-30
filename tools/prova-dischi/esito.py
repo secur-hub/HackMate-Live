@@ -26,7 +26,7 @@ for x in lettere:
         err.append(f"il disco {x} non è nell'elenco")
         continue
     esito(f"elenco {x}: {'sì' if d['ok'] else 'NO'} {d['dev']} {d.get('why', '')} | {'; '.join(d.get('contents') or [])}")
-    if not d["ok"]:
+    if not d["ok"] and "BLOCCATO" not in d.get("why", ""):
         err.append(f"il disco {x} è nell'elenco ma non si può scegliere: {d.get('why')}")
 altri = [d for d in e.get("elenco", []) if not d.get("lettera")]
 for d in altri:
@@ -38,7 +38,21 @@ if e.get("posti"):
 if "f33b" in e:
     print("== scelta del posto (F33b)")
     print(json.dumps(e["f33b"], indent=1, default=str)[:4000])
-if e.get("compito", {}).get("bersaglio"):
+if modo == "rifiuti":
+    r = e.get("rifiuti") or {"male": ["la prova non è finita"]}
+    esito("blocco:", "ogni tentativo respinto, nessuna scrittura" if not r["male"] else f"MALE {r['male']}")
+    err += r["male"]
+elif modo in ("partizione", "interrotta"):
+    i, x = e.get("interruzione") or {}, e.get("spezzata") or {}
+    esito("assistenza e guida cadute durante la copia:", "l'installazione prosegue" if i and all(i.values()) else f"MALE {i}")
+    esito("«confronta» alla fine, le altre partizioni:", "identiche" if e.get("confronta") == 0 else "CAMBIATE")
+    if not i or not all(i.values()) or e.get("confronta") != 0:
+        err.append("interruzione dell'assistenza o confronto")
+    if modo == "interrotta":
+        bene = x.get("durante_la_copia") and not any(v for k, v in x.items() if k != "durante_la_copia")
+        esito("installazione spezzata a metà copia, tabella rimessa e ripresa:", "sì" if bene else f"MALE {x}")
+        err += [] if bene else ["ripresa dopo l'interruzione"]
+if e.get("compito", {}).get("bersaglio") and modo != "rifiuti":
     if disco == "F" and modo == "libero":
         msg = (e.get("f33b") or {}).get("messaggio", "")
         esito(f"F (MBR): messaggio: {msg or 'NESSUNO'}")

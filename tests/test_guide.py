@@ -2777,7 +2777,7 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("Spazio libero di 295", seen["where"][1])
         self.assertIn("Una partizione che c'è già", seen["where"][2])
         self.assertIn("/dev/nvme1n1p3 NTFS (Windows) «Dati»", seen["where_text"])
-        self.assertIn("Spazio libero troppo piccolo", seen["where_text"])
+        self.assertIn("Spazio libero che non si può usare", seen["where_text"])
         self.assertIn("Non si cancella niente", seen["confirm"])
         self.assertIn("Restano come sono:", seen["confirm"])
         self.assertIn("/dev/nvme1n1p1 EFI", seen["confirm"])

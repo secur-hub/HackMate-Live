@@ -12,7 +12,9 @@
 # I file nuovi arrivano nella live 1.13 originale come nell'assistenza remota: la live è accesa con la sua guida, dentro si
 # scarica tools/accanto/carica-accanto.sh di questo commit e si lanciano «controlla», «applica» e «riavvia-guida».
 # Disco G: come un Latitude 5285 (256 GB, voci della tabella dal settore 2016, EFI 300 MiB, MSR, NTFS da 118 GiB, FAT32
-# «MACOS» da 120 GiB, ripristino in fondo). Casi: G:partizione (al posto della FAT32) e G:tolta (tolta prima, poi spazio libero).
+# «MACOS» da 120 GiB, ripristino in fondo). Con il blocco si installa solo nella partizione indicata con «blocca». Casi:
+# G:partizione (dalla guida vera, con l'assistenza e la guida che cadono durante la copia), G:interrotta (l'installazione si
+# spezza a metà, si rimette la tabella e si riprende) e G:rifiuti (Windows, tutto il disco, spazio libero...: niente scritture).
 # Si lancia da prova-desktop-a34.yml (input doppio_avvio), perché a mano si lancia solo un workflow che c'è già su main.
 name: prova-dischi-doppio-avvio
 
@@ -68,7 +70,7 @@ jobs:
           c=()
           for x in $DISCHI; do
             d=${x%%:*}; m=$MODO; [ "$d" = "$x" ] || m=${x#*:}
-            case $d:$m in [A-F]:libero|[A-F]:intero|G:partizione|G:tolta) c+=("$(jq -nc --arg d "$d" --arg m "$m" '{disco: $d, modo: $m}')") ;; *) echo "::error::caso sconosciuto: $x ($m)"; exit 1 ;; esac
+            case $d:$m in [A-F]:libero|[A-F]:intero|G:partizione|G:interrotta|G:rifiuti) c+=("$(jq -nc --arg d "$d" --arg m "$m" '{disco: $d, modo: $m}')") ;; *) echo "::error::caso sconosciuto: $x ($m)"; exit 1 ;; esac
           done
           echo "dischi=$(printf '%s\n' "${c[@]}" | jq -sc .)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
@@ -81,7 +83,13 @@ jobs:
             [ "$(git show "$C:$da" | sha256sum | cut -c1-64)" = "$dopo" ] || { echo "::error::$da nuovo"; exit 1; }
             [ "$prima" = - ] || [ "$(git show "dd3bf845d358420eeeee3aadb673bae0db282205:$da" | sha256sum | cut -c1-64)" = "$prima" ] || { echo "::error::$da di prima"; exit 1; }
             n=$((n + 1))
-          done < <(sed -n "/<<'FILE'/,/^FILE/p" $f | grep '|'); echo "$n file con le impronte giuste"; [ $n = 8 ]
+          done < <(sed -n "/<<'FILE'/,/^FILE/p" $f | grep '|'); echo "$n file con le impronte giuste"; [ $n = "$(sed -n "/<<'FILE'/,/^FILE/p" $f | grep -c '|')" ]
+      - name: Prove dei file cambiati (dischi finti in file, da root)
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk qemu-utils python3-pip >/dev/null
+          sudo pip install -q --break-system-packages textual >/dev/null 2>&1; python3 -c 'import textual; print("textual", textual.__version__)'
+          sudo python3 -m unittest tests.test_accanto tests.test_scelta_disco tests.test_hmlanathema 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
+          python3 -m unittest tests.test_guide 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
 
   disco:
     needs: scelta
@@ -177,7 +185,7 @@ jobs:
           # solo il pilota: i file della live li scarica carica-accanto.sh da GitHub, dentro la live
           echo "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/tools/accanto/carica-accanto.sh" > $Q/carica.url
           sha256sum tools/accanto/carica-accanto.sh | cut -c1-64 > $Q/carica.sha; echo "$DISCO:$MODO" > $Q/caso; cat $Q/carica.url $Q/carica.sha
-          cp $F/pilota.py $F/pilota_f33b.py $F/via.sh $Q/
+          cp $F/pilota.py $F/pilota_f33b.py $F/pilota_blocco.py $F/pilota_guida.py $F/via.sh $Q/
           case $DISCO$MODO in [CDEFG]*|[AB]intero) b=$DISCO ;; *) b= ;; esac
           # su D la voce di macOS 27 va al primo posto (scelta «macOS 27» della guida); su C ed E l'ordine resta com'era
           p=false; [ "$DISCO" != D ] || p=true
@@ -195,6 +203,14 @@ jobs:
           TESTO=hml.text; DISCHI="$(disco A 0) $(disco B 1) $(disco C 2) $(disco D 3) $(disco E 4) $(disco F 5)"
           if [ "$DISCO" = G ]; then TESTO=; DISCHI="$(disco G 2)"; fi
           APP="$(cat live/opzioni)hml.lang=it $TESTO hml.serial hml.noupdate log_buf_len=4M console=tty0 console=ttyS0,115200"
+          tutto() { sudo python3 -I - "dischi/$DISCO.raw" <<'PY'
+          import os, sys
+          sys.path.insert(0, os.environ.get("QUI", "/home/runner/work/HackMate-Live/HackMate-Live") + "/tools/prova-dischi")
+          import impronte
+          print(impronte.sha(sys.argv[1], 0, os.path.getsize(sys.argv[1])))
+          PY
+          }
+          if [ "$MODO" = rifiuti ]; then PRIMA=$(tutto); echo "impronta di tutto il disco $DISCO, prima: $PRIMA"; fi
           touch serial-live.log; t0=$(date +%s)
           sudo docker run -d --name live --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 6000 qemu-system-x86_64 \
             -machine q35,accel=kvm,smm=on -cpu host -smp 4 -m 8G -display none -vga std -no-reboot -nic user,model=e1000 \
@@ -215,6 +231,8 @@ jobs:
           echo "live spenta dopo $(( $(date +%s) - t0 )) s"; sudo chmod a+r serial-live.log
           if grep -aq 'PILOTA AVVIATO' serial-live.log; then tr -d '\r' < serial-live.log | sed -n '/PILOTA AVVIATO/,$p' | cut -c1-330 | head -1500
           else echo "== ultime righe della seriale"; tr -d '\r' < serial-live.log | tail -80 | cut -c1-200; fi
+          if [ "$MODO" = rifiuti ]; then DOPO=$(tutto); echo "impronta di tutto il disco $DISCO, dopo:  $DOPO"
+            if [ "$PRIMA" = "$DOPO" ]; then echo "TUTTO IL DISCO IDENTICO, byte per byte"; else echo "::error::il disco è cambiato"; exit 1; fi; fi
           MTOOLS_SKIP_CHECK=1 mcopy -n -i pilota.raw ::/esito.json esito.json || { echo "::error::nessun esito dal pilota"; exit 1; }
       - name: L'elenco dei dischi, l'installazione e la NVRAM
         run: |
@@ -225,9 +243,9 @@ jobs:
         run: |
           cd /work; sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi $LETTERE > impronte-dopo.txt
           grep -v '^JSON' impronte-dopo.txt | grep "^$DISCO " || true
-          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta dischi/impronte-prima.txt impronte-dopo.txt "$DISCO" $([ "$DISCO" != G ] || echo p4 dentro) | tee confronto-live.txt
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta dischi/impronte-prima.txt impronte-dopo.txt $(case $DISCO:$MODO in G:rifiuti) echo - ;; G:*) echo G p4 dentro ;; *) echo "$DISCO" ;; esac) | tee confronto-live.txt
       - name: Servizio di controllo e accesso automatico, solo in questo disco
-        if: contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero'
+        if: matrix.caso.modo != 'rifiuti' && contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero'
         run: |
           [ "$(python3 -c 'import json; print(json.load(open("/work/esito.json")).get("finito"))')" = True ] || { echo "::error::macOS non è stato installato: niente avvio"; exit 1; }
           I=/work/chiavetta/hackmate-live-macos27.img; LC=$(sudo losetup -P --find --show "$I"); sudo udevadm settle || true
@@ -252,7 +270,7 @@ jobs:
           sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo /work/dischi $LETTERE > /work/impronte-servizio.txt
           rm -rf /work/chiavetta; df -h /work | tail -1
       - name: Avvii dalle voci del firmware («Windows» finto e macOS 27, nell'ordine scelto dal pilota con BootNext)
-        if: contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero'
+        if: matrix.caso.modo != 'rifiuti' && contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero'
         run: |
           cd /work; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; rc=0
           AVVII=$(python3 -c 'import json; e = json.load(open("esito.json")); print(" ".join(e.get("avvii", [])), "|", e.get("bootnext", ""))')
@@ -292,7 +310,7 @@ jobs:
           for a in ${AVVII%%|*}; do echo "################ avvio: $a"; "$a"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd 2>/dev/null | grep -E '^Boot(Order|Next)' || true; done
           exit $rc
       - name: Alla fine, gli altri dischi ancora come prima?
-        if: always() && (contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero')
+        if: always() && matrix.caso.modo != 'rifiuti' && (contains('CDEG', matrix.caso.disco) || matrix.caso.modo == 'intero')
         run: |
           cd /work; [ -f impronte-servizio.txt ] || exit 0
           sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi $LETTERE > impronte-fine.txt
