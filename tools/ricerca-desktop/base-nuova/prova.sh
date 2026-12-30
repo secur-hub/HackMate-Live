@@ -177,6 +177,12 @@ suono)
     else echo "HMLBN ESITO pannello $x: WindowServer caduto NO ($(vivo 'System Settings' && echo 'Impostazioni aperte' || echo 'Impostazioni non aperte'))"; fi
     /usr/bin/pkill -x 'System Settings'; sleep 15
   done
+  # Meteo (sul NUC vero cade con MTLReportFailure nel driver KBL): anche lui come l'utente
+  riapri; u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+  if [ "$u" != root ] && [ -n "$n" ]; then c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer)
+    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Weather 2>&1 | p Meteo; sleep 90
+    echo "HMLBN ESITO Meteo: WindowServer caduto $([ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ] && echo SI || echo NO), Meteo $(vivo Weather && echo acceso || echo spento)"
+    /usr/bin/pkill -x Weather; fi
   riapri; sleep 20
   for f in /Library/Logs/DiagnosticReports/WindowServer*.ips; do [ -f "$f" ] || continue
     echo "HMLBN rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'
