@@ -768,7 +768,8 @@ def raccogli(d: dict) -> dict:
     ora, prima = grezzi.get("nvclean.state"), (s.get("prima") or {}).get("nvclean.state")
     return {"stato": s, "grezzi": grezzi, "presa": presa, "rifiuto": rifiuto, "campi": campi(testo("nvclean.state")),
             "nuovo": bool(ora) and hashlib.sha256(ora).hexdigest() != prima, "storia": testo("nvclean.history").splitlines()[-3:],
-            "tornato": not presa or grezzi.get("boot.log") != grezzi.get("boot-try.log"), "intatti": intatti}
+            # boot.log è della partenza più recente. Lo spegnimento ci aggiunge solo una riga: non basta che sia cambiato
+            "tornato": not presa or "TEST BOOT" not in testo("boot.log"), "intatti": intatti}
 
 
 def riassunto(r: dict, esito: str, perche: str, scheda: list[str], scrivania, immagine) -> str:

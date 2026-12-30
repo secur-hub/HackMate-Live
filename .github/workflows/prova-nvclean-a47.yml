@@ -4,16 +4,16 @@
 # Due versioni dei driver: 8ed6c7a (quella di Anathema 0.1.5, NVClean mai avviato su una Turing vera) e 39f8921 (NVClean
 # e8c5e9b21160 con AnathemaMetalNub: la coppia avviata sulla GTX 1650 il 22-23 dicembre).
 # Nessun avvio, nessuna scheda, nessun file di Apple e nessun binario salvato: solo registri di testo (nomi e numeri).
-# Il KDK di macOS 27.3 si scarica da Apple per il collegamento: licenze_apple=AGREE autorizzato dal proprietario per le prove.
+# Il KDK di macOS 27.3 si scarica da Apple per il collegamento: su questo ramo parte solo a mano e con licenze_apple=AGREE.
 name: prova-nvclean-a47
 
 on:
-  push:
-    branches: [prova/a47-nvidia]
-    paths:
-      - ".github/workflows/prova-nvclean-a47.yml"
-      - "tools/ricerca-nvidia/a47/kc-con-nvclean.sh"
   workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se il proprietario accetta la licenza Apple del KDK di macOS 27.3 per questa prova"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -34,9 +34,12 @@ jobs:
           - 39f8921173cf5e5e60e53fce853c6b78a28577e0   # NVClean e8c5e9b21160 + AnathemaMetalNub, provati sulla GTX 1650
     env:
       ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5   # installer-v0.1.5
-      LICENZE_APPLE: AGREE
+      LICENZE_APPLE: ${{ inputs.licenze_apple }}
       DRV: ${{ matrix.driver }}
     steps:
+      - name: Licenza Apple
+        run: '[ "$LICENZE_APPLE" = AGREE ] || { echo "::error::Senza licenze_apple=AGREE non si scarica nulla da Apple."; exit 1; }'
+
       - uses: actions/checkout@v4
 
       - name: Spazio e LLVM 18

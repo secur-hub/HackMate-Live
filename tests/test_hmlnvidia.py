@@ -517,7 +517,7 @@ class Registri(Mondo):
     def test_not_yet_back_on_the_normal_macos(self):
         self.prepara()
         self.caricatore()
-        (self.a / "boot.log").write_text(PRESA)
+        (self.a / "boot.log").write_text(PRESA + "previous run was a shutdown: powering off\n")       # spento dal menu Apple
         self.assertIn("avvia il macOS normale", self.parla("4", "n", "0"))
         self.assertTrue((self.a / nv.TRIED).exists())
 

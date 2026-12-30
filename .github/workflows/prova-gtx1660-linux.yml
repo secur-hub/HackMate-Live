@@ -1,0 +1,71 @@
+# La prova NVIDIA della live (hmlnvidia.py), tutta su Linux e con file finti: licenza e firmware senza rete, una sola partenza,
+# registri, dischi sbagliati, corrente tolta mentre si scrive, il caricatore vero di Anathema con OVMF.
+# Non scarica niente da Apple né da NVIDIA e non usa segreti: può partire da sola al push.
+name: prova-gtx1660-linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [prova/gtx1660]
+    paths:
+      - ".github/workflows/prova-gtx1660-linux.yml"
+      - "tools/ricerca-nvidia/pc-1660/**"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/hmlnvidia.py"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/prova_nvidia.py"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/guide.py"
+      - "rootfs-overlay/usr/local/bin/hml-session"
+      - "tests/test_hmlnvidia.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-gtx1660-linux
+  cancel-in-progress: true
+
+env:
+  ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "textual>=8,<9"
+      - name: Script di shell
+        run: |
+          for f in rootfs-overlay/usr/local/bin/hml-session rootfs-overlay/usr/local/bin/hml-prova-nvidia tools/ricerca-nvidia/pc-1660/*.sh tools/ricerca-nvidia/pc-1660/banco/*.sh; do sh -n "$f"; done
+      - name: Prova NVIDIA e guida
+        run: |
+          python3 tests/test_hmlnvidia.py
+          python3 -m unittest discover -s tests -p 'test_guide.py'
+
+  banco:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Spazio e programmi
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf mtools dosfstools gdisk ntfs-3g zstd >/dev/null
+          sudo mkdir -p /banco/uscita && sudo chmod -R 777 /banco; df -h / | tail -1; ls -l /dev/kvm
+      - uses: actions/cache@v4
+        with:
+          path: /banco/uscita
+          key: banco-gtx1660-${{ env.ANATHEMA_REV }}-${{ hashFiles('tools/ricerca-nvidia/pc-1660/banco/attrezzi.sh') }}
+      - name: anathema-media, caricatore e apfsck dai sorgenti
+        run: |
+          [ -s /banco/uscita/apfsck ] || docker run --rm -e ANATHEMA_REV -v /banco/uscita:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" alpine:3.25 sh /b/attrezzi.sh
+          ls -l /banco/uscita
+      - name: File finti
+        run: python3 tools/ricerca-nvidia/pc-1660/banco/finti.py /banco/finti
+      - name: Banco
+        run: sudo -E PYTHONUNBUFFERED=1 python3 tools/ricerca-nvidia/pc-1660/banco/banco.py /banco
+      - name: Seriali dell'ultima macchina
+        if: failure()
+        run: tail -c 6000 /banco/seriale.txt; tail -c 3000 /banco/caricatore.txt; cat /banco/qemu.err || true
