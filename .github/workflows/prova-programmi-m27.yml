@@ -19,7 +19,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "52632321086"           # commit 2ba714d, 82 prove su 82 in macOS 15
+  APP_DA: "52666536610"           # commit d42a899, motore 52658185481
   ATTREZZI_DA: "52638649475"
 
 jobs:
