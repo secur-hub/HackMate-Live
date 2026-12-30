@@ -34,8 +34,8 @@ sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si
   cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null
   if [ -n "${LIBRERIA:-}" ]; then echo "-- forme di $n, $LIBRERIA"; riassunto registro "$R/$n-forme.txt" "$R/$n-pile.txt"; elif [ -z "${PARTE:-}" ]; then echo "-- forme di $n"; riassunto forme "$R/$n-forme.txt"; fi
   if [ "${PARTE:-}" = excel ]; then   # si chiude come farebbe una persona: la terza partenza cambia per la chiusura di forza delle prime due?
-    if [ "$modo" = mano ]; then echo "$n: $(TEMPO_USO=90 usa chiudi XLMAIN)"; else : > "$C/fine.txt"; i=0; while ! grep -q 'USO chiusura' "$t" && kill -0 $pw 2>/dev/null && [ $i -lt 90 ]; do sleep 1; i=$((i + 1)); done; grep 'USO chiusura' "$t" | tr -d '\r'; fi
-    i=0; while pgrep -f 'EXCEL[.]EXE' > /dev/null && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; pgrep -f 'EXCEL[.]EXE' > /dev/null && echo "$n: Excel ancora acceso dopo $i s, chiuso di FORZA" || echo "$n: Excel uscito da solo dopo $i s"; fi
+    if [ "$modo" != mano ]; then : > "$C/fine.txt"; i=0; while ! grep -q 'USO chiusura' "$t" && kill -0 $pw 2>/dev/null && [ $i -lt 90 ]; do sleep 1; i=$((i + 1)); done; grep 'USO chiusura' "$t" | tr -d '\r'; fi; echo "$n: $(TEMPO_USO=90 usa chiudi XLMAIN)"
+    i=0; while pgrep -f 'EXCEL[.]EXE' > /dev/null && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done; pgrep -f 'EXCEL[.]EXE' > /dev/null && echo "$n: Excel ancora acceso dopo $i s, chiuso di FORZA" || echo "$n: Excel uscito da solo dopo $i s"; fi
   pkill -9 -f 'uso[.]exe excel'; chiudi_office; kill -9 $pw 2>/dev/null; wait $pw $pc $pp $pg 2>/dev/null
   if [ -n "$conta" ]; then spegni; sleep 5; for i in server chiamate; do echo "-- $i: $(wc -l < "$R/$n-$i.txt" | tr -d ' ') righe"; riassunto conta "$R/$n-$i.txt" "$R/$n-pile.txt" "$R/giri-$n-finestre.txt" "$R/giri-$n-menu.txt" "$R/giri-$n-finestre2.txt"; done; wait $ps 2>/dev/null; fi; }
 # Le forme di curve.cpp con la d2d1 corretta e, nella prova senza Office, anche con quella del motore: tempo e superficie, a 64 e 32 bit

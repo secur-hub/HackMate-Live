@@ -19,7 +19,8 @@ env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
   PROGRAMMI_DA: "52348156052"           # opengl-processore, che il motore qui sotto non porta con sé
-  UNITO_DA: "52528201098"               # wine-unito da6154b: come il 52448554238, con la patch 77 che non carica user32 prima dei servizi
+  UNITO_DA: "52658185481"               # wine-unito b594bba: come il 52528201098, con le tre correzioni di Direct2D 58, 59 e 60
+  UNITO_SHA: "ed40da4e415e169d27981c583e06b2c6c1fdb4938744526c5f59e5c6b5fb6a93 4b6cccfaed90d743628f5986560afc22b7e389396941e5b4da9e61e0fd83257b"   # d2d1.dll a 64 e 32 bit
 
 jobs:
   attrezzi:
