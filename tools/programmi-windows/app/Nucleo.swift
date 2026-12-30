@@ -111,6 +111,18 @@ func nomeProgramma(_ a: [String]) -> String? {
     for x in a { if let r = x.range(of: ".exe", options: .caseInsensitive) { return x[..<r.upperBound].split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map { $0.lowercased() } } }
     return a.first?.hasSuffix("/wineserver") == true ? "wineserver" : nil
 }
+/// Lo stesso, ma con tutto il percorso di Windows, in minuscolo.
+func percorsoProgramma(_ a: [String]) -> String? {
+    for x in a { if let r = x.range(of: ".exe", options: .caseInsensitive) { return x[..<r.upperBound].replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "/", with: "\\").lowercased() } }
+    return nil
+}
+/// È uno dei programmi già installati, o sta nella sua cartella? Un installatore che alla fine lo apre ha finito, anche se lui resta aperto.
+func diInstallati(_ percorso: String, _ l: [Programma]) -> Bool {
+    l.contains { p in
+        let x = p.programma.lowercased(), c = cartellaDi(x)   // mai una cartella comune a tutti, come C:\Program Files
+        return percorso == x || (c.split(separator: "\\").count > 2 && percorso.hasPrefix(c + "\\"))
+    }
+}
 /// Quanto spazio libero serve per installare Office: scarica 4,6 GB e ne occupa 4,2 (misurati); mentre lavora li tiene tutti e due.
 let spazioOffice: Int64 = 10_000_000_000
 /// È l'installatore di Office? Lo dicono il nome, la cartella dei suoi file accanto, o la descrizione scritta dentro il programma.

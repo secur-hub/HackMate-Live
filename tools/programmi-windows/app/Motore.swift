@@ -333,12 +333,14 @@ func processi(_ giusto: ([String: String]) -> Bool) -> Set<pid_t> {
 func processi(segno: String) -> Set<pid_t> { processi { $0["HML_ATTIVITA"] == segno } }
 
 /// Il programma di Windows che gira in quel processo, solo il nome e in minuscolo.
-func programmaDi(_ pid: pid_t) -> String? {
+func programmaDi(_ pid: pid_t) -> String? { rigaDi(pid).flatMap(nomeProgramma) }
+/// Com'è stato avviato: il file che gira nel Mac e i primi argomenti.
+func rigaDi(_ pid: pid_t) -> [String]? {
     var m = [CTL_KERN, KERN_PROCARGS2, pid], n = 0
     guard sysctl(&m, 3, nil, &n, nil, 0) == 0, n > 8 else { return nil }
     var b = [UInt8](repeating: 0, count: n)
     guard sysctl(&m, 3, &b, &n, nil, 0) == 0, n > 8 else { return nil }
-    return nomeProgramma(b[4..<n].split(separator: 0).prefix(4).map { String(decoding: $0, as: UTF8.self) })
+    return b[4..<n].split(separator: 0).prefix(4).map { String(decoding: $0, as: UTF8.self) }
 }
 /// Quelli di un'installazione ancora in corso: senza i programmi di Windows, che restano accesi per conto loro anche se li ha fatti partire lei.
 func alLavoro(segno: String) -> Set<pid_t> { processi(segno: segno).filter { p in programmaDi(p).map { !diWindows.contains($0) } ?? true } }

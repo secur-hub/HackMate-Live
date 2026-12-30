@@ -108,6 +108,8 @@ robusta() {
   sessione "un installatore che lascia accesi dei programmi senza finestre"
   spegni; prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Residua.exe" Programmi "Prova Residua" 200; prova "l'app dice che cosa è rimasto acceso, senza quelli di Windows" dopo "Installa Prova Residua.exe ha lasciato acceso: vicino orologio.exe\$"
   prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"; prova "il programma si apre" apri "Prova Residua" ff00ff; spegni
+  sessione "un installatore che alla fine apre il programma"
+  prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Aperta.exe" Programmi "Prova Aperta" 120; prova "e il programma resta aperto" vede ff00ff; spegni
   sessione "percorsi difficili"; : > "$P/risposte.txt"
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }

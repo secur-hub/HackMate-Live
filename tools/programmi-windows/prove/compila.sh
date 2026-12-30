@@ -13,6 +13,8 @@ installatore "Prova Programma" programma "Installa Prova Programma.exe" docx; in
 # un installatore che esce e lascia accesi due programmi senza finestre
 printf '#include <windows.h>\nint WINAPI wWinMain(HINSTANCE a, HINSTANCE b, PWSTR c, int d) { (void)a; (void)b; (void)c; (void)d; for (;;) Sleep(1000); }\n' > resta.c; $G-gcc -municode -mwindows -O2 -s -o resta.exe resta.c
 makensis -V2 "-DNOME=Prova Residua" "-DEXE=$T/programma.exe" "-DICONA=$T/programma.ico" "-DUSCITA=$U/Installa Prova Residua.exe" -DTIPO=hmresidua "-DRESTA=$T/resta.exe" "$Q/installa.nsi"
+# un installatore che alla fine apre il programma e lo lascia aperto
+makensis -V2 "-DNOME=Prova Aperta" "-DEXE=$T/programma.exe" "-DICONA=$T/programma.ico" "-DUSCITA=$U/Installa Prova Aperta.exe" -DTIPO=hmaperta -DAPRE=si "$Q/installa.nsi"
 # il finto Office: programmi nostri con gli stessi nomi e colori diversi
 PIU=(-DPAGINE=1 '-DCLASSE=L"OpusApp"' '-DTITOLO=L"Word finto"'); prova WINWORD 0000ff 40,60; PIU=(-DPAGINE=2 '-DCLASSE=L"XLMAIN"' '-DTITOLO=L"Excel finto"'); prova EXCEL 00ff00 60,80; PIU=('-DCLASSE=L"PPTFrameClass"' '-DTITOLO=L"PowerPoint finto"'); prova POWERPNT ff0000 80,100
 $G-gcc -municode -mwindows -O2 -Wall -Wextra -Werror -s -o servizio.exe "$Q/office/servizio.c" -ladvapi32 -lshell32; mkdir -p "$U/office/Office/Data"; echo finto > "$U/office/Office/Data/finto.txt"
