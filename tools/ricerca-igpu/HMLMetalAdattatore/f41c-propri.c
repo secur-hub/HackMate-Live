@@ -127,9 +127,10 @@ static int f41c_no_per(const char *sel)
 	}
 	return 0;
 }
+static IMP f41c_originale(SEL s);
 static uint64_t f41c_domanda(id self, SEL cmd)
 {
-	enum { MAXD = 8 };
+	enum { MAXD = 16 };
 	static SEL visti[MAXD];
 	static IMP madri[MAXD];
 	static signed char no[MAXD];
@@ -138,8 +139,9 @@ static uint64_t f41c_domanda(id self, SEL cmd)
 	if (k == MAXD) return 0;
 	if (!visti[k]) {
 		Class c = objc_getClass("MTLIGAccelDevice");
-		void *m = c ? class_getInstanceMethod(class_getSuperclass(c), cmd) : 0;
-		madri[k] = m ? method_getImplementation(m) : 0;
+		IMP orig = f41c_originale(cmd); /* il metodo del driver stesso, se l'abbiamo sostituito */
+		void *m = orig || !c ? 0 : class_getInstanceMethod(class_getSuperclass(c), cmd);
+		madri[k] = orig ? orig : m ? method_getImplementation(m) : 0;
 		no[k] = (signed char)f41c_no_per(sel_getName(cmd));
 		visti[k] = cmd;
 	}
@@ -150,7 +152,7 @@ static uint64_t f41c_domanda(id self, SEL cmd)
 		detti |= 1u << k;
 		char b[12];
 		scrivi("F41c: domanda ", sel_getName(cmd), "");
-		scrivi("F41c:   risposta di macOS 27 ", numero((int)v, b), no[k] ? ", data NO (HMLMetalAdattatoreF41cNo)" : "");
+		scrivi("F41c:   risposta vera ", numero((int)v, b), no[k] ? ", data NO (HMLMetalAdattatoreF41cNo)" : "");
 	}
 	return no[k] ? 0 : v;
 }

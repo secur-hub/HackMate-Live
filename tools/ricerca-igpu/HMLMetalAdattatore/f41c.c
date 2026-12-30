@@ -22,7 +22,8 @@ struct f41c_voce {
 	const char *destinazione; /* per INOLTRA */
 	int argomenti;            /* argomenti dopo _cmd (per ERRORE: l'errore è l'ultimo) */
 	IMP proprio;              /* per PROPRIO */
-	int anche_se_c_e;         /* PROPRIO: si mette anche sopra un metodo ereditato (non sopra uno della classe stessa) */
+	int anche_se_c_e;         /* PROPRIO: 1 si mette anche sopra un metodo ereditato (non sopra uno della classe stessa);
+	                             2 anche sopra quello della classe stessa (sostituito; l'originale resta per f41c_originale) */
 };
 static void f41c_conta(SEL s);
 #include "f41c-propri.c"
@@ -31,6 +32,14 @@ static void f41c_conta(SEL s);
 
 typedef struct { uint64_t a, b; } f41c_due;
 static SEL f41c_sel[F41C_N], f41c_dest[F41C_N];
+static IMP f41c_orig[F41C_N];
+static IMP f41c_originale(SEL s)
+{
+	for (int i = 0; i < F41C_N; i++)
+		if (f41c_sel[i] == s && f41c_orig[i])
+			return f41c_orig[i];
+	return 0;
+}
 static unsigned f41c_chiamate[F41C_N];
 static int f41c_acceso = -1, f41c_fatte[F41C_N];
 
@@ -146,6 +155,13 @@ static void f41c_aggiungi(void)
 		SEL s = sel_registerName(v->sel);
 		f41c_sel[i] = s;
 		if (v->destinazione) f41c_dest[i] = sel_registerName(v->destinazione);
+		if (v->modo == F41C_PROPRIO && v->anche_se_c_e == 2 && metodo_proprio(c, s)) {
+			void *m = class_getInstanceMethod(c, s);
+			f41c_orig[i] = method_getImplementation(m);
+			method_setImplementation(m, v->proprio);
+			scrivi("F41c: sostituito -[", v->classe, v->sel);
+			continue;
+		}
 		if (class_getInstanceMethod(c, s) && !(v->anche_se_c_e && !metodo_proprio(c, s))) {
 			scrivi("F41c: c'è già -[", v->classe, v->sel);
 			continue;

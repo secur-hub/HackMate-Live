@@ -19,6 +19,9 @@ static const struct f41c_voce F41C_VOCI[] = {
 	{"MTLIGAccelDevice", "supportsMemorylessRenderTargets", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
 	{"MTLIGAccelDevice", "supportsTileShaders", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
 	{"MTLIGAccelDevice", "supportsRasterOrderGroups", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 1},
+	/* il driver risponde da sé, sempre 1 (lettura del framebuffer negli shader): sostituito, la risposta resta quella
+	   del driver salvo HMLMetalAdattatoreF41cNo=isFramebufferReadSupported */
+	{"MTLIGAccelDevice", "isFramebufferReadSupported", "c16@0:8", F41C_PROPRIO, 0, 0, (IMP)f41c_domanda, 2},
 	/* QuartzCore (1 uso ciascuno) */
 	{"MTLIGAccelDevice", "newTextureWithBytesNoCopy:length:descriptor:deallocator:", "@48@0:8^v16Q24@32@?40", F41C_PROPRIO, 0, 4,
 	 (IMP)f41c_texture_da_byte, 0},

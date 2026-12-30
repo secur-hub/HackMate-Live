@@ -82,8 +82,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-vecchio][-f41c|-f41cxr]
-          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-vecchio)?(-f41c|-f41cxr)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-vecchio][-f41c|-f41cxr|-f41cfb]
+          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-vecchio)?(-f41c|-f41cxr|-f41cfb)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -429,9 +429,9 @@ jobs:
               sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$A/work/m27/stick/stick.img" ;; esac ;;
           f9) NEL=prova ;;
           suono*|filtro)      # F41: come la guida della 1.13 per il NUC8 BE (3ea9): cfl, Wi-Fi di Anathema, IOAudioHDA, Metal, tutti i processori
-            if [[ $PARTE = *-f41c || $PARTE = *-f41cxr ]]; then      # F41c: l'adattatore di questo ramo con i ripieghi accesi, al posto di quello della chiavetta
+            if [[ $PARTE = *-f41c || $PARTE = *-f41cxr || $PARTE = *-f41cfb ]]; then      # F41c: l'adattatore di questo ramo con i ripieghi accesi, al posto di quello della chiavetta
               command -v lld >/dev/null || sudo apt-get install -y -qq clang lld >/dev/null      # -f41cxr: in più NO a supportsExtendedXR10Formats
-              no=; [[ $PARTE != *-f41cxr ]] || no=supportsExtendedXR10Formats
+              no=; [[ $PARTE != *-f41cxr ]] || no=supportsExtendedXR10Formats; [[ $PARTE != *-f41cfb ]] || no=isFramebufferReadSupported      # -f41cfb: NO alla lettura del framebuffer
               sudo env HML_F41C=1 HML_F41C_NO=$no bash tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$A/work/metal/radice/usr/lib" | tee -a /work/f41c-adattatore.txt
               strings "$A/work/metal/radice/usr/lib/HMLMetalAdattatore.dylib" | grep -c 'F41c: ripieghi accesi' | sed 's/^/F41c: righe nel dylib /'
             fi
