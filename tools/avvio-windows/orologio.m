@@ -5,7 +5,8 @@
 //
 //   orologio misura PREFISSO LIMITE_S TESTI DOPO_S USCITA -- comando argomenti...
 //       fa partire il comando (con l'uscita in USCITA, o /dev/null se «-») e misura, in millisecondi dalla partenza:
-//         finestra   la prima finestra di un processo del prefisso, sullo schermo, più grande di 40x40 (la regola dell'app)
+//         finestra   la prima finestra di un processo del prefisso, sullo schermo, più grande di 40x40 (la regola dell'app;
+//                    non conta quella di wineboot, che dice che il prefisso si sta preparando)
 //         grande     la prima finestra di almeno 320x200 (di solito la finestra principale, a volte la schermata d'avvio)
 //         disegnata  il primo momento in cui nella finestra più grande si leggono almeno TESTI scritte (0 = non si guarda)
 //         quieta     dopo la finestra, l'inizio del primo secondo in cui tutti i processi del prefisso insieme usano
@@ -25,14 +26,16 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <sys/time.h>
 
 extern char **environ;
 static mach_timebase_info_data_t tb;
 static double ora(void) { return (double)mach_absolute_time() * tb.numer / tb.denom / 1e6; }   // millisecondi
 
-typedef struct { int del_prefisso; char comando[512]; uint64_t inizio; } Info;
+typedef struct { int del_prefisso; char comando[512]; uint64_t inizio; double letto; } Info;
 static NSMutableDictionary<NSNumber *, NSValue *> *visti;
 
+static uint64_t adesso_us(void) { struct timeval t; gettimeofday(&t, NULL); return (uint64_t)t.tv_sec * 1000000 + t.tv_usec; }
 static uint64_t inizio_di(pid_t p) {
     struct proc_bsdinfo b; if (proc_pidinfo(p, PROC_PIDTBSDINFO, 0, &b, sizeof b) != sizeof b) return 0;
     return (uint64_t)b.pbi_start_tvsec * 1000000 + b.pbi_start_tvusec;
@@ -51,11 +54,13 @@ static Info leggi(pid_t p, const char *prefisso) {
         if (u + l + 2 < sizeof r.comando) { if (u) strcat(r.comando, " "); strncat(r.comando, c, l); }
         c += l + 1;
     }
+    // le variabili: come variabiliDi() dell'app si guardano tutte le stringhe del blocco, senza fidarsi di argc, perché Wine
+    // riscrive gli argomenti (il nome che si vede in ps) e la prima WINEPREFIX= che si trova è quella giusta
     size_t lp = strlen(prefisso);
-    while (c < e && *c) {
-        size_t l = strnlen(c, e - c);
-        if (l == 11 + lp && !strncmp(c, "WINEPREFIX=", 11) && !strncmp(c + 11, prefisso, lp)) r.del_prefisso = 1;
-        c += l + 1;
+    for (char *x = b + sizeof(int); x < e; ) {
+        size_t l = strnlen(x, e - x);
+        if (l > 11 && !strncmp(x, "WINEPREFIX=", 11)) { r.del_prefisso = l == 11 + lp && !strncmp(x + 11, prefisso, lp); break; }
+        x += l + 1;
     }
     free(b); return r;
 }
@@ -67,7 +72,10 @@ static NSDictionary<NSNumber *, NSString *> *processi(const char *prefisso) {
         pid_t p = l[i]; if (p <= 1 || p == getpid()) continue;
         NSValue *v = visti[@(p)]; Info x;
         if (v) { [v getValue:&x]; if (x.inizio != inizio_di(p)) v = nil; }
-        if (!v) { x = leggi(p, prefisso); visti[@(p)] = [NSValue valueWithBytes:&x objCType:@encode(Info)]; }
+        // chi non era del prefisso si rilegge ogni mezzo secondo se è partito da meno di due minuti: con exec (env, il
+        // caricatore di Wine) il pid e l'ora di partenza restano, ma cambiano comando e variabili
+        if (v && !x.del_prefisso && ora() - x.letto > 500 && adesso_us() - x.inizio < 120000000ULL) v = nil;
+        if (!v) { x = leggi(p, prefisso); x.letto = ora(); visti[@(p)] = [NSValue valueWithBytes:&x objCType:@encode(Info)]; }
         if (x.del_prefisso) d[@(p)] = @(x.comando);
     }
     return d;
@@ -132,6 +140,7 @@ static int misura(int argc, char **argv) {
         double area = 0; unsigned grande_n = 0;
         for (NSDictionary *w in schermo()) {
             NSNumber *pid = w[(id)kCGWindowOwnerPID]; if (!pid || !p[pid]) continue;
+            if ([[p[pid] lowercaseString] containsString:@"wineboot"]) continue;   // la finestrella «aggiorno il prefisso» di Wine non è il programma
             CGRect r; if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
             if (r.size.width <= 40 || r.size.height <= 40) continue;
             if (t_finestra < 0) { t_finestra = t; w_w = r.size.width; w_h = r.size.height; w_livello = [w[(id)kCGWindowLayer] intValue]; snprintf(w_chi, sizeof w_chi, "%s", [w[(id)kCGWindowOwnerName] UTF8String] ?: "?"); }
@@ -158,11 +167,17 @@ static int misura(int argc, char **argv) {
         }
         BOOL tutto = t_finestra >= 0 && t_quieta >= 0 && (testi <= 0 || t_disegnata >= 0);
         if (tutto || t > limite || (t_finestra >= 0 && t - t_finestra > dopo)) break;
-        if (visto_vuoto >= 0 && t - visto_vuoto > 2000 && figlio_finito) break;   // tutto chiuso: non verrà più niente
+        if (visto_vuoto >= 0 && t - visto_vuoto > 8000 && figlio_finito) break;   // tutto chiuso da 8 s (l'app fa partire prima strumento.exe): non verrà più niente
         if (mai_visti && figlio_finito && codice != 0 && t > 5000) break;          // il comando non è partito
         usleep(25000);
     }
     dispatch_sync(q, ^{});
+    if (t_finestra < 0) {   // per capire perché: chi ha finestre e chi è del prefisso (sull'errore, non nella riga JSON)
+        NSDictionary *p = processi(prefisso);
+        for (NSNumber *pid in p) fprintf(stderr, "diagnosi: del prefisso %d %s\n", pid.intValue, [p[pid] UTF8String]);
+        for (NSDictionary *w in schermo()) { CGRect r; CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+            fprintf(stderr, "diagnosi: finestra di %d %s livello %d %.0fx%.0f\n", [w[(id)kCGWindowOwnerPID] intValue], [w[(id)kCGWindowOwnerName] UTF8String] ?: "?", [w[(id)kCGWindowLayer] intValue], r.size.width, r.size.height); }
+    }
     double t_fine = ora() - t0;
     NSString *esito = t_finestra >= 0 ? @"ok" : (mai_visti ? @"nessun processo" : (visto_vuoto >= 0 ? @"chiuso senza finestra" : @"nessuna finestra"));
     NSMutableDictionary *j = [@{ @"esito": esito, @"finestra_ms": t_finestra >= 0 ? @(round(t_finestra)) : NSNull.null,
