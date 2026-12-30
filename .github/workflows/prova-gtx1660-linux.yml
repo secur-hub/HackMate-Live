@@ -77,7 +77,10 @@ jobs:
           key: banco-gtx1660-${{ env.ANATHEMA_REV }}-${{ hashFiles('tools/ricerca-nvidia/pc-1660/banco/attrezzi.sh') }}
       - name: anathema-media, caricatore e apfsck dai sorgenti
         run: |
-          [ -s /banco/uscita/apfsck ] || docker run --rm -e ANATHEMA_REV -v /banco/uscita:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" alpine:3.25 sh /b/attrezzi.sh
+          [ -s /banco/uscita/type8.patch ] || docker run --rm -e ANATHEMA_REV -v /banco/uscita:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" alpine:3.25 sh /b/attrezzi.sh
+          git init -q /banco/apfsprogs; cd /banco/apfsprogs
+          git fetch -q --depth 1 https://github.com/linux-apfs/apfsprogs b9c4cb404f88ffab6c4f260bbab29a8fb4784907; git checkout -q FETCH_HEAD
+          git apply /banco/uscita/type8.patch; make -s -C apfsck
           ls -l /banco/uscita
       - name: File finti
         run: python3 tools/ricerca-nvidia/pc-1660/banco/finti.py /banco/finti

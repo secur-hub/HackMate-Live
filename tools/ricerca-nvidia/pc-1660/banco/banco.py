@@ -207,8 +207,7 @@ def stabile(img):
 def apfs_sano(img):
     """apfsck sul contenitore: 0 = sano."""
     loop = sh("losetup", "--find", "--show", "-r", "-o", str(202 * MB), "--sizelimit", str(900 * MB), img).strip()
-    r = subprocess.run(["docker", "run", "--rm", "--privileged", "-v", "/dev:/dev", "-v", f"{U}:/u:ro", "banco-attrezzi", "/u/apfsck", loop],
-                       capture_output=True, text=True)
+    r = subprocess.run([W / "apfsprogs/apfsck/apfsck", loop], capture_output=True, text=True)
     sh("losetup", "-d", loop)
     return r.returncode == 0, (r.stdout + r.stderr).strip()[-200:]
 
