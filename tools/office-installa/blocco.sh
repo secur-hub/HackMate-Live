@@ -27,7 +27,7 @@ sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si
   while [ -z "${scarta:-}" ] && [ $(( $(date +%s) - s0 )) -lt $(( ${MINUTI:-0} * 60 )) ]; do giro=$((giro + 1)); usa attiva XLMAIN; comando "$n-finestre$giro" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu$giro" menutempi 900 600 XLMAIN $come; done
   echo "$n: osservato per $(( $(date +%s) - s0 )) s"
   : > "$C/pile-fine.txt"; i=0; while kill -0 $pp 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done; kill $pg $pc 2>/dev/null; kill -9 $pp 2>/dev/null
-  echo "-- blocchi di $n"; tr -d '\r' < "$R/$n-pile.txt" | grep -E '^(FILO|BLOCCHI)'; riassunto giri "$R/$n-pile.txt" "$R/tempi.txt"
+  echo "-- blocchi di $n"; tr -d '\r' < "$R/$n-pile.txt" | grep -E '^(FILO|BLOCCHI|BLOCCO [0-9]+ comincia)'; riassunto giri "$R/$n-pile.txt" "$R/tempi.txt"
   riassunto pile "$R/$n-pile.txt"; for i in 1 2 3 4; do [ -s "$R/$n-c$i.log" ] && riassunto indirizzi "$R/$n-c$i.log" "$R/$n-pile.txt"; done
   cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null
   if [ -n "${LIBRERIA:-}" ]; then echo "-- forme di $n, $LIBRERIA"; riassunto registro "$R/$n-forme.txt" "$R/$n-pile.txt"; elif [ -z "${FINALE:-}" ]; then echo "-- forme di $n"; riassunto forme "$R/$n-forme.txt"; fi
