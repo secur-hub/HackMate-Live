@@ -2,7 +2,7 @@
 
 Scritto il 30/12. Solo ricerca. La live non cambia e non c'è nessuna run di costruzione della live; il ramo
 `prova/gtx1660` e le fasi 1-3 sono di D e qui non si toccano. I progetti degli altri (summythq/anathema,
-summythq/anathema-drivers, la porta NVK di destinal/anathema) li ho letti con cloni anonimi. Nel ramo ci sono solo testo
+summythq/anathema-drivers, la porta NVK del fork `destinal/anathema`) li ho letti con cloni anonimi. Nel ramo ci sono solo testo
 e un workflow di prova. Nessun firmware NVIDIA, nessun file di Apple, nessun SDK di Apple.
 
 Si parte da A47 (`prova/a47-nvidia` `40e755d`, `tools/ricerca-nvidia/a47/RISULTATI.md`): NVClean, firmware, fasi 0-3.
@@ -15,7 +15,7 @@ Versioni lette:
 | Anathema `main` del 23/12, «metal on tu116: 150 of 150» | **`29f6075`** (`29f6075083112d06bd0f26b8421f3523b81fbfcf`) | `tools/m27/kext` = **stesso albero** di anathema-drivers **`39f8921`** (`857cfda8`), `tools/m27/metal` quello provato sulla GTX 1650 |
 | Anathema `main` di oggi | `4cd2366` | niente di nuovo su NVClean o Metal dal 24/12 |
 | PR #474 di Anathema (aperta), ramo `agent/nvclean-turing-desktop` | **`4c8b89a`** | NVClean build `cd80567ed904`; base `70aa68f` del 24/12, cioè **prima** che `tools/m27/kext` diventasse un sottomodulo |
-| Porta NVK di destinal | `6ccd8ffe` (`agent/nvk-darwin`), `00d728f8` (`agent/nvk-stencil-bind`) | la prima va con 39f8921, la seconda con la PR #474 |
+| Porta NVK (fork `destinal/anathema`) | `6ccd8ffe` (`agent/nvk-darwin`), `00d728f8` (`agent/nvk-stencil-bind`) | la prima va con 39f8921, la seconda con la PR #474 |
 
 ## 0. Risposte in breve
 
@@ -23,7 +23,7 @@ Versioni lette:
    pubblica un acceleratore senza schermo con `MetalPluginName`; (b) **AnathemaMetal.bundle** in
    `/System/Library/Extensions` (il «cancello» `gate.m` più `libanametal.dylib`: traduttore AIR → SPIR-V con LLVM 23
    dentro, e il runtime Metal sopra Vulkan); (c) il **caricatore Vulkan** di Khronos 1.4.363 in
-   `/Library/Anathema/Vulkan/lib`; (d) **NVK** (Mesa, driver Vulkan per NVIDIA, con la porta di destinal che parla al
+   `/Library/Anathema/Vulkan/lib`; (d) **NVK** (Mesa, driver Vulkan per NVIDIA, con la porta del fork `destinal/anathema` che parla al
    client `AnathemaGPU` di NVClean) più il suo manifesto in `/usr/local/share/vulkan/icd.d/`. Dieci file in tutto, più
    il nub. **La versione di macOS la controlla solo l'installatore** (`sw_vers -buildVersion`): a `39f8921` accetta solo
    26C5056a, perché è l'unica provata sulla scheda; la PR #474 (commit **`cf5d4166`**) aggiunge 26C62, provata solo in
@@ -44,7 +44,9 @@ Versioni lette:
 4. **Prova senza scheda:** sì, in parte, senza nessuna copia di macOS. Run `52786497816`: NVK su Linux **riuscito**;
    NVClean e nub della PR #474 dentro i driver di 0.1.5 **riusciti** (build id `cd80567ed904` identico a quello della
    PR, tutti i controlli, nessun firmware); `cachefix` della PR su file finti a forma di cache 26C62: **28 controlli su
-   28**; livello Metal sulla macchina macOS di GitHub: § 4.
+   28**; sulla macchina macOS di GitHub l'SDK di Xcode 26.6 basta per LLVM 23.1.5 per macOS e il caricatore Vulkan
+   (costruiti); il livello Metal stesso si è fermato per il bash vecchio di macOS (corretto) e il nuovo tentativo è in
+   coda per mancanza di macchine macOS (§ 4.3).
 5. **Piano:** § 5. Fattibilità onesta: **fase 4 media-buona** (stesso chip e stessi file della prova 150/150, ma
    26C62 al posto di 26C5056a, e serve qualcuno che apra il Terminale di macOS); **fase 5 bassa-media** (mai su una
    scheda con 26C62, cache di 0.1.5 mai vista dalla PR, cambiamento persistente).
@@ -71,7 +73,7 @@ Dalla lista `sums` che fa `NVClean/tools/metal/build.sh` (riga «add FILE NOME P
 | `AnathemaMetalNub.kext` | nella **collezione** (come NVClean, con `--ext`), radice `net.summyt.anathema.metalnub` | anathema-drivers, MIT |
 | `Info.plist`, `MacOS/AnathemaMetal` (cancello), `Frameworks/libanametal.dylib`, `Resources/LICENSES/{LLVM-LICENSE.TXT,SPIRV-Headers-LICENSE}` | `/System/Library/Extensions/AnathemaMetal.bundle/Contents/...` | `tools/m27/metal` di Anathema (MIT), LLVM 23.1.5 (Apache-2.0 con eccezione LLVM) collegato dentro, SPIRV-Headers (MIT) |
 | `libvulkan.1.4.363.dylib` e il collegamento `libvulkan.1.dylib` → quello | `/Library/Anathema/Vulkan/lib/` | Vulkan-Loader 1.4.363 (Apache-2.0) |
-| `libvulkan_nouveau.dylib` (NVK) | `/Library/Anathema/Vulkan/lib/` | Mesa `41b693e0` + porta di destinal (MIT) |
+| `libvulkan_nouveau.dylib` (NVK) | `/Library/Anathema/Vulkan/lib/` | Mesa `41b693e0` + porta del fork `destinal/anathema` (MIT) |
 | `anathema_nvk_icd.x86_64.json` | `/usr/local/share/vulkan/icd.d/` | scritto da `build.sh` |
 | licenze di caricatore e Mesa | `/Library/Anathema/Vulkan/LICENSES/` | |
 | (facoltativo) `net.summyt.anathema.metal.plist`, array `Processes` | `/Library/Preferences/` | per dare Metal a un programma per nome invece che con `ANATHEMA_METAL=1` |
@@ -118,7 +120,7 @@ basso, perché i processi del sistema non caricano neanche `libanametal`.
 della GTX 1650; l'installatore rifiuta ogni build non provata. Le cose che davvero dipendono dalla build sono
 (a) il kernel, che deve essere 27.3 (NVClean e il nub lo controllano da soli; 26C62 parte con il kernel di 26C60, che va
 bene, A47 § 1.1), e (b) l'interfaccia privata di `Metal.framework` che `libanametal` estende (`_MTLDevice`). Per (b) c'è
-una prova: destinal ha fatto girare gli stessi test su **26C62** in macchina virtuale con una RTX 3050 Ti vera
+una prova: uno degli autori di Anathema ha fatto girare gli stessi test su **26C62** in macchina virtuale con una RTX 3050 Ti vera
 («39, 45 and 51 passed», `METAL-TU116.md`). Non è la nostra scheda, ma è il nostro macOS.
 
 **Per accettare 26C62 servono quindi:** con `39f8921`, solo `sudo env METAL_FOR=26C62 sh /Volumes/NOME/metal/i` (oppure
@@ -292,7 +294,41 @@ Il collegamento nella collezione con il KDK non l'ho rifatto (vuole il KDK da Ap
 
 ### 4.3 Livello Metal su una macchina macOS di GitHub (job `metal-macos`)
 
-In coda: le macchine macOS di GitHub sono occupate da altre prove (risultato da aggiungere).
+Macchina avuta da GitHub (prima run): **macOS 26.7.3 (Tahoe) su arm64**, 3 core, 7 GB; Xcode da 26.0 a **26.6**
+(scelto il più nuovo), **SDK 26.5**; Rosetta c'è; Apple clang 21, LLD 23.1.7 di Homebrew. **Non c'è un SDK di
+macOS 27** sulle immagini di GitHub: il livello Metal si costruisce con l'SDK 26.5 e dichiara `minos 15.0`, come quello
+di Anathema (`-target x86_64-apple-macos15`); i simboli che usa di Metal (`_MTLDevice`, `MTLResidencySet`...) ci sono
+già dalla 15.
+
+| Passo di `metal/build.sh` | Prima run `52786497816` (`0cd9ae0`) |
+|---|---|
+| `ld64.lld` con le liste `.tbd` dell'SDK di Xcode, senza toccarle | **sì** (il problema «arm64e.x1» di lld 19 non c'è con lld 23) |
+| `anathema-kextld` costruito su macOS (per il nub) | **sì** |
+| tabelle di LLVM per la macchina, poi **LLVM 23.1.5 statico per macOS x86_64** | **sì**, circa 15 minuti |
+| **caricatore Vulkan 1.4.363** per macOS | **sì** |
+| livello Metal (`build-macos.sh`) | **fermo subito**: `wait: -n: invalid option`. È il bash 3.2 di macOS, non un problema dell'SDK: `build-macos.sh` usa `wait -n` (bash 4.3 e oltre). Corretto in `4abdf9a` con il bash 5 di Homebrew davanti nel `PATH` |
+
+Seconda run `52797225407` (`4abdf9a`): `nvk` e `pr474` di nuovo **riusciti**; `metal-macos` **mai partito**: dopo 66
+minuti in coda GitHub l'ha annullato («The job was not acquired by Runner of type hosted even after multiple attempts»;
+«Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times»). In quel momento
+nessuna macchina macOS lavorava per il repository e una decina di job macOS di altre prove erano in coda. Rilanciato
+solo quel job (stessa run, tentativo 2).
+
+Alle 19:05 UTC il tentativo 2 era ancora in coda (oltre 50 minuti). **Lo lascio in coda, non annullato**: quando una
+macchina macOS si libera costruisce il livello Metal e prova NVK senza scheda sotto Rosetta. Chi legge dopo guardi la
+run `52797225407`, tentativo 2, job «Metal sopra NVK su macOS di GitHub, SDK di Xcode»: i passi «Cosa è uscito» (la
+lista `sums` con dove va ogni file, librerie usate, `minos`/`sdk`) e «Senza scheda, sotto Rosetta» (atteso:
+`nvkprobe` con «ok load», «ok instance», «GPUs: … 0 found» e uscita 0; il caricatore con il solo NVK «0 GPU»;
+`mtldevs` senza il nostro dispositivo).
+
+**Cosa si sa già, quindi:** sulla macchina macOS di GitHub l'SDK di Xcode basta per tutta la parte pesante (LLVM 23.1.5
+per macOS e caricatore Vulkan, collegati con `ld64.lld` senza ritoccare l'SDK); manca solo la conferma della
+compilazione di `tools/m27/metal` stesso (circa 30 file Objective-C++ e C++, più veloce di LLVM). Il rischio che
+resta è che qualche intestazione dell'SDK 26.5 sia diversa da quella dell'SDK 27 con cui lo compila Anathema: il
+codice dichiara `macos15` e non usa niente di 27 che io abbia trovato (cercati `MTL4`, `macos(27`, `@available`).
+**Le macchine macOS di GitHub oggi sono il collo di bottiglia** (coda di un'ora, annullamenti per mancanza di
+capacità): per la fase 4 conviene costruire la cartella `metal` una volta, salvarla (sono file aperti: MIT, Apache,
+nessun file di Apple) e non ricostruirla a ogni prova.
 
 ## 5. Piano per il PC B85
 
@@ -329,7 +365,7 @@ nel repository solo riassunti.
 Cosa può non andare e cosa vuol dire:
 - «no Metal device» per tutti: manca `anametal=1` o il nub nella collezione, o una libreria rifiutata (firma o
   allineamento, li controlla `build.sh`), o la `Metal.framework` di 26C62 diversa da quella che il runtime si aspetta
-  (contro: destinal ha 26C62 in VM che va);
+  (contro: gli autori lo hanno fatto girare su 26C62 in VM);
 - un programma che si blocca: vedere `6b929466` (§ 1.5), poi riprovare con NVClean della PR;
 - «Xid» o «device lost»: errore della scheda, si ferma tutto; registri a D.
 
@@ -368,7 +404,8 @@ Al PC:
 
 | Run | Cosa | Esito |
 |---|---|---|
-| `52786497816` | `prova-metal-nvidia-a49` (`0cd9ae0`): NVK su Linux; NVClean e nub della PR #474 nei driver 0.1.5 con `cachecheck`; livello Metal su macOS di GitHub | `nvk` e `pr474` riusciti; `metal-macos` in coda |
+| `52786497816` | `prova-metal-nvidia-a49` (`0cd9ae0`): NVK su Linux; NVClean e nub della PR #474 nei driver 0.1.5 con `cachecheck`; livello Metal su macOS di GitHub | `nvk` **riuscito**, `pr474` **riuscito**; `metal-macos` fermo nel livello Metal per il bash 3.2 di macOS (`wait -n`), dopo aver costruito LLVM 23.1.5 per macOS e il caricatore Vulkan |
+| `52797225407` | stesso workflow (`4abdf9a`, bash 5 di Homebrew) | `nvk` e `pr474` di nuovo **riusciti**; `metal-macos` annullato da GitHub dopo 66 minuti in coda (nessuna macchina macOS arm64 libera); **tentativo 2 lasciato in coda** (solo quel job) |
 
 File:
 
