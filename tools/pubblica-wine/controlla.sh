@@ -16,7 +16,7 @@ while IFS= read -r -d '' f; do
     [ "$(head -c 2 "$f")" = MZ ] || continue
     case "$f" in "$M/share/wine/mono/"*|"$M/share/wine/gecko/"*) dentro=$((dentro + 1)); continue;; "$A/Contents/Resources/strumento.exe") continue;; esac
     case "${f##*.}" in
-        dll|exe|drv|sys|ocx|cpl|acm|ax|ds|vxd|com|tlb|msstyles)
+        dll|exe|drv|sys|ocx|cpl|acm|ax|ds|vxd|com|tlb|msstyles|*16)   # *16: i moduli a 16 bit di Wine (krnl386.exe16...)
             fuori=$((fuori + 1)); [ "$(dd if="$f" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || sbaglio "senza la firma di Wine: ${f#"$A"/}";;
         fon|winmd)   # caratteri bitmap e metadati che Wine costruisce dal suo sorgente (fonts/*.fon, winmd da widl)
             case "$f" in "$M/share/wine/fonts/"*|"$M/share/wine/winmd/"*) dati=$((dati + 1));; *) sbaglio "file Windows fuori posto: ${f#"$A"/}";; esac;;
