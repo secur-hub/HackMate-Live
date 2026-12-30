@@ -28,7 +28,7 @@ jobs:
       - name: Script
         run: |
           shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh
-          shellcheck -s bash -S warning -e SC2034,SC2154,SC2064 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh tools/programmi-windows/prove/steam/*.sh
+          shellcheck -s bash -S warning -e SC2034,SC2154,SC1090,SC1091 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh tools/programmi-windows/prove/steam/*.sh
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
@@ -41,6 +41,7 @@ jobs:
           $G-gcc -municode -mwindows -O2 -Wall -Wno-cast-function-type -s '-DCOLORE=RGB(0,0,255)' '-DPOSTO=40,60' -o finto-steam.exe $Q/prova.c -luser32 -lgdi32 -lshell32
           makensis -V2 "-DEXE=$PWD/finto-steam.exe" "-DUSCITA=$PWD/nostri/steam/SteamSetup-finto.exe" $Q/steam/finto.nsi
       - name: Le pagine di un installatore finto, con il Wine di Linux
+        if: always()
         run: xvfb-run -a -s "-screen 0 1280x800x24" bash tools/programmi-windows/prove/steam/prova-linux.sh nostri
       - uses: actions/upload-artifact@v4
         with: { name: programmi-steam, path: nostri, retention-days: 7 }
