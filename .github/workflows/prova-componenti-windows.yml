@@ -1,0 +1,141 @@
+name: prova-componenti-windows
+
+# I componenti gratuiti di Windows (Visual C++, DirectX, XAudio2, .NET, caratteri, MSXML) nell'app «Programmi Windows».
+# Si provano con programmi nostri (tools/programmi-windows/prove/componenti), che escono 0 solo se il componente
+# vero è installato e funziona: prima dell'installazione devono fallire, dopo devono riuscire.
+#
+# I componenti si scaricano dai server di Microsoft e le loro licenze si accettano: per questo le parti su Mac partono
+# SOLO a mano, con l'input  licenze_microsoft=AGREE  scritto da chi lancia la prova. Senza (e a ogni push) si fanno
+# solo la compilazione dei programmi di prova e i controlli che non scaricano niente da Microsoft.
+# Nessun file di Microsoft finisce nel repository, negli artifact, nelle cache o nei registri: si controlla a ogni giro.
+on:
+  push:
+    branches: [prova/f32c]
+    paths: [".github/workflows/prova-componenti-windows.yml", "tools/programmi-windows/prove/componenti/**", "tools/programmi-windows/componenti/**"]
+  workflow_dispatch:
+    inputs:
+      licenze_microsoft:
+        description: "AGREE = accetto le licenze dei componenti gratuiti di Microsoft, che si scaricano solo dentro la prova"
+        required: false
+        default: "no"
+      app_da:
+        description: "id di un giro che ha l'artifact programmi-windows da provare (vuoto = l'app si costruisce qui)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-componenti-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "1.0"
+  UNITO_DA: "52528201098"         # wine-unito, commit da6154b (come prova-programmi-windows)
+  UNITO_SHA: "c0cf6fcf32907112f69b0f9ba5963cc5d721b4650ef8b9513907b8ab8ac67483"
+  AGREE: "${{ github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE' }}"
+
+jobs:
+  compila:          # niente di Microsoft si installa: si compila e si controlla
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chi lancia e con quali licenze
+        run: |
+          echo "evento ${{ github.event_name }}, licenze_microsoft=${{ inputs.licenze_microsoft || 'no' }}"
+          if [ "$AGREE" = true ]; then echo "Licenze accettate: le prove su Mac scaricheranno i componenti di Microsoft."
+          else echo "Senza AGREE: solo compilazione e controlli, niente si scarica da Microsoft."; fi
+      - name: Script
+        run: |
+          S=tools/programmi-windows/prove/componenti; shopt -s nullglob
+          shellcheck -S warning $S/*.sh tools/programmi-windows/componenti/*.sh; for f in $S/*.sh tools/programmi-windows/componenti/*.sh; do bash -n "$f"; done
+      - name: Nessun file di Microsoft nel repository
+        run: bash tools/programmi-windows/prove/componenti/controlla.sh repository .
+      - name: Catalogo dei componenti (solo lettura, non scarica)
+        run: |
+          C=tools/programmi-windows/componenti
+          [ -f $C/catalogo.json ] || { echo "Il catalogo non c'e' ancora su questo ramo."; exit 0; }
+          jq -e . $C/catalogo.json > /dev/null
+          # ogni indirizzo https, ogni impronta sha256 di 64 cifre esadecimali
+          jq -r '.. | objects | select(has("url")) | .url' $C/catalogo.json | grep -v '^https://' && { echo "::error::indirizzo non https"; exit 1; }
+          jq -r '.. | objects | select(has("sha256")) | .sha256' $C/catalogo.json | grep -vE '^[0-9a-f]{64}$' && { echo "::error::sha256 sbagliato"; exit 1; }
+          jq -r '.. | objects | select(has("url")) | .url' $C/catalogo.json | awk -F/ '{print $3}' | sort | uniq -c
+          # i componenti che le prove usano devono essere nel catalogo
+          # il piano delle prove senza consenso: esce 2, elenca le licenze e non scarica niente
+          A=$(mktemp -d); mkdir -p "$A/drive_c/windows/system32"; ids=$(awk '!/^#/ && NF {print $1}' tools/programmi-windows/prove/componenti/attese.txt | sort -u)
+          set +e; PW_JS=node PW_CACHE="$A/cache" bash $C/installa-componente.sh "$A" $ids; c=$?; set -e
+          [ $c = 2 ] && [ ! -e "$A/cache" ] || { echo "::error::senza consenso doveva uscire 2 senza scaricare (uscita $c)"; exit 1; }
+          for c in $(awk '!/^#/ && NF {print $1}' tools/programmi-windows/prove/componenti/attese.txt | sort -u); do
+            if grep -q "\"$c\"" $C/catalogo.json; then echo "ok   $c nel catalogo"; else echo "::warning::$c non e' nel catalogo"; fi
+          done
+      - name: L'app legge il catalogo vero e riconosce le DLL che mancano
+        run: |
+          [ -f tools/programmi-windows/app/Riconosci.swift ] && [ -f tools/programmi-windows/componenti/catalogo.json ] || exit 0
+          swiftc -o catalogo-vero tools/programmi-windows/app/Riconosci.swift tools/programmi-windows/prove/componenti/catalogo-vero.swift
+          ./catalogo-vero tools/programmi-windows/componenti/catalogo.json
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - name: Programmi di prova (mingw-w64 e SDK .NET)
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 > /dev/null
+          bash tools/programmi-windows/prove/componenti/compila.sh programmi-componenti
+          mkdir strumento; x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -Werror -static -s -o strumento/strumento.exe tools/programmi-windows/windows/strumento.c -lole32 -luuid -lshell32 -lshlwapi -ladvapi32 -lmsi -luser32
+          ls -l programmi-componenti; sha256sum programmi-componenti/* | tee programmi-componenti.sha256
+      - name: Gli esiti attesi, scritti prima
+        run: grep -v '^#' tools/programmi-windows/prove/componenti/attese.txt | sed '/^$/d' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-componenti, path: programmi-componenti, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: strumento-componenti, path: strumento, retention-days: 7 }
+
+  app:              # l'app con il Wine unico, come in prova-programmi-windows (cosi' c'e' dentro anche quello che chiede i componenti da solo)
+    needs: compila
+    if: github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE' && inputs.app_da == ''
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: strumento-componenti, path: strumento }
+      - name: Il motore unito
+        run: |
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+          for i in 1 2 3 4; do gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done; ls unito
+      - name: L'app
+        run: bash tools/programmi-windows/costruisci.sh unito strumento/strumento.exe "$VERSIONE" uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-windows, path: uscita, retention-days: 7, compression-level: 0 }
+
+  componenti:       # SOLO con licenze_microsoft=AGREE: scarica e installa i componenti di Microsoft dentro questa macchina
+    needs: [compila, app]
+    if: "!cancelled() && needs.compila.result == 'success' && needs.app.result != 'failure' && github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE'"
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-componenti, path: programmi }
+      - name: L'app da provare
+        run: |
+          if [ -n "${{ inputs.app_da }}" ]; then gh run download "${{ inputs.app_da }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app
+          else gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; fi
+          ls -l app
+      - name: Prove dei componenti
+        env: { HML_LICENZE_MICROSOFT: "${{ inputs.licenze_microsoft }}" }
+        run: bash tools/programmi-windows/prove/componenti/prova.sh app/*.dmg programmi tools/programmi-windows/componenti
+      - name: Prova automatica (l'app installa da sola il componente che un programma chiede)
+        if: "!cancelled() && hashFiles('tools/programmi-windows/prove/componenti/automatica.sh') != ''"
+        env: { HML_LICENZE_MICROSOFT: "${{ inputs.licenze_microsoft }}" }
+        run: bash tools/programmi-windows/prove/componenti/automatica.sh - programmi
+      - name: Nei registri solo testo nostro (altrimenti non si carica niente)
+        if: always()
+        run: |
+          [ -d registri ] || exit 0
+          bash tools/programmi-windows/prove/componenti/controlla.sh registri registri || { rm -rf registri; echo "::error::registri tolti: c'era un file non di testo"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-componenti, path: registri, retention-days: 7, if-no-files-found: ignore }

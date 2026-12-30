@@ -4,17 +4,31 @@ name: prova-programmi-m27
 # Non scarica niente da Apple. L'app è quella già costruita dal giro APP_DA; i programmi di prova sono nostri.
 # Lo schermo si guarda da fuori e ne restano solo numeri. Serve un Mac per tre minuti solo se cambia guarda.m: «con attrezzi»
 # nel messaggio del commit; altrimenti gli attrezzi arrivano dal giro ATTREZZI_DA.
+# A mano (workflow_dispatch) con licenze_microsoft=AGREE: invece delle prove di sempre, i componenti gratuiti di Microsoft
+# (tools/programmi-windows/prove/componenti). macOS 27 qui non ha rete: i componenti si scaricano fuori, sulla macchina
+# Linux, dai server di Microsoft con installa-componente.sh --solo-scarica, e arrivano dentro con il disco dell'app.
+# Restano solo su quei dischi di prova, che spariscono con la macchina: mai in artifact, cache o registri.
 on:
   push:
     branches: [prova/programmi-windows]
     paths: [".github/workflows/prova-programmi-m27.yml", "tools/programmi-windows/m27/**"]
+  workflow_dispatch:
+    inputs:
+      licenze_microsoft:
+        description: "AGREE = accetto le licenze dei componenti gratuiti di Microsoft: si provano i componenti dentro macOS 27"
+        required: false
+        default: "no"
+      app_da:
+        description: "id del giro con l'artifact programmi-windows da provare (vuoto = APP_DA)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: prova-programmi-m27
+  group: prova-programmi-m27-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -24,7 +38,7 @@ env:
 
 jobs:
   attrezzi:
-    if: contains(github.event.head_commit.message, 'con attrezzi')
+    if: contains(github.event.head_commit.message, 'con attrezzi') || github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -38,15 +52,31 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-m27-attrezzi, path: a, retention-days: 14, compression-level: 0 }
 
-  macos27:
-    needs: attrezzi
-    if: "!cancelled() && needs.attrezzi.result != 'failure'"
+  programmi-componenti:   # i programmi di prova dei componenti, nostri (solo con AGREE)
+    if: github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE'
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - name: Compilazione e controllo
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 > /dev/null
+          bash tools/programmi-windows/prove/componenti/compila.sh programmi-componenti
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-componenti-m27, path: programmi-componenti, retention-days: 7 }
+
+  macos27:
+    needs: [attrezzi, programmi-componenti]
+    if: "!cancelled() && needs.attrezzi.result != 'failure' && needs.programmi-componenti.result != 'failure'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.licenze_microsoft == 'AGREE' && 330 || 200 }}
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
-      MINUTI: "120"
+      MINUTI: "${{ inputs.licenze_microsoft == 'AGREE' && '250' || '120' }}"
+      COMPONENTI: "${{ github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE' }}"
     steps:
       - uses: actions/checkout@v4
       - name: Controlli
@@ -118,11 +148,21 @@ jobs:
                 put /etc/kcpassword --from $T/kcpassword --mode 600 --owner 0:0 put $L --from $T/nuovo.plist --mode 644 --owner 0:0)
           $AM "$dove" --volume M27 "${ops[@]}" | tail -5
           sudo rm -rf /work/accesso /work/m27/credentials
+      - name: Componenti di Microsoft scaricati fuori (solo con AGREE; restano sul disco di prova, mai negli artifact)
+        if: env.COMPONENTI == 'true'
+        run: |
+          C=/work/pacco/componenti; mkdir -p $C/finto/drive_c/windows/system32
+          cp -R tools/programmi-windows/componenti $C/script; rm -rf $C/script/prove; cp -R tools/programmi-windows/prove/componenti $C/prove
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-componenti-m27 -D $C/programmi
+          ids=$(awk '!/^#/ && NF {print $1}' tools/programmi-windows/prove/componenti/attese.txt | sort -u)
+          # shellcheck disable=SC2086
+          PW_CACHE=$C/cache PW_JS=node PW_REGISTRI=/work/scarica-registri bash $C/script/installa-componente.sh $C/finto $ids --accetto-licenza --solo-scarica | grep -E '^(PIANO|SCARICATO|ERRORE)'
+          rm -rf $C/finto /work/scarica-registri; du -sh $C/cache; find $C/cache -type f | wc -l
       - name: Disco con l'app
         run: |
-          G="-R $GITHUB_REPOSITORY"; P=/work/pacco; mkdir -p $P
+          G="-R $GITHUB_REPOSITORY"; P=/work/pacco; mkdir -p $P; AD="${{ inputs.app_da }}"; AD=${AD:-$APP_DA}
           a=$GITHUB_RUN_ID; [ "${{ needs.attrezzi.result }}" = success ] || a=$ATTREZZI_DA
-          gh run download "$a" $G -n programmi-m27-attrezzi -D $P; gh run download "$APP_DA" $G -n programmi-windows -D app; cp app/*.dmg $P/
+          gh run download "$a" $G -n programmi-m27-attrezzi -D $P; gh run download "$AD" $G -n programmi-windows -D app; cp app/*.dmg $P/
           gh run download "$APP_DA" $G -n programmi-nostri -D $P/nostri; cp tools/programmi-windows/m27/utente.sh $P/; chmod 755 $P/guarda $P/utente.sh
           f=/work/pacco.tar.gz; tar cf - -C $P . | gzip -1 > $f; n=$(stat -c %s $f); [ "$n" -lt $((3000 * 1048576)) ]
           truncate -s 4G /work/app.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/app.raw >/dev/null   # tipo EFI: macOS non chiede di inizializzarlo
@@ -155,6 +195,9 @@ jobs:
           (cd t/registri && ls ./*.png && tar cf ../foto.tar ./*.png && openssl smime -encrypt -aes256 -binary -outform DER -in ../foto.tar -out /work/rapporto/foto.p7 "$Q/tools/programmi-windows/prove/foto-cifrate.pem") || true
           (cd t/registri && find . -type f \( -name '*.log' -o -name '*.txt' \) -exec cp {} /work/rapporto/ \;) || true; cp righe.txt schermo.txt rapporto/
           { echo '```'; grep -E '^(ok|NO|==)' righe.txt; cat schermo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # nel rapporto solo testo (e le foto cifrate): se c'è altro, non si carica niente
+          bash "$Q/tools/programmi-windows/prove/componenti/controlla.sh" registri rapporto || { sudo rm -rf rapporto; echo "::error::rapporto tolto"; exit 1; }
+          sudo rm -rf /work/pacco/componenti
           grep -q '^== finito' righe.txt && ! grep -q '^NO' righe.txt && ! grep -q 'SCHERMO NO' schermo.txt
       - uses: actions/upload-artifact@v4
         if: always()

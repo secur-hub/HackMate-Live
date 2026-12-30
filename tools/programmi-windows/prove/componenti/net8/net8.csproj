@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Programma nostro per .NET 8 desktop (Windows Forms), «framework-dependent» e senza apphost:
+       nell'uscita restano solo prova-net8.dll e i due .json nostri, nessun file di Microsoft.
+       Si avvia con il dotnet.exe installato dal componente:  dotnet.exe prova-net8.dll -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <UseAppHost>false</UseAppHost>
+    <AssemblyName>prova-net8</AssemblyName>
+    <RootNamespace>Prova</RootNamespace>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <Company>HackMate-Live</Company>
+    <Product>Prova dei componenti</Product>
+    <SatelliteResourceLanguages>it</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>
