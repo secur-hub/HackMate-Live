@@ -11,7 +11,7 @@ Come si usa
   - Fai doppio clic su un file .exe o .msi, oppure premi «Installa un programma…» e sceglilo.
   - La prima volta ti chiede dove metterlo: «Programmi» (Office e programmi classici) o «Giochi».
     L'ambiente si prepara da solo: la prima volta ci vogliono uno o due minuti.
-  - Per Office tieni liberi circa 10 GB: una parte serve solo durante l'installazione.
+  - Per Office tieni liberi circa 8 GB: una parte serve solo durante l'installazione.
   - Finita l'installazione, l'icona del programma compare nella finestra e in Applicazioni, dentro la cartella
     «Programmi Windows» che sta accanto all'app. Si apre con un clic e si può mettere nel Dock.
     Se in Applicazioni non puoi scrivere, o la cartella è di un altro utente di questo Mac, le icone vanno in
