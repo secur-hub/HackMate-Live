@@ -38,7 +38,7 @@ if [ "$FASE" = installa ]; then
 	[ -x "$AM" ] && [ -d "$R/System" ] || { echo "manca OpenGL preparato ($OUT)"; exit 2; }
 	log "volume di macOS 27 su $DISCO"
 	dove=
-	for n in 1 2 3 4 5; do
+	for n in ${HML_M27_PARTE:-1 2 3 4 5}; do      # HML_M27_PARTE: macOS 27 accanto ad altri sistemi, si sa dov'è
 		r=$("$AM" apfs-edit "$DISCO@p$n" 2>&1 || true)
 		if printf '%s\n' "$r" | grep -q 'cleanly unmounted' && printf '%s\n' "$r" | grep -q 'volume "M27" .* editable$'; then
 			dove="$DISCO@p$n"; break

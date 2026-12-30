@@ -1369,9 +1369,13 @@ class GuideFlow(unittest.TestCase):
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
               ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False,
-              damaged=None, disk_login=None):
+              damaged=None, disk_login=None, places=None):
         hana = self.guide.hana
         calls = []
+        # dove mettere macOS 27 su un disco: di base solo tutto il disco (niente tabella GPT da leggere)
+        hana.install_places = lambda d: (places or {}).get(d["dev"], {
+            "gpt": False, "why": "", "table": "", "esp": None, "esp_why": "", "free": [], "parts": [],
+            "need_free": 0, "need_part": 0, "keep": [], "bitlocker": False, "raid": False})
         hana.stick_copy_part = lambda: stick_part
         hana.on_stick = lambda: stick
         hana.open_stick_copy = lambda part="": (calls.append(("open-stick",)), (True, ""))[1]
@@ -2707,6 +2711,90 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("/dev/nvme1n1p2 APFS (macOS) APPLE SSD 511 GB: partizione di un Mac", text)
                 self.assertNotIn("Non trovo partizioni adatte", text)
         self._run(go())
+
+    PLACES = {"/dev/nvme1n1": {
+        "gpt": True, "why": "", "table": "abcdef0123456789", "esp": {"n": 1, "dev": "/dev/nvme1n1p1", "free": 70 * 10**6},
+        "esp_why": "il caricatore di Anathema va nella partizione EFI che c'è già (/dev/nvme1n1p1)",
+        "free": [{"start": 400_000_000, "end": 976_773_134, "size": 295 * 10**9, "ok": True, "why": ""},
+                 {"start": 2048, "end": 4095, "size": 2 * 10**9, "ok": False, "why": "troppo piccolo"}],
+        "parts": [{"n": 1, "dev": "/dev/nvme1n1p1", "size": 100 * 10**6, "what": "EFI", "label": "", "ok": False,
+                   "why": "è la partizione di avvio (EFI): serve agli altri sistemi", "start": 2048, "end": 206847},
+                  {"n": 3, "dev": "/dev/nvme1n1p3", "size": 200 * 10**9, "what": "NTFS (Windows)", "label": "Dati",
+                   "ok": True, "why": "", "start": 206848, "end": 399_999_999}],
+        "need_free": 36 * 10**9, "need_part": 36 * 10**9, "keep": [], "bitlocker": True, "raid": False}}
+
+    def _install_alongside(self, keys_where, keys_order, part=False):
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="importa", progress={"finished": True}, places=self.PLACES)
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                await self._login_question(app, pilot)
+                await pilot.press("down", "enter")                      # il disco interno con Windows
+                await pilot.pause(0.4)
+                lst = app.screen.query_one("#choices")
+                seen["where"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+                seen["where_text"] = " ".join(self._texts(app.screen).split())
+                await pilot.press(*keys_where)
+                await pilot.pause(0.4)
+                if part:
+                    lst = app.screen.query_one("#choices")
+                    seen["parts"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+                    seen["parts_text"] = " ".join(self._texts(app.screen).split())
+                    await pilot.press("enter")
+                    await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                seen["confirm"] = " ".join(self._texts(app.screen).split())
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+                seen["order"] = " ".join(self._texts(app.screen).split())
+                await pilot.press(*keys_order)
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.TypeModal)
+                seen["type"] = " ".join(self._texts(app.screen).split())
+                app.screen.query_one("#typed").value = "nvme1n1"
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+        self._run(go())
+        return calls, seen
+
+    def test_anathema_install_in_free_space(self):
+        calls, seen = self._install_alongside(("down", "enter"), ("enter",))
+        self.assertEqual(len(seen["where"]), 3)
+        self.assertIn("Tutto il disco", seen["where"][0])
+        self.assertIn("Spazio libero di 295", seen["where"][1])
+        self.assertIn("Una partizione che c'è già", seen["where"][2])
+        self.assertIn("/dev/nvme1n1p3 NTFS (Windows) «Dati»", seen["where_text"])
+        self.assertIn("Spazio libero troppo piccolo", seen["where_text"])
+        self.assertIn("Non si cancella niente", seen["confirm"])
+        self.assertIn("Restano come sono:", seen["confirm"])
+        self.assertIn("/dev/nvme1n1p1 EFI", seen["confirm"])
+        self.assertIn("BitLocker", seen["confirm"])
+        self.assertIn("copia nell'area di lavoro", seen["confirm"])
+        self.assertIn("L'ordine di avvio si cambia solo se lo scegli qui", seen["order"])
+        self.assertIn("nvme1n1", seen["type"])
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
+                       {"HML_DOVE": "libero", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_INIZIO": "400000000",
+                        "HML_DOVE_FINE": "976773134", "HML_CPUS": "tutti"}), calls)
+
+    def test_anathema_install_in_a_partition(self):
+        calls, seen = self._install_alongside(("down", "down", "enter"), ("down", "enter"), part=True)
+        self.assertEqual(len(seen["parts"]), 1)                       # la EFI non si offre
+        self.assertIn("/dev/nvme1n1p3  NTFS (Windows)  «Dati»", seen["parts"][0])
+        self.assertIn("è la partizione di avvio (EFI)", seen["parts_text"])
+        self.assertIn("SI CANCELLA la partizione /dev/nvme1n1p3", seen["confirm"])
+        self.assertIn("SI CANCELLA", seen["type"])
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
+                       {"HML_DOVE": "partizione", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_PARTE": "3",
+                        "HML_AVVIO_PRIMO": "1", "HML_CPUS": "tutti"}), calls)
 
     def test_anathema_full_stick(self):
         guide = self.guide

@@ -184,11 +184,15 @@ nel_volume() {  # nel_volume PEZZO messo|cambiato [RADICE]: i percorsi (uno per 
 }
 gpt_campo() { sed -n "s/^$1: *//p" | head -n 1; }
 gpt_ultimo() { sgdisk -p "$1" | sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p'; }
-disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usabile
-	local fine
-	fine=$(sgdisk -i 2 "$1" | gpt_campo 'Last sector' | cut -d' ' -f1)
+disco_libero() {  # disco_libero DISCO [N]: settori liberi fra la fine della partizione N (di base 2, quella del disco
+	# intero) e l'inizio della partizione che la segue, o l'ultimo settore usabile. Accanto agli altri sistemi (HML_DOVE) è
+	# lo spazio che diskutil darà a macOS: resizeContainer con 0 prende solo lo spazio libero subito dopo la partizione
+	local fine dopo
+	fine=$(sgdisk -i "${2:-2}" "$1" | gpt_campo 'Last sector' | cut -d' ' -f1)
 	[ -n "$fine" ] || { echo 0; return; }
-	echo $(($(gpt_ultimo "$1") - fine))
+	dopo=$(sgdisk -p "$1" | awk -v f="$fine" '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 > f {print $2}' | sort -n | head -n 1)
+	[ -n "$dopo" ] || dopo=$(($(gpt_ultimo "$1") + 1))
+	echo $((dopo - 1 - fine))
 }
 volume_m27() {  # volume_m27 DISCO: l'attrezzo che scrive nel volume di macOS (am) e la partizione dove sta M27 (dove)
 	local dev=$1 n r; am= dove=
@@ -196,7 +200,8 @@ volume_m27() {  # volume_m27 DISCO: l'attrezzo che scrive nel volume di macOS (a
 		[ -x "$r" ] && { am=$r; break; }
 	done
 	[ -n "$am" ] || { echo "manca anathema-media (serve per scrivere nel volume di macOS)"; return 1; }
-	for n in 1 2 3 4 5; do
+	# accanto agli altri sistemi si sa quale partizione è (M27_PARTE): mai cercare M27 in quelle degli altri
+	for n in ${M27_PARTE:-1 2 3 4 5}; do
 		r=$("$am" apfs-edit "$dev@p$n" 2>&1 || true)
 		if printf '%s' "$r" | grep -q editable && printf '%s' "$r" | grep -q M27; then dove=$dev@p$n; break; fi
 	done
@@ -280,7 +285,7 @@ servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenito
 }
 disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo avvio, se dopo la partizione c'è spazio
 	local libero
-	libero=$(disco_libero "$1")
+	libero=$(disco_libero "$1" "${M27_PARTE:-2}")
 	if [ "$libero" -lt "$DISCO_MIN_LIBERO" ]; then
 		echo "il disco è grande quanto il sistema ($((libero / 2048)) MiB in più): niente da allargare"; return 0
 	fi
@@ -288,6 +293,98 @@ disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo a
 	servizio_disco "$1" || return 1
 	sync
 	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
+}
+# Accanto agli altri sistemi (HML_DOVE=libero o partizione; di base «intero», il disco si cancella tutto come prima).
+# accanto.py legge la tabella e decide, poi qui: copia della tabella (sgdisk --backup), le partizioni nuove con una sola
+# chiamata di sgdisk (accanto.py applica, che poi controlla che le altre siano rimaste identiche), il solo contenitore APFS
+# del disco costruito nella partizione nuova (qemu-img, stessi byte: stesso UUID del volume, quindi il boot-uuid del
+# caricatore vale così com'è), il caricatore nella partizione EFI che c'è già (solo \anathema\, con BOOTX64.EFI lì dentro)
+# o in una nuova, e la voce di avvio senza cambiare l'ordine (HML_AVVIO_PRIMO=1 la mette prima). Il contenitore resta
+# grande come nel disco costruito e lo spazio scelto avanza subito dopo: al primo avvio il servizio «disco intero» lo dà a
+# macOS (disco_libero DISCO M27_PARTE). Tutto quello che si controlla, si controlla prima di scrivere.
+# Le prove: tests/test_accanto.py, con dischi finti (Windows, macOS, Linux, EFI piccola, MBR).
+accanto_qui() { if [ -n "${ACC_QUI:-}" ]; then echo "$ACC_QUI"; else cd "$(dirname "$0")" && pwd; fi; }
+accanto_finestra() {  # accanto_finestra IMMAGINE OFFSET BYTE FILE: un pezzo del disco costruito (qcow2) in un file
+	qemu-img convert -O raw --image-opts "driver=raw,offset=$2,size=$3,file.driver=qcow2,file.file.driver=file,file.file.filename=$1" "$4"
+}
+accanto_driver() { if [ -b "$1" ]; then echo host_device; else echo file; fi; }
+accanto_prepara() {  # accanto_prepara DISCO IMMAGINE CARTELLA_ESP: legge e decide (niente scritto); mette le ACC_* nella shell
+	local dev=$1 img=$2 t sorg vars
+	t=$(mktemp -d "$W/accanto.XXXXXX") || return 1
+	accanto_finestra "$img" 0 1048576 "$t/testa" || { rm -rf "$t"; return 1; }
+	sorg=$(python3 -I "$(accanto_qui)/accanto.py" sorgente "$t/testa") || { rm -rf "$t"; return 1; }
+	accanto_finestra "$img" "$sorg" 4096 "$t/sb" || { rm -rf "$t"; return 1; }
+	vars=$(HML_ESP_CARTELLA="$3" HML_M27_UUID="$(head -c 64 "$W/m27/target_uuid" 2>/dev/null)" HML_ACCANTO_JSON="$W/accanto.json" \
+		python3 -I "$(accanto_qui)/accanto.py" piano "$dev" "$t/testa" "$t/sb") || { rm -rf "$t"; return 1; }
+	cp "$t/sb" "$W/accanto.sb"; rm -rf "$t"
+	eval "$vars"
+	echo "macOS 27 nella partizione $ACC_APFS_N (settori $ACC_APFS_INIZIO-$ACC_APFS_FINE, $((ACC_CONTENITORE / 1048576)) MiB)"
+	[ "$ACC_CANCELLA" = 0 ] || echo "si cancella la partizione $ACC_CANCELLA"
+	echo "$ACC_ESP_PERCHE"
+	echo "dopo macOS restano $((ACC_LIBERO_DOPO / 2048)) MiB liberi: macOS li prenderà al primo avvio"
+}
+accanto_variabili() {  # accanto_variabili CARTELLA_ESP: dopo accanto_prepara, i file del caricatore e le variabili per il resto
+	# In una partizione EFI che c'è già il caricatore sta in \anathema\ (BOOTX64.EFI compreso): \EFI\BOOT (quello che il PC
+	# avvia se non sa cosa avviare), \EFI\Microsoft, \EFI\OC... restano degli altri. \EFI\BOOT solo in una EFI nuova su un
+	# disco che non ne aveva nessuna (ACC_FALLBACK=1)
+	CARICATORE='\EFI\BOOT\BOOTX64.EFI'
+	if [ "$ACC_FALLBACK" != 1 ]; then
+		mv "$1/EFI/BOOT/BOOTX64.EFI" "$1/anathema/BOOTX64.EFI" && rm -rf "${1:?}/EFI" || return 1
+		CARICATORE='\anathema\BOOTX64.EFI'
+	fi
+	ESP_OFF=$((ACC_ESP_INIZIO * 512)) M27_PARTE=$ACC_APFS_N ESP_N=$ACC_ESP_N
+	export HML_M27_PARTE=$M27_PARTE     # anche per Metal e OpenGL (tools/ricerca-igpu)
+}
+accanto_tabella() {  # accanto_tabella DISCO FILE: la copia della tabella delle partizioni, prima di cambiarla
+	mkdir -p "$(dirname "$2")" && sgdisk --backup="$2" "$1" >/dev/null && [ -s "$2" ] || { echo "copia della tabella non riuscita"; return 1; }
+	echo "copia della tabella delle partizioni: $2"
+	echo "per rimetterla com'era (dalla live, con il disco non in uso): sgdisk --load-backup=$2 $1"
+}
+accanto_partizioni() {  # accanto_partizioni DISCO: le partizioni nuove (e quella cancellata), poi il controllo delle altre
+	python3 -I "$(accanto_qui)/accanto.py" applica "$1" "$W/accanto.json" || return 1
+	command -v blockdev >/dev/null && [ -b "$1" ] && { blockdev --rereadpt "$1" 2>/dev/null || partx -u "$1" 2>/dev/null || true; }
+	return 0
+}
+accanto_copia() {  # accanto_copia DISCO IMMAGINE: il solo contenitore APFS, dal disco costruito alla partizione nuova
+	local dst=$((ACC_APFS_INIZIO * 512))
+	qemu-img convert -p -n --image-opts --target-image-opts \
+		"driver=raw,offset=$ACC_SORGENTE,size=$ACC_CONTENITORE,file.driver=qcow2,file.file.driver=file,file.file.filename=$2" \
+		"driver=raw,offset=$dst,size=$ACC_CONTENITORE,file.driver=$(accanto_driver "$1"),file.filename=$1" || return 1
+	sync
+	# riletto: all'inizio della partizione ci deve essere lo stesso superblocco del disco costruito
+	cmp -s -n 4096 "$W/accanto.sb" <(dd if="$1" bs=512 skip="$ACC_APFS_INIZIO" count=8 2>/dev/null) \
+		|| { echo "il contenitore riletto dalla partizione $ACC_APFS_N non è quello scritto"; return 1; }
+	echo "contenitore APFS ($ACC_CONTENITORE byte) nella partizione $ACC_APFS_N"
+}
+accanto_esp() {  # accanto_esp DISCO CARTELLA: il caricatore nella partizione EFI (se è nuova, prima la si formatta)
+	local dev=$1 dir=$2 img=$W/esp-nuova.img
+	export MTOOLS_SKIP_CHECK=1
+	if [ "$ACC_ESP_NUOVA" = 1 ]; then
+		rm -f "$img"; truncate -s $(((ACC_ESP_FINE - ACC_ESP_INIZIO + 1) * 512)) "$img" || return 1
+		mkfs.vfat -F 32 -S 512 -s 1 -n EFI "$img" >/dev/null || { rm -f "$img"; return 1; }
+		qemu-img convert -n -f raw "$img" --target-image-opts \
+			"driver=raw,offset=$((ACC_ESP_INIZIO * 512)),size=$(stat -c %s "$img"),file.driver=$(accanto_driver "$dev"),file.filename=$dev" \
+			|| { rm -f "$img"; return 1; }
+		rm -f "$img"
+	fi
+	# un \anathema\ rimasto da un'installazione di prima di questo stesso macOS 27 (accanto.py lo lascia usare solo con lo
+	# stesso boot-uuid): via, così non restano file vecchi. Tutto il resto della partizione EFI non si tocca
+	if mdir -i "$dev@@$ESP_OFF" ::/anathema >/dev/null 2>&1; then mdeltree -i "$dev@@$ESP_OFF" ::/anathema || return 1; fi
+	(cd "$dir" && mcopy -s -o -i "$dev@@$ESP_OFF" ./* ::/) || return 1
+	mdir -i "$dev@@$ESP_OFF" ::/anathema
+	echo "caricatore in ${CARICATORE} (partizione EFI $ACC_ESP_N)"
+}
+accanto_voce() {  # accanto_voce DISCO: la voce «macOS 27 (Anathema)» nel menu di avvio del PC; l'ordine resta com'era
+	local prima out nuova
+	prima=$(efibootmgr 2>/dev/null | sed -n 's/^BootOrder: *//p')
+	out=$(efibootmgr -c -d "$1" -p "$ACC_ESP_N" -L "macOS 27 (Anathema)" -l "$CARICATORE") || return 1
+	nuova=$(printf '%s\n' "$out" | sed -n 's/^BootOrder: *//p' | cut -d, -f1)      # efibootmgr -c la mette per prima
+	if [ "${HML_AVVIO_PRIMO:-0}" != 1 ] && [ -n "$nuova" ]; then
+		efibootmgr -o "${prima:+$prima,}$nuova" >/dev/null || return 1
+		echo "voce Boot$nuova «macOS 27 (Anathema)» aggiunta in fondo: l'ordine di avvio resta $prima"
+	else
+		echo "voce Boot$nuova «macOS 27 (Anathema)» aggiunta, al primo posto"
+	fi
 }
 accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCESSO) nel record dell'utente di macOS.
 	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Se il programma si interrompe si rilegge il disco e si decide
@@ -630,14 +727,17 @@ if [ "$FASE" = scrivi ]; then
 	case ${HML_ACCESSO:-} in '') ;; base|scelta) IFS= read -r ACCESSO || true ;; *) echo "HML_ACCESSO: base, scelta o vuoto"; exit 2 ;; esac
 	[ ! -f "$DISK" ] || copia_ferma     # prima di toccare il disco scelto
 	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
+	# dove: «intero» cancella tutto il disco (come sempre); «libero» e «partizione» lasciano le altre partizioni come sono
+	DOVE=${HML_DOVE:-intero}
+	case $DOVE in intero|libero|partizione) ;; *) echo "HML_DOVE: intero, libero o partizione"; exit 2 ;; esac
 	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
-	for t in qemu-img sgdisk mcopy python3 blockdev; do
-		command -v $t >/dev/null || { passo usb-pacchetti apk add --no-cache qemu-img sgdisk mtools python3 util-linux efibootmgr; break; }
+	for t in qemu-img sgdisk mcopy python3 blockdev mkfs.vfat; do
+		command -v $t >/dev/null || { passo usb-pacchetti apk add --no-cache qemu-img sgdisk mtools python3 util-linux efibootmgr dosfstools; break; }
 	done
 	[ -f "$DISK" ] && [ -f "$STICK" ] || { echo "manca il disco costruito ($DISK) o il caricatore ($STICK)"; exit 2; }
 	need=$(qemu-img info --output=json "$DISK" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
 	have=$(blockdev --getsize64 "$DEV")
-	[ "$have" -ge "$need" ] || { echo "$DEV è troppo piccolo: servono $need byte, ne ha $have"; exit 2; }
+	[ "$DOVE" != intero ] || [ "$have" -ge "$need" ] || { echo "$DEV è troppo piccolo: servono $need byte, ne ha $have"; exit 2; }
 	disco_giusto() {  # quello che l'utente ha visto e confermato: un nome (sdb) può passare a un altro disco
 		local m s
 		s=$(blockdev --getsize64 "$DEV") || return 1
@@ -648,20 +748,40 @@ if [ "$FASE" = scrivi ]; then
 	}
 	passo usb-attesa attesa_base || log "ATTENZIONE: attesa della grafica NON corretta: aprendo un programma lo schermo può fermarsi 10 secondi"
 	if [ -n "${HML_DISCO_MISURA:-}" ]; then passo usb-controllo disco_giusto || exit 2; fi   # subito prima di scrivere
-	gl_scritto=0; rm -f "$M/scritto.txt" "$M/nel-volume.txt"
-	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
-	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
+	gl_scritto=0; rm -f "$M/scritto.txt" "$M/nel-volume.txt" "$M/accanto.txt"
+	# ESP_OFF: dove comincia la partizione EFI con il caricatore (byte, per mtools); M27_PARTE: il numero della partizione
+	# con macOS 27 (vuoto = la cerca volume_m27 fra le prime); ESP_N e CARICATORE: per la voce di avvio
+	ESP_OFF=20480 M27_PARTE= ESP_N=1 CARICATORE='\EFI\BOOT\BOOTX64.EFI'
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
-	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
-		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
+	if [ "$DOVE" = intero ]; then
+		passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
+		passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
+		passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
+			mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
+	else
+		passo usb-accanto-file bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema ." || exit 2
+		passo usb-accanto-piano accanto_prepara "$DEV" "$DISK" "$W/esp" || { echo "Non è stato scritto niente: il disco è come prima."; exit 2; }
+		accanto_variabili "$W/esp" || exit 2
+		TABELLA=$W/tabelle/prima-$(date -u +%Y%m%d-%H%M%S)-${DEV##*/}.gpt
+		passo usb-accanto-tabella accanto_tabella "$DEV" "$TABELLA" || { echo "Non è stato scritto niente: il disco è come prima."; exit 2; }
+		if ! passo usb-accanto-partizioni accanto_partizioni "$DEV"; then
+			echo "Le partizioni non sono come dovevano. Per rimettere la tabella di prima: sgdisk --load-backup=$TABELLA $DEV"; exit 2
+		fi
+		{ echo "dove=$DOVE"; echo "tabella=$TABELLA"; echo "apfs=$ACC_APFS_N"; echo "esp=$ACC_ESP_N"; echo "esp_nuova=$ACC_ESP_NUOVA"
+			echo "cancellata=$ACC_CANCELLA"; echo "caricatore=$CARICATORE"; } >"$M/accanto.txt"
+		passo usb-disco accanto_copia "$DEV" "$DISK" || exit 2
+		passo usb-caricatore accanto_esp "$DEV" "$W/esp" || exit 2
+		cp -f "$TABELLA" "$W/esp-tabella.gpt" 2>/dev/null && MTOOLS_SKIP_CHECK=1 mcopy -o -i "$DEV@@$ESP_OFF" "$W/esp-tabella.gpt" \
+			::/anathema/tabella-prima.gpt 2>/dev/null; rm -f "$W/esp-tabella.gpt"
+	fi
 	# processori (HML_CPUS, sperimentale): solo sul disco appena scritto, la copia resta com'è
 	if [ -n "${HML_CPUS:-}" ]; then
-		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
+		passo usb-processori cpu_caricatore "$DEV@@$ESP_OFF" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
-	cpu_scritto=$(cpu_letto "$DEV@@20480") || cpu_scritto=
+	cpu_scritto=$(cpu_letto "$DEV@@$ESP_OFF") || cpu_scritto=
 	# porte USB (usbmap.txt): solo per le schede madri che usb-porte.py conosce, le altre restano alla scelta del caricatore
 	if python3 -I "$(cd "$(dirname "$0")" && pwd)/usb-porte.py" >"$W/usbmap.txt"; then
-		passo usb-porte bash -c "MTOOLS_SKIP_CHECK=1 mcopy -o -i '$DEV@@20480' '$W/usbmap.txt' ::/anathema/usbmap.txt" \
+		passo usb-porte bash -c "MTOOLS_SKIP_CHECK=1 mcopy -o -i '$DEV@@$ESP_OFF' '$W/usbmap.txt' ::/anathema/usbmap.txt" \
 			|| echo "usbmap.txt non scritto: le porte USB le sceglie il caricatore"
 	fi
 	sync
@@ -671,7 +791,7 @@ if [ "$FASE" = scrivi ]; then
 	if [ -n "${HML_WIFI_SSID:-}" ]; then
 		wifi_script=wifi-rete.py
 		grep -qx 'rete=anawifi' "$M/intel.txt" 2>/dev/null && wifi_script=wifi-anathema.py
-		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/$wifi_script" disco "$DEV@@20480" \
+		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/$wifi_script" disco "$DEV@@$ESP_OFF" \
 			|| { echo "rete Wi-Fi non aggiunta: riscrivi il disco, anche senza rete"; exit 7; }
 		sync
 	fi
@@ -723,12 +843,15 @@ if [ "$FASE" = scrivi ]; then
 	done
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
-	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
+	# accanto agli altri sistemi la voce c'è anche su un disco USB (il caricatore non sta in \EFI\BOOT), ma in fondo all'ordine
+	if { [ "$DOVE" != intero ] || [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ]; } && [ -d /sys/firmware/efi ]; then
 		command -v efibootmgr >/dev/null || apk add -q --no-cache efibootmgr >/dev/null 2>&1 || true
 		if [ -d /sys/firmware/efi/efivars ] && ! mountpoint -q /sys/firmware/efi/efivars; then
 			mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
 		fi
-		if efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1; then
+		if [ "$DOVE" != intero ]; then
+			passo usb-voce accanto_voce "$DEV" || log "voce di avvio non aggiunta: si sceglie dal menu di avvio del PC (il disco, poi \anathema\BOOTX64.EFI)"
+		elif efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1; then
 			log "voce di avvio «macOS 27 (Anathema)» aggiunta"
 		else
 			log "voce di avvio non aggiunta: si sceglie il disco dal menu di avvio del PC"
@@ -736,10 +859,10 @@ if [ "$FASE" = scrivi ]; then
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
 	{ echo "disco=$DEV"; grep -vE '^(opengl|attesa)=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"
-		attesa=$(python3 -I "$(dirname "$0")/attesa_grafica.py" immagine stato "$DEV@@20480" 2>/dev/null) || true; echo "attesa=${attesa:-sconosciuta}"      # riletta dal disco
+		attesa=$(python3 -I "$(dirname "$0")/attesa_grafica.py" immagine stato "$DEV@@$ESP_OFF" 2>/dev/null) || true; echo "attesa=${attesa:-sconosciuta}"      # riletta dal disco
 		echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "lingua=$lingua"; echo "tastiera=$tastiera"; echo "caricatore=$(caricatore_stato)"; patch_scritte; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
-	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
+	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@$ESP_OFF" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"
 	else echo "hackmate-installato.json non scritto: macOS parte lo stesso, ma quel disco non si potrà aggiornare senza reinstallare"
 		echo "installato=0" >>"$M/scritto.txt"; fi
