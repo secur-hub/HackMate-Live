@@ -23,6 +23,14 @@ File di comandi (.bat e .cmd)
     invece la console di Wine.
   - Uno script scaricato da Internet, la prima volta, parte solo dopo che hai visto come comincia e hai premuto «Esegui».
 
+Avvio veloce
+  - Quando chiudi l'ultimo programma, Windows resta acceso ancora 10 minuti senza finestre: se in quel tempo riapri un
+    programma, o ne apri un altro, non rifà l'avvio di Windows e la finestra arriva 2-3 secondi prima. Usa un po' di memoria finché
+    è acceso. In Programmi Windows › Impostazioni… si sceglie per quanto (2, 10 o 30 minuti) o «No, spegni subito».
+  - «Chiudi tutto» lo spegne subito. Un aggiornamento dell'app lo spegne da solo se non c'è nessun programma aperto.
+  - I caratteri (quelli del Mac, di Wine e di C:\Windows\Fonts) si leggono una volta e poi si ricordano in
+    C:\Windows\fontfiles.dat; se un carattere cambia si rilegge. Il file si può cancellare: si rifà da solo.
+
 I comandi di ogni ambiente
   Apri la cartella   i file dell'ambiente (è il disco C: di Windows)
   Chiudi tutto       chiude i programmi aperti; chiede prima di salvare
