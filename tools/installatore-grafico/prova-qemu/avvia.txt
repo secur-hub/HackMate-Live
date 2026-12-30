@@ -1,1 +1,1 @@
-prova 2: 2026-12-30 01:39 dischi finti con offset
+prova 3: 2026-12-30 02:01 immagini anche nel registro

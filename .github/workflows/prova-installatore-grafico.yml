@@ -49,6 +49,17 @@ jobs:
           if [ -n "$alta" ]; then
             python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito-alta "$alta" --breve
           fi
+      - name: Immagini nel registro
+        # gli artifact a volte non si possono scaricare da dove si guarda la prova: le immagini (ridotte a 64 colori) vanno
+        # anche nel registro, in base64, fra righe «=== IMMAGINE nome» e «=== FINE»
+        if: always()
+        run: |
+          tail -c 20000 /tmp/esito/seriale.txt 2>/dev/null | tr -d '\r' | grep -v '^$' | tail -60 || true
+          for f in $(ls /tmp/esito/qemu-*.png /tmp/esito-alta/qemu-*.png 2>/dev/null); do
+            n=$(basename "$(dirname "$f")")-$(basename "$f")
+            convert "$f" -colors 64 "PNG8:/tmp/r.png"
+            echo "=== IMMAGINE $n"; base64 -w 4000 /tmp/r.png; echo "=== FINE"
+          done
       - name: Misura della ISO
         if: always()
         run: |
