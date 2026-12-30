@@ -29,10 +29,6 @@ on:
         description: "Minuti di macOS nel simulatore"
         type: string
         default: "15"
-  # solo per registrare il workflow, che non sta su main: i lavori qui sotto partono soltanto a mano
-  push:
-    branches: [prova/due-monitor-file]
-    paths: [.github/workflows/due-monitor-file.yml]
 
 permissions:
   contents: read
