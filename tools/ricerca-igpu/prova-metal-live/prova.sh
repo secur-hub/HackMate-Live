@@ -86,6 +86,7 @@ PY
 	fi
 }
 esito() { echo "ok: $*"; }
+caricatore_letto() { MTOOLS_SKIP_CHECK=1 mcopy -n -i "$M/stick/stick.img" ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-16; }
 errore() { echo "MALE: $*"; tail -40 "$W/scrivi.txt"; tail -20 "$W/logs/usb-metal.log" 2>/dev/null; exit 1; }
 
 echo "=== senza Metal"
@@ -118,7 +119,12 @@ LICENZE_APPLE=AGREE bash "$H/costruisci-in-alpine.sh" corredo >"$W/scrivi.txt" 2
 attesi=$(bash -c '. <(sed -n "/^corredo_varianti() {/,/^}/p" "$1"); corredo_varianti' _ "$H/costruisci-in-alpine.sh" |
 	awk -F'|' '{n += ($2 == "59160000") ? 3 : 2} END {print n}')
 [ "$attesi" = 26 ] || errore "varianti del corredo: $attesi caricatori attesi invece di 26"
-[ "$prima" = "$(sha256sum <"$M/stick/stick.img")" ] && [ "$(ls "$M/corredo" | grep -c zst)" = "$attesi" ] || errore "corredo incompleto"
+# la copia resta senza driver (niente «scheda» dei caricatori finti); il suo caricatore può cambiare: se le nostre patch
+# toccano il caricatore (dalla 1.13, porte USB) il corredo lo ricompila e lo mette anche nella copia (corredo-uguali)
+[ "$(ls "$M/corredo" | grep -c zst)" = "$attesi" ] || errore "corredo incompleto"
+! MTOOLS_SKIP_CHECK=1 mcopy -n -i "$M/stick/stick.img" ::/anathema/scheda - >/dev/null 2>&1 || errore "la copia ha preso un driver"
+[ "$prima" = "$(sha256sum <"$M/stick/stick.img")" ] || echo "copia cambiata dal corredo: caricatore $(caricatore_letto)"
+prima=$(sha256sum <"$M/stick/stick.img")
 [ "$(python3 -I /hml/attesa_grafica.py immagine stato "$M/stick/stick.img")" = corretta ] || errore "attesa della grafica nella copia"
 esito "$(tail -1 "$W/scrivi.txt")"
 intel() { env -u LICENZE_APPLE HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 \
