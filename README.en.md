@@ -42,6 +42,56 @@ install, no login and no commands.
 > were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
+## What's new in 1.14
+
+Before installing macOS 27 read [the limitations](docs/limitations.md): the new
+interface has not been tried on a real PC yet.
+
+- **New graphical interface for the whole live system, with automatic
+  installation.** After language and keyboard you choose **Automatic** or **For
+  experts**. With the automatic one the live system looks at the computer and
+  proposes the right choices; you only confirm the disk and the password. Network
+  and Wi-Fi, hardware report, remote assistance and tools are in the same
+  interface, light or dark, in Italian or English. The text guide is always one
+  click away.
+- **"Your computer".** A page shows each part of the computer (processor,
+  graphics, network, Wi-Fi, sound, disks) and what it gets: drivers, and whether
+  it works or not. Then you choose the system: **macOS 27 Golden Gate (Anatema)**
+  or **macOS Tahoe 26**.
+- **"Installation settings".** The switches are already on as recommended (Intel
+  drivers, Metal where it was seen working, network, sound, processors); each one
+  has "More information". Apple's licences are accepted with one click and before
+  a disk is erased you type its name.
+- **Graphical installer for macOS 27.** The whole disk, **the free space** of a
+  disk or an existing **partition**: Windows, Linux or another macOS stay and you
+  choose at power-on (dual boot). The previous partition table is saved. In the
+  PC's boot menu the entry is called **"macOS 27 Golden Gate"**.
+- **Disks that did not show up.** Empty disks, freshly formatted ones, Mac disks or
+  disks with an open partition now show up, or say why they cannot be used. USB
+  sticks plugged in after startup are seen too, to save the report.
+- **Terminal and the macOS disk.** Tools has a **terminal** (up to 4 tabs). The
+  **"Open the macOS disk"** button opens the installed macOS **read-only**, to take
+  files or look at logs without starting it; writing needs an explicit
+  confirmation.
+- **UHD 630 of Coffee Lake desktop PCs (`3E92`, `3E98`, `3E91`)**, for example
+  office mini PCs like the HP EliteDesk 800 G4 Mini: Intel graphics drivers and a
+  ready loader on the complete stick. Metal composes the desktop in the simulator
+  (`3E92`), never tried on a real PC. Connect the monitor to a **DisplayPort**
+  socket: these drivers do not turn on the motherboard's HDMI sockets, and the
+  guide reminds you.
+- **Monitor cable on NVIDIA cards (GTX 16, RTX 20).** The hardware report says
+  whether the monitor is connected to the NVIDIA card with an HDMI or a
+  DisplayPort cable (line "Monitor on the NVIDIA card"). It is detection only: the
+  ISO has no NVIDIA driver for macOS 27.
+- **Fixes.** The automatic choices show the right "Stays as it is" next to Windows;
+  if the graphical page does not start, the text guide stays. All the 1.13 fixes stay: shorter graphics wait,
+  all the processors, remembered USB sockets, USB sticks and `.dmg` files, Trash,
+  macOS on the whole disk, Safari, IOAudioHDA sound, Realtek network (AnathemaRE
+  1.0.1), driver warnings.
+- **Complete sticks to be redone.** The ready loaders of a stick made with 1.13 are
+  no longer valid (there are the new UHD 630 ones): the complete stick has to be
+  made again with this version.
+
 ## What's new in 1.13
 
 As for 1.12, everything belongs to the experimental route with Anathema and is
@@ -61,12 +111,6 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
   Not tried yet: Wi-Fi, HDMI sound, sleep and OpenGL. A USB stick in Mac OS
   Extended format, with the Anathema version of 1.12, could not be read: the cause is not
   known yet.
-- **UHD 630 of Coffee Lake desktop PCs (`3E92`, `3E98`, `3E91`)**, for example
-  office mini PCs like the HP EliteDesk 800 G4 Mini: Intel graphics drivers and a
-  ready loader on the complete stick. Metal composes the desktop in the simulator
-  (`3E92`), never tried on a real PC. Connect the monitor to a **DisplayPort**
-  socket: these drivers do not turn on the motherboard's HDMI sockets, and the
-  guide reminds you.
 - **Anathema 0.1.5.** macOS 27 is built with the version that has just come out,
   which fixes several security problems: apps in their sandbox, checked downloads,
   Wi-Fi. Not tried on a real PC yet. If you already installed macOS 27 you can go on

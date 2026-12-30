@@ -272,6 +272,36 @@ it neither replaces nor modifies it.
   HackMate's real code) and in a virtual machine on a test stick; **not
   tried on a real PC with Tahoe**: real audio cannot be heard here.
 
+## Limits of the graphical interface and of the graphical installer (from 1.14)
+
+- **Never tried on a real PC.** The graphical interface, the automatic
+  installation and the graphical installer were tried only in a virtual machine
+  (QEMU), in the real live system but with a fake computer and a fake disk write.
+  Installing next to the other systems was tried up to the macOS 27 desktop, again
+  in QEMU, on fake Windows, macOS and Linux disks.
+- **The page is drawn without acceleration** (WebKitGTK, also with `nomodeset`):
+  on an old PC it can be slow. If it does not start, you stay in the text guide,
+  which does everything the graphical one does.
+- **Some things stay in the text guide**: building macOS 27 on the disk (when it
+  is not already ready on the stick), preparing a new EFI partition and the full
+  check of remote assistance.
+- **Metal on by default** where the desktop with Metal was seen, even only in the
+  simulator (for example the UHD 630 `3E92`): it is turned off in "Installation
+  settings".
+- **Next to the other systems**: GPT disks only; with BitLocker Windows may ask
+  for the recovery key; no RAID/RST and no 4K-sector disks. An Anathema update
+  that rewrites `\EFI\BOOT\BOOTX64.EFI` would not find the loader in
+  `\anathema\`.
+- **Terminal**: it is a root shell, commands can delete data. **"Open the macOS
+  disk"** uses apfs-fuse read-only: never tried with a macOS installed on a real
+  PC (sealed volume); a disk encrypted with FileVault does not open. Writing (with
+  the word SCRIVI) changes one file at a time and only in volumes the tool
+  accepts.
+- **The boot menu entry** is called "macOS 27 Golden Gate" for disks installed
+  with 1.14; those installed before keep "macOS 27 (Anathema)".
+- **The ISO is bigger** (about 665 MB instead of 610) for the graphical page's
+  engine and for apfs-fuse.
+
 ## Limits of building Anathema on the hard disk
 
 - **It is research.** Anathema itself states that on real PCs it has reached
@@ -478,6 +508,10 @@ precise than reading the output of `lspci`/`dmesg`, but:
 - on laptops with SOF audio the HDA codec is visible only if the classic
   HDA driver manages to load (the ISO forces it with
   `snd_intel_dspcfg dsp_driver=1`, not verified on real hardware);
+- the monitor cable on NVIDIA Turing cards (GTX 16, RTX 20, line "Monitor on the
+  NVIDIA card") is read from the registers left by the card's firmware or from its
+  VBIOS: never tried on a real PC; when it is not certain it says so. It is
+  detection only: the ISO has no NVIDIA driver for macOS 27;
 - CFG Lock can be read only on real Intel CPUs, not in a virtual machine;
 - when the probe and HackMate disagree but the data is not certain, the
   probe does **not** correct: it notes it in the report. The corrections

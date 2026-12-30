@@ -280,6 +280,36 @@ non lo sostituisce e non lo modifica.
   prova; **non provato su un PC reale con Tahoe**: l'audio vero non si può
   sentire qui.
 
+## Limiti dell'interfaccia grafica e dell'installatore grafico (dalla 1.14)
+
+- **Mai provati su un PC vero.** L'interfaccia grafica, l'installazione automatica
+  e l'installatore grafico sono stati provati solo in macchina virtuale (QEMU),
+  nella live vera ma con un computer finto e con la scrittura del disco finta.
+  L'installazione accanto agli altri sistemi è stata provata fino alla scrivania di
+  macOS 27, sempre in QEMU, su dischi Windows, macOS e Linux finti.
+- **La pagina si disegna senza accelerazione** (WebKitGTK, anche con `nomodeset`):
+  su un PC vecchio può essere lenta. Se non parte, si resta nella guida testuale,
+  che fa tutto quello che fa la grafica.
+- **Alcune cose restano nella guida testuale**: la costruzione di macOS 27 sul
+  disco (quando non è già pronto sulla chiavetta), la preparazione di una
+  partizione EFI nuova e il controllo completo dell'assistenza.
+- **Metal acceso di base** dove la scrivania con Metal è stata vista, anche solo
+  nel simulatore (per esempio la UHD 630 `3E92`): si spegne in «Impostazioni
+  installazione».
+- **Accanto agli altri sistemi**: solo dischi GPT; con BitLocker Windows può
+  chiedere la chiave di ripristino; niente RAID/RST né dischi a settori da 4K. Un
+  aggiornamento di Anathema che riscrive `\EFI\BOOT\BOOTX64.EFI` non troverebbe il
+  caricatore in `\anathema\`.
+- **Terminale**: è una shell di root, i comandi possono cancellare dati.
+  **«Apri il disco di macOS»** usa apfs-fuse in sola lettura: mai provato con un
+  macOS installato su un PC vero (volume sigillato); un disco cifrato con FileVault
+  non si apre. La scrittura (con la parola SCRIVI) cambia un file alla volta e solo
+  nei volumi che lo strumento accetta.
+- **La voce nel menu di avvio** si chiama «macOS 27 Golden Gate» per i dischi
+  installati con la 1.14; quelli installati prima restano «macOS 27 (Anathema)».
+- **La ISO è più grande** (circa 665 MB invece di 610) per il motore della pagina
+  grafica e per apfs-fuse.
+
 ## Limiti della costruzione di Anathema sul disco fisso
 
 - **È ricerca.** Anathema stesso dichiara che su PC reali è arrivato alla
@@ -492,6 +522,10 @@ più precisa della lettura dell'output di `lspci`/`dmesg`, ma:
 - sui portatili con audio SOF il codec HDA è visibile solo se il driver
   HDA classico riesce a caricarsi (la ISO lo forza con
   `snd_intel_dspcfg dsp_driver=1`, non verificato su hardware reale);
+- il cavo del monitor sulle NVIDIA Turing (GTX 16, RTX 20, riga «Monitor sulla
+  NVIDIA») si legge dai registri lasciati dal firmware della scheda o dalla sua
+  VBIOS: mai provato su un PC vero; se non è sicuro lo dice. È solo il
+  riconoscimento: nella ISO non c'è un driver NVIDIA per macOS 27;
 - CFG Lock è leggibile solo su CPU Intel reali e non in macchina virtuale;
 - quando la sonda e HackMate sono in disaccordo ma il dato non è certo,
   la sonda **non** corregge: lo annota nel rapporto. Le correzioni
