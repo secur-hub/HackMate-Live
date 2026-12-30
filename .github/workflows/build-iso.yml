@@ -54,6 +54,7 @@ jobs:
         run: |
           for f in build.sh scripts/*.sh config/*.sh config/initramfs-init \
                    rootfs-overlay/usr/local/bin/* rootfs-overlay/usr/local/lib/hackmate-live/i18n.sh; do
+            head -n 1 "$f" | grep -q python && { python3 -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" "$f"; continue; }      # es. hml-macos-scrivi
             sh -n "$f"
           done
       - name: Test (guida, rete e chiavette, sonda hardware)
