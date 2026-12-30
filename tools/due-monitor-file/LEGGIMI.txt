@@ -1,0 +1,26 @@
+PROVA «DUE MONITOR», PC FISSO CON HD 530. Vale per un avvio solo. Solo per questo PC.
+
+I due file si chiamano tutti e due xkc-try.bin. Se ne prova uno per volta:
+  1-ytile                   da provare per primo
+  2-ytile-e-due-monitor     solo se con il primo i due monitor non vanno ancora
+
+Prima: qualcuno davanti al PC, la chiavetta di HackMate a portata di mano, i lavori salvati.
+Non si toccano xkc.bin, xkernel e xargs.txt.
+
+METTERLA (in macOS 27, nel Terminale)
+  1. diskutil list                     trova la partizione EFI del disco interno, per esempio disk0s1
+  2. sudo mkdir -p /Volumes/EFI-prova && sudo mount -t msdos /dev/disk0s1 /Volumes/EFI-prova
+  3. shasum -a 256 /Volumes/EFI-prova/anathema/xkc.bin      deve essere quello scritto in IMPRONTE.txt alla riga «PC»
+  4. df -h /Volumes/EFI-prova          devono esserci almeno 45 MB liberi
+  5. sudo cp 1-ytile/xkc-try.bin /Volumes/EFI-prova/anathema/xkc-try.bin
+  6. shasum -a 256 /Volumes/EFI-prova/anathema/xkc-try.bin  uguale a IMPRONTE.txt
+  7. sudo umount /Volumes/EFI-prova
+  8. spegni il PC, collega tutti e due i monitor, accendi.
+
+CHE COSA GUARDARE: la schermata di accesso e la scrivania sui due monitor, per almeno 5 minuti.
+
+TOGLIERLA
+  Non serve fare niente: al riavvio dopo parte da sola la versione di sempre.
+  Se lo schermo resta nero o si blocca per più di 5 minuti: tieni premuto il tasto di accensione fino allo spegnimento,
+  stacca un monitor, riaccendi. Il file resta nella EFI come xkc-tried.bin: non si usa, si può cancellare.
+  Se si cambia idea prima di riavviare: sudo rm /Volumes/EFI-prova/anathema/xkc-try.bin
