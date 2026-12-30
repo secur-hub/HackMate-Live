@@ -1327,6 +1327,8 @@ def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, a
         extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
+    if audio == "ioaudiohda" and plan.get("audio_hdmi") is False:
+        extra["HML_AUDIO_HDMI"] = "0"   # H8: IOAudioHDA senza l'audio del monitor (-iahdanohdmi), per esempio sui NUC8 BE
     if opengl:
         extra["HML_GL"] = "1"           # l'OpenGL si prepara scaricando da Apple: qui le licenze servono sempre
     if lap:

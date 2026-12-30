@@ -469,6 +469,27 @@ cpu_caricatore() {  # cpu_caricatore IMMAGINE[@@OFFSET]: \anathema\xargs.txt sec
 	rm -f "$W/xargs-cpu.tmp"
 	echo "processori: $v"; echo "xargs.txt: $new"
 }
+xargs_audio_hdmi() {  # xargs_audio_hdmi RIGA 0|1: la stessa riga con (0) o senza (1) -iahdanohdmi, una volta sola
+	printf '%s' "$1" | awk -v off="$2" '{
+		out = ""
+		for (i = 1; i <= NF; i++) { if ($i == "-iahdanohdmi") continue; out = out (out == "" ? "" : " ") $i }
+		if (off == "0") out = out (out == "" ? "" : " ") "-iahdanohdmi"
+		printf "%s", out
+	}'
+}
+audio_hdmi_caricatore() {  # audio_hdmi_caricatore IMMAGINE: H8, l'audio del monitor di IOAudioHDA secondo HML_AUDIO_HDMI
+	local cur new
+	case ${HML_AUDIO_HDMI:-} in "") return 0 ;; 0|1) ;; *) echo "HML_AUDIO_HDMI: vuoto, 0 (spento) o 1"; return 2 ;; esac
+	cur=$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -) || { echo "xargs.txt non letto"; return 1; }
+	new=$(xargs_audio_hdmi "$cur" "$HML_AUDIO_HDMI")
+	if [ "$new" != "$cur" ]; then
+		printf '%s' "$new" >"$W/xargs-audio.tmp"
+		MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-audio.tmp" ::/anathema/xargs.txt || return 1
+		rm -f "$W/xargs-audio.tmp"
+		[ "$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -)" = "$new" ] || { echo "xargs.txt riletto diverso"; return 1; }
+	fi
+	echo "audio del monitor (HDMI): $([ "$HML_AUDIO_HDMI" = 0 ] && echo "spento (-iahdanohdmi)" || echo acceso)"
+}
 tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di rete passeggero non ferma tutto
 	local n
 	for n in 1 2 3; do
@@ -824,6 +845,11 @@ if [ "$FASE" = intel ]; then
 	}
 	attrezzi_copia || log "ATTENZIONE: mancano mtools, zstd o python3 e non si riesce a installarli"
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
+	# H8: con IOAudioHDA l'audio del monitor si può spegnere (HML_AUDIO_HDMI=0 → -iahdanohdmi negli argomenti di avvio);
+	# vale anche per un caricatore preso dal corredo, perché si cambia qui, dopo
+	if [ "$(audio_nome)" = ioaudiohda ] && [ -n "${HML_AUDIO_HDMI:-}" ]; then
+		passo intel-audio-hdmi audio_hdmi_caricatore "$M/stick/stick.img" || exit 5
+	fi
 	# Metal: i pezzi si preparano qui e restano in $W/metal finché non si scrive un disco. Se non riesce, i driver dello
 	# schermo appena aggiunti valgono lo stesso (come senza Metal).
 	metal=0; esito=0
@@ -850,6 +876,7 @@ if [ "$FASE" = intel ]; then
 	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\nattesa=%s\npatch=%s\n' \
 		"${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" \
 		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" "${attesa:-sconosciuta}" "$(patch_nomi)" >"$M/intel.txt"      # il corredo vale solo con le stesse patch
+	[ "$(audio_nome)" != ioaudiohda ] || [ "${HML_AUDIO_HDMI:-}" != 0 ] || echo "audio_hdmi=0" >>"$M/intel.txt"
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0

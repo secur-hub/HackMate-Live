@@ -602,6 +602,7 @@ class AnathemaScreen(StepScreen):
         "importa-download": ("download della tua copia", "downloading your copy"),
         "copia-versione": ("versione di Anathema della copia", "Anathema version of the copy"),
         "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
+        "intel-audio-hdmi": ("audio del monitor (HDMI) nel caricatore", "monitor audio (HDMI) in the loader"),
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
         "usb-password": ("password per entrare in macOS", "password to log in to macOS"),
@@ -1567,6 +1568,13 @@ class AnathemaScreen(StepScreen):
                                "video esterna.",
                                f"Sound: I found {codec} and add it by myself, for speakers, headphones and the external "
                                "video output.") if plan.get("laptop") else
+                             L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre "
+                               "(cuffie e casse). L'audio del monitor (HDMI) su questo computer resta spento: in prova "
+                               "faceva chiudere la sessione aprendo le impostazioni del suono.",
+                               f"Sound: I found {codec} and add it by myself, for the motherboard's jacks (headphones "
+                               "and speakers). The monitor's audio (HDMI) stays off on this computer: in tests it "
+                               "closed the session when the sound settings were opened.")
+                             if plan.get("audio_hdmi") is False else
                              L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
                                "l'HDMI del monitor.",
                                f"Sound: I found {codec} and add it by myself, for the motherboard's jacks and the "

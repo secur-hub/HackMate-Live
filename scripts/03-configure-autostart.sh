@@ -29,7 +29,7 @@ done
 # audio (HML_AUDIO=ioaudiohda): la correzione di IOAudioHDA e lo script che lo compila sul PC (solo sorgenti nostri;
 # IOAudioHDA si scarica da GitHub quando serve)
 cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \
-	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/ioaudiohda-realtek-coef.patch" \
+	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/ioaudiohda-realtek-coef.patch" "$SRC/tools/ricerca-igpu/ioaudiohda-senza-hdmi.patch" \
 	"$SRC/tools/ricerca-igpu/audio-hdmi.py" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$SRC/tools/ricerca-igpu/diritti-amfi" "$I/"
 # OpenGL accelerato Intel (facoltativo): lo script (la correzione anathema-media-x86.patch è già copiata con Metal)

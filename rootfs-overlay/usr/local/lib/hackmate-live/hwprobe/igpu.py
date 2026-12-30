@@ -248,6 +248,10 @@ KBL_DESKTOP = {"1912": "HD 530", "5912": "HD 630"}
 # GT3) c'è nell'elenco del driver di Tahoe; alla UHD 620 (3EA9, GT2, 24 EU) HMLGraficaIntel dà l'identità della UHD 630
 # GT2 dei Mac mini 2018 (3E9B, gli stessi 24 EU), come fanno WhateverGreen e Dortania per le UHD 620 dei Coffee Lake-U.
 CFL_NUC = {"3ea5": "Iris Plus 655", "3ea9": "UHD 620"}
+# H8: sui NUC8 BE (HDMI attraverso l'LSPCON) l'audio del monitor con IOAudioHDA resta spento di base (-iahdanohdmi): su un
+# NUC8 vero con la 3EA9 presentata come 3E9B aprire Impostazioni → Suono fa cadere WindowServer, e lì l'HDMI non si usa.
+# Le prese della scheda (cuffie davanti) restano. Da rimettere a True quando il crash è capito.
+LSPCON_AUDIO_HDMI = False
 # Memoria riservata dal BIOS che vuole ogni piattaforma dei driver di Tahoe, in MB («TOTAL STOLEN» di WhateverGreen,
 # FAQ.IntelHD): se è meno, il driver dello schermo si ferma con un panic appena parte (visto nel simulatore, 0x59160000).
 PLATFORM_MB = {"": 58, "59120000": 39, "59160000": 35}
@@ -396,6 +400,7 @@ def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD", stolen_mb: int | 
     metal = METAL_TESTED.get(dev, "never")
     if dev in CFL_NUC and not laptop:            # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
         return {"model": "cfl", "platform": "", "hdmi": "no", "name": CFL_NUC[dev], "laptop": False,
+                "audio_hdmi": LSPCON_AUDIO_HDMI,
                 "simulated": True, "metal": metal, **driver_memory("", stolen_mb)}
     if dev in KBL_DESKTOP and not laptop:
         return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],

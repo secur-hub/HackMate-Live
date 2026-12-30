@@ -725,6 +725,17 @@ class IntelDrivers(Build):
     FRIEND = dict(PLAN, hdmi="CD", network="re", network_id="10ec:8168", audio="ioaudiohda",
                   audio_codec="Realtek ALC887")
 
+    def test_hdmi_audio_off_only_where_the_plan_says_so(self):
+        """H8: on a NUC8 BE (plan audio_hdmi False) IOAudioHDA gets HML_AUDIO_HDMI=0; nowhere else, not with AnathemaHDA."""
+        nuc = dict(self.PLAN, model="cfl", platform="", hdmi="no", name="UHD 620", audio="ioaudiohda",
+                   audio_codec="Realtek ALC235", audio_hdmi=False)
+        for plan, audio, want in ((nuc, "ioaudiohda", "0"), (nuc, "anathemahda", None), (nuc, "", None),
+                                  (self.FRIEND, "ioaudiohda", None), (dict(nuc, audio_hdmi=True), "ioaudiohda", None)):
+            self.popen.clear()
+            ok, msg = hana.start_intel(plan, network="1", licenses=True, audio=audio)
+            self.assertTrue(ok, msg)
+            self.assertEqual(self.popen[0][1]["env"].get("HML_AUDIO_HDMI"), want, (plan.get("audio_hdmi"), audio))
+
     def test_plan_puts_network_and_sound_by_itself(self):
         """intel_plan(): the network driver from the PCI IDs and the sound driver from the codec, no questions."""
         from hwprobe import igpu

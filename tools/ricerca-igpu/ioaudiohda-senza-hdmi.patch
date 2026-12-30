@@ -1,0 +1,71 @@
+Correzione di IOAudioHDA: l'audio HDMI/DisplayPort si spegne con l'argomento di avvio -iahdanohdmi (HackMate, H8, 30/12/2026).
+
+Provenienza: IOAudioHDA 2.0.0 di chris1111 (github.com/chris1111/IOAudioHDA, commit 69160c3, GPL-3.0), file
+IOAudioHDA/IOAudioHDAHDMI.cpp, dopo ioaudiohda-grafica.patch, ioaudiohda-hdmi-prima.patch e ioaudiohda-realtek-coef.patch;
+questa modifica ha la stessa licenza (GPL-3.0). Il codice è nostro.
+
+Cosa cambia: solo se fra gli argomenti di avvio c'è -iahdanohdmi (in \anathema\xargs.txt), IOAudioHDA
+- non crea nessuna uscita HDMI/DisplayPort (detectDigitalSinks dà zero, IOAudioHDAHDMI = «off by -iahdanohdmi»);
+- non tocca il codec audio della grafica Intel (enableIntelHDMICodec non accende i suoi piedini);
+- non aspetta il driver della grafica (IOAudioHDAGraphicsWait = «no wait: HDMI off by -iahdanohdmi»).
+Restano le prese del codec analogico (e il suo S/PDIF, se c'è). Senza l'argomento non cambia niente.
+Serve per il NUC8 BE di un amico (UHD 620 3EA9 presentata come 3E9B, HDMI attraverso l'LSPCON), dove aprire il pannello
+Suono fa cadere WindowServer e l'audio del monitor non si usa.
+
+Si applica dopo le altre tre con: git -C SORGENTE_DI_IOAUDIOHDA apply ioaudiohda-senza-hdmi.patch (ioaudiohda-compila.sh
+lo fa da solo se il file c'è; le righe prima di «diff --git» sono ignorate da git apply).
+
+diff --git a/IOAudioHDA/IOAudioHDAHDMI.cpp b/IOAudioHDA/IOAudioHDAHDMI.cpp
+index a7d3a3c..b4a6a93 100644
+--- a/IOAudioHDA/IOAudioHDAHDMI.cpp
++++ b/IOAudioHDA/IOAudioHDAHDMI.cpp
+@@ -16,6 +16,7 @@
+ #include <IOKit/graphics/IOFramebuffer.h>
+ #include <IOKit/pci/IOPCIDevice.h>
+ #include <libkern/libkern.h>
++#include <pexpert/pexpert.h>
+ 
+ #define LOG(fmt, ...) IOLog("IOAudioHDA: " fmt "\n", ##__VA_ARGS__)
+ 
+@@ -24,7 +25,21 @@
+ // HDMI / DisplayPort pins with a display connected. The graphics driver tells the codec when a
+ // display is there (presence) and gives it the display's description (ELD: name, HDMI or DP).
+ // Only pins with a display at start get a device. Publishes IOAudioHDAHDMI.
++// HackMate (H8): -iahdanohdmi turns the display audio off. The HDMI / DisplayPort codec of the graphics is left as
++// the firmware set it, no display output is made, and the wait for the graphics driver is skipped: only the jacks of
++// the analog codec remain (and their S/PDIF, if any).
++static bool hdmiTurnedOff() {
++    char dummy[8];
++    return PE_parse_boot_argn("-iahdanohdmi", dummy, sizeof(dummy));
++}
++
+ int IOAudioHDAController::detectDigitalSinks(hda::DigitalSink *sinks) {
++    if (hdmiTurnedOff()) {
++        setProperty("IOAudioHDAHDMI", "off by -iahdanohdmi: no HDMI / DisplayPort output");
++        LOG("HDMI / DisplayPort audio off by -iahdanohdmi");
++        numMirrorPins = 0;
++        return 0;
++    }
+     int count = 0;
+     char summary[512] = "";
+     for (uint32_t c = 0; c < numCodecs; c++) {
+@@ -194,6 +209,7 @@ bool IOAudioHDAController::showIntelDisplayPins(uint32_t address, uint32_t node,
+ }
+ 
+ void IOAudioHDAController::enableIntelHDMICodec(uint32_t address, uint32_t vendorID) {
++    if (hdmiTurnedOff()) return;          // H8: the display codec stays as the firmware left it
+     uint32_t node = intelVendorNode(vendorID);
+     uint32_t before = 0, after = 0;
+     if (!node || !showIntelDisplayPins(address, node, &before, &after)) return;
+@@ -771,6 +787,11 @@ void IOAudioHDAController::prepareHDMIStream(int group) {
+ // Published as IOAudioHDAGraphicsWait.
+ bool IOAudioHDAController::waitForIntelGraphics() {
+     if (graphicsWaitDone) return false;
++    if (hdmiTurnedOff()) {                 // H8: no display audio, nothing to wait for
++        graphicsWaitDone = true;
++        setProperty("IOAudioHDAGraphicsWait", "no wait: HDMI off by -iahdanohdmi");
++        return false;
++    }
+     // pciVendor is only set by startHardware(), which runs after this wait: read it here.
+     if (!pciDevice || pciDevice->configRead16(kIOPCIConfigVendorID) != 0x8086) {
+         graphicsWaitDone = true;
