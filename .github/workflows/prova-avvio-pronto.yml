@@ -8,8 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       app_dopo:
-        description: "id del giro di prova-programmi-windows con l'app nuova (artifact programmi-windows e programmi-nostri)"
-        required: true
+        description: "id del giro di prova-programmi-windows con l'app nuova (vuoto = l'app si costruisce qui, sul Mac della misura)"
+        required: false
+        default: ""
       app_prima:
         description: "id del giro con l'app di prima (di base F39, 52757840043)"
         required: false
@@ -33,18 +34,41 @@ permissions:
 
 env:
   GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "1.0"
+  UNITO_DA: "52749995713"         # come prova-programmi-windows
+  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
 
 jobs:
-  misura:
-    runs-on: ${{ inputs.macchina }}
-    timeout-minutes: 180
+  nostri:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Le due app e i programmi nostri
+      - name: Programmi di prova e strumento.exe
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl > /dev/null
+          bash tools/programmi-windows/prove/compila.sh nostri
+          shellcheck -S warning -e SC2034 tools/programmi-windows/prove/pronto/misura.sh; python3 -m py_compile tools/programmi-windows/prove/pronto/riassunto.py
+      - uses: actions/upload-artifact@v4
+        with: { name: pronto-nostri, path: nostri, retention-days: 7 }
+
+  misura:
+    needs: nostri
+    runs-on: ${{ inputs.macchina }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: pronto-nostri, path: nostri }
+      - name: Le due app
         run: |
           for i in 1 2 3 4; do gh run download "${{ inputs.app_prima }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
-          for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
-          for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-nostri -D nostri && break; rm -rf nostri; sleep $((i * 20)); done
+          if [ -n "${{ inputs.app_dopo }}" ]; then for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
+          else   # l'app di questo ramo, costruita qui con lo stesso motore (anche su Apple Silicon si costruisce per Intel)
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+            for i in 1 2 3 4; do gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done
+            bash tools/programmi-windows/costruisci.sh unito nostri/strumento.exe "$VERSIONE" dopo > costruzione.txt 2>&1 || { tail -40 costruzione.txt; exit 1; }; tail -5 costruzione.txt
+          fi
           ls -l prima dopo nostri
       - name: Misure
         run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni }}" "${{ inputs.programmi }}"
