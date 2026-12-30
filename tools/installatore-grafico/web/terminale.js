@@ -380,7 +380,7 @@
       this._cursoreVisto = this.y;
       // si resta in fondo se la persona non è salita a rileggere (le righe uscite in alto allungano la pagina già
       // durante la lettura dei dati, prima di questo disegno: per questo conta «segui», aggiornato dallo scorrimento)
-      if (this.segui) this.el.scrollTop = this.el.scrollHeight;
+      if (this.segui) { this.el.scrollTop = this.el.scrollHeight; this._mioScroll = this.el.scrollTop; }
     }
     _classi(a, span) {
       let fg = a.fg, bg = a.bg;
@@ -439,6 +439,9 @@
       this.el.addEventListener("focus", () => this.fuoco());
       this.segui = true;
       this.el.addEventListener("scroll", () => {
+        // lo scorrimento fatto da noi arriva come evento dopo: intanto possono essere uscite altre righe, e sembrerebbe
+        // che la persona sia salita. Conta solo uno scorrimento diverso dal nostro.
+        if (Math.abs(this.el.scrollTop - (this._mioScroll ?? -99)) < 2) return;
         this.segui = this.el.scrollHeight - this.el.clientHeight - this.el.scrollTop < (this.ch || 17) * 1.5;
       }, { passive: true });
       this.tastiera.addEventListener("focus", () => this.el.classList.add("attivo"));
@@ -463,7 +466,7 @@
         this._ro.observe(this.el);
       }
     }
-    _manda(s) { this.segui = true; this.el.scrollTop = this.el.scrollHeight; if (this.chiamate.dati) this.chiamate.dati(s); }
+    _manda(s) { this.segui = true; this.el.scrollTop = this.el.scrollHeight; this._mioScroll = this.el.scrollTop; if (this.chiamate.dati) this.chiamate.dati(s); }
     _tasto(ev) {
       ev.stopPropagation();
       if (ev.isComposing || ev.key === "Dead" || ev.key === "Process") return;

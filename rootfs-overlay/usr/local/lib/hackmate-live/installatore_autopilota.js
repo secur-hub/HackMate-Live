@@ -211,6 +211,9 @@
     await dorme(PAUSA);
     await batti("ls -la /mnt/macos 2>&1 | head; grep -c fuse /proc/mounts\n");
     await dorme(PAUSA);
+    const sc = window.HML && HML.TERM && HML.TERM.attiva() && HML.TERM.attiva().schermo;
+    if (sc) segna(`terminale: ${sc.colonne}x${sc.righe}, riga ${sc.ch.toFixed(2)} px, finestra ${sc.el.clientHeight} px, ` +
+                  `dal fondo ${sc.el.scrollHeight - sc.el.clientHeight - sc.el.scrollTop} px, segui ${sc.segui}`);
     await clic('[data-term="nuovo"]', 3000);
     await batti("echo secondo terminale; tty\n");
     await dorme(PAUSA);

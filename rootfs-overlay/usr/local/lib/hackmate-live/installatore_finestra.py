@@ -119,6 +119,8 @@ def main() -> int:
             WebKit2.UserScriptInjectionTime.END, None, None))
         log("pilota automatico acceso (prova)")
     st = view.get_settings()
+    if os.environ.get("HML_INSTALLATORE_AUTO") == "1" and hasattr(st, "set_enable_write_console_messages_to_stdout"):
+        st.set_enable_write_console_messages_to_stdout(True)     # le righe «[pilota]» nel registro (e sulla seriale)
     st.set_enable_developer_extras(False)
     st.set_enable_smooth_scrolling(True)
     st.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
