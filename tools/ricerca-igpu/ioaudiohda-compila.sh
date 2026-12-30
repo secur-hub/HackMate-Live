@@ -73,6 +73,10 @@ fi
 if [ -f "$RICERCA/ioaudiohda-realtek-coef.patch" ]; then
 	git -C "$B" apply "$RICERCA/ioaudiohda-realtek-coef.patch" && echo "patch: ioaudiohda-realtek-coef.patch"
 fi
+# H8: -iahdanohdmi fra gli argomenti di avvio spegne l'audio HDMI/DisplayPort (solo le prese analogiche); se manca la si salta
+if [ -f "$RICERCA/ioaudiohda-senza-hdmi.patch" ]; then
+	git -C "$B" apply "$RICERCA/ioaudiohda-senza-hdmi.patch" && echo "patch: ioaudiohda-senza-hdmi.patch"
+fi
 grep -q isIntelDisplayController "$B/IOAudioHDA/IOAudioHDAHDMI.cpp" || { echo "correzione non applicata"; exit 4; }
 
 # le opzioni di build.tool (Xcode), con -target al posto di xcrun; xnu_trap.h e i distruttori statici in __mod_term_func
