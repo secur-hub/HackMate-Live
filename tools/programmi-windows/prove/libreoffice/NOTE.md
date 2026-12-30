@@ -59,3 +59,48 @@ Workflow `prova-libreoffice-f37.yml` (parte a ogni push di `prova/f37a`), script
 - Per F37b: il caso da correggere è «catch dentro un catch nella stessa funzione» con `__CxxFrameHandler4` (handler4.c):
   lo srotolamento verso un try della stessa funzione non deve eseguire la pulizia di `call_catch_block4` del catch ancora
   attivo (o deve farla una volta sola). Da guardare anche except.c (`call_catch_block`, FH3) per lo stesso caso.
+
+## CAUSA TROVATA (30/12, run 52713858796, job «unito 25.8.7» con registro +seh)
+
+**È un difetto di `__C_specific_handler` in ntdll di Wine 11.23, già corretto a monte**: commit di Wine
+`5981c270876f88ce405791b54391e8391bca696e` (Jacek Caban, 14/12/2026) «ntdll: Stop at the target __except record when unwinding
+in __C_specific_handler», dentro `wine-12.0-rc3`. Toglie anche quattro `todo_wine` dai test di ntdll. Diff: 3 righe uguali per
+x86_64, arm64ec e arm64 in `dlls/ntdll/unwind.c`:
+
+```c
+-            if (table->ScopeRecord[i].JumpTarget) continue;
++            if (table->ScopeRecord[i].JumpTarget)
++            {
++                if (dispatch->TargetPc == base + table->ScopeRecord[i].JumpTarget) break;
++                continue;
++            }
+```
+
+Come succede, passo per passo (registro del filo 00f8):
+1. LibreOffice entra in un `catch` (FH4): `call_catch_block4` di `vcruntime140_1` di Wine registra il frame `DD330`.
+2. Nel catch fa `throw;` (rilancio). Il filtro `cxx_rethrow_filter` risponde EXECUTE_HANDLER e Wine srotola fino al
+   `__EXCEPT_CTX` interno di `call_catch_block4` (target 0x28e0 nella DLL).
+3. In `vcruntime140_1.dll` di Gcenx (compilata con clang) la tabella degli scope di `call_catch_block4` è:
+   ```
+   0 begin 0x27e8 end 0x27f8 handler 0x2a10 target 0x28e0   (__EXCEPT interno)
+   1 begin 0x27e8 end 0x27f8 handler 0x29a0 target 0        (__FINALLY esterno, primo pezzo)
+   2 begin 0x28e0 end 0x2995 handler 0x29a0 target 0        (__FINALLY esterno, secondo pezzo: il corpo dell'except)
+   ```
+   Il `__C_specific_handler` di Wine 11.23 salta la riga 0 senza guardare che il suo target è proprio quello dello
+   srotolamento, e alla riga 1 controlla solo se il target sta nel suo intervallo (no: sta nella riga 2) → **esegue il
+   `__FINALLY` esterno troppo presto**: `cxx_catch_cleanup` → `__CxxUnregisterExceptionObject(DD330)` con `rethrow` ancora
+   FALSE → **distrugge l'oggetto eccezione** (`__DestructExceptionObject`) e toglie il frame.
+4. Poi il corpo dell'except rilancia l'eccezione (con l'oggetto già distrutto); un catch più esterno la prende; lo
+   srotolamento ripassa per lo stesso frame e il `__FINALLY` gira una seconda volta → lista vuota:
+   Wine originale legge l'indirizzo 8 in `_FindAndUnlinkFrame`; il nostro motore (patch 37) scrive «already unregistered»
+   e poi LibreOffice usa l'oggetto distrutto (`read access to FFFFFFFFFFFFFFFF`) o si blocca.
+
+Perché le librerie di LibreOffice lo fanno partire: `vcruntime140_1.dll` di Wine importa `__C_specific_handler` da
+`vcruntime140.dll`. Con `vcruntime140=n,b` si usa il `vcruntime140` di Microsoft che l'MSI di LibreOffice mette in
+`system32`, e il suo `__C_specific_handler` è quello giusto. Con quello di Wine si inoltra a ntdll (difettoso).
+
+**Per F37b:** portare il commit 5981c27 nel motore (patch nuova in ntdll, 12 righe). Probabilmente la patch 37
+(`msvcrt-eccezione-gia-tolta`) curava lo stesso difetto visto dal servizio di installazione di Office: con 5981c27 si può
+provare a toglierla (o lasciarla come rete di sicurezza). Prova minima senza LibreOffice: un programma nostro con
+`try { try { throw 1; } catch (...) { throw; } } catch (...) {}` compilato con MSVC FH4 o con clang-cl `/EHsc` (x64).
+La DLL `vcruntime140_1.dll` del motore va rifatta? No: il difetto è in ntdll, basta `ntdll.dll` corretta.
