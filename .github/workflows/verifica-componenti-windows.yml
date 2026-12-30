@@ -1,0 +1,79 @@
+name: verifica-componenti-windows
+
+# Il catalogo dei componenti gratuiti di Microsoft per «Programmi Windows» (tools/programmi-windows/componenti).
+#   controlli          a ogni push: catalogo, script con un Wine finto (su Linux e su macOS), niente di Microsoft nella cartella
+#   verifica-catalogo  a mano, o con «[verifica]» nel messaggio del commit: scarica ogni file dal suo indirizzo, confronta
+#                      dimensione e impronta sha256 e lo cancella subito. Non installa niente, non accetta licenze e non carica
+#                      niente: nessun file di Microsoft finisce in artifact, cache o registri (si controlla alla fine).
+# Le prove che installano davvero i componenti stanno in prova-componenti-windows (ramo prova/f32c), con licenze_microsoft=AGREE.
+on:
+  push:
+    branches: [prova/f32a]
+    paths: [".github/workflows/verifica-componenti-windows.yml", "tools/programmi-windows/componenti/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verifica-componenti-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  controlli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools gcab shellcheck > /dev/null
+      - name: Script
+        run: |
+          C=tools/programmi-windows/componenti
+          shellcheck -S warning $C/*.sh $C/prove/*.sh $C/prove/finto/wine; for f in $C/*.sh $C/prove/*.sh; do bash -n "$f"; done
+          node --check $C/piano.js
+      - name: Catalogo
+        if: always()
+        run: python3 -I tools/programmi-windows/componenti/prove/prova-catalogo.py
+      - name: Script con un Wine finto
+        if: always()
+        run: bash tools/programmi-windows/componenti/prove/prova-script.sh
+
+  controlli-mac:    # le stesse prove degli script con il bash 3.2, osascript e bsdtar di macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script con un Wine finto
+        run: |
+          sw_vers | tr '\n' ' '; /bin/bash --version | head -1
+          C=tools/programmi-windows/componenti
+          osascript -l JavaScript $C/piano.js $C/catalogo.json piano essenziali dotnet | cut -d"$(printf '\037')" -f1-3 | grep '^C'
+          PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash $C/prove/prova-script.sh
+
+  verifica-catalogo:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verifica]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools > /dev/null
+      - name: Le ultime versioni di .NET 8 Desktop Runtime (solo per sapere se il catalogo è indietro)
+        run: |
+          curl -fsSL https://builds.dotnet.microsoft.com/dotnet/release-metadata/8.0/releases.json \
+            | jq -r '.["latest-release"] as $l | .releases[] | select(.["release-version"] == $l) | .windowsdesktop.files[]
+                     | select(.rid == "win-x86" or .rid == "win-x64") | select(.name | endswith(".exe")) | "\(.rid) \(.url) sha512=\(.hash)"' | tee net8.txt
+      - name: Scarica, confronta, cancella
+        run: |
+          C=tools/programmi-windows/componenti; X=()
+          if [ -f $C/prove/scopri.txt ]; then cat $C/prove/scopri.txt > scopri.txt; cut -d' ' -f2 net8.txt >> scopri.txt; X=(--scopri scopri.txt); fi
+          python3 -I $C/verifica-catalogo.py $C/catalogo.json --elenca --esito esito.json "${X[@]}"
+      - name: Nessun file di Microsoft rimasto qui
+        if: always()
+        run: |
+          find . -path ./.git -prune -o -type f \( -iname '*.exe' -o -iname '*.cab' -o -iname '*.msi' -o -iname '*.dll' -o -iname '*.nupkg' -o -iname '*.ttf' \) -print | grep . && exit 1
+          ls -la; echo "nessun file scaricato è rimasto"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: esito-verifica-catalogo, path: esito.json, retention-days: 30, if-no-files-found: ignore }

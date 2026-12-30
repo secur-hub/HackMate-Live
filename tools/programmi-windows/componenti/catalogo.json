@@ -1,0 +1,2489 @@
+{
+ "formato": 1,
+ "aggiornato": "2026-12-30",
+ "nota": "Nessun file di Microsoft è dentro questo deposito o dentro l'app: qui ci sono solo indirizzi e impronte. I file si scaricano dai server di Microsoft sul computer dell'utente, solo dopo che ha accettato le licenze. Le ricette vengono dalle informazioni di winetricks (https://github.com/Winetricks/winetricks, LGPL-2.1): non è stato copiato il codice.",
+ "cartelle": {
+  "32": "windows/syswow64",
+  "64": "windows/system32"
+ },
+ "esclusi": {
+  "cleartypefonts": "Calibri, Cambria, Consolas e gli altri caratteri ClearType si prendevano dal PowerPoint Viewer, che Microsoft non offre più (404 il 30/12/2026): si trova solo in archivi non ufficiali, quindi non c'è.",
+  "msxml4": "Microsoft ha tolto MSXML 4.0 dai suoi server (404 il 30/12/2026): non c'è.",
+  "vb6_kb290887": "Il pacchetto piccolo del runtime di Visual Basic 6 (VB6.0-KB290887-X86.exe) non c'è più sui server di Microsoft (404 il 30/12/2026): vb6run lo prende da Windows XP SP3."
+ },
+ "alias": {
+  "xaudio2_7": "xact",
+  "dotnet8desktop": "dotnetdesktop8",
+  "dotnet6desktop": "dotnetdesktop6",
+  "vcrun2015": "vcrun2022",
+  "vcrun2017": "vcrun2022",
+  "vcrun2019": "vcrun2022",
+  "d3dx11_43": "d3dx11",
+  "msvcp140": "vcrun2022"
+ },
+ "gruppi": {
+  "essenziali": {
+   "nome": {
+    "it": "Essenziali",
+    "en": "Essentials"
+   },
+   "descrizione": {
+    "it": "Visual C++ (tutte le versioni), D3DX9, d3dcompiler_47 e i caratteri core.",
+    "en": "All Visual C++ runtimes, D3DX9, d3dcompiler_47 and core fonts."
+   },
+   "componenti": [
+    "vcrun2005",
+    "vcrun2008",
+    "vcrun2010",
+    "vcrun2012",
+    "vcrun2013",
+    "vcrun2022",
+    "d3dx9",
+    "d3dcompiler_47",
+    "corefonts"
+   ]
+  },
+  "dotnet": {
+   "nome": {
+    "it": ".NET",
+    "en": ".NET"
+   },
+   "descrizione": {
+    "it": ".NET Framework 4.8 (toglie Wine Mono) e .NET Desktop Runtime 6 e 8.",
+    "en": ".NET Framework 4.8 (removes Wine Mono) and .NET Desktop Runtime 6 and 8."
+   },
+   "componenti": [
+    "dotnet48",
+    "dotnetdesktop6",
+    "dotnetdesktop8"
+   ]
+  }
+ },
+ "componenti": {
+  "vcrun2005": {
+   "nome": "Microsoft Visual C++ 2005 Redistributable",
+   "descrizione": {
+    "it": "Librerie di base dei programmi scritti con Visual C++ 2005 (msvcr80, msvcp80, mfc80).",
+    "en": "Runtime libraries for programs built with Visual C++ 2005 (msvcr80, msvcp80, mfc80)."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+    "nota": "Condizioni di licenza di Microsoft Visual C++ Redistributable: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "vcredist2005_x86.exe",
+     "url": "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE",
+     "sha256": "8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd",
+     "dimensione": 2710520,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "vcredist2005_x64.exe",
+     "url": "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x64.EXE",
+     "sha256": "4487570bd86e2e1aac29db2a1d0a91eb63361fcaac570808eb327cd4e0e2240d",
+     "dimensione": 3179000,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "atl80",
+      "msvcm80",
+      "msvcp80",
+      "msvcr80",
+      "vcomp"
+     ]
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2005_x86.exe",
+     "argomenti": [
+      "/q"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2005_x64.exe",
+     "argomenti": [
+      "/q"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msvcr80.dll",
+     "msvcp80.dll",
+     "mfc80.dll",
+     "mfc80u.dll",
+     "atl80.dll",
+     "msvcm80.dll",
+     "vcomp.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/winsxs/x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_*/msvcr80.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/winsxs/amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_*/msvcr80.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "vcrun2008": {
+   "nome": "Microsoft Visual C++ 2008 Redistributable",
+   "descrizione": {
+    "it": "Librerie di base dei programmi scritti con Visual C++ 2008 (msvcr90, msvcp90, mfc90).",
+    "en": "Runtime libraries for programs built with Visual C++ 2008 (msvcr90, msvcp90, mfc90)."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+    "nota": "Condizioni di licenza di Microsoft Visual C++ Redistributable: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "vcredist2008_x86.exe",
+     "url": "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe",
+     "sha256": "8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92",
+     "dimensione": 4483040,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "vcredist2008_x64.exe",
+     "url": "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe",
+     "sha256": "c5e273a4a16ab4d5471e91c7477719a2f45ddadb76c7f98a38fa5074a6838654",
+     "dimensione": 5211080,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "atl90",
+      "msvcm90",
+      "msvcp90",
+      "msvcr90",
+      "vcomp90"
+     ]
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2008_x86.exe",
+     "argomenti": [
+      "/q"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2008_x64.exe",
+     "argomenti": [
+      "/q"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msvcr90.dll",
+     "msvcp90.dll",
+     "mfc90.dll",
+     "mfc90u.dll",
+     "atl90.dll",
+     "msvcm90.dll",
+     "vcomp90.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/winsxs/x86_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_*/msvcr90.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/winsxs/amd64_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_*/msvcr90.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "vcrun2010": {
+   "nome": "Microsoft Visual C++ 2010 Redistributable",
+   "descrizione": {
+    "it": "Librerie di base dei programmi scritti con Visual C++ 2010 (msvcr100, msvcp100, mfc100).",
+    "en": "Runtime libraries for programs built with Visual C++ 2010 (msvcr100, msvcp100, mfc100)."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+    "nota": "Condizioni di licenza di Microsoft Visual C++ Redistributable: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "vcredist2010_x86.exe",
+     "url": "https://download.microsoft.com/download/5/B/C/5BC5DBB3-652D-4DCE-B14A-475AB85EEF6E/vcredist_x86.exe",
+     "sha256": "31d32fa39d52cac9a765a43660431f7a127eee784b54b2f5e2af3e2b763a1af8",
+     "dimensione": 5076456,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "vcredist2010_x64.exe",
+     "url": "https://download.microsoft.com/download/A/8/0/A80747C3-41BD-45DF-B505-E9710D2744E0/vcredist_x64.exe",
+     "sha256": "2fddbc3aaaab784c16bc673c3bae5f80929d5b372810dbc28649283566d33255",
+     "dimensione": 5677032,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "msvcp100",
+      "msvcr100",
+      "vcomp100",
+      "atl100"
+     ]
+    },
+    {
+     "fai": "togli_finti",
+     "dll": [
+      "msvcp100",
+      "msvcr100",
+      "vcomp100",
+      "atl100"
+     ],
+     "dove": [
+      "32",
+      "64"
+     ]
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2010_x86.exe",
+     "argomenti": [
+      "/q",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2010_x64.exe",
+     "argomenti": [
+      "/q",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msvcr100.dll",
+     "msvcp100.dll",
+     "mfc100.dll",
+     "mfc100u.dll",
+     "atl100.dll",
+     "vcomp100.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/msvcr100.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/msvcr100.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/syswow64/mfc100.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "vcrun2012": {
+   "nome": "Microsoft Visual C++ 2012 Redistributable",
+   "descrizione": {
+    "it": "Librerie di base dei programmi scritti con Visual C++ 2012 (msvcr110, msvcp110, mfc110).",
+    "en": "Runtime libraries for programs built with Visual C++ 2012 (msvcr110, msvcp110, mfc110)."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+    "nota": "Condizioni di licenza di Microsoft Visual C++ Redistributable: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "vcredist2012_x86.exe",
+     "url": "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe",
+     "sha256": "b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386",
+     "dimensione": 6554576,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "vcredist2012_x64.exe",
+     "url": "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe",
+     "sha256": "681be3e5ba9fd3da02c09d7e565adfa078640ed66a0d58583efad2c1e3cc4064",
+     "dimensione": 7186992,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "atl110",
+      "msvcp110",
+      "msvcr110",
+      "vcomp110"
+     ]
+    },
+    {
+     "fai": "togli_finti",
+     "dll": [
+      "msvcp110",
+      "msvcr110",
+      "vcomp110",
+      "atl110"
+     ],
+     "dove": [
+      "32",
+      "64"
+     ]
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2012_x86.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2012_x64.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msvcr110.dll",
+     "msvcp110.dll",
+     "mfc110.dll",
+     "mfc110u.dll",
+     "atl110.dll",
+     "vcomp110.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/msvcr110.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/msvcr110.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/syswow64/mfc110.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "vcrun2013": {
+   "nome": "Microsoft Visual C++ 2013 Redistributable",
+   "descrizione": {
+    "it": "Librerie di base dei programmi scritti con Visual C++ 2013 (msvcr120, msvcp120, mfc120).",
+    "en": "Runtime libraries for programs built with Visual C++ 2013 (msvcr120, msvcp120, mfc120)."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+    "nota": "Condizioni di licenza di Microsoft Visual C++ Redistributable: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "vcredist2013_x86.exe",
+     "url": "https://download.microsoft.com/download/0/5/6/056dcda9-d667-4e27-8001-8a0c6971d6b1/vcredist_x86.exe",
+     "sha256": "89f4e593ea5541d1c53f983923124f9fd061a1c0c967339109e375c661573c17",
+     "dimensione": 6510544,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "vcredist2013_x64.exe",
+     "url": "https://download.microsoft.com/download/0/5/6/056dcda9-d667-4e27-8001-8a0c6971d6b1/vcredist_x64.exe",
+     "sha256": "20e2645b7cd5873b1fa3462b99a665ac8d6e14aae83ded9d875fea35ffdd7d7e",
+     "dimensione": 7201032,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "atl120",
+      "msvcp120",
+      "msvcr120",
+      "vcomp120"
+     ]
+    },
+    {
+     "fai": "togli_finti",
+     "dll": [
+      "msvcp120",
+      "msvcr120",
+      "vcomp120",
+      "atl120"
+     ],
+     "dove": [
+      "32",
+      "64"
+     ]
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2013_x86.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    },
+    {
+     "fai": "esegui",
+     "file": "vcredist2013_x64.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msvcr120.dll",
+     "msvcp120.dll",
+     "mfc120.dll",
+     "mfc120u.dll",
+     "atl120.dll",
+     "vcomp120.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/msvcr120.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/msvcr120.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/syswow64/mfc120.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "vcrun2022": {
+   "nome": "Microsoft Visual C++ 2015-2022 Redistributable (v14)",
+   "descrizione": {
+    "it": "Librerie di base dei programmi scritti con Visual C++ 2015-2022 (vcruntime140, msvcp140, mfc140).",
+    "en": "Runtime libraries for programs built with Visual C++ 2015-2022 (vcruntime140, msvcp140, mfc140)."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/",
+    "nota": "Microsoft Visual C++ 2015-2022 Runtime: condizioni di licenza."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "vc_redist14_x86.exe",
+     "url": "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe",
+     "sha256": "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64",
+     "dimensione": 13953392,
+     "arch": "32",
+     "url_breve": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "vc_redist14_x64.exe",
+     "url": "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
+     "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+     "dimensione": 25635768,
+     "arch": "64",
+     "url_breve": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "concrt140",
+      "msvcp140",
+      "msvcp140_1",
+      "msvcp140_2",
+      "msvcp140_atomic_wait",
+      "msvcp140_codecvt_ids",
+      "vcamp140",
+      "vccorlib140",
+      "vcomp140",
+      "vcruntime140",
+      "vcruntime140_1"
+     ]
+    },
+    {
+     "fai": "togli_finti",
+     "dll": [
+      "concrt140",
+      "msvcp140",
+      "msvcp140_1",
+      "msvcp140_2",
+      "msvcp140_atomic_wait",
+      "msvcp140_codecvt_ids",
+      "vcamp140",
+      "vccorlib140",
+      "vcomp140",
+      "vcruntime140",
+      "vcruntime140_1"
+     ],
+     "dove": [
+      "32",
+      "64"
+     ]
+    },
+    {
+     "fai": "esegui",
+     "file": "vc_redist14_x86.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    },
+    {
+     "fai": "esegui",
+     "file": "vc_redist14_x64.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1200
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "concrt140.dll",
+     "msvcp140.dll",
+     "msvcp140_1.dll",
+     "msvcp140_2.dll",
+     "msvcp140_atomic_wait.dll",
+     "msvcp140_codecvt_ids.dll",
+     "vcamp140.dll",
+     "vccorlib140.dll",
+     "vcomp140.dll",
+     "vcruntime140.dll",
+     "vcruntime140_1.dll",
+     "mfc140.dll",
+     "mfc140u.dll",
+     "vcruntime140_threads.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/vcruntime140.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/vcruntime140.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/syswow64/msvcp140.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/msvcp140.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "dotnet40": {
+   "nome": "Microsoft .NET Framework 4.0",
+   "descrizione": {
+    "it": "La base di .NET Framework 4: serve solo per installare la 4.8.",
+    "en": ".NET Framework 4 base: only needed to install 4.8."
+   },
+   "categoria": "dotnet",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://dotnet.microsoft.com/download/dotnet-framework/net48",
+    "nota": "Condizioni di licenza di Microsoft .NET Framework: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [
+    "wine-mono"
+   ],
+   "versione_windows": "winxp",
+   "nascosto": true,
+   "file": [
+    {
+     "nome": "dotNetFx40_Full_x86_x64.exe",
+     "url": "https://download.microsoft.com/download/9/5/A/95A9616B-7A37-4AF6-BC36-D6EA96C8DAAE/dotNetFx40_Full_x86_x64.exe",
+     "sha256": "65e064258f2e418816b304f646ff9e87af101e4c9552ab064bb74d281c38659f",
+     "dimensione": 50449456,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "togli_mono"
+    },
+    {
+     "fai": "winver",
+     "versione": "winxp"
+    },
+    {
+     "fai": "esegui",
+     "file": "dotNetFx40_Full_x86_x64.exe",
+     "argomenti": [
+      "/q",
+      "/c:install.exe /q"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1641
+     ],
+     "tempo": 2400,
+     "variabili": {
+      "WINEDLLOVERRIDES": "fusion=b"
+     }
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "mscoree"
+     ]
+    },
+    {
+     "fai": "reg",
+     "chiave": "HKLM\\Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full",
+     "nome": "Install",
+     "tipo": "dword",
+     "dato": "1"
+    },
+    {
+     "fai": "reg",
+     "chiave": "HKLM\\Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full",
+     "nome": "Version",
+     "tipo": "sz",
+     "dato": "4.0.30319"
+    },
+    {
+     "fai": "reg",
+     "chiave": "HKLM\\Software\\Microsoft\\.NETFramework",
+     "nome": "OnlyUseLatestCLR",
+     "tipo": "dword",
+     "dato": "1"
+    },
+    {
+     "fai": "reg",
+     "chiave": "HKLM\\Software\\Wow6432Node\\.NETFramework",
+     "nome": "OnlyUseLatestCLR",
+     "tipo": "dword",
+     "dato": "1"
+    },
+    {
+     "fai": "winver_ripristina"
+    }
+   ],
+   "riconosci": {
+    "dll": []
+   },
+   "segni_installato": [
+    {
+     "file": "windows/Microsoft.NET/Framework/v4.0.30319/clr.dll",
+     "vero": true
+    }
+   ],
+   "ufficiale": true,
+   "grande": false
+  },
+  "dotnet48": {
+   "nome": "Microsoft .NET Framework 4.8",
+   "descrizione": {
+    "it": "Il .NET Framework vero di Microsoft, per i programmi .NET classici. Toglie Wine Mono dall'ambiente.",
+    "en": "Microsoft's real .NET Framework, for classic .NET programs. Removes Wine Mono from the environment."
+   },
+   "categoria": "dotnet",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://dotnet.microsoft.com/download/dotnet-framework/net48",
+    "nota": "Condizioni di licenza di Microsoft .NET Framework: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [
+    "dotnet40"
+   ],
+   "conflitti": [
+    "wine-mono"
+   ],
+   "versione_windows": "win7",
+   "file": [
+    {
+     "nome": "ndp48-x86-x64-allos-enu.exe",
+     "url": "https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe",
+     "sha256": "95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53",
+     "dimensione": 72721568,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "togli_mono"
+    },
+    {
+     "fai": "winver",
+     "versione": "win7"
+    },
+    {
+     "fai": "esegui",
+     "file": "ndp48-x86-x64-allos-enu.exe",
+     "argomenti": [
+      "/sfxlang:1027",
+      "/q",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1641
+     ],
+     "tempo": 3600,
+     "variabili": {
+      "WINEDLLOVERRIDES": "fusion=b"
+     }
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "mscoree"
+     ]
+    },
+    {
+     "fai": "segna",
+     "file": "windows/dotnet48.installed.workaround"
+    },
+    {
+     "fai": "winver_ripristina"
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "mscoree.dll"
+    ],
+    "net_framework": [
+     "v4.0.30319"
+    ],
+    "nota": "programma .NET classico: nell'intestazione CLR la versione v4.0.30319, oppure TargetFramework .NETFramework,Version=v4.x"
+   },
+   "segni_installato": [
+    {
+     "file": "windows/dotnet48.installed.workaround"
+    },
+    {
+     "file": "windows/Microsoft.NET/Framework/v4.0.30319/clr.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "dotnetdesktop6": {
+   "nome": "Microsoft .NET Desktop Runtime 6.0.36",
+   "descrizione": {
+    "it": "Il motore dei programmi fatti con .NET 6 (finestre WinForms e WPF).",
+    "en": "Runtime for programs built with .NET 6 (WinForms and WPF windows)."
+   },
+   "categoria": "dotnet",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://github.com/dotnet/core/blob/main/license-information.md",
+    "nota": "Le librerie di .NET si distribuiscono con licenza MIT; vedi le informazioni di Microsoft."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "windowsdesktop-runtime-6.0.36-win-x86.exe",
+     "url": "https://download.visualstudio.microsoft.com/download/pr/cdc314df-4a4c-4709-868d-b974f336f77f/acd5ab7637e456c8a3aa667661324f6d/windowsdesktop-runtime-6.0.36-win-x86.exe",
+     "sha256": "4e77bd970df0a06528ee88d33e4a8c9fb85beedbdd7219b017083acf0c3aa39e",
+     "dimensione": 52173224,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "windowsdesktop-runtime-6.0.36-win-x64.exe",
+     "url": "https://download.visualstudio.microsoft.com/download/pr/f6b6c5dc-e02d-4738-9559-296e938dabcb/b66d365729359df8e8ea131197715076/windowsdesktop-runtime-6.0.36-win-x64.exe",
+     "sha256": "0d20debb26fc8b2bc84f25fbd9d4596a6364af8517ebf012e8b871127b798941",
+     "dimensione": 57380656,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "esegui",
+     "file": "windowsdesktop-runtime-6.0.36-win-x86.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1800
+    },
+    {
+     "fai": "esegui",
+     "file": "windowsdesktop-runtime-6.0.36-win-x64.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1800
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "hostfxr.dll"
+    ],
+    "runtimeconfig": [
+     {
+      "framework": "Microsoft.WindowsDesktop.App",
+      "versione": "6."
+     },
+     {
+      "framework": "Microsoft.NETCore.App",
+      "versione": "6."
+     }
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "Program Files (x86)/dotnet/shared/Microsoft.WindowsDesktop.App/6.*/PresentationFramework.dll"
+    },
+    {
+     "file": "Program Files/dotnet/shared/Microsoft.WindowsDesktop.App/6.*/PresentationFramework.dll"
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "dotnetdesktop8": {
+   "nome": "Microsoft .NET Desktop Runtime 8.0.34",
+   "descrizione": {
+    "it": "Il motore dei programmi fatti con .NET 8 (finestre WinForms e WPF).",
+    "en": "Runtime for programs built with .NET 8 (WinForms and WPF windows)."
+   },
+   "categoria": "dotnet",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://github.com/dotnet/core/blob/main/license-information.md",
+    "nota": "Le librerie di .NET si distribuiscono con licenza MIT; vedi le informazioni di Microsoft."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "windowsdesktop-runtime-8.0.34-win-x86.exe",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.34/windowsdesktop-runtime-8.0.34-win-x86.exe",
+     "sha256": "5c3b9172c69593b28b42df5e9def6d4e1e35085f7bc9b38fb3ac085ed790bcae",
+     "dimensione": 53693344,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "windowsdesktop-runtime-8.0.34-win-x64.exe",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.34/windowsdesktop-runtime-8.0.34-win-x64.exe",
+     "sha256": "37aa8a02acc1973ddd7e3de993a02007ccef26b48fa35b09d087fa8ab4602795",
+     "dimensione": 58431296,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "esegui",
+     "file": "windowsdesktop-runtime-8.0.34-win-x86.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1800
+    },
+    {
+     "fai": "esegui",
+     "file": "windowsdesktop-runtime-8.0.34-win-x64.exe",
+     "argomenti": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "codici_ok": [
+      0,
+      3010,
+      1638
+     ],
+     "tempo": 1800
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "hostfxr.dll"
+    ],
+    "runtimeconfig": [
+     {
+      "framework": "Microsoft.WindowsDesktop.App",
+      "versione": "8."
+     },
+     {
+      "framework": "Microsoft.NETCore.App",
+      "versione": "8."
+     }
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "Program Files (x86)/dotnet/shared/Microsoft.WindowsDesktop.App/8.*/PresentationFramework.dll"
+    },
+    {
+     "file": "Program Files/dotnet/shared/Microsoft.WindowsDesktop.App/8.*/PresentationFramework.dll"
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "d3dx9": {
+   "nome": "DirectX 9: D3DX9 (giugno 2010)",
+   "descrizione": {
+    "it": "Le librerie D3DX9 (d3dx9_24 … d3dx9_43) prese dal pacchetto DirectX di giugno 2010: molti giochi le vogliono.",
+    "en": "D3DX9 libraries (d3dx9_24 … d3dx9_43) from the June 2010 DirectX package."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=8109",
+    "nota": "Condizioni di licenza di DirectX End-User Runtime (giugno 2010): il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "directx_Jun2010_redist.exe",
+     "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+     "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dx9*x86*.cab",
+     "membri": [
+      "d3dx9*.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dx9*x64*.cab",
+     "membri": [
+      "d3dx9*.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "d3dx9_24",
+      "d3dx9_25",
+      "d3dx9_26",
+      "d3dx9_27",
+      "d3dx9_28",
+      "d3dx9_29",
+      "d3dx9_30",
+      "d3dx9_31",
+      "d3dx9_32",
+      "d3dx9_33",
+      "d3dx9_34",
+      "d3dx9_35",
+      "d3dx9_36",
+      "d3dx9_37",
+      "d3dx9_38",
+      "d3dx9_39",
+      "d3dx9_40",
+      "d3dx9_41",
+      "d3dx9_42",
+      "d3dx9_43"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "d3dx9_24.dll",
+     "d3dx9_25.dll",
+     "d3dx9_26.dll",
+     "d3dx9_27.dll",
+     "d3dx9_28.dll",
+     "d3dx9_29.dll",
+     "d3dx9_30.dll",
+     "d3dx9_31.dll",
+     "d3dx9_32.dll",
+     "d3dx9_33.dll",
+     "d3dx9_34.dll",
+     "d3dx9_35.dll",
+     "d3dx9_36.dll",
+     "d3dx9_37.dll",
+     "d3dx9_38.dll",
+     "d3dx9_39.dll",
+     "d3dx9_40.dll",
+     "d3dx9_41.dll",
+     "d3dx9_42.dll",
+     "d3dx9_43.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/d3dx9_43.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/d3dx9_43.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "d3dcompiler_43": {
+   "nome": "DirectX: d3dcompiler_43 (giugno 2010)",
+   "descrizione": {
+    "it": "Il compilatore degli shader di DirectX, versione 43.",
+    "en": "DirectX shader compiler, version 43."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=8109",
+    "nota": "Condizioni di licenza di DirectX End-User Runtime (giugno 2010): il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "directx_Jun2010_redist.exe",
+     "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+     "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dcompiler_43*x86*.cab",
+     "membri": [
+      "d3dcompiler_43.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dcompiler_43*x64*.cab",
+     "membri": [
+      "d3dcompiler_43.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "d3dcompiler_43"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "d3dcompiler_43.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/d3dcompiler_43.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/d3dcompiler_43.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "d3dx10": {
+   "nome": "DirectX 10: D3DX10 (giugno 2010)",
+   "descrizione": {
+    "it": "Le librerie D3DX10 (d3dx10_33 … d3dx10_43).",
+    "en": "D3DX10 libraries (d3dx10_33 … d3dx10_43)."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=8109",
+    "nota": "Condizioni di licenza di DirectX End-User Runtime (giugno 2010): il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "directx_Jun2010_redist.exe",
+     "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+     "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dx10*x86*.cab",
+     "membri": [
+      "d3dx10*.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dx10*x64*.cab",
+     "membri": [
+      "d3dx10*.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "d3dx10_33",
+      "d3dx10_34",
+      "d3dx10_35",
+      "d3dx10_36",
+      "d3dx10_37",
+      "d3dx10_38",
+      "d3dx10_39",
+      "d3dx10_40",
+      "d3dx10_41",
+      "d3dx10_42",
+      "d3dx10_43"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "d3dx10_33.dll",
+     "d3dx10_34.dll",
+     "d3dx10_35.dll",
+     "d3dx10_36.dll",
+     "d3dx10_37.dll",
+     "d3dx10_38.dll",
+     "d3dx10_39.dll",
+     "d3dx10_40.dll",
+     "d3dx10_41.dll",
+     "d3dx10_42.dll",
+     "d3dx10_43.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/d3dx10_43.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/d3dx10_43.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "d3dx11": {
+   "nome": "DirectX 11: D3DX11 (giugno 2010)",
+   "descrizione": {
+    "it": "Le librerie D3DX11 (d3dx11_42 e d3dx11_43).",
+    "en": "D3DX11 libraries (d3dx11_42 and d3dx11_43)."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=8109",
+    "nota": "Condizioni di licenza di DirectX End-User Runtime (giugno 2010): il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "directx_Jun2010_redist.exe",
+     "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+     "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dx11*x86*.cab",
+     "membri": [
+      "d3dx11*.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*d3dx11*x64*.cab",
+     "membri": [
+      "d3dx11*.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "d3dx11_42",
+      "d3dx11_43"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "d3dx11_42.dll",
+     "d3dx11_43.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/d3dx11_43.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/d3dx11_43.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "xact": {
+   "nome": "DirectX: XAudio2 e XACT a 32 bit (giugno 2010)",
+   "descrizione": {
+    "it": "Il suono di DirectX (XAudio2 2.0-2.7, X3DAudio, XACT) per i programmi a 32 bit.",
+    "en": "DirectX audio (XAudio2 2.0-2.7, X3DAudio, XACT) for 32-bit programs."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=8109",
+    "nota": "Condizioni di licenza di DirectX End-User Runtime (giugno 2010): il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "directx_Jun2010_redist.exe",
+     "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+     "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*_xact_*x86*.cab",
+     "membri": [
+      "xactengine*.dll",
+      "xaudio*.dll",
+      "x3daudio*.dll",
+      "xapofx*.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*_x3daudio_*x86*.cab",
+     "membri": [
+      "xactengine*.dll",
+      "xaudio*.dll",
+      "x3daudio*.dll",
+      "xapofx*.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*_xaudio_*x86*.cab",
+     "membri": [
+      "xactengine*.dll",
+      "xaudio*.dll",
+      "x3daudio*.dll",
+      "xapofx*.dll"
+     ],
+     "dove": "32"
+    },
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "xaudio2_0",
+      "xaudio2_1",
+      "xaudio2_2",
+      "xaudio2_3",
+      "xaudio2_4",
+      "xaudio2_5",
+      "xaudio2_6",
+      "xaudio2_7",
+      "x3daudio1_0",
+      "x3daudio1_1",
+      "x3daudio1_2",
+      "x3daudio1_3",
+      "x3daudio1_4",
+      "x3daudio1_5",
+      "x3daudio1_6",
+      "x3daudio1_7",
+      "xapofx1_1",
+      "xapofx1_2",
+      "xapofx1_3",
+      "xapofx1_4",
+      "xapofx1_5",
+      "xactengine2_0",
+      "xactengine2_1",
+      "xactengine2_2",
+      "xactengine2_3",
+      "xactengine2_4",
+      "xactengine2_5",
+      "xactengine2_6",
+      "xactengine2_7",
+      "xactengine2_8",
+      "xactengine2_9",
+      "xactengine2_10",
+      "xactengine3_0",
+      "xactengine3_1",
+      "xactengine3_2",
+      "xactengine3_3",
+      "xactengine3_4",
+      "xactengine3_5",
+      "xactengine3_6",
+      "xactengine3_7"
+     ]
+    },
+    {
+     "fai": "regsvr32",
+     "dove": "32",
+     "dll": [
+      "xactengine*.dll",
+      "xaudio2_0.dll",
+      "xaudio2_1.dll",
+      "xaudio2_2.dll",
+      "xaudio2_3.dll",
+      "xaudio2_4.dll",
+      "xaudio2_5.dll",
+      "xaudio2_6.dll",
+      "xaudio2_7.dll"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "xaudio2_0.dll",
+     "xaudio2_1.dll",
+     "xaudio2_2.dll",
+     "xaudio2_3.dll",
+     "xaudio2_4.dll",
+     "xaudio2_5.dll",
+     "xaudio2_6.dll",
+     "xaudio2_7.dll",
+     "x3daudio1_0.dll",
+     "x3daudio1_1.dll",
+     "x3daudio1_2.dll",
+     "x3daudio1_3.dll",
+     "x3daudio1_4.dll",
+     "x3daudio1_5.dll",
+     "x3daudio1_6.dll",
+     "x3daudio1_7.dll",
+     "xapofx1_1.dll",
+     "xapofx1_2.dll",
+     "xapofx1_3.dll",
+     "xapofx1_4.dll",
+     "xapofx1_5.dll",
+     "xactengine2_0.dll",
+     "xactengine2_1.dll",
+     "xactengine2_2.dll",
+     "xactengine2_3.dll",
+     "xactengine2_4.dll",
+     "xactengine2_5.dll",
+     "xactengine2_6.dll",
+     "xactengine2_7.dll",
+     "xactengine2_8.dll",
+     "xactengine2_9.dll",
+     "xactengine2_10.dll",
+     "xactengine3_0.dll",
+     "xactengine3_1.dll",
+     "xactengine3_2.dll",
+     "xactengine3_3.dll",
+     "xactengine3_4.dll",
+     "xactengine3_5.dll",
+     "xactengine3_6.dll",
+     "xactengine3_7.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/xaudio2_7.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/syswow64/xactengine3_7.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "xact_x64": {
+   "nome": "DirectX: XAudio2 e XACT a 64 bit (giugno 2010)",
+   "descrizione": {
+    "it": "Il suono di DirectX per i programmi a 64 bit. Aiuta alcuni giochi ma ne guasta altri: si mette solo se serve.",
+    "en": "DirectX audio for 64-bit programs. Helps some games, breaks others: install only if needed."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=8109",
+    "nota": "Condizioni di licenza di DirectX End-User Runtime (giugno 2010): il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "directx_Jun2010_redist.exe",
+     "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+     "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+     "dimensione": 100275120,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*_xact_*x64*.cab",
+     "membri": [
+      "xactengine*.dll",
+      "xaudio*.dll",
+      "x3daudio*.dll",
+      "xapofx*.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*_x3daudio_*x64*.cab",
+     "membri": [
+      "xactengine*.dll",
+      "xaudio*.dll",
+      "x3daudio*.dll",
+      "xapofx*.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "estrai_cab",
+     "file": "directx_Jun2010_redist.exe",
+     "cab": "*_xaudio_*x64*.cab",
+     "membri": [
+      "xactengine*.dll",
+      "xaudio*.dll",
+      "x3daudio*.dll",
+      "xapofx*.dll"
+     ],
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "xaudio2_0",
+      "xaudio2_1",
+      "xaudio2_2",
+      "xaudio2_3",
+      "xaudio2_4",
+      "xaudio2_5",
+      "xaudio2_6",
+      "xaudio2_7",
+      "x3daudio1_0",
+      "x3daudio1_1",
+      "x3daudio1_2",
+      "x3daudio1_3",
+      "x3daudio1_4",
+      "x3daudio1_5",
+      "x3daudio1_6",
+      "x3daudio1_7",
+      "xapofx1_1",
+      "xapofx1_2",
+      "xapofx1_3",
+      "xapofx1_4",
+      "xapofx1_5",
+      "xactengine2_0",
+      "xactengine2_1",
+      "xactengine2_2",
+      "xactengine2_3",
+      "xactengine2_4",
+      "xactengine2_5",
+      "xactengine2_6",
+      "xactengine2_7",
+      "xactengine2_8",
+      "xactengine2_9",
+      "xactengine2_10",
+      "xactengine3_0",
+      "xactengine3_1",
+      "xactengine3_2",
+      "xactengine3_3",
+      "xactengine3_4",
+      "xactengine3_5",
+      "xactengine3_6",
+      "xactengine3_7"
+     ]
+    },
+    {
+     "fai": "regsvr32",
+     "dove": "64",
+     "dll": [
+      "xactengine*.dll",
+      "xaudio2_0.dll",
+      "xaudio2_1.dll",
+      "xaudio2_2.dll",
+      "xaudio2_3.dll",
+      "xaudio2_4.dll",
+      "xaudio2_5.dll",
+      "xaudio2_6.dll",
+      "xaudio2_7.dll"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "xaudio2_0.dll",
+     "xaudio2_1.dll",
+     "xaudio2_2.dll",
+     "xaudio2_3.dll",
+     "xaudio2_4.dll",
+     "xaudio2_5.dll",
+     "xaudio2_6.dll",
+     "xaudio2_7.dll",
+     "x3daudio1_0.dll",
+     "x3daudio1_1.dll",
+     "x3daudio1_2.dll",
+     "x3daudio1_3.dll",
+     "x3daudio1_4.dll",
+     "x3daudio1_5.dll",
+     "x3daudio1_6.dll",
+     "x3daudio1_7.dll",
+     "xapofx1_1.dll",
+     "xapofx1_2.dll",
+     "xapofx1_3.dll",
+     "xapofx1_4.dll",
+     "xapofx1_5.dll",
+     "xactengine2_0.dll",
+     "xactengine2_1.dll",
+     "xactengine2_2.dll",
+     "xactengine2_3.dll",
+     "xactengine2_4.dll",
+     "xactengine2_5.dll",
+     "xactengine2_6.dll",
+     "xactengine2_7.dll",
+     "xactengine2_8.dll",
+     "xactengine2_9.dll",
+     "xactengine2_10.dll",
+     "xactengine3_0.dll",
+     "xactengine3_1.dll",
+     "xactengine3_2.dll",
+     "xactengine3_3.dll",
+     "xactengine3_4.dll",
+     "xactengine3_5.dll",
+     "xactengine3_6.dll",
+     "xactengine3_7.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/system32/xaudio2_7.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/xactengine3_7.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "d3dcompiler_47": {
+   "nome": "DirectX: d3dcompiler_47 (Windows 8.1 SDK)",
+   "descrizione": {
+    "it": "Il compilatore degli shader più recente (versione 47): lo vogliono i programmi e i giochi più nuovi, anche quelli fatti con Qt o con i browser incorporati.",
+    "en": "Latest DirectX shader compiler (version 47), used by newer programs and games."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://developer.microsoft.com/windows/downloads/sdk-archive/",
+    "nota": "Condizioni di licenza del Windows SDK per Windows 8.1 (parte ridistribuibile)."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "sdk81_2630bae9681db6a9f6722366f47d055c.cab",
+     "url": "https://download.microsoft.com/download/B/0/C/B0C80BA3-8AD6-4958-810B-6882485230B5/standalonesdk/Installers/2630bae9681db6a9f6722366f47d055c.cab",
+     "sha256": "d0440eb81c532dc23639c0c63f2fcde9deddb23bb4cce01c19ac6b96cc3e269d",
+     "dimensione": 1488323,
+     "arch": "32",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "sdk81_61d57a7a82309cd161a854a6f4619e52.cab",
+     "url": "https://download.microsoft.com/download/B/0/C/B0C80BA3-8AD6-4958-810B-6882485230B5/standalonesdk/Installers/61d57a7a82309cd161a854a6f4619e52.cab",
+     "sha256": "f736e161547095bb8d98c636b85fdfeb4070fefeee3c3745db3ce88f6eb1d9de",
+     "dimensione": 1776364,
+     "arch": "64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_file",
+     "file": "sdk81_2630bae9681db6a9f6722366f47d055c.cab",
+     "membro": "fila319f706acfa16d6707473ebf29bdc7f",
+     "come": "d3dcompiler_47.dll",
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_file",
+     "file": "sdk81_61d57a7a82309cd161a854a6f4619e52.cab",
+     "membro": "fil3585cb2ea5db13cc0838f8d06b5c9679",
+     "come": "d3dcompiler_47.dll",
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "d3dcompiler_47"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "d3dcompiler_47.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/d3dcompiler_47.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/d3dcompiler_47.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "xaudio29": {
+   "nome": "XAudio 2.9 (pacchetto NuGet di Microsoft)",
+   "descrizione": {
+    "it": "Il suono XAudio 2.9 per i giochi più nuovi.",
+    "en": "XAudio 2.9 audio for newer games."
+   },
+   "categoria": "directx",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.nuget.org/packages/Microsoft.XAudio2.Redist/1.2.11/License",
+    "nota": "Condizioni di licenza di Microsoft XAudio2 Redistributable."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "microsoft.xaudio2.redist.1.2.11.nupkg",
+     "url": "https://api.nuget.org/v3-flatcontainer/microsoft.xaudio2.redist/1.2.11/microsoft.xaudio2.redist.1.2.11.nupkg",
+     "sha256": "4552e0b5b59de0cdbc6c217261c45f5968f7bbf1e8ab5f208e4bca6fd8fc5780",
+     "dimensione": 14506868,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_file",
+     "file": "microsoft.xaudio2.redist.1.2.11.nupkg",
+     "membro": "build/native/release/bin/x86/xaudio2_9redist.dll",
+     "come": "xaudio2_9.dll",
+     "dove": "32"
+    },
+    {
+     "fai": "estrai_file",
+     "file": "microsoft.xaudio2.redist.1.2.11.nupkg",
+     "membro": "build/native/release/bin/x64/xaudio2_9redist.dll",
+     "come": "xaudio2_9.dll",
+     "dove": "64"
+    },
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "xaudio2_9"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "xaudio2_9.dll",
+     "xaudio2_9redist.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/xaudio2_9.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/xaudio2_9.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "corefonts": {
+   "nome": "Caratteri core di Microsoft (Core fonts for the Web)",
+   "descrizione": {
+    "it": "Arial, Times New Roman, Courier New, Verdana, Georgia, Trebuchet, Comic Sans, Impact, Andale Mono e Webdings.",
+    "en": "Arial, Times New Roman, Courier New, Verdana, Georgia, Trebuchet, Comic Sans, Impact, Andale Mono and Webdings."
+   },
+   "categoria": "caratteri",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://corefonts.sourceforge.net/eula.htm",
+    "nota": "EULA di Microsoft dei Core fonts for the Web (1998-2002): permette di copiare i pacchetti .exe originali, intatti. Il testo è anche dentro ogni pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "ufficiale": false,
+   "motivo_non_ufficiale": "Microsoft non offre più questi pacchetti dal 2002. Si scaricano i pacchetti originali, intatti, dalla copia del progetto corefonts su SourceForge (come fanno winetricks e le distribuzioni Linux): l'impronta sha256 garantisce che sono quelli originali di Microsoft.",
+   "file": [
+    {
+     "nome": "andale32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/andale32.exe",
+     "sha256": "0524fe42951adc3a7eb870e32f0920313c71f170c859b5f770d82b4ee111e970",
+     "dimensione": 198384,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "arial32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/arial32.exe",
+     "sha256": "85297a4d146e9c87ac6f74822734bdee5f4b2a722d7eaa584b7f2cbf76f478f6",
+     "dimensione": 554208,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "arialb32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/arialb32.exe",
+     "sha256": "a425f0ffb6a1a5ede5b979ed6177f4f4f4fdef6ae7c302a7b7720ef332fec0a8",
+     "dimensione": 168176,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "comic32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/comic32.exe",
+     "sha256": "9c6df3feefde26d4e41d4a4fe5db2a89f9123a772594d7f59afd062625cd204e",
+     "dimensione": 246008,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "courie32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/courie32.exe",
+     "sha256": "bb511d861655dde879ae552eb86b134d6fae67cb58502e6ff73ec5d9151f3384",
+     "dimensione": 646368,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "georgi32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/georgi32.exe",
+     "sha256": "2c2c7dcda6606ea5cf08918fb7cd3f3359e9e84338dc690013f20cd42e930301",
+     "dimensione": 392440,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "impact32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/impact32.exe",
+     "sha256": "6061ef3b7401d9642f5dfdb5f2b376aa14663f6275e60a51207ad4facf2fccfb",
+     "dimensione": 173288,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "times32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/times32.exe",
+     "sha256": "db56595ec6ef5d3de5c24994f001f03b2a13e37cee27bc25c58f6f43e8f807ab",
+     "dimensione": 661728,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "trebuc32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/trebuc32.exe",
+     "sha256": "5a690d9bb8510be1b8b4fe49f1f2319651fe51bbe54775ddddd8ef0bd07fdac9",
+     "dimensione": 357200,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "verdan32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/verdan32.exe",
+     "sha256": "c1cb61255e363166794e47664e2f21af8e3a26cb6346eb8d2ae2fa85dd5aad96",
+     "dimensione": 351992,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    },
+    {
+     "nome": "webdin32.exe",
+     "url": "https://downloads.sourceforge.net/corefonts/webdin32.exe",
+     "sha256": "64595b5abc1080fba8610c5c34fab5863408e806aafe84653ca8575bed17d75a",
+     "dimensione": 185072,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "caratteri",
+     "file": "andale32.exe",
+     "registra": {
+      "andalemo.ttf": "Andale Mono"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "arial32.exe",
+     "registra": {
+      "arial.ttf": "Arial",
+      "arialbd.ttf": "Arial Bold",
+      "arialbi.ttf": "Arial Bold Italic",
+      "ariali.ttf": "Arial Italic"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "arialb32.exe",
+     "registra": {
+      "ariblk.ttf": "Arial Black"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "comic32.exe",
+     "registra": {
+      "comic.ttf": "Comic Sans MS",
+      "comicbd.ttf": "Comic Sans MS Bold"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "courie32.exe",
+     "registra": {
+      "cour.ttf": "Courier New",
+      "courbd.ttf": "Courier New Bold",
+      "courbi.ttf": "Courier New Bold Italic",
+      "couri.ttf": "Courier New Italic"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "georgi32.exe",
+     "registra": {
+      "georgia.ttf": "Georgia",
+      "georgiab.ttf": "Georgia Bold",
+      "georgiai.ttf": "Georgia Italic",
+      "georgiaz.ttf": "Georgia Bold Italic"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "impact32.exe",
+     "registra": {
+      "impact.ttf": "Impact"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "times32.exe",
+     "registra": {
+      "times.ttf": "Times New Roman",
+      "timesbd.ttf": "Times New Roman Bold",
+      "timesbi.ttf": "Times New Roman Bold Italic",
+      "timesi.ttf": "Times New Roman Italic"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "trebuc32.exe",
+     "registra": {
+      "trebuc.ttf": "Trebuchet MS",
+      "trebucbd.ttf": "Trebuchet MS Bold",
+      "trebucbi.ttf": "Trebuchet MS Bold Italic",
+      "trebucit.ttf": "Trebuchet MS Italic"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "verdan32.exe",
+     "registra": {
+      "verdana.ttf": "Verdana",
+      "verdanab.ttf": "Verdana Bold",
+      "verdanai.ttf": "Verdana Italic",
+      "verdanaz.ttf": "Verdana Bold Italic"
+     }
+    },
+    {
+     "fai": "caratteri",
+     "file": "webdin32.exe",
+     "registra": {
+      "webdings.ttf": "Webdings"
+     }
+    }
+   ],
+   "riconosci": {
+    "dll": [],
+    "caratteri": [
+     "Arial",
+     "Times New Roman",
+     "Courier New",
+     "Verdana",
+     "Georgia",
+     "Trebuchet MS",
+     "Comic Sans MS",
+     "Impact",
+     "Webdings",
+     "Andale Mono"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/Fonts/arial.ttf"
+    },
+    {
+     "file": "windows/Fonts/times.ttf"
+    },
+    {
+     "file": "windows/Fonts/cour.ttf"
+    },
+    {
+     "file": "windows/Fonts/verdana.ttf"
+    }
+   ],
+   "nascosto": false,
+   "grande": false
+  },
+  "msxml6": {
+   "nome": "Microsoft XML 6.0 (MSXML6 SP2, KB2957482)",
+   "descrizione": {
+    "it": "Il lettore XML di Microsoft, versione 6: lo vogliono alcuni installatori e programmi da ufficio.",
+    "en": "Microsoft XML parser, version 6."
+   },
+   "categoria": "sistema",
+   "architetture": [
+    "32",
+    "64"
+   ],
+   "licenza": {
+    "url": "https://www.microsoft.com/download/details.aspx?id=3988",
+    "nota": "Condizioni di licenza di MSXML 6.0: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "msxml6-KB2957482-enu-amd64.exe",
+     "url": "https://download.microsoft.com/download/2/7/7/277681BE-4048-4A58-ABBA-259C465B1699/msxml6-KB2957482-enu-amd64.exe",
+     "sha256": "260cd870851ffc3c6d10b71691f134e20d8d03ac26073bb36951eacb7aa85897",
+     "dimensione": 1885336,
+     "arch": "32+64",
+     "verificato": "2026-12-30"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "togli_finti",
+     "dll": [
+      "msxml6",
+      "msxml6r"
+     ],
+     "dove": [
+      "32",
+      "64"
+     ]
+    },
+    {
+     "fai": "override",
+     "modo": "native,builtin",
+     "dll": [
+      "msxml6"
+     ]
+    },
+    {
+     "fai": "estrai_tmp",
+     "file": "msxml6-KB2957482-enu-amd64.exe",
+     "membri": [
+      "msxml6.msi"
+     ]
+    },
+    {
+     "fai": "msi",
+     "file": "tmp:msxml6.msi",
+     "argomenti": [
+      "/qn"
+     ],
+     "codici_ok": [
+      0,
+      3010
+     ],
+     "tempo": 600
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msxml6.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/msxml6.dll",
+     "vero": true
+    },
+    {
+     "file": "windows/system32/msxml6.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": false
+  },
+  "msxml3": {
+   "nome": "Microsoft XML 3.0 (da Windows XP SP3)",
+   "descrizione": {
+    "it": "Il lettore XML di Microsoft, versione 3, solo 32 bit. Si prende dal Service Pack 3 di Windows XP: è un download grande (316 MB). Quasi sempre basta quello di Wine.",
+    "en": "Microsoft XML parser, version 3, 32-bit only, from Windows XP SP3 (large download, 316 MB). Wine's own is usually enough."
+   },
+   "categoria": "sistema",
+   "architetture": [
+    "32"
+   ],
+   "licenza": {
+    "url": "https://www.catalog.update.microsoft.com/Search.aspx?q=KB936929",
+    "nota": "Condizioni di licenza di Windows XP Service Pack 3: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "grande": true,
+   "file": [
+    {
+     "nome": "WindowsXP-KB936929-SP3-x86-ENU.exe",
+     "url": "https://catalog.s.download.windowsupdate.com/msdownload/update/software/dflt/2008/04/windowsxp-kb936929-sp3-x86-enu_c81472f7eeea2eca421e116cd4c03e2300ebfde4.exe",
+     "sha256": "62e524a552db9f6fd22d469010ea4d7e28ee06fa615a1c34362129f808916654",
+     "dimensione": 331805736,
+     "arch": "32"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_tmp",
+     "file": "WindowsXP-KB936929-SP3-x86-ENU.exe",
+     "membri": [
+      "i386/msxml3.dl_"
+     ]
+    },
+    {
+     "fai": "estrai_file",
+     "file": "tmp:i386/msxml3.dl_",
+     "membro": "msxml3.dll",
+     "come": "msxml3.dll",
+     "dove": "32"
+    },
+    {
+     "fai": "override",
+     "modo": "native",
+     "dll": [
+      "msxml3"
+     ]
+    },
+    {
+     "fai": "regsvr32",
+     "dove": "32",
+     "dll": [
+      "msxml3.dll"
+     ]
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msxml3.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/msxml3.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true
+  },
+  "vb6run": {
+   "nome": "Visual Basic 6.0 runtime (da Windows XP SP3)",
+   "descrizione": {
+    "it": "La libreria dei vecchi programmi scritti in Visual Basic 6 (msvbvm60.dll). Microsoft ha tolto il pacchetto piccolo (KB290887): si prende dal Service Pack 3 di Windows XP, un download grande (316 MB).",
+    "en": "Runtime for old Visual Basic 6 programs (msvbvm60.dll), from Windows XP SP3 (large download, 316 MB): the small KB290887 package is gone."
+   },
+   "categoria": "vcrun",
+   "architetture": [
+    "32"
+   ],
+   "licenza": {
+    "url": "https://www.catalog.update.microsoft.com/Search.aspx?q=KB936929",
+    "nota": "Condizioni di licenza di Windows XP Service Pack 3: il testo completo è dentro il pacchetto."
+   },
+   "dipendenze": [],
+   "conflitti": [],
+   "versione_windows": null,
+   "file": [
+    {
+     "nome": "WindowsXP-KB936929-SP3-x86-ENU.exe",
+     "url": "https://catalog.s.download.windowsupdate.com/msdownload/update/software/dflt/2008/04/windowsxp-kb936929-sp3-x86-enu_c81472f7eeea2eca421e116cd4c03e2300ebfde4.exe",
+     "sha256": "62e524a552db9f6fd22d469010ea4d7e28ee06fa615a1c34362129f808916654",
+     "dimensione": 331805736,
+     "arch": "32"
+    }
+   ],
+   "passi": [
+    {
+     "fai": "estrai_tmp",
+     "file": "WindowsXP-KB936929-SP3-x86-ENU.exe",
+     "membri": [
+      "i386/msvbvm60.dl_"
+     ]
+    },
+    {
+     "fai": "estrai_file",
+     "file": "tmp:i386/msvbvm60.dl_",
+     "membro": "msvbvm60.dll",
+     "come": "msvbvm60.dll",
+     "dove": "32"
+    }
+   ],
+   "riconosci": {
+    "dll": [
+     "msvbvm60.dll"
+    ]
+   },
+   "segni_installato": [
+    {
+     "file": "windows/syswow64/msvbvm60.dll",
+     "vero": true
+    }
+   ],
+   "nascosto": false,
+   "ufficiale": true,
+   "grande": true
+  }
+ },
+ "note_versioni": {
+  "vcrun2022": "14.44 (aka.ms/vs/17/release, la stessa di winetricks vcrun2022). aka.ms/vc14 porta già alla 2017-2026 (14.5x): si può passare a quella dopo averla provata.",
+  "dotnetdesktop8": "8.0.34, l'ultima del 30/12/2026 (release-metadata di builds.dotnet.microsoft.com)."
+ }
+}

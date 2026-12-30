@@ -52,6 +52,17 @@ Limiti
   anticheat nel sistema non partono. I giochi con DirectX 11 vogliono una scheda grafica con Metal.
   Office è di Microsoft e vuole il tuo account o la tua chiave: qui non c'è niente per farne a meno.
 
+Componenti di Microsoft (Visual C++, .NET, DirectX, caratteri)
+  Molti programmi vogliono librerie gratuite di Microsoft: Visual C++ 2005-2022, .NET Framework 4.8, .NET 6 e 8,
+  le parti di DirectX (D3DX9, d3dcompiler, XAudio), MSXML, Visual Basic 6 e i caratteri core (Arial, Times New Roman...).
+  NON sono dentro l'app. Quando un programma ne ha bisogno, l'app le scarica dai server ufficiali di Microsoft sul tuo Mac,
+  solo dopo che hai accettato le licenze di Microsoft (una volta sola), controlla che ogni file sia proprio quello giusto
+  (impronta sha256) e le mette nell'ambiente. Restano soggette alle licenze di Microsoft, che si leggono dai link mostrati.
+  Non si scarica mai software da comprare. I file scaricati stanno in  Libreria/Caches/Programmi Windows/componenti:
+  si possono cancellare quando vuoi. .NET Framework 4.8 toglie Wine Mono dall'ambiente in cui si installa.
+  I caratteri core Microsoft non li offre più dal 2002: si scaricano i pacchetti originali, intatti, dalla copia del
+  progetto corefonts su SourceForge, controllati con la loro impronta.
+
 Che cosa c'è dentro e licenze
   L'app è software libero, GPL-3.0: https://github.com/secur-hub/HackMate-Live, tools/programmi-windows.
   Dentro ci sono Wine 11.23 (LGPL-2.1), DXMT (LGPL-2.1), pezzi di Arrack (GPL-3.0), Wine Mono, Wine Gecko e caratteri liberi.

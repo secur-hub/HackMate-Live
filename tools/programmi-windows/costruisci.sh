@@ -28,8 +28,9 @@ $C -o "$A/MacOS/Programmi Windows" "$P/main.c" -L"$A/Frameworks" -lProgrammi -Wl
 $C -fobjc-arc -framework AppKit -o "$A/Resources/avvia" "$P/avvia.m"
 swiftc -o disegna "$P/icona.swift"; ./disegna "$A/Resources/icona.icns"; ./disegna --generica "$A/Resources/generica.icns"
 sed "s/@VERSIONE@/$V/" "$P/Info.plist" > "$A/Info.plist"; plutil -lint "$A/Info.plist"; cp "$S" "$A/Resources/strumento.exe"; cp "$N/office.reg" "$Q/LEGGIMI.txt" "$A/Resources/"
-# i componenti gratuiti di Microsoft: solo il catalogo e gli script che li scaricano da Microsoft sul Mac dell'utente, dopo il suo «Accetto»
-if [ -f "$Q/componenti/catalogo.json" ]; then cp -R "$Q/componenti" "$A/Resources/componenti"; rm -rf "$A/Resources/componenti/prove"; python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$A/Resources/componenti/catalogo.json"; else echo "niente catalogo dei componenti: la finestra lo dirà"; fi
+# i componenti di Microsoft: solo il catalogo (indirizzi e impronte) e gli script, che li scaricano da Microsoft sul Mac dell'utente dopo il suo «Accetto»
+mkdir "$A/Resources/componenti"; cp "$Q/componenti/"{catalogo.json,piano.js,installa-componente.sh,elenco-componenti.sh} "$A/Resources/componenti/"; chmod +x "$A/Resources/componenti/"*.sh
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$A/Resources/componenti/catalogo.json"
 Z="$A/Resources/Licenze"; cp "$N"/licenze/* "$N/CARATTERI.txt" "$Z/"; cp "$N/PATCH.txt" "$Z/correzioni-di-Wine.txt"; mkdir "$Z/correzioni"; cp "$N"/patches/* "$Z/correzioni/"
 cp arrack/LICENSE "$Z/GPL-3.0.txt"; cp "$Q/LICENZE.txt" "$Z/00-LEGGIMI.txt"
 curl -fsSL --retry 4 -o "$Z/MPL-2.0-gecko.txt" https://www.mozilla.org/media/MPL/2.0/index.txt; echo "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  $Z/MPL-2.0-gecko.txt" | shasum -a 256 -c -

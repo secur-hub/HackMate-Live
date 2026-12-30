@@ -32,7 +32,18 @@ private func peso(_ d: [String: Any]) -> Int64 {
 /// Legge catalogo.json: un elenco di voci, oppure {"componenti": [...]}. Le voci senza id si saltano.
 func leggiCatalogo(_ dati: Data) -> [Componente]? {
     guard let j = try? JSONSerialization.jsonObject(with: dati) else { return nil }
-    guard let voci = (j as? [[String: Any]]) ?? ((j as? [String: Any])?["componenti"] as? [[String: Any]]) else { return nil }
+    // catalogo.json di componenti/ ha {"componenti": {id: voce}, "gruppi": {nome: {"componenti": [id]}}}: si porta alla forma di qui
+    var voci: [[String: Any]]
+    if let a = (j as? [[String: Any]]) ?? ((j as? [String: Any])?["componenti"] as? [[String: Any]]) { voci = a }
+    else if let m = (j as? [String: Any])?["componenti"] as? [String: [String: Any]] {
+        let gruppi = ((j as? [String: Any])?["gruppi"] as? [String: [String: Any]]) ?? [:]
+        voci = m.keys.sorted().map { k in
+            var d = m[k]!; if d["id"] == nil { d["id"] = k }
+            if d["dll"] == nil, let r = d["riconosci"] as? [String: Any] { d["dll"] = r["dll"] }
+            if d["gruppi"] == nil { d["gruppi"] = gruppi.keys.sorted().filter { ((gruppi[$0]?["componenti"] as? [String]) ?? []).contains(k) } }
+            return d
+        }
+    } else { return nil }
     return voci.compactMap { d in
         guard let id = d["id"] as? String, !id.isEmpty else { return nil }
         var c = Componente(id: id, nome: testoItaliano(d["nome"] ?? d["name"]))
