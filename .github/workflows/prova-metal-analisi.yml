@@ -29,6 +29,10 @@ on:
         description: "Metodi di macOS 27 da raccontare, CLASSE:selettore separati da virgole"
         type: string
         default: ""
+      metodi_driver:
+        description: "Metodi del driver da analizzare con metal-analisi.py, separati da punto e virgola (vuoto: nessuno)"
+        type: string
+        default: ""
       run:
         description: "Corsa di prova-metal-intel con il driver ricostruito"
         type: string
@@ -169,6 +173,18 @@ jobs:
             --hao /work/hao/release/host-tools/cache-dylib --cache /work/cache27 \
             --driver /work/pezzi/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib --json "$RUNNER_TEMP/rapporto/mancanti.json" --intorno "$INTORNO" --metodo27 "$METODO27" --sel "$SEL" 2>&1 |
             cut -c1-2000 | tee "$RUNNER_TEMP/rapporto/rapporto-metal-mancanti.txt"
+
+      - name: Metodi del driver (metal-analisi.py, solo nomi e numeri)
+        if: inputs.metodi_driver != ''
+        env:
+          METODI: ${{ inputs.metodi_driver }}
+        run: |
+          set -o pipefail
+          IFS=';' read -ra M <<< "$METODI"; opz=()
+          for m in "${M[@]}"; do opz+=("--metodo=$m"); done
+          "$RUNNER_TEMP/venv/bin/python" -I tools/ricerca-igpu/metal-analisi.py \
+            --dylib /work/pezzi/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib "${opz[@]}" 2>&1 | cut -c1-600 |
+            tee "$RUNNER_TEMP/rapporto/rapporto-metal-analisi.txt"
 
       - name: Rapporto (solo testo)
         if: always()

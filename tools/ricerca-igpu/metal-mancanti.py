@@ -595,6 +595,24 @@ def inizi_funzioni(u):
     return u.inizi
 
 
+def testo_breve(u, t):
+    """«nome» se T è una stringa C o una CFString con un testo breve fatto di lettere e cifre; altrimenti None"""
+    for cand in (t, None):
+        try:
+            if cand is None:
+                cand = u.c.pointer(t + 16)       # CFString: il puntatore al testo a +16
+            b = u.c.cstring(cand, 64)
+        except Exception:  # noqa: BLE001
+            continue
+        try:
+            x = b.decode("ascii")
+        except UnicodeDecodeError:
+            continue
+        if 2 <= len(x) <= 40 and re.fullmatch(r"[A-Za-z0-9 ._-]+", x):
+            return f"«{x}»"
+    return None
+
+
 def racconta(u, ind):
     """la funzione che contiene IND: selettori usati e funzioni esportate chiamate, con le distanze (solo nomi)"""
     ini = inizi_funzioni(u)
@@ -612,6 +630,14 @@ def racconta(u, ind):
             if t in u.sel_di:
                 eventi.append(f"+{ia - a:#x} sel {u.sel_di[t]}{segno}")
                 continue
+            if mn == "lea" and t:
+                testo = testo_breve(u, t)
+                if testo:
+                    eventi.append(f"+{ia - a:#x} testo {testo}{segno}")
+                    continue
+        if mn == "cmp" and re.search(r", (0x[0-9a-f]+|\d+)$", op) and not segno:
+            eventi.append(f"+{ia - a:#x} confronto con {op.split(', ')[-1]}")
+            continue
         if mn in ("call", "jmp") and op.startswith("0x"):
             t = int(op, 16)
             n = u.o.nome_esportato(t) or u.nomi.get(t)
