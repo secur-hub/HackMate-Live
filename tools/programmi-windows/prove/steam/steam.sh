@@ -48,7 +48,7 @@ steam_qui() { # variante: le stesse variabili dell'app in Giochi, più opzioni e
   WINEPREFIX="$GI" WINEMSYNC="${MS:-1}" WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG="${DB:--all}" HML_STEAMWEBHELPER="${WH:-}" DYLD_INSERT_LIBRARIES="$APP/Contents/Resources/motore/lib/winbridge.dylib" DXMT_LOG_PATH="${DX:-none}" ARRACK_CPUS=0 "$APP/Contents/Resources/motore/bin/wine" "$W" "$@" > "$T/variante.log" 2>&1 < /dev/null & }
 dove_ferma() { # che cosa fanno i processi di Steam: i fili e le funzioni in cui stanno
   local p t _; di_steam | tipo | while read -r p _ t; do sample "$p" 2 -file "$T/s.txt" > /dev/null 2>&1; echo "-- $t: $(grep -cE '^ +[0-9]+ Thread_' "$T/s.txt") fili"; sed -n '/Sort by top of stack/,/^$/p' "$T/s.txt" | sed 1d | awk 'NF' | cut -c1-110 | head -8; done; echo "-- Wine"; righe_wine; }
-righe_wine() { grep -aE 'err:|fixme:|warn:' "$T/variante.log" | sed -E 's/0x[0-9a-fA-F]+/0x/g; s/[0-9A-F]{8,}/N/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -"${1:-14}"; }
+righe_wine() { grep -aE 'err:|fixme:|warn:' "$T/variante.log" | sed -E 's/0x[0-9a-fA-F]+/0x/g; s/[0-9A-F]{8,}/N/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -14; }
 prova_varianti() { # lo stesso Steam avviato in modi diversi, ognuno da zero
   segui_pagine_steam || return; sleep 25; ferma_giochi; chiudi_app; echo "impostazioni di Steam nel registro:"; giochi_qui reg query 'HKCU\Software\Valve\Steam' | tr -d '\r' | grep REG_ | awk '{print $1, $2, ($2 == "REG_DWORD" ? $3 : "")}' | tr '\n' ';'; echo
   DB=err+all,fixme-all
