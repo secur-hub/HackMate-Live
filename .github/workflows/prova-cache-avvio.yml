@@ -7,6 +7,7 @@ name: prova-cache-avvio
 # Nessun componente di Microsoft (Paint.NET ha il suo .NET dentro). Nel messaggio del commit:
 #   «solo intel»      niente Mac con Apple Silicon;   «solo rosetta»  solo il Mac con Apple Silicon
 #   «cache caratteri» accende la cache dei caratteri del motore (WINE_CACHE_CARATTERI=1; serve un motore che la abbia)
+#   «confronto cache» ogni misura senza e con la cache dei caratteri, una dopo l'altra;   «senza diagnosi» salta caratteri, file letti e registro
 #   «motore XXXX»     usa il motore wine-unito del giro XXXX invece di MOTORE_DA
 on:
   push:
@@ -44,7 +45,10 @@ jobs:
           mkdir w pieno; tar xf wine.tar.xz -C w; mv "w/Wine Devel.app/Contents/Resources/wine" pieno/motore; rm -rf w wine.tar.xz
           bash unito/monta.sh pieno/motore; echo "wine-11.23 unito del giro ${m:-$MOTORE_DA}" > pieno/motore/versione.txt
       - name: Misure
-        env: { CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '' }}" }
+        env:
+          CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'confronto cache') && 'confronto' || (contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '') }}"
+          DIAGNOSI: "${{ contains(github.event.head_commit.message, 'senza diagnosi') && 'no' || 'si' }}"
+          MODI: "${{ contains(github.event.head_commit.message, 'confronto cache') && 'spento purge acceso' || 'spento purge acceso anticipato' }}"
         run: bash tools/cache-avvio/misura.sh pieno "$L" risultati; { echo "### Avvio dei programmi, motore $MOTORE (Intel)"; echo '```'; cat risultati/sommario.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Solo testo negli artifact
         if: always()
