@@ -273,7 +273,7 @@ class Build(Base):
         self.assertLess(text.index("segna() {"), text.index("passo kdk"))
         # installazione su un disco interno: voce «macOS 27 (Anathema)» nel menu di avvio, non per le chiavette USB
         self.assertIn('efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)"', text)
-        self.assertLess(text.index('!= usb ]'), text.index("efibootmgr -c"))
+        self.assertLess(text.index('!= usb ]'), text.index('efibootmgr -c -d "$DEV" -p 1'))
         # la prova di avvio in QEMU: l'OVMF di Alpine richiede SMM (senza, schermo nero dall'inizio)
         self.assertIn('M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"', text)
         # programmi ricompilati della copia personale rimessi al loro posto prima del passo 40
@@ -288,7 +288,8 @@ class Build(Base):
     def test_install_targets_include_internal_disks(self):
         hana.save_state(dev="/dev/nvme0n1p3", fstype="ntfs")
         by = {d["dev"]: d for d in hana.install_targets()}
-        self.assertNotIn("/dev/sda", by, "never the live system's disk")
+        self.assertFalse(by["/dev/sda"]["ok"], "never the live system's disk...")
+        self.assertIn("HackMate-Live", by["/dev/sda"]["why"], "...but it is listed, with the reason")
         self.assertFalse(by["/dev/nvme0n1"]["ok"])
         self.assertIn("area di lavoro", by["/dev/nvme0n1"]["why"])
         self.assertTrue(by["/dev/nvme0n1"]["windows"])
@@ -320,13 +321,13 @@ class Build(Base):
         self.assertNotIn(cm, self.mounted)
         self.assertTrue(by["/dev/nvme0n1"]["ok"], by["/dev/nvme0n1"]["why"])
         self.assertTrue(by["/dev/nvme0n1"]["windows"])
-        # something else still open on it: not offered, and the reason says which mount
+        # something else still open on it: offered all the same, the guide closes it after asking (release_disk)
         disks["blockdevices"][1]["children"][2]["mountpoint"] = "/mnt/dati"
         hs.run = lambda cmd, timeout=15, input_text=None: (0, json.dumps(disks)) if cmd[0] == "lsblk" \
             else base_run(cmd, timeout, input_text)
         by = {d["dev"]: d for d in hana.install_targets()}
-        self.assertFalse(by["/dev/nvme0n1"]["ok"])
-        self.assertIn("/mnt/dati", by["/dev/nvme0n1"]["why"])
+        self.assertTrue(by["/dev/nvme0n1"]["ok"])
+        self.assertEqual(by["/dev/nvme0n1"]["open"], ["/mnt/dati"])
 
     def test_usb_targets(self):
         hs_usb = hs.usb_disks
@@ -1717,7 +1718,7 @@ class Processors(unittest.TestCase):
         self.assertLess(build.index("export M27_CPUS=0"), build.index("passo 70-stick ./70-stick-portable.sh"))
         self.assertLess(build.index("passo 70-stick ./70-stick-portable.sh"), build.index("passo 70-processori"))
         write = text[text.index('if [ "$FASE" = scrivi ]'):text.index('log "fatto: disco scritto su $DEV"')]
-        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@20480"'))
+        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@$ESP_OFF"'))
         self.assertIn('if [ -n "${HML_CPUS:-}" ]', write, "nothing changes unless the live asks")
 
     def test_hwprobe_decides(self):

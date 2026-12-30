@@ -1,0 +1,79 @@
+# Costruisce la ISO del ramo e avvia l'installatore grafico di macOS 27 in QEMU, con dischi finti e in modalità di
+# prova (hml.installatore=auto: scrittura finta, la pagina avanza da sola). Le immagini dello schermo sono della
+# NOSTRA interfaccia: niente di Apple, nessun dato personale. Vanno negli artifact.
+name: prova-installatore-grafico
+on:
+  # dal ramo: si avvia cambiando tools/installatore-grafico/prova-qemu/avvia.txt (il file del workflow non è su main)
+  push:
+    branches: [prova/f35b, prova/f36c, prova/f36d]
+    paths: ["tools/installatore-grafico/prova-qemu/avvia.txt"]
+  workflow_dispatch:
+    inputs:
+      risoluzione:
+        description: "Risoluzione dello schermo virtuale (LARGHEZZAxALTEZZA)"
+        default: "1280x800"
+      ingrandimento:
+        description: "Seconda prova ad alta risoluzione (es. 2560x1440), vuoto = no"
+        default: "1920x1080"
+permissions:
+  contents: read
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Programmi
+        run: |
+          programmi() { sudo timeout 180 sh -c 'apt-get update -q && apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick gdisk ntfs-3g exfatprogs dosfstools' >/dev/null; }
+          programmi || { sudo sed -i 's#http://azure.archive.ubuntu.com#http://archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d/*.sources || true
+            sudo dpkg --configure -a; programmi; }
+      - name: Test del servizio
+        run: |
+          pip install -q "textual>=8,<9"
+          python3 -m unittest tests.test_installatore_web tests.test_installatore_terminale -v 2>&1 | tail -5
+          sudo timeout 120 apt-get install -yq apfsprogs >/dev/null 2>&1 || echo "apfsprogs non c'è: mac.img senza contenitore APFS"
+      - name: Build della ISO
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo --preserve-env=GITHUB_TOKEN ./build.sh 2>&1 | tee /tmp/build.log | grep -E "squashfs:|ISO|installatore|WebKit|!!" || true
+          ls -l iso/
+      - name: Dischi finti
+        run: sudo sh tools/installatore-grafico/prova-qemu/dischi-finti.sh /tmp/dischi
+      - name: Prova in QEMU
+        run: |
+          sudo chmod 666 /dev/kvm
+          iso=$(ls iso/*.iso | head -1)
+          # l'ultima riga di avvia.txt con «terminale»: solo la prova del terminale di root (F36d)
+          pil=; tail -n 1 tools/installatore-grafico/prova-qemu/avvia.txt | grep -q terminale && pil=--terminale
+          python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito "${{ inputs.risoluzione || '1280x800' }}" $pil
+          alta="${{ github.event_name == 'push' && '1920x1080' || inputs.ingrandimento }}"
+          if [ -n "$alta" ]; then
+            python3 tools/installatore-grafico/prova-qemu/prova.py "$iso" /tmp/dischi /tmp/esito-alta "$alta" --breve $pil
+          fi
+      - name: Immagini nel registro
+        # gli artifact a volte non si possono scaricare da dove si guarda la prova: le immagini (ridotte a 64 colori) vanno
+        # anche nel registro, in base64, fra righe «=== IMMAGINE nome» e «=== FINE»
+        if: always()
+        run: |
+          tail -c 20000 /tmp/esito/seriale.txt 2>/dev/null | tr -d '\r' | grep -v '^$' | tail -60 || true
+          for f in $(ls /tmp/esito/qemu-*.png /tmp/esito-alta/qemu-*.png 2>/dev/null); do
+            n=$(basename "$(dirname "$f")")-$(basename "$f")
+            convert "$f" -colors 64 "PNG8:/tmp/r.png"
+            echo "=== IMMAGINE $n"; base64 -w 4000 /tmp/r.png; echo "=== FINE"
+          done
+      - name: Misura della ISO
+        if: always()
+        run: |
+          mkdir -p /tmp/esito
+          { ls -l iso/ 2>/dev/null; grep -E "squashfs:|Dimensione rootfs" /tmp/build.log; } > /tmp/esito/misura.txt || true
+          cat /tmp/esito/misura.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installatore-grafico-schermate
+          path: |
+            /tmp/esito
+            /tmp/esito-alta
+          retention-days: 7

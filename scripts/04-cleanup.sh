@@ -45,7 +45,9 @@ if [ -f "$T/usr/share/fonts/dejavu/DejaVuSansMono.ttf" ]; then
 	# La fase 5 usa questi file per il menu di avvio.
 	cp "$T/usr/share/fonts/dejavu/DejaVuSansMono.ttf" \
 		"$T/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf" /var/hml-boot/fonts/
-	find "$T/usr/share/fonts/dejavu" -type f ! -name 'DejaVuSansMono*' -delete
+	# DejaVu Sans (normale e grassetto) resta per la pagina dell'installatore grafico
+	find "$T/usr/share/fonts/dejavu" -type f ! -name 'DejaVuSansMono*' ! -name 'DejaVuSans.ttf' \
+		! -name 'DejaVuSans-Bold.ttf' -delete
 fi
 [ -f /var/hml-boot/fonts/DejaVuSansMono.ttf ] || die "carattere DejaVu Sans Mono non trovato"
 if [ -d "$T/usr/share/consolefonts" ]; then
@@ -66,6 +68,14 @@ fi
 
 # La configurazione del terminale deve essere valida per QUESTA versione di
 # foot (i nomi delle sezioni cambiano tra una versione e l'altra).
+# installatore grafico: il motore web deve aprirsi (senza schermo basta caricare i moduli); se no la live va lo stesso
+if [ -e "$T/usr/local/bin/hml-installatore-grafico" ] && ! in_target python3 -c \
+	"import gi; gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1'); from gi.repository import WebKit2" \
+	>/dev/null 2>&1; then
+	warn "WebKitGTK non si carica: tolgo l'installatore grafico (resta la guida testuale)"
+	rm -f "$T/usr/local/bin/hml-installatore-grafico"
+fi
+
 sed 's/@FONTPX@/16/' "$T/etc/hackmate-live/foot.ini" >"$T/tmp/foot-check.ini"
 in_target foot --check-config --config=/tmp/foot-check.ini || die "foot.ini non valido per questa versione di foot"
 rm -f "${T:?}/tmp/foot-check.ini"

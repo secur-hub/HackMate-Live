@@ -25,8 +25,11 @@ usa soltanto caratteri e colori disponibili ovunque.
 from __future__ import annotations
 
 import functools
+import os
+import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -259,6 +262,108 @@ class ChoiceModal(ModalScreen[str]):
         self.dismiss("")
 
 
+class SaveTargetModal(ModalScreen[dict]):
+    """Su quale chiavetta salvo? Compaiono tutte le chiavette collegate, anche quelle che non si possono usare (con il
+    motivo e cosa fare); l'elenco si aggiorna da solo quando se ne inserisce o se ne toglie una. Restituisce la
+    destinazione scelta (una voce di hs.save_candidates()) oppure {}."""
+
+    BINDINGS = [Binding("escape", "cancel", show=False)]
+
+    def __init__(self, title: str, text: str = "") -> None:
+        super().__init__()
+        self._title, self._text = title, text
+        self._items: list[dict] = []
+        self._signature: list | None = None
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self._title, classes="dialog-title")
+            if self._text:
+                yield Static(self._text)
+            yield OptionList(id="save-list")
+            yield Static("", id="save-detail", classes="note")
+            yield Static(L("Frecce per scegliere, Invio per confermare, Esc per annullare. Se inserisci una chiavetta "
+                           "adesso, compare qui da sola.",
+                           "Arrow keys to choose, Enter to confirm, Esc to cancel. If you plug in a stick now, it "
+                           "shows up here by itself."), classes="note")
+
+    def on_mount(self) -> None:
+        self.query_one("#save-list", OptionList).focus()
+        self.poll()
+        self.set_interval(1.5, self.poll)
+
+    @work(thread=True, exclusive=True, group="save-targets")
+    def poll(self) -> None:
+        items = hs.save_candidates()
+        self.app.call_from_thread(self._show, items)
+
+    def _show(self, items: list[dict]) -> None:
+        try:
+            lst = self.query_one("#save-list", OptionList)
+        except NoMatches:
+            return
+        signature = [(t.get("part"), t.get("disk"), t.get("ok", True), t.get("why"), t.get("size")) for t in items]
+        if signature == self._signature:
+            return
+        self._signature = signature
+        previous = None
+        if lst.highlighted is not None and lst.highlighted < len(self._items):
+            previous = self._items[lst.highlighted].get("part") or self._items[lst.highlighted].get("disk")
+        self._items = list(items)
+        lst.clear_options()
+        for i, t in enumerate(self._items):
+            lst.add_option(Option(self._label(t), id=f"t{i}"))
+        if not self._items:
+            self.query_one("#save-detail", Static).update(L(
+                "Nessuna chiavetta collegata. Inseriscine una (FAT32, exFAT o NTFS): non viene cancellato nulla.",
+                "No stick plugged in. Plug one in (FAT32, exFAT or NTFS): nothing is erased."))
+            return
+        index = next((i for i, t in enumerate(self._items) if t.get("ok", True)), 0)
+        for i, t in enumerate(self._items):      # resta dov'era, se lì si può salvare (o se non c'è niente di meglio)
+            if previous and (t.get("part") or t.get("disk")) == previous and (
+                    t.get("ok", True) or not self._items[index].get("ok", True)):
+                index = i
+        lst.highlighted = index
+        self._detail(index)
+
+    def _label(self, t: dict) -> str:
+        kind = hs.SAVE_FS.get(t.get("fstype") or "", t.get("fstype") or "")
+        name = t.get("label") or t.get("model") or ""
+        size = hs.human_size(int(t.get("size") or 0))
+        if t.get("ok", True):
+            extra = f"  [{C_DIM}]" + L("(chiavetta di HackMate-Live)", "(HackMate-Live stick)") + "[/]" if t.get("live") else ""
+            return f"{escape(t['part'])}  {escape(name)}  {kind}  ({size}){extra}"
+        dev = f"/dev/{t.get('disk', '')}"
+        return f"[{C_DIM}]{escape(dev)}  {escape(t.get('model') or '')}  ({size})[/]  [{C_BAD}]" + L(
+            "(non si può usare)", "(cannot be used)") + "[/]"
+
+    def _detail(self, index: int) -> None:
+        if not 0 <= index < len(self._items):
+            return
+        t = self._items[index]
+        if t.get("ok", True):
+            text = L("Ci scrivo una cartella nuova; il resto della chiavetta non si tocca.",
+                     "I write a new folder there; the rest of the stick is not touched.")
+        else:
+            text = L(f"Non si può usare: {t.get('why', '')}.", f"Cannot be used: {t.get('why', '')}.")
+            if t.get("todo"):
+                text += " " + t["todo"]
+        self.query_one("#save-detail", Static).update(escape(text))
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self._detail(event.option_index)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        index = event.option_index
+        if 0 <= index < len(self._items) and self._items[index].get("ok", True):
+            self.dismiss(dict(self._items[index]))
+        else:
+            self._detail(index)
+
+    def action_cancel(self) -> None:
+        self.dismiss({})
+
+
 class WifiPasswordModal(ModalScreen[str]):
     """Chiede la password del Wi-Fi; restituisce '' se annullato."""
 
@@ -299,6 +404,16 @@ class WifiPasswordModal(ModalScreen[str]):
 
     def action_cancel(self) -> None:
         self.dismiss("")
+
+
+def pick_save_target(app, title: str, then, text: str = "", ask: bool = False) -> None:
+    """Sceglie dove salvare: con una sola chiavetta utilizzabile (e nessun'altra collegata) la usa senza chiedere,
+    altrimenti mostra l'elenco di tutte, che si aggiorna da solo."""
+    items = hs.save_candidates()
+    if not ask and len(items) == 1 and items[0].get("ok", True):
+        then(items[0])
+        return
+    app.push_screen(SaveTargetModal(title, text), lambda t: then(t) if t else None)
 
 
 class AnathemaModal(ModalScreen[None]):
@@ -354,22 +469,8 @@ class AnathemaModal(ModalScreen[None]):
             self.dismiss(None)
 
     def choose_target(self) -> None:
-        targets = hs.save_targets()
-        if not targets:
-            self.query_one("#ana-msg", Static).update(f"{self.app.sym.badge('warn')} " + L(
-                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e premi di "
-                "nuovo «Salva». Non viene cancellato nulla.",
-                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and press \"Save\" "
-                "again. Nothing is erased."))
-            return
-        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
-        if len(targets) == 1:
-            self.save(targets[0]["part"], kinds[targets[0]["part"]])
-            return
-        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})")
-                   for t in targets]
-        self.app.push_screen(ChoiceModal(L("Su quale chiavetta salvo?", "Which stick should I save to?"), choices),
-                             lambda part: self.save(part, kinds[part]) if part else None)
+        pick_save_target(self.app, L("Su quale chiavetta salvo?", "Which stick should I save to?"),
+                         lambda t: self.save(t["part"], t.get("fstype") or "vfat"))
 
     @work(thread=True, exclusive=True, group="anathema-save")
     def save(self, part: str, fstype: str = "vfat") -> None:
@@ -549,6 +650,68 @@ class PasswordModal(ModalScreen[str]):
         self.dismiss("")
 
 
+GRAPHIC_INSTALLER = "/usr/local/bin/hml-installatore-grafico"
+
+
+def graphic_installer_available() -> bool:
+    """La live ha l'installatore grafico (lo script e il motore web)? Con «Solo testo» non si propone."""
+    if (hs.RUN / "text-mode").exists() and not Path("/dev/dri").is_dir():
+        return False
+    return os.access(GRAPHIC_INSTALLER, os.X_OK)
+
+
+GRAPHIC_SIMPLE = "semplice.html"           # l'installatore semplice (solo macOS 27), nella stessa finestra
+
+
+def open_graphic_installer(app, page: str = "") -> int:
+    """Apre l'installatore grafico e aspetta che si chiuda. 0 se si è visto; altrimenti la guida resta com'era.
+    page: GRAPHIC_SIMPLE per l'installatore semplice; di base la pagina completa."""
+    hs.log("guida: apro l'installatore grafico" + (" semplice" if page else ""))
+    env = dict(os.environ, HML_INSTALLATORE_PAGINA=page) if page == GRAPHIC_SIMPLE else None
+    try:
+        with app.suspend():
+            rc = subprocess.call([GRAPHIC_INSTALLER], env=env)
+    except Exception as exc:  # noqa: BLE001 - senza grafica (o senza sospensione del terminale) si resta nella guida
+        hs.log(f"guida: installatore grafico: {type(exc).__name__}: {exc}")
+        return 1
+    hs.log(f"guida: installatore grafico chiuso ({rc})")
+    return rc
+
+
+GRAPHIC_REQUEST = "installatore-uscita"     # installatore_web.py, POST /api/esci {"verso": ...}
+GRAPHIC_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni")
+
+
+def graphic_request() -> str:
+    """Dove va la persona dopo l'installatore grafico (POST /api/esci): una volta sola, poi il file si toglie."""
+    path = hs.RUN / GRAPHIC_REQUEST
+    way = hs.read(path).strip()
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return way if way in GRAPHIC_WAYS else ""
+
+
+def apply_graphic_request(app, way: str) -> None:
+    """Quello che la pagina ha chiesto chiudendosi: avvia HackMate o Stambha con la chiavetta scelta nella pagina, apre
+    una schermata della guida, riavvia o spegne (con la domanda della guida). «guida» o niente: si resta dove si era."""
+    if not way or way == "guida":
+        return
+    hs.log(f"guida: dopo l'installatore grafico: {way}")
+    app.state = hs.load_state()             # la pagina può aver scelto strada e chiavetta (stesso file di stato)
+    if way in ("hackmate", "stambha"):
+        app.start_tool(way)
+    elif way == "soloefi":
+        app.push_screen(SoloEfiScreen())
+    elif way == "anathema":
+        app.push_screen(AnathemaScreen())
+    elif way == "riavvia":
+        app.ask_power(EXIT_REBOOT)
+    elif way == "spegni":
+        app.ask_power(EXIT_POWEROFF)
+
+
 class _Btn:
     """Descrizione di un pulsante (testo, attivo, visibile): la schermata lo ricrea se cambia."""
 
@@ -716,10 +879,13 @@ class AnathemaScreen(StepScreen):
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
-        primary, second, third, cpu = _Btn(), _Btn(), _Btn(), _Btn()
+        primary, second, third, cpu, gfx = _Btn(), _Btn(), _Btn(), _Btn(), _Btn()
         self._draw(st, primary, second, third)
         if self._cpu_disks and not st.get("running"):
             cpu.label, cpu.hidden = L("Processori", "Processors"), False
+        if st.get("built") and graphic_installer_available():
+            # la stessa installazione in una finestra grafica (installatore_web.py): mentre scrive mostra l'avanzamento
+            gfx.label, gfx.hidden = L("Installatore grafico", "Graphical installer"), False
         self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
         other = hana.loader_for_other_pc(self._plan or {}, self._intel_on)
         if (st.get("stick") and self._intel_ready and (other or not self._intel_on) and not st.get("running")
@@ -727,7 +893,8 @@ class AnathemaScreen(StepScreen):
             self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
             self.call_later(self._ask_intel)
         spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
-                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label))
+                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label),
+                None if gfx.hidden else str(gfx.label))
         if spec != self._buttons:
             self._buttons = spec
             # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
@@ -738,15 +905,17 @@ class AnathemaScreen(StepScreen):
             bar = self.query_one("#actions", Horizontal)
         except NoMatches:
             return
-        for bid in ("#primary", "#second", "#third", "#cpu"):
+        for bid in ("#primary", "#second", "#third", "#cpu", "#grafico"):
             for old in bar.query(bid):
                 await old.remove()
-        label, disabled, second, third, cpu = spec
+        label, disabled, second, third, cpu, gfx = spec
         new = [Button(label, id="primary", variant="primary", disabled=disabled)]
         if third is not None:
             new.append(Button(third, id="third"))
         if cpu is not None:
             new.append(Button(cpu, id="cpu"))
+        if gfx is not None:
+            new.append(Button(gfx, id="grafico"))
         if second is not None:
             new.append(Button(second, id="second"))
         await bar.mount(*new)
@@ -928,13 +1097,14 @@ class AnathemaScreen(StepScreen):
         lines += [f" {s.badge('ok' if r['ok'] else 'block')} {escape(r['text'])}" for r in reqs]
         usable = [c for c in self._cands if c["ok"] or c["has_area"]]
         lines += ["", L("[b]Dove lavorare:[/b]", "[b]Where to work:[/b]")]
-        if not self._cands:
+        if not any(c["fstype"] in hana.FS_OK for c in self._cands):
             lines.append(L("   Non trovo partizioni adatte (NTFS, exFAT o Linux) su un disco del computer.",
                            "   No suitable partitions (NTFS, exFAT or Linux) found on the computer's disks."))
-        for c in self._cands:
+        for c in self._cands:      # anche i dischi vuoti, le FAT32, quelli di un Mac: si vede perché non vanno
             if not (c["ok"] or c["has_area"]):
-                lines.append(f"   [{C_DIM}]{escape(c['dev'])} {escape(hana.FS_NAMES.get(c['fstype'], c['fstype']))}"
-                             f" {escape(c['label'])}: {escape(c['why'])}[/]")
+                what = " ".join(x for x in (hana.fs_name(c["fstype"]), c["label"], c["model"],
+                                            hs.human_size(c["size"]) if c.get("size") else "") if x)
+                lines.append(f"   [{C_DIM}]{escape(c['dev'])} {escape(what)}: {escape(c['why'])}[/]")
         self.set_text("#hana-state", "\n".join(lines))
         lst.clear_options()
         for i, c in enumerate(usable):
@@ -985,6 +1155,23 @@ class AnathemaScreen(StepScreen):
                 self._ask_remove()
         elif bid == "cpu":
             self._ask_cpu()
+        elif bid == "grafico":
+            self._open_graphic()
+
+    def _open_graphic(self) -> None:
+        """L'installatore grafico: le stesse funzioni e le stesse conferme, in una finestra. Se la grafica non parte si resta
+        qui, con un avviso: tutto si può fare anche da questa guida."""
+        rc = open_graphic_installer(self.app)
+        way = graphic_request()
+        if way and way != "guida":
+            apply_graphic_request(self.app, way)
+            return
+        if rc != 0:
+            self._say("warn", L("L'installatore grafico non è partito su questo schermo: continua da qui, è la stessa "
+                                "installazione.",
+                                "The graphical installer did not start on this screen: carry on from here, it is the "
+                                "same installation."))
+        self.refresh_state()
 
     def _ask_open(self) -> None:
         c = self._selected()
@@ -1041,8 +1228,31 @@ class AnathemaScreen(StepScreen):
         """Dopo la scrittura: macOS si allarga da solo a tutto il disco al primo avvio (o perché no)."""
         s = self.sym
         whole = hana.disk_whole()
+        side = hana.side_written()
+        lines = []
+        if side.get("tabella"):
+            table = side["tabella"].replace("/work/", str(hana.work_dir()) + "/", 1)
+            lines = ["", f"{s.badge('ok')} " + L(
+                f"[b]Accanto agli altri sistemi:[/b] macOS 27 è nella partizione {side.get('apfs', '?')} e il caricatore "
+                f"nella partizione EFI {side.get('esp', '?')} ({escape(side.get('caricatore', ''))}); le altre partizioni "
+                "sono rimaste identiche. All'accensione scegli «macOS 27 (Anathema)» dal menu di avvio del PC. La tabella "
+                f"delle partizioni di prima è salvata in {escape(table)} (e in \\anathema\\tabella-prima.gpt nella EFI): per "
+                f"rimetterla, dalla live, «sgdisk --load-backup=FILE DISCO».",
+                f"[b]Next to the other systems:[/b] macOS 27 is in partition {side.get('apfs', '?')} and the loader in "
+                f"EFI partition {side.get('esp', '?')} ({escape(side.get('caricatore', ''))}); the other partitions are "
+                "unchanged. At power-on choose «macOS 27 (Anathema)» from the PC's boot menu. The previous partition "
+                f"table is saved in {escape(table)} (and in \\anathema\\tabella-prima.gpt on the EFI): to put it back, "
+                "from the live, «sgdisk --load-backup=FILE DISK».")]
+        if whole["state"] == "ok" and side.get("tabella"):
+            return lines + ["", f"{s.badge('ok')} " + L(
+                f"[b]Lo spazio scelto per macOS:[/b] al primo avvio macOS si allarga da solo e prende anche i "
+                f"{hs.human_size(whole['free'])} che seguono la sua partizione, senza toccare le altre. Com'è andata è "
+                "scritto in /Library/Logs/HackMate/allarga-disco.log.",
+                f"[b]The chosen space for macOS:[/b] at the first start macOS grows by itself and also takes the "
+                f"{hs.human_size(whole['free'])} after its partition, without touching the others. How it went is "
+                "written in /Library/Logs/HackMate/allarga-disco.log.")]
         if whole["state"] == "ok":
-            return ["", f"{s.badge('ok')} " + L(
+            return lines + ["", f"{s.badge('ok')} " + L(
                 f"[b]Tutto il disco per macOS:[/b] al primo avvio macOS si allarga da solo e prende anche i "
                 f"{hs.human_size(whole['free'])} rimasti liberi (il sistema scritto ne occupa circa 36). Ci vuole "
                 "qualche minuto dopo l'accensione; poi in Impostazioni di Sistema → Generali → Archiviazione si vede "
@@ -1052,7 +1262,7 @@ class AnathemaScreen(StepScreen):
                 "minutes after power-on; then System Settings → General → Storage shows the whole disk. How it went "
                 "is written in /Library/Logs/HackMate/allarga-disco.log.")]
         if whole["state"] == "failed":
-            return ["", f"{s.badge('warn')} " + L(
+            return lines + ["", f"{s.badge('warn')} " + L(
                 "[b]macOS userà solo circa 36 GB del disco:[/b] l'allargamento automatico non si è potuto preparare. "
                 "macOS funziona lo stesso; per prendere il resto, in macOS apri il Terminale e scrivi "
                 "«diskutil list», poi «sudo diskutil apfs resizeContainer diskXsY 0» con la partizione «Apple_APFS» "
@@ -1061,7 +1271,7 @@ class AnathemaScreen(StepScreen):
                 "macOS works anyway; to take the rest, open Terminal in macOS and type «diskutil list», then "
                 "«sudo diskutil apfs resizeContainer diskXsY 0» with the disk's «Apple_APFS» partition (usually "
                 "disk0s2).")]
-        return []
+        return lines
 
     def _written_lines(self) -> list[str]:
         """Dopo l'installazione: che cosa è finito davvero sul disco (hana.written_drivers), anche quando non c'è niente."""
@@ -2067,9 +2277,16 @@ class AnathemaScreen(StepScreen):
                     WifiPasswordModal(ssid, self.app.keymap_label(), L("Continua", "Continue")),  # type: ignore[attr-defined]
                     lambda key: go(ssid, key) if key else None)
 
+        # la stessa rete a cui è collegata la live (hmlsys.live_wifi, ricordata solo in memoria): niente da riscrivere
+        live = hs.live_wifi()
+        live = live if live.get("security") in ("psk", "open") and not hana.wifi_error(
+            live.get("ssid", ""), live.get("password", "") if live.get("security") == "psk" else "") else {}
+
         def chosen(kind: str) -> None:
             if kind == "senza":
                 self._ask_assist()
+            elif kind == "live":
+                go(live["ssid"], live.get("password", "") if live.get("security") == "psk" else "")
             elif kind:
                 self.app.push_screen(PasswordModal(
                     L("Nome della rete Wi-Fi", "Wi-Fi network name"),
@@ -2078,6 +2295,8 @@ class AnathemaScreen(StepScreen):
                     L("Continua", "Continue"), hidden=False, placeholder=L("nome della rete", "network name")),
                     lambda ssid: named(ssid, kind == "aperta"))
         self.app.push_screen(ChoiceModal(L("A quale Wi-Fi si collega macOS 27?", "Which Wi-Fi should macOS 27 join?"), [
+            *([("live", L(f"La stessa rete della live: «{escape(live['ssid'])}»",
+                          f"The same network as the live: «{escape(live['ssid'])}»"))] if live else []),
             ("password", L("Una rete con password (WPA o WPA2)", "A network with a password (WPA or WPA2)")),
             ("aperta", L("Una rete aperta, senza password", "An open network, no password")),
             ("senza", L("Nessuna: installa senza Wi-Fi", "None: install without Wi-Fi"))],
@@ -2094,23 +2313,39 @@ class AnathemaScreen(StepScreen):
               "again, or in the macOS Terminal sudo sysctl -w net.anxwifi.ssid=\"NAME\" net.anxwifi.psk=\"PASSWORD\" "
               "(lasts until restart).")), chosen)
 
+    MISSING_DISK = ("Manca un disco? Se è dentro il computer e non compare, nel BIOS è probabilmente attivo Intel RST o "
+                    "VMD (modalità RAID): metti i dischi in modalità AHCI e disattiva VMD. Un disco USB appena "
+                    "collegato si vede tornando indietro e scegliendo di nuovo «Installa su un disco».",
+                    "A disk missing? If it is inside the computer and does not show, Intel RST or VMD (RAID mode) is "
+                    "probably on in the BIOS: set the disks to AHCI mode and turn VMD off. A USB disk just plugged "
+                    "in shows up after going back and choosing \"Install on a disk\" again.")
+
     def _ask_disk(self, extra: dict | None = None) -> None:
         disks = hana.install_targets()
-        usable = [d for d in disks if d["ok"]]
+        # anche i dischi che non si possono cancellare ma dove macOS 27 può andare accanto (area di lavoro, partizione aperta)
+        usable = [d for d in disks if d["ok"] or d.get("side_only")]
         if not usable:
-            others = "; ".join(f"{d['dev']}: {d['why']}" for d in disks)
+            others = "; ".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks) or \
+                L("non vedo nessun disco.", "I see no disk at all.")
             self._say("warn", L(f"Nessun disco adatto: serve un SSD, un disco interno o una chiavetta da almeno "
                                 f"{hs.human_size(hana.TARGET_BYTES)}, diverso da quello di HackMate-Live e da quello "
-                                f"dell'area di lavoro. {others}",
+                                f"dell'area di lavoro. {others} ",
                                 f"No suitable disk: an SSD, internal disk or stick of at least "
                                 f"{hs.human_size(hana.TARGET_BYTES)} is needed, other than HackMate-Live's and the work "
-                                f"area's. {others}"))
+                                f"area's. {others} ") + L(*self.MISSING_DISK))
             return
         kinds = {"usb": L("USB", "USB"), "nvme": L("interno NVMe", "internal NVMe"),
-                 "sata": L("interno SATA", "internal SATA")}
+                 "sata": L("interno SATA", "internal SATA"), "mmc": L("scheda SD o eMMC", "SD card or eMMC")}
 
         def label(d: dict) -> str:
-            text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds[d['kind']]})"
+            text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds.get(d['kind'], d['kind'])})"
+            if d.get("side_only"):
+                return text + L(f"  —  solo accanto agli altri sistemi: {d['why']}",
+                                f"  —  only next to the other systems: {d['why']}")
+            if d.get("empty"):
+                text += L("  —  vuoto", "  —  empty")
+            if d.get("open"):
+                text += L("  —  ha partizioni aperte: le chiudo io", "  —  has open partitions: I close them")
             if d.get("boots"):
                 names = ", ".join(d["boots"])
                 text += L(f"  —  ATTENZIONE: da qui si avvia {names}", f"  —  WARNING: {names} starts from here")
@@ -2137,11 +2372,16 @@ class AnathemaScreen(StepScreen):
             return ""
         choices = [(d["dev"], label(d)) for d in usable]
         # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
-        excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
-        note = L("Si può scegliere anche un disco pieno o con Windows: viene cancellato dopo una conferma.",
-                 "A full disk or one with Windows can be chosen too: it is erased after a confirmation.")
+        excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"] and not d.get("side_only"))
+        note = L("Si può scegliere anche un disco pieno, con Windows o con macOS: su un disco GPT macOS 27 può andare "
+                 "nello spazio libero o in una partizione, lasciando le altre come sono; altrimenti il disco viene "
+                 "cancellato dopo una conferma.",
+                 "A full disk, or one with Windows or macOS, can be chosen too: on a GPT disk macOS 27 can go into free "
+                 "space or into one partition, leaving the others as they are; otherwise the disk is erased after a "
+                 "confirmation.")
         if excluded:
             note += "\n" + L("Non disponibili:", "Not available:") + "\n" + excluded
+        note += "\n" + L(*self.MISSING_DISK)
 
         def type_name(d: dict) -> None:
             identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
@@ -2153,10 +2393,157 @@ class AnathemaScreen(StepScreen):
                 d["name"], L("Cancella e installa", "Erase and install")),
                 lambda ok: self._write(d["dev"], dict(extra or {}, **identity)) if ok else None)
 
+        def release(d: dict) -> None:
+            ok, why = hana.release_disk(d)
+            if not ok:
+                self._say("warn", why)
+                return
+            go(d)
+
         def chosen(dev: str) -> None:
             d = next((x for x in usable if x["dev"] == dev), None)
             if not d:
                 return
+            if d.get("open"):
+                # partizioni aperte (montate a mano, o la swap): prima si chiudono, con un sì; non si scrive niente
+                opened = ", ".join(d["open"])
+                self.app.push_screen(ConfirmModal(
+                    L("Chiudere le partizioni aperte?", "Close the open partitions?"),
+                    L(f"Su {d['dev']} ci sono partizioni aperte ({opened}). Per installarci macOS 27 le chiudo (non "
+                      "cancello niente: se qualche programma le sta usando, chiudilo prima).",
+                      f"{d['dev']} has open partitions ({opened}). To install macOS 27 on it I close them (nothing "
+                      "is erased: if some program is using them, close it first)."),
+                    L("Chiudi e continua", "Close and continue")),
+                    lambda ok: release(d) if ok else None)
+                return
+            go(d)
+
+        def go(d: dict) -> None:
+            places = hana.install_places(d)
+            free = [f for f in places["free"] if f["ok"]]
+            parts = [p for p in places["parts"] if p["ok"]]
+            if d.get("side_only") and not free and not parts:
+                self._say("warn", L(f"Su {d['dev']} non si può: {d['why']}; e non c'è spazio libero né una partizione "
+                                    f"adatta per metterci macOS 27 accanto. {places.get('why') or ''}",
+                                    f"Not possible on {d['dev']}: {d['why']}; and there is no free space or suitable "
+                                    f"partition for macOS 27 next to the others. {places.get('why') or ''}"))
+                return
+            if not free and not parts:
+                whole(d, places)
+                return
+            options = [] if d.get("side_only") else [("intero", L("Tutto il disco (si cancella tutto quello che c'è)",
+                                                                  "The whole disk (everything on it is erased)"))]
+            options += [(f"libero:{i}", L(f"Spazio libero di {hs.human_size(f['size'])} (non si cancella niente)",
+                                          f"Free space of {hs.human_size(f['size'])} (nothing is erased)"))
+                        for i, f in enumerate(free)]
+            if parts:
+                options.append(("partizione", L("Una partizione che c'è già (si cancella solo quella)",
+                                                "An existing partition (only that one is erased)")))
+            now = "\n".join(f"   {escape(hana.place_text(p))}" for p in places["parts"])
+            info = L(f"{d['dev']} ({escape(d['model'])}, {hs.human_size(d['size'])}) ora contiene:\n{now}\n"
+                     f"macOS 27 può andare accanto agli altri sistemi: le altre partizioni restano come sono e all'avvio "
+                     f"del PC si sceglie quale sistema far partire.",
+                     f"{d['dev']} ({escape(d['model'])}, {hs.human_size(d['size'])}) now holds:\n{now}\n"
+                     f"macOS 27 can go next to the other systems: the other partitions stay as they are and you choose "
+                     f"which system to start when the PC starts.")
+            small = [f for f in places["free"] if not f["ok"]]
+            if small:
+                info += "\n" + L("Spazio libero troppo piccolo: ", "Free space too small: ") + \
+                    "; ".join(f"{hs.human_size(f['size'])} ({f['why']})" for f in small)
+
+            def where(key: str) -> None:
+                if key == "intero":
+                    whole(d, places)
+                elif key.startswith("libero:"):
+                    f = free[int(key.split(":")[1])]
+                    side(d, places, {"kind": "libero", "start": f["start"], "end": f["end"], "size": f["size"]})
+                elif key == "partizione":
+                    pick_part(d, places, parts)
+            self.app.push_screen(ChoiceModal(L(f"Dove mettere macOS 27 su {d['dev']}?",
+                                               f"Where should macOS 27 go on {d['dev']}?"), options, info), where)
+
+        def pick_part(d: dict, places: dict, parts: list[dict]) -> None:
+            note = L("Si cancella SOLO la partizione scelta; le altre restano come sono.",
+                     "ONLY the chosen partition is erased; the others stay as they are.")
+            other = [p for p in places["parts"] if not p["ok"]]
+            if other:
+                note += "\n" + L("Non si possono scegliere:", "Cannot be chosen:") + "\n" + \
+                    "\n".join(f"{escape(hana.place_text(p))}: {p['why']}" for p in other)
+
+            def picked(key: str) -> None:
+                p = next((x for x in parts if str(x["n"]) == key), None)
+                if p:
+                    side(d, places, {"kind": "partizione", "n": p["n"], "part": p, "size": p["size"]})
+            self.app.push_screen(ChoiceModal(L("Quale partizione cancellare per macOS 27?",
+                                               "Which partition should be erased for macOS 27?"),
+                                             [(str(p["n"]), hana.place_text(p)) for p in parts], note), picked)
+
+        def side(d: dict, places: dict, choice: dict) -> None:
+            """Accanto agli altri sistemi: che cosa resta, che cosa si cancella, poi l'ordine di avvio e il nome del disco."""
+            erased = choice.get("part")
+            keep = [p for p in places["parts"] if not erased or p["n"] != erased["n"]]
+            if erased:
+                gone = L(f"SI CANCELLA la partizione {escape(hana.place_text(erased))}, con tutto quello che contiene.",
+                         f"The partition {escape(hana.place_text(erased))} IS ERASED, with everything on it.")
+                where_txt = L(f"nella partizione {erased['dev']}", f"in the partition {erased['dev']}")
+            else:
+                gone = L("Non si cancella niente: si usa solo lo spazio libero.", "Nothing is erased: only free space is used.")
+                where_txt = L(f"nello spazio libero di {hs.human_size(choice['size'])}",
+                              f"in the free space of {hs.human_size(choice['size'])}")
+            text = L(f"macOS 27 va su {d['dev']} ({escape(d['model'])}), {where_txt}.\n",
+                     f"macOS 27 goes on {d['dev']} ({escape(d['model'])}), {where_txt}.\n") + gone + "\n" + \
+                L("Restano come sono:", "These stay as they are:") + "\n" + \
+                "\n".join(f"   {escape(hana.place_text(p))}" for p in keep) + "\n" + \
+                L(f"Nuovo: una partizione «macOS 27» (circa {hs.human_size(hana.CONTAINER_BYTES)}; al primo avvio macOS "
+                  f"prende da solo tutto lo spazio scelto, {hs.human_size(choice['size'])}). ",
+                  f"New: a «macOS 27» partition (about {hs.human_size(hana.CONTAINER_BYTES)}; at the first start macOS "
+                  f"takes all of the chosen space by itself, {hs.human_size(choice['size'])}). ") + \
+                escape(places["esp_why"]) + ".\n" + \
+                L("Prima di cambiare la tabella delle partizioni se ne fa una copia nell'area di lavoro, per poterla "
+                  "rimettere.", "Before the partition table is changed a copy of it is saved in the work area, so it "
+                  "can be put back.")
+            if choice["size"] < hana.ROOMY:
+                text += "\n" + L(f"Lo spazio è poco: macOS 27 parte, ma per i programmi ne consiglio almeno "
+                                 f"{hs.human_size(hana.ROOMY)}.", f"The space is small: macOS 27 starts, but at least "
+                                 f"{hs.human_size(hana.ROOMY)} are advised for programs.")
+            if places["bitlocker"]:
+                text += "\n" + L("ATTENZIONE: su questo disco c'è BitLocker. Windows potrebbe chiedere la chiave di "
+                                 "ripristino al prossimo avvio (cambia la partizione di avvio): tienila a portata di "
+                                 "mano (account Microsoft, aka.ms/myrecoverykey) prima di continuare.",
+                                 "WARNING: this disk uses BitLocker. Windows may ask for the recovery key at the next "
+                                 "start (the boot partition changes): have it at hand (Microsoft account, "
+                                 "aka.ms/myrecoverykey) before going on.")
+
+            def order(key: str) -> None:
+                if key in ("tieni", "primo"):
+                    confirm(d, places, dict(choice, first=key == "primo"), gone)
+            self.app.push_screen(ConfirmModal(L("Installare accanto agli altri sistemi?", "Install next to the other systems?"),
+                                              text, L("Continua", "Continue"), danger=bool(erased)),
+                                 lambda ok: self.app.push_screen(ChoiceModal(
+                                     L("Che cosa parte quando accendi il PC?", "What starts when you turn on the PC?"),
+                                     [("tieni", L("Quello di adesso (macOS 27 si sceglie dal menu di avvio del PC)",
+                                                  "What starts now (macOS 27 is chosen from the PC's boot menu)")),
+                                      ("primo", L("macOS 27 (gli altri si scelgono dal menu di avvio del PC)",
+                                                  "macOS 27 (the others are chosen from the PC's boot menu)"))],
+                                     L("Nel menu di avvio del PC (di solito F12, F11, F8 o Esc all'accensione) compare "
+                                       "«macOS 27 (Anathema)». L'ordine di avvio si cambia solo se lo scegli qui.",
+                                       "The PC's boot menu (usually F12, F11, F8 or Esc at power-on) shows «macOS 27 "
+                                       "(Anathema)». The boot order changes only if you choose so here.")), order)
+                                 if ok else None)
+
+        def confirm(d: dict, places: dict, choice: dict, gone: str) -> None:
+            extra_side = hana.place_extra(d, places, choice)
+            self.app.push_screen(TypeModal(
+                L(f"Scrivere su {d['dev']}?", f"Write to {d['dev']}?"),
+                gone + "\n" + L(f"Per confermare scrivi il nome del disco: {d['name']}",
+                                 f"To confirm, type the disk's name: {d['name']}"),
+                d["name"], L("Installa accanto", "Install alongside")),
+                lambda ok: self._write(d["dev"], dict(extra or {}, **extra_side)) if ok else None)
+
+        def whole(d: dict, places: dict) -> None:
+            if places.get("why") and places.get("gpt") is False and "MBR" in places["why"]:
+                self._say("warn", L("Su questo disco si può solo cancellare tutto: ", "On this disk everything can only be "
+                                    "erased: ") + places["why"] + ".")
             if d["usb"]:
                 type_name(d)
                 return
@@ -2172,6 +2559,9 @@ class AnathemaScreen(StepScreen):
                      "menu will show «macOS 27 (Anathema)», in first place. The other disks are not touched.")
             if lost(d):
                 text += "\n" + lost(d)
+            if d.get("macos") and "macOS" not in d.get("boots", []):
+                text += "\n" + L("ATTENZIONE: qui c'è macOS (un volume APFS o HFS+): verrà cancellato.",
+                                 "WARNING: macOS is here (an APFS or HFS+ volume): it will be erased.")
             if d["windows"] and "Windows" not in d.get("boots", []):
                 text += "\n" + L("ATTENZIONE: su questo disco c'è Windows o ci sono dati di Windows. Se è il disco da cui "
                                  "avvii Windows, Windows non partirà più.",
@@ -2964,7 +3354,7 @@ class WelcomeScreen(StepScreen):
                 "Internet: no network adapter detected. At the next step I explain the alternatives.")
         self.set_text("#req-net", net)
 
-        others = [d for d in disks if not d["boot"]]
+        others = [d for d in disks if not d["boot"] and d.get("usb", True)]     # le schede SD interne no
         boot_is_usb = any(d["boot"] for d in disks)
         if others:
             d = others[0]
@@ -3698,6 +4088,18 @@ class UsbScreen(StepScreen):
         if d["boot"] and hs.live_mode() != "ram":
             return False, L("è la chiavetta da cui sta funzionando HackMate-Live: non si può cancellare",
                             "it is the stick HackMate-Live is running from: it cannot be erased")
+        if d.get("live") and not d["boot"] and hs.live_mode() != "ram" and not hs.boot_disk():
+            # Il sistema legge ancora dalla chiavetta, ma non la ritrova per nome (staccata e riattaccata da sola?):
+            # una chiavetta con HackMate-Live potrebbe essere proprio lei.
+            return False, L("contiene HackMate-Live e potrebbe essere la chiavetta da cui sta funzionando: non la "
+                            "propongo. Se è un'altra copia, riavvia con quella che vuoi tenere",
+                            "it holds HackMate-Live and may be the stick it is running from: I do not offer it. "
+                            "If it is another copy, restart from the one you want to keep")
+        if not d.get("usb", True):
+            return False, L(f"è una scheda SD nel lettore del computer, e {tool_of(self.app)} lavora solo con "
+                            "dispositivi USB: usa una chiavetta o un lettore di schede USB",
+                            f"it is an SD card in the computer's reader, and {tool_of(self.app)} only works with "
+                            "USB devices: use a USB stick or a USB card reader")
         route = route_of(self.app)
         if d["size"] < hs.min_usb_bytes(route):
             gb = 8 if route == "stambha" else 4
@@ -3710,7 +4112,8 @@ class UsbScreen(StepScreen):
             lst = self.query_one("#usb-list", OptionList)
         except NoMatches:
             return
-        signature = [(d["name"], d["size"], d["boot"], len(d["parts"])) for d in disks]
+        signature = [(d["name"], d["size"], d["boot"], d.get("live"), d.get("fstype"),
+                      tuple((p.get("name"), p.get("fstype"), p.get("label")) for p in d["parts"])) for d in disks]
         if signature == self._signature:
             return
         self._signature = signature
@@ -3725,8 +4128,14 @@ class UsbScreen(StepScreen):
             tag = ""
             if d["boot"]:
                 tag = f"  [{C_WARN}]" + L("(chiavetta di avvio)", "(boot stick)") + "[/]"
+            elif not usable and d.get("live"):
+                tag = f"  [{C_BAD}]" + L("(HackMate-Live)", "(HackMate-Live)") + "[/]"
+            elif not usable and not d.get("usb", True):
+                tag = f"  [{C_BAD}]" + L("(scheda SD, non USB)", "(SD card, not USB)") + "[/]"
             elif not usable:
                 tag = f"  [{C_BAD}]" + L("(troppo piccola)", "(too small)") + "[/]"
+            elif d.get("live"):
+                tag = f"  [{C_WARN}]" + L("(contiene HackMate-Live)", "(holds HackMate-Live)") + "[/]"
             lst.add_option(Option(
                 f"{escape(d['model'])}   {hs.human_size(d['size'])}   [{C_DIM}]{d['dev']}[/]{tag}", id=d["name"]))
         if not self._disks:
@@ -3768,6 +4177,10 @@ class UsbScreen(StepScreen):
                  escape(hs.describe_contents(d))]
         if not usable:
             lines.append(f"{s.badge('block')} " + L(f"Non utilizzabile: {why}.", f"Cannot be used: {why}."))
+        elif d.get("live") and not d["boot"]:
+            lines.append(f"{s.badge('warn')} " + L(
+                "Contiene un'altra copia di HackMate-Live: se la scegli, verrà cancellata.",
+                "It holds another copy of HackMate-Live: if you choose it, it will be erased."))
         elif d["boot"]:
             lines.append(f"{s.badge('warn')} " + L(
                 "Se la scegli, HackMate-Live verrà cancellato dalla chiavetta. Continuerà "
@@ -4137,6 +4550,7 @@ class PostScreen(StepScreen):
                 'If you were only having a look, choose "Reopen Stambha" or "Start over". '
                 "If Stambha reported an error instead, check the Internet and try again."))
         verdict.add_class("warn")
+        self.query_one("#report", Button).disabled = False
         self.set_text("#post-steps", "")
         self.set_text("#post-checks", "")
         self._audio_section({})
@@ -4259,6 +4673,8 @@ class PostScreen(StepScreen):
                 'If you were only having a look, choose "Reopen HackMate" or "Start over". '
                 "If HackMate reported an error instead, check the Internet and try again."))
             verdict.add_class("warn")
+            self.query_one("#report", Button).disabled = False      # il rapporto si salva su un'altra chiavetta
+            self._report_part = ""
             self.set_text("#post-steps", "")
             self.set_text("#post-checks", "")
             self._audio_section({})
@@ -4557,11 +4973,14 @@ class PostScreen(StepScreen):
         self.set_text("#post-steps", "\n".join(lines))
 
     @work(thread=True, exclusive=True, group="report")
-    def save_report(self) -> None:
+    def save_report(self, part: str = "", fstype: str = "vfat") -> None:
         self.app.call_from_thread(self.set_text, "#post-msg", f"{self.sym.badge('wait')} " + L("Salvo il rapporto...", "Saving the report..."))
         if not hs.REPORT_DIR.is_dir():
             hs.probe_hardware()
-        ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, getattr(self, "_report_part", ""))
+        if part:
+            ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, part, fstype)
+        else:
+            ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, getattr(self, "_report_part", ""))
         self.app.call_from_thread(self.set_text, "#post-msg",
                                   f"{self.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
 
@@ -4569,7 +4988,11 @@ class PostScreen(StepScreen):
         bid = event.button.id
         app = self.app
         if bid == "report":
-            self.save_report()
+            if getattr(self, "_report_part", ""):
+                self.save_report()          # sulla chiavetta appena preparata
+            else:                           # nessuna chiavetta preparata: una qualsiasi, scelta da chi usa la live
+                pick_save_target(app, L("Su quale chiavetta salvo il rapporto?", "Which stick should I save the report to?"),
+                                 lambda t: self.save_report(t["part"], t.get("fstype") or "vfat"))
         elif bid == "fix-revert":
             self.ask_fix_revert()
         elif bid in ("audio-apply", "audio-revert"):
@@ -4964,6 +5387,10 @@ class Guide(App):
         else:
             self.push_screen(LanguageScreen())
         self.set_interval(1, self.assist_tick)
+        # aperta dopo l'installatore grafico della voce di avvio (hml-session): quello che la pagina ha chiesto chiudendosi
+        way = graphic_request()
+        if way and way != "guida":
+            self.set_timer(0.3, lambda: apply_graphic_request(self, way))
 
     def _first_screen(self) -> Screen:
         if hs.read(hs.RUN / "guide-stage") == "post":
@@ -5070,7 +5497,14 @@ class Guide(App):
             ("poweroff", L("Spegni il computer", "Power off the computer")),
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
+            ("macos-disco", L("Apri il disco di macOS in sola lettura (poi la shell di root)",
+                              "Open the macOS disk read-only (then the root shell)")),
         ]
+        if graphic_installer_available():
+            choices.insert(1, ("grafica", L("Grafica completa: tutta la guida nell'installatore grafico",
+                                            "Full graphics: the whole guide in the graphical installer")))
+            choices.insert(2, ("grafica-semplice", L("Installatore semplice di macOS 27 Golden Gate (Anatema), in grafica",
+                                                     "Simple installer of macOS 27 Golden Gate (Anatema), graphical")))
         if hana.assist_available():
             choices.append(("assist-mac", assist_mac_name()))
 
@@ -5094,6 +5528,9 @@ class Guide(App):
             elif key == "un-processore":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.cpu_rescue()
+            elif key == "macos-disco":
+                self.notify(L("Cerco macOS sui dischi…", "Looking for macOS on the disks…"), timeout=5)
+                self.macos_disk()
             elif key == "pause":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.wait_choice()
@@ -5102,6 +5539,10 @@ class Guide(App):
             elif key == "soloefi":
                 if not isinstance(self.screen, SoloEfiScreen):
                     self.set_timer(0.1, lambda: self.push_screen(SoloEfiScreen()))
+            elif key == "grafica":
+                self.set_timer(0.1, self.open_graphic)
+            elif key == "grafica-semplice":
+                self.set_timer(0.1, lambda: self.open_graphic(GRAPHIC_SIMPLE))
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":
@@ -5111,31 +5552,56 @@ class Guide(App):
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
 
+    def open_graphic(self, page: str = "") -> None:
+        """«Grafica completa» del menu F9: l'installatore grafico per tutto (lingua, rete, computer, strade, installazione,
+        dopo, assistenza); con page=GRAPHIC_SIMPLE l'installatore semplice di macOS 27. Quando si chiude si torna qui, o
+        si fa quello che la pagina ha chiesto."""
+        rc = open_graphic_installer(self, page)
+        way = graphic_request()
+        if way and way != "guida":
+            apply_graphic_request(self, way)
+        elif rc != 0:
+            self.notify(L("L'installatore grafico non è partito su questo schermo: continua da qui.",
+                          "The graphical installer did not start on this screen: carry on from here."), timeout=8)
+
     # -- assistenza a distanza per un macOS 27 già installato ---------------------
 
     def assist_mac(self) -> None:
         """Copia HackMate Assistenza su una chiavetta FAT32/exFAT: dal macOS 27 che c'è già si trascina in Applicazioni.
         Si potrebbe scrivere direttamente in quel disco, ma toccarlo mentre ha i dati di qualcuno è un rischio inutile."""
-        title, targets = assist_mac_name(), hs.save_targets()
-        if not targets:
-            self.push_screen(ConfirmModal(title, L(
-                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e scegli di nuovo questa "
-                "voce. Non viene cancellato nulla.",
-                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and pick this entry again. "
-                "Nothing is erased."), L("Ho capito", "OK")))
-            return
-        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
-        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})") for t in targets]
-        self.push_screen(ChoiceModal(title, choices, L(
+        title = assist_mac_name()
+        pick_save_target(self, title, lambda t: self._assist_mac_copy(t["part"], t.get("fstype") or "vfat"), L(
             f"Ci metto HackMate Assistenza, nella cartella «{hana.ASSIST_FOLDER}». Poi, da macOS 27, trascinala in Applicazioni "
             "e aprila con un doppio clic. Sulla chiavetta non viene cancellato nulla.",
             f'HackMate Assistenza goes in the "{hana.ASSIST_FOLDER}" folder. Then, from macOS 27, drag it into Applications and '
-            "double-click it. Nothing on the stick is erased.")), lambda part: self._assist_mac_copy(part, kinds[part]) if part else None)
+            "double-click it. Nothing on the stick is erased."), ask=True)
 
     @work(thread=True, exclusive=True, group="assist-mac")
     def _assist_mac_copy(self, part: str, fstype: str) -> None:
         ok, msg = hana.copy_assist(part, fstype)
         self.call_from_thread(self.notify, msg, timeout=15, severity="information" if ok else "error")
+
+    # -- il disco di macOS installato, in sola lettura (come «Apri il disco di macOS» nel terminale della grafica) --
+
+    @work(thread=True, exclusive=True, group="macos-disco")
+    def macos_disk(self) -> None:
+        import hmlmacosdisco
+        r = hmlmacosdisco.Disco().apri()
+        self.call_from_thread(self._macos_disk_say, r, hmlmacosdisco.spiegazione(r))
+
+    def _macos_disk_say(self, r: dict, text: str) -> None:
+        title = L("Il disco di macOS", "The macOS disk")
+        if not r.get("ok"):
+            self.push_screen(ChoiceModal(title, [("ok", L("Ho capito", "OK"))], escape(text)))
+            return
+        text += "\n\n" + L(f"Per entrarci: «Apri la shell di root», poi  cd {r['cartella']}\nResta aperto fino al riavvio.",
+                            f"To go in: «Open the root shell», then  cd {r['cartella']}\nIt stays open until the reboot.")
+
+        def chosen(key: str | None) -> None:
+            if key == "shell":
+                self.finish(EXIT_SHELL)
+        self.push_screen(ChoiceModal(title, [("shell", L("Apri la shell di root", "Open the root shell")),
+                                             ("ok", L("Torna alla guida", "Back to the guide"))], escape(text)), chosen)
 
     # -- macOS 27 non parte? torna a un processore -------------------------------
 
