@@ -128,6 +128,432 @@ Ferma la scrittura (`stop()`): `{"ok": true}`. La pagina chiede prima una confer
 Nel passo Fine: riavvia il computer (`systemctl reboot`) o chiude l'installatore e torna alla guida di HackMate-Live.
 `{"ok": true}`.
 
+## Tutto il sistema della chiavetta (F36)
+
+Da F36 la pagina non fa più solo l'installazione di macOS 27: fa tutto quello che fa la guida testuale (`guide.py`),
+con all'inizio la scelta fra **installazione automatica** e **per esperti**. Le chiamate qui sotto si aggiungono a quelle
+di sopra, con le stesse regole comuni (`?lingua=`, token, Origin/Host, `200` con JSON, errori come
+`{"ok": false, "errore": "…", "codice": "…"}`). Il servizio usa sempre le funzioni della guida (`hmlsys`, `hmlanathema`,
+`hmlassist`, `hmlsoloefi`, `hmlpiano`): la pagina non decide niente da sola.
+
+**Token anche su alcune GET.** `piano`, `rete`, `wifi/reti`, `controlli`, `strade`, `chiavette`, `anathema`, `dopo`,
+`processori/dischi`, `pause/dischi`, `soloefi` e `assistenza` montano partizioni in sola lettura, accendono il Wi-Fi,
+rifanno la rilevazione o mostrano il codice dell'assistenza: vogliono il token come le POST (intestazione `X-HML-Token`
+oppure il biscotto `hml_token`, che il browser manda da solo con `fetch` della stessa origine). Senza: `403` con
+`"codice": "token"`.
+
+**Conferme.** Nessuna chiamata nuova scrive su un disco senza la stessa conferma che chiede la guida: per le chiamate che
+scrivono serve un campo esplicito nel corpo (`"conferma": true`, oppure il nome del disco scritto a mano, oppure
+`"licenze": "AGREE"`). Senza, la risposta è `{"ok": false, "codice": "conferma", "errore": "…"}` con il testo della
+domanda da mostrare (`"domanda"`), e non succede niente.
+
+### Inizio: lingua, tastiera, automatica o esperti
+
+#### GET /api/inizio
+
+```json
+{"lingua": "it", "lingue": [["it", "Italiano"], ["en", "English"]], "lingua_scelta": true,
+ "tastiera": "it", "tastiere": [["it", "Italiana"], ["us", "Americana (US)"], ["…", "…"]],
+ "modo": "", "strada": "", "prova": false, "versione": "HackMate-Live 1.14",
+ "dopo_strumento": ""}
+```
+
+- `modo`: `""` (non ancora scelto), `"automatico"` o `"esperti"` (resta nello stato della guida finché la live è accesa).
+- `strada`: l'ultima strada scelta (`"hackmate"`, `"stambha"`, `"anathema"`, `"soloefi"` o `""`).
+- `dopo_strumento`: `"hackmate"` o `"stambha"` se la pagina si apre dopo che HackMate o Stambha si sono chiusi
+  (la guida in quel caso mostra «Dopo HackMate»): la pagina va al passo «Dopo l'installazione».
+
+#### POST /api/lingua `{"lingua": "en"}` → `{"ok": true, "lingua": "en"}`
+
+Come la scelta della lingua della guida (`set_lang`: vale anche per la guida testuale e per HackMate).
+
+#### POST /api/tastiera `{"codice": "us"}` → `{"ok": true, "tastiera": "us"}`
+
+`hs.set_keymap`. Codici: quelli di `tastiere`.
+
+#### POST /api/modo `{"modo": "automatico"}` → `{"ok": true, "modo": "automatico"}`
+
+### Il piano automatico
+
+#### GET /api/piano
+
+Le scelte consigliate per questo computer (`hmlpiano.piano()`), con le ragioni già nella lingua della richiesta. Nel
+modo automatico la pagina le usa così come sono e chiede alla persona solo quello che c'è in `chiedi`.
+
+```json
+{"adatto": true, "esito": "ok",
+ "strada": "anathema",
+ "strada_perche": "macOS 27 è già pronto su questa chiavetta e questa grafica Intel ha i suoi driver.",
+ "driver": {"intel": true, "metal": false, "opengl": false, "scelta": "schermo",
+            "perche": "Metal è stato provato solo nel simulatore su questa grafica: si aggiunge solo nel modo per esperti."},
+ "rete": {"tipo": "anawifi", "wifi": true, "wifi_driver": "anathema",
+          "perche": "Wi-Fi Intel 9df0 con il driver Wi-Fi di Anathema, e la rete Intel via cavo."},
+ "audio": {"driver": "ioaudiohda", "perche": "…"},
+ "processori": {"valore": "tutti", "perche": "…"},
+ "disco": {"dev": "/dev/nvme0n1", "modo": "libero", "inizio": 586860544, "fine": 976773134, "partizione": null,
+           "deciso": false, "perche": "Ci sono due dischi adatti: scegli tu."},
+ "assistenza": true,
+ "chiedi": ["disco", "password", "licenze"],
+ "avvisi": ["Il monitor va collegato a una DisplayPort: le prese HDMI di questa scheda madre restano spente."],
+ "esperti": ["Metal (provato solo nel simulatore)", "OpenGL accelerato (sperimentale)"],
+ "installa": {"disco": "/dev/nvme0n1", "modo": "libero", "inizio": 586860544, "fine": 976773134,
+              "driver": {"intel": true, "metal": false, "opengl": false}, "processori": "tutti", "assistenza": true}}
+```
+
+- `esito`: `"ok"`, `"avvisi"` (si può, con qualcosa da sapere) o `"non_adatto"` (con `adatto` falso: niente
+  installazione automatica; la pagina mostra `strada_perche` e propone il modo per esperti).
+- `strada`: `"anathema"` (macOS 27), `"hackmate"` (fino a Tahoe 26 con OpenCore) o `""` se non adatto.
+- `chiedi`: le cose che la persona deve confermare: sempre `"disco"` (il nome scritto a mano, come oggi) e
+  `"password"` (utente e password di macOS 27: si può tenere quella proposta), `"licenze"` solo se i driver gratuiti
+  vanno scaricati da Apple, `"chiavetta"` per la strada HackMate, `"wifi"` se nel caricatore ci sarà il Wi-Fi.
+- `disco.deciso`: vero solo se c'è **un solo** disco adatto e non contiene altri sistemi. Altrimenti la pagina mostra la
+  scelta dei dischi con `disco.dev` già evidenziato (se c'è) e la persona sceglie.
+- `driver.pronti`: i driver scelti sono già sulla chiavetta (altrimenti in `chiedi` c'è `"licenze"` e la pagina passa da
+  `POST /api/driver/prepara` con `AGREE` prima di installare). `macos_tahoe`: la versione consigliata per la strada
+  HackMate (anche quando la strada consigliata è macOS 27).
+- Regole (in `hmlpiano.py`): Metal da solo solo dove è stato provato su un PC vero (`METAL_SICURO`, oggi la HD 530
+  8086:1912), OpenGL mai da solo; processori come `cpu_default()` della guida; rete, Wi-Fi e audio come `intel_plan()`.
+- `installa`: il corpo di `POST /api/installa` già pronto (senza `nome`, `password`, `identita`, `tabella`, `wifi`, che
+  aggiunge la pagina dopo le conferme). Nel modo automatico la pagina lo manda così.
+
+### Rete e Wi-Fi
+
+#### GET /api/rete
+
+```json
+{"internet": {"ok": false, "stage": "nolink", "message": "Nessun cavo di rete collegato…", "clock_fixed": "", "apple": true},
+ "schede": [{"name": "enp0s31f6", "wifi": false, "carrier": false, "ip": "", "driver": "e1000e"},
+            {"name": "wlan0", "wifi": true, "carrier": false, "ip": "", "driver": "iwlwifi"}],
+ "wifi": "wlan0", "bloccato": {"soft": false, "hard": false}}
+```
+
+`?veloce=1` salta la prova vera di Internet (`internet` è `null`). `wifi`: la prima scheda Wi-Fi (`""` se non c'è).
+
+#### GET /api/wifi/reti?scheda=wlan0
+
+```json
+[{"ssid": "Rete-di-casa", "signal": -48, "tacche": 4, "freq": 5180, "security": "psk"}]
+```
+
+Accende il Wi-Fi se è bloccato via software (`rfkill_unblock`, `wifi_start`), come la guida. `security`: `psk`,
+`sae`, `open`, `owe`, `wep`, `eap` (non supportata: la pagina lo dice).
+
+#### POST /api/wifi/collega
+
+```json
+{"scheda": "wlan0", "ssid": "Rete-di-casa", "password": "…", "security": "psk"}
+```
+
+→ `{"ok": true, "messaggio": "…"}` o `{"ok": false, "errore": "…"}` (`hs.wifi_connect`). La password non va nel registro.
+
+### Il computer: controlli, rapporto, salvataggio
+
+#### GET /api/hardware (già c'è) e GET /api/controlli
+
+```json
+{"errore": "", "esito": "warn",
+ "controlli": [{"level": "warn", "title": "Secure Boot è acceso", "detail": "…", "fix": "Spegnilo nel BIOS."}],
+ "macos": {"status": "ok", "recommended": {"name": "macOS Tahoe 26"}, "reasons": [], "notes": [], "available": ["…"]},
+ "stambha": {"verdict": "no", "version": "…", "items": ["…"]},
+ "correzioni": 2}
+```
+
+Dal rapporto di hwprobe (lo stesso della guida, `cached_hardware()` o `probe_hardware()`). `esito`: `ok`, `warn`, `block`.
+
+#### POST /api/controlli/rifai `{}` → `{"ok": true}`
+
+Rifà la rilevazione (come «Rileva di nuovo»).
+
+#### GET /api/rapporto/destinazioni
+
+```json
+{"chiavette": [{"part": "/dev/sdc1", "label": "CHIAVETTA", "fstype": "vfat", "model": "SanDisk Ultra", "size": 15500000000}]}
+```
+
+`hs.save_targets()`: solo FAT32/exFAT, mai la chiavetta della live; non si cancella niente.
+
+#### POST /api/rapporto/salva
+
+```json
+{"cosa": "hackmate", "part": "/dev/sdc1"}
+```
+
+`cosa`: `"hackmate"` (il rapporto hardware di HackMate-Live, cartella «HackMate-Live-Rapporto») o `"anathema"` (il
+rapporto per gli sviluppatori di Anathema, cartella «Anathema-Rapporto»). → `{"ok": true, "messaggio": "Salvato…"}`.
+
+### Quale strada
+
+#### GET /api/strade
+
+```json
+{"consigliata": "anathema",
+ "strade": [
+  {"id": "hackmate", "titolo": "Fino a macOS Tahoe 26 · HackMate e OpenCore", "esito": "possibile",
+   "perche": "Per questo computer consiglio macOS Tahoe 26.", "sperimentale": false},
+  {"id": "anathema", "titolo": "macOS 27 · Anathema", "esito": "consigliata", "perche": "…", "sperimentale": true},
+  {"id": "stambha", "titolo": "macOS 27 · Stambha", "esito": "non_adatta", "perche": "…", "sperimentale": true},
+  {"id": "soloefi", "titolo": "Ho già macOS: solo la cartella EFI", "esito": "possibile", "perche": "…",
+   "sperimentale": false}]}
+```
+
+`esito`: `consigliata`, `possibile`, `sperimentale`, `non_adatta`. Nel modo automatico si vedono solo la consigliata e,
+più piccolo, «Scegli un'altra strada (esperti)».
+
+#### POST /api/strada `{"strada": "stambha", "anche_se_non_adatta": false}`
+
+→ `{"ok": true}`, oppure `{"ok": false, "codice": "conferma", "domanda": "Stambha qui non si avvierebbe…"}` se la strada
+non è adatta e manca `anche_se_non_adatta: true` (la stessa domanda della guida).
+
+### Strada HackMate (fino a Tahoe 26) o Stambha: la chiavetta
+
+#### GET /api/chiavette?strada=hackmate
+
+```json
+{"live": "ram", "spiegazione": "HackMate-Live sta funzionando dalla memoria…",
+ "chiavette": [{"name": "sdc", "dev": "/dev/sdc", "model": "SanDisk Ultra", "size": 15500000000, "boot": false,
+                "contenuto": "FAT32 «CHIAVETTA» 15,5 GB", "ok": true, "why": ""},
+               {"name": "sdb", "dev": "/dev/sdb", "model": "…", "boot": true, "ok": true,
+                "why": "", "avviso": "Se la scegli, HackMate-Live verrà cancellato dalla chiavetta…"}]}
+```
+
+Come il passo «Chiavetta» della guida (`hs.usb_disks`, minimo 4 GB per HackMate, 8 per Stambha).
+
+#### POST /api/chiavetta
+
+```json
+{"dev": "/dev/sdc", "conferma": true}
+```
+
+→ `{"ok": true, "altri_usb": ["/dev/sdd"]}`. Come «Sì, usa questa»: segna la chiavetta per HackMate/Stambha (si cancella
+solo quando la persona dà la conferma finale **dentro** HackMate o Stambha). Senza `conferma` risponde con la domanda.
+`altri_usb`: altri dischi USB collegati, da scollegare (la pagina lo dice prima di confermare).
+
+#### POST /api/esci `{"verso": "hackmate"}`
+
+Chiude l'installatore e passa a: `"guida"` (la guida testuale, com'era), `"hackmate"` o `"stambha"` (avvia lo strumento
+con la chiavetta scelta, come «Avvia HackMate»), `"soloefi"` (la guida apre «Solo la cartella EFI»), `"anathema"` (la
+guida apre la schermata di macOS 27), `"riavvia"`, `"spegni"` (con la domanda della guida). → `{"ok": true}` e la
+finestra si chiude; una destinazione sconosciuta → `{"ok": false, "codice": "verso"}` e resta aperta. Senza corpo vale
+`"guida"`. Come funziona: il servizio scrive la destinazione in `/run/hml/installatore-uscita`, la guida la legge una
+volta sola quando la finestra si chiude (`guide.graphic_request`) e la fa (`apply_graphic_request`); vale sia per il
+pulsante della guida, sia per la voce «Grafica completa» del menu F9, sia per la voce di avvio `hml.installatore`.
+
+### Strada macOS 27 (Anathema): preparazione
+
+Le chiamate di sopra (`stato`, `dischi`, `driver`, `installa`, `avanzamento`, `utente`) restano. In più:
+
+#### GET /api/anathema
+
+```json
+{"pronto": true, "chiavetta_completa": true, "area_aperta": true, "in_corso": false, "messaggio": "",
+ "requisiti": [{"id": "ram", "ok": true, "text": "Memoria: 16 GB…"}, {"id": "uefi", "ok": true, "text": "…"}],
+ "aree": [{"dev": "/dev/sda2", "fstype": "ntfs", "label": "Dati", "model": "…", "size": 1000000000000,
+           "free": 300000000000, "ok": true, "why": "", "has_area": false, "usb": false}],
+ "copie": [{"path": "/run/hml/anathema-copia/…", "kind": "risultato", "size": 9000000000, "name": "…"}]}
+```
+
+`requisiti` senza la prova di Internet (`?internet=1` per farla). `aree` e `copie` solo con `?tutto=1` (aprono un momento
+le partizioni in sola lettura).
+
+#### POST /api/anathema/area `{"dev": "/dev/sda2", "fstype": "ntfs", "conferma": true}`
+
+Prepara l'area di lavoro (`open_area`, poi `bootstrap` e `source` in sottofondo): crea solo una cartella con un file,
+non cancella niente. Senza `conferma` risponde con la domanda della guida. Avanzamento in `GET /api/anathema`
+(`messaggio`).
+
+#### POST /api/anathema/costruisci `{"licenze": "AGREE"}`
+
+La costruzione completa (ore), `start("completa", licenses=True)`. Senza `"licenze": "AGREE"` non parte. Avanzamento in
+`GET /api/avanzamento`.
+
+#### POST /api/anathema/importa `{"percorso": "…", "chiave": "…"}` oppure `{"url": "https://…", "chiave": "…"}`
+
+Una copia personale cifrata (`start_import`, `start_import_url`). La chiave non va nel registro.
+
+#### POST /api/annulla (già c'è): ferma anche la costruzione e l'importazione.
+
+### Driver Intel, Metal, OpenGL e licenze
+
+#### GET /api/driver (già c'è), in più:
+
+```json
+{"…": "come prima",
+ "scelte": [{"id": "metal", "testo": "Driver grafici Intel con Metal, la rete e l'audio (prova)", "pronta": true,
+             "licenze": false, "spazio": ""},
+            {"id": "schermo", "testo": "…senza Metal", "pronta": true, "licenze": false, "spazio": ""},
+            {"id": "solo", "testo": "Solo i driver grafici Intel", "pronta": false, "licenze": true, "spazio": ""}],
+ "opengl_possibile": true, "opengl_spazio": "",
+ "note": ["Su questo modello sono stati provati solo in un simulatore…", "Il monitor va collegato…"],
+ "licenze_testo": "I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27… scrivi AGREE.",
+ "licenze_testo_opengl": "… in più il programma di installazione di macOS 26 per l'OpenGL… scrivi AGREE.",
+ "hdmi_spente": "BCD"}
+```
+
+- `pronta`: i driver di quella scelta sono già sulla chiavetta (niente Internet, niente licenze).
+- `licenze`: vanno scaricati da Apple: serve `"licenze": "AGREE"` in `POST /api/driver/prepara`.
+- `hdmi_spente`: per la UHD 630 dei PC fissi, le prese solo HDMI che restano spente (il monitor va su una DisplayPort).
+
+#### POST /api/driver/prepara
+
+```json
+{"scelta": "metal", "opengl": false, "licenze": "AGREE"}
+```
+
+`start_intel` con le stesse scelte della guida (`metal`, `schermo`, `solo`). → `{"ok": true}` (avanzamento in
+`/api/avanzamento`, fase «intel»), `{"ok": false, "codice": "licenze", "errore": "…", "domanda": "…"}` se servono le
+licenze e manca `AGREE`, o l'errore della guida (spazio, chiavetta da aggiornare, memoria del BIOS).
+
+#### POST /api/driver/togli `{"conferma": true}` → `{"ok": true, "messaggio": "…"}` (`remove_intel`).
+
+### Utente e password di macOS 27
+
+#### GET /api/accesso
+
+```json
+{"utente": "anathema", "password_proposta": "Hackmate2026!", "minimo": 8, "massimo": 64, "tastiera_italiana": true,
+ "avviso": "Quella proposta è scritta in un progetto pubblico: la conoscono tutti…"}
+```
+
+#### POST /api/accesso/controlla `{"password": "…"}`
+
+```json
+{"ok": true, "errore": "", "tasti_spostati": "| <", "avviso": "Nella schermata di accesso questi segni possono stare su altri tasti: | <"}
+```
+
+(`login_error`, `login_moving_keys`). Non salva niente: la password si manda poi con `POST /api/installa`.
+
+### Dopo l'installazione
+
+#### GET /api/dopo
+
+```json
+{"strada": "anathema",
+ "anathema": {"utente": {"utente": "anathema", "password": "…", "quale": "scelta"}, "disco_intero": {"…": "…"},
+              "accanto": {"apfs": "4", "esp": "1", "caricatore": "\\anathema\\"}, "driver": {"metal": "1", "…": "…"}},
+ "chiavetta": {"found": true, "part": "/dev/sdc1", "opencore": true, "config": true, "recovery": true,
+               "kexts": ["Lilu.kext"], "audio": null}}
+```
+
+`chiavetta` solo per le strade HackMate (`verify_stick`) e Stambha (`verify_stambha_stick`), in sola lettura.
+
+#### GET /api/processori/dischi e POST /api/processori
+
+```json
+{"dischi": [{"dev": "/dev/nvme0n1p1", "model": "…", "size": 500107862016, "usb": false, "cpus": "1", "try": null,
+             "tried": null}],
+ "danneggiati": []}
+```
+
+```json
+{"azione": "prova", "dev": "/dev/nvme0n1p1", "valore": "tutti"}
+```
+
+`azione`: `"prova"` (al prossimo avvio prova con tutti, se non parte torna da sola a uno: `cpu_try`), `"mantieni"`
+(`cpu_keep`), `"annulla"` (`cpu_cancel`), `"indietro"` (torna a uno: `cpu_back`). Cambiano solo un file di testo nella
+EFI di macOS 27, come il menu della guida. → `{"ok": true, "messaggio": "…"}`. `danneggiati`: `cpu_damaged()` (EFI di
+macOS 27 che non si aprono nemmeno in sola lettura: la pagina rimanda alla guida testuale, menu F9).
+
+#### GET /api/pause/dischi e POST /api/pause `{"dev": "/dev/nvme0n1p1", "vuoi": "originale", "conferma": true}`
+
+La correzione delle pause dello schermo (`wait_disks`, `wait_set`). `vuoi`: `"originale"` o `"corretta"`.
+
+### Solo la cartella EFI (chi ha già macOS)
+
+#### GET /api/soloefi?tipo=controlla
+
+Le partizioni EFI da controllare (`check_targets()`; con `tipo=scrivi` quelle dove si può scrivere: `write_targets`),
+ognuna con `descrizione` (`describe`): `[{"part": "/dev/nvme0n1p1", "fstype": "vfat", "usb": false, "esp": true,
+"size": 104857600, "descrizione": "Disco interno …"}]`.
+
+#### POST /api/soloefi/controlla `{"part": "/dev/nvme0n1p1"}`
+
+Controllo in sola lettura di una EFI esistente (`check_existing`). La preparazione di una EFI nuova passa ancora da
+HackMate e si fa dalla guida testuale: `POST /api/esci {"verso": "soloefi"}`.
+
+### Assistenza da remoto
+
+#### GET /api/assistenza
+
+```json
+{"attiva": true, "fase": "attesa", "codice": "ABCD-EFGH-JKLM-NPQR", "chi": "", "errore": "", "indirizzo": "https://…",
+ "messaggi": [{"n": 1, "testo": "…"}], "fatti": ["…"],
+ "domanda": {"rid": "r7", "tipo": "accesso", "chi": "Assistente", "testo": "Si presenta come «Assistente» e conosce il tuo codice…"},
+ "controllo_completo": false}
+```
+
+`domanda`: la richiesta di chi assiste che aspetta una risposta (`null` se nessuna). `tipo`: `"accesso"` o `"passo"`
+(con `passo`: `vai-internet`, `vai-computer`, `vai-chiavetta`, `vai-pronti`, `schermata-anathema`, `hackmate`,
+`stambha`, `riavvia`). Il controllo completo (`comandi`, `comando`, con `"solo_guida": true`) dalla pagina non si
+concede: la pagina dice di usare la guida testuale, e se la persona risponde lo stesso il servizio manda un no.
+
+#### POST /api/assistenza `{"azione": "avvia"}` / `{"azione": "ferma"}` / `{"azione": "indirizzo", "indirizzo": "https://…"}`
+
+#### POST /api/assistenza/rispondi `{"rid": "r7", "si": true}`
+
+→ `{"ok": true, "vai": "vai-computer"}`: se la richiesta era un passo accettato, `vai` dice alla pagina dove andare
+(per `hackmate`, `stambha` e `riavvia` il servizio chiude l'installatore come `POST /api/esci`).
+
+### Richieste di F36a
+
+(F36a scrive qui le chiamate che le servono; F36b le aggiunge.)
+
+La pagina (`web/app.js`, ramo `prova/f36a`) usa già tutte le chiamate di sopra con queste forme. I dati finti
+(`web/finto.js`, `?finto=1&profilo=…`) le rispondono così come sono scritte qui, comprese le richieste che seguono. Se una
+chiamata manca nel servizio, la pagina non si rompe: il campo resta vuoto e la cosa non si vede (o si apre la guida
+testuale con `POST /api/esci`).
+
+1. **`GET /api/inizio`: `batteria`**, cioè `hs.on_battery()`: `{"laptop": true, "ac": false, "percent": 41}`. La pagina
+   iniziale e quella del piano dicono «collega l'alimentatore», come la schermata di benvenuto della guida.
+2. **`GET /api/rete`: `collegata`**, il nome (SSID) della rete Wi-Fi a cui è collegata la live, `""` se nessuna. Serve
+   per scrivere «In Wi-Fi, rete «Casa»» e per segnare la rete giusta nell'elenco.
+3. **La stessa rete Wi-Fi della live anche in macOS.** In `GET /api/piano`, `rete.wifi_live`: lo SSID della live quando la
+   live è collegata in Wi-Fi e nel caricatore ci sarà il Wi-Fi (`rete.wifi`), altrimenti `""`. In `POST /api/installa` la
+   pagina allora manda `"wifi": {"stessa_della_live": true, "nome": "Casa"}`: nome e password li prende il servizio dalla
+   connessione della live (`wifi_error` come sempre), la password non passa dalla pagina. Nel modo automatico è acceso di
+   base, la persona lo può spegnere e scrivere un'altra rete.
+4. **`GET /api/piano`: `licenze_voci`** (facoltativo): `[{"nome": "Kit di sviluppo del kernel di macOS 26 e 27",
+   "dimensione": 1100000000}, …]`, i file gratuiti che si scaricano da Apple, per l'elenco della pagina «Licenze». Il testo
+   resta `driver.licenze_testo`.
+5. **Licenze e driver dentro `POST /api/installa`.** La pagina chiede AGREE nella pagina «Licenze» e poi manda tutto
+   insieme: `"licenze": "AGREE"` (o `null`), `"licenze_servono": true|false` (solo informativo). Se i driver della scelta
+   non sono sulla chiavetta, il servizio li prepara come primi passi dello stesso lavoro (nei `previsti` un passo
+   `intel-scarica`, la pagina ha già il nome), invece di una `POST /api/driver/prepara` separata. Se F36b preferisce la
+   chiamata separata, la pagina può farla prima di `installa` e aspettare la fase «intel»: basta dirlo qui.
+6. **Gli altri campi di `POST /api/installa`** che la pagina manda già: `"password"` (in chiaro, come chiede il corpo di
+   `piano.installa`), `"accesso": {"utente", "password"}`, `"assistenza": true|false`, `"identita"` (il campo `identita`
+   del disco in `GET /api/dischi`, se il servizio lo mette), `"percorso"`: `"auto"` o `"esperti"`. Nel modo automatico la
+   pagina parte da `piano.installa` e ci aggiunge disco scritto, password, licenze e Wi-Fi.
+7. **`GET /api/accesso`: `utente_modificabile`** (bool). Se è vero la pagina lascia scrivere il nome dell'utente e lo manda
+   in `accesso.utente` (solo lettere minuscole e cifre, da una lettera, al massimo 31); se è falso o manca il campo è in sola
+   lettura con la nota «è l'utente della copia: si cambia dopo in Impostazioni di Sistema».
+8. **`GET /api/rapporto/destinazioni`: tutte le chiavette di `save_candidates()`** (ramo `prova/f34`), anche quelle che
+   non si possono usare, con `ok`, `why`, `todo`, `live`: la pagina le mostra spente con il motivo e cosa fare, come
+   `SaveTargetModal` della guida. Senza `ok` la pagina le considera tutte usabili.
+9. **`POST /api/assistenza/copia` `{"part": "/dev/sdc1"}`** → `{"ok": true, "messaggio": "…"}`: la voce del menu F9
+   «Assistenza per un macOS 27 già installato: copiala su una chiavetta» (`assist_mac`). La pagina sceglie la chiavetta
+   dall'elenco di `rapporto/destinazioni` (mai quella della live).
+10. **Dischi con macOS 27** (`GET /api/processori/dischi`, `GET /api/pause/dischi`): la pagina legge una lista
+    `[{"dev", "model", "size", "cpus", "attesa"}]` (accetta anche `{"dischi": [...]}`). Per «torna a un processore» manda
+    `POST /api/processori {"azione": "indietro", "dev": …, "valore": "1"}`; per le pause
+    `POST /api/pause {"dev", "vuoi", "conferma": true}` dopo la propria domanda.
+11. **`dopo_strumento`**: quando la pagina si riapre dopo HackMate o Stambha va al passo «Dopo» del percorso in
+    `inizio.modo` (`"automatico"` → automatica, altrimenti esperti) e legge `GET /api/dopo` (`chiavetta` di
+    `verify_stick`: `found`, `opencore`, `config`, `recovery`, `kexts`).
+12. **Domande di chi assiste** (`assistenza.domanda`): la pagina controlla `GET /api/assistenza` ogni 3 secondi da qualunque
+    pagina; una domanda nuova (`rid` mai visto) apre una finestra Sì/No e la risposta va a `POST /api/assistenza/rispondi`.
+    `vai` gestiti: `vai-internet` (pagina Rete), `vai-computer` (Rapporto hardware), `vai-chiavetta`, `vai-pronti`
+    (riepilogo), solo se non c'è una scrittura in corso.
+
+Chiamate di sopra che la pagina usa così: `GET /api/inizio` all'avvio (lingua già scelta: si salta la pagina della
+lingua; `tastiere` per la scelta della tastiera), `POST /api/lingua`, `POST /api/tastiera`, `POST /api/modo` alla scelta
+fra automatica ed esperti, `GET /api/strade` e `POST /api/strada` (con la domanda di conferma), `GET /api/controlli` per il
+rapporto (con le righe di `GET /api/hardware`), `GET /api/chiavette?strada=…` e `POST /api/chiavetta`, `POST /api/esci`
+con `verso` (`guida`, `hackmate`, `stambha`, `soloefi`, `anathema`, `riavvia`, `spegni`), `GET /api/soloefi?tipo=controlla`
+e `POST /api/soloefi/controlla`. Non le usa (restano nella guida testuale, che la pagina apre con `POST /api/esci`):
+`/api/anathema/*` (area di lavoro, costruzione, copia), `/api/driver/prepara` e `/api/driver/togli`, il controllo
+completo dell'assistenza.
+
+
 ## Provare la pagina, immagini dello schermo, licenze
 
 - Con i dati finti: `python3 -m http.server -d tools/installatore-grafico/web 8765 --bind 127.0.0.1` e poi

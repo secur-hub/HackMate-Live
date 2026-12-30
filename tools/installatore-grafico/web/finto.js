@@ -368,8 +368,8 @@ const FINTO = (() => {
   function assistenza() {
     if (!assist) return { attiva: false, indirizzo, domanda: null, controllo_completo: false };
     const t = (Date.now() - assist.inizio) / 1000;
-    const collegato = t > (veloce ? 1 : 6);
-    const domanda = collegato && !assist.risposta && t > (veloce ? 2.5 : 15)
+    const collegato = t > (veloce ? 2.5 : 6);
+    const domanda = collegato && !assist.risposta && t > (veloce ? 9 : 15)
       ? { rid: "r7", tipo: "passo", passo: "vai-computer", testo: "Chi ti assiste chiede di aprire la pagina «Il tuo computer». Va bene?" } : null;
     return { attiva: true, fase: collegato ? "collegato" : "attesa", codice: "4821-7730", chi: collegato ? "Assistente" : "", errore: "", indirizzo,
              messaggi: collegato ? [{ n: 1, testo: "Ciao! Vedo il rapporto: va tutto bene, puoi continuare." }] : [],
@@ -415,7 +415,7 @@ const FINTO = (() => {
     const c = corpo || {};
     switch (via) {
       case "/api/inizio": {
-        const finito = strumento && Date.now() - strumento.inizio > (veloce ? 600 : 5000);
+        const finito = strumento && Date.now() - strumento.inizio > (veloce ? 2500 : 5000);
         return { lingua, lingue: [["it", "Italiano"], ["en", "English"]], lingua_scelta: qs.has("lingua"),
                  tastiera: "it", tastiere: [["it", L(lingua, "Italiana", "Italian")], ["us", L(lingua, "Americana (US)", "American (US)")], ["uk", L(lingua, "Inglese (UK)", "British (UK)")], ["de", L(lingua, "Tedesca", "German")], ["fr", L(lingua, "Francese", "French")]],
                  modo: "", strada: strumento ? strumento.nome : "", prova: true, versione: "HackMate-Live 1.14",

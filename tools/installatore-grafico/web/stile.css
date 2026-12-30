@@ -606,3 +606,7 @@ button:disabled { cursor: default; }
 .domanda { border-color: var(--accento); background: var(--accento-tenue); }
 .domanda p { margin: 0; }
 .primo-avviso { margin-bottom: .8rem; }
+.campo input[readonly] { background: var(--grigio-tenue); color: var(--testo-2); }
+.nota-campo { font-weight: 500; color: var(--testo-3); font-size: .78rem; }
+.sotto-verdetto { margin: -.4rem 0 1rem; }
+.bottone.primario.pericolo:hover:not(:disabled) { background: linear-gradient(180deg, #e65656, #cf3434); }

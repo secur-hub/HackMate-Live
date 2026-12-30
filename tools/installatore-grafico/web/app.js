@@ -338,7 +338,8 @@
         <button class="bottone" data-servizio="assistenza">${ic("assistenza")}${h(t("a_chiedi_aiuto"))}</button>
         <button class="bottone" data-azione="a-esperti">${ic("esperti")}${h(t("a_prova_esperti"))}</button></div>`;
     }
-    return `${schedaPc()}${avvisoBatteria()}${verdetto}
+    const avvisiPiano = (pi.avvisi || []).map((x) => `<div class="avviso">${ic("attenzione")}<div>${h(x)}</div></div>`).join("");
+    return `${schedaPc()}${avvisoBatteria()}${verdetto}${avvisiPiano ? `<div class="avvisi sotto-verdetto">${avvisiPiano}</div>` : ""}
       ${pi.strada !== "nessuna" ? `<h2 class="titoletto">${h(t("a_scelte"))}</h2>` : `<h2 class="titoletto">${h(t("a_ostacoli"))}</h2>`}
       <ul class="elenco-comp">${righe}</ul>${extra}
       ${pi.strada !== "nessuna" ? `<div class="legenda"><span class="tenue">${h(t("a_cambia_nota"))}</span>
@@ -621,7 +622,8 @@
     return `
       <section class="gruppo"><h2>${ic("utente")}${h(t("u_entrare"))}</h2><div class="lista-inset pad">
         <div class="campi">
-          <label class="campo"><span>${h(t("u_nome"))}</span><input id="utente" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(a.utente)}" maxlength="31" ${eu ? 'aria-invalid="true"' : ""}></label>
+          <label class="campo"><span>${h(t("u_nome"))}</span><input id="utente" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${h(a.utente)}" maxlength="31" ${eu ? 'aria-invalid="true"' : ""} ${pi.utente_modificabile ? "" : 'readonly aria-describedby="utente-nota"'}>
+            ${pi.utente_modificabile ? "" : `<small class="nota-campo" id="utente-nota">${h(t("u_nome_fisso"))}</small>`}</label>
           <label class="campo"><span>${h(t("u_password"))}</span>
             <span class="campo-pw"><input id="password" class="mono" type="${a.mostra ? "text" : "password"}" autocomplete="off" spellcheck="false" value="${h(a.password)}" maxlength="64" ${ep ? 'aria-invalid="true"' : ""}>
             <button class="occhio" data-azione="mostra-pw" aria-pressed="${a.mostra}" aria-label="${h(t("o_wifi_mostra"))}" title="${h(t("o_wifi_mostra"))}">${ic("occhio")}</button></span></label>
