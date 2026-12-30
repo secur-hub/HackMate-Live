@@ -59,10 +59,20 @@ PLAN_LATITUDE = {"model": "skl", "platform": "59160000", "hdmi": "no", "name": "
                  "opengl": True}
 
 
-def dati(plan, gpu="", doc=None, pronto=True, dischi=None, pronti=None, cpu=CPU_INTEL):
-    return {"plan": plan, "gpu": gpu, "cpu": cpu, "doc": doc if doc is not None else {"macos": TAHOE, "worst_level": "ok"},
+NOMI = {"processore": "Intel Core i5-8259U", "grafica": "Intel Iris Plus 655", "rete": "Intel I219-V",
+        "wifi": "Intel Wireless-AC 9560", "audio": "Realtek ALC233"}
+STICK_FULL = "OpenGL accelerato: qui non si può aggiungere, servono circa 22 GB liberi."
+
+
+def dati(plan, doc=None, pronto=True, dischi=None, pronti=None, cpu=CPU_INTEL, room=STICK_FULL, nomi=None):
+    return {"plan": plan, "cpu": cpu, "doc": doc if doc is not None else {"macos": TAHOE, "worst_level": "ok"},
             "pronto": pronto, "uefi": True, "dischi": dischi if dischi is not None else [disk("nvme0n1")],
-            "pronti": pronti if pronti is not None else {"metal": True, "schermo": True}, "assistenza": True}
+            "pronti": pronti if pronti is not None else {"metal": True, "schermo": True}, "assistenza": True,
+            "opengl_spazio": room, "nomi": nomi or {}}
+
+
+def switches(p):
+    return {s["id"]: (s["acceso"], s["modificabile"]) for s in p["impostazioni"]}
 
 
 class Base(unittest.TestCase):
@@ -75,70 +85,72 @@ class Base(unittest.TestCase):
 
 
 class TestProfili(Base):
-    def test_nuc8_iris(self):
-        p = hmlpiano.piano(dati(plan_nuc8("3ea5"), gpu="3ea5"))
+    def test_nuc8_iris_tutto_acceso(self):
+        p = hmlpiano.piano(dati(plan_nuc8("3ea5"), nomi=NOMI))
         self.assertTrue(p["adatto"])
-        self.assertEqual(p["strada"], "anathema")
-        self.assertEqual(p["driver"], dict(p["driver"], intel=True, metal=False, opengl=False, scelta="schermo"))
-        self.assertIn("simulatore", p["driver"]["perche"])
+        self.assertEqual((p["strada"], p["sistema"]), ("anathema", "macOS 27"))
+        self.assertEqual(p["driver"], dict(p["driver"], intel=True, metal=True, opengl=False, scelta="metal"))
+        sw = switches(p)
+        self.assertEqual(sw["metal"], (True, True))
+        self.assertEqual(sw["opengl"], (False, False))      # sulla chiavetta completa non c'è posto: la guida non lo propone
+        for key in ("driver_intel", "rete", "audio", "processori", "attesa", "assistenza", "disco_intero"):
+            self.assertEqual(sw[key], (True, True), key)
         self.assertEqual(p["rete"]["tipo"], "anawifi")
-        self.assertTrue(p["rete"]["wifi"])
-        self.assertIn("9df0", p["rete"]["perche"])
-        self.assertEqual(p["processori"]["valore"], "tutti")
         self.assertEqual(p["chiedi"], ["disco", "password", "wifi"])
         self.assertTrue(p["disco"]["deciso"])
-        self.assertEqual(p["installa"]["disco"], "/dev/nvme0n1")
-        self.assertEqual(p["installa"]["modo"], "intero")
-        self.assertTrue(any("Metal" in e for e in p["esperti"]))
-        self.assertTrue(any("OpenGL" in e for e in p["esperti"]))
+        self.assertEqual(p["installa"], {"disco": "/dev/nvme0n1", "modo": "intero", "processori": "tutti",
+                                         "driver": {"intel": True, "metal": True, "opengl": False}, "rete": True,
+                                         "audio": True, "attesa": True, "assistenza": True})
+        self.assertEqual(p["esperti"], ["macOS Tahoe 26"])
 
     def test_nuc8_uhd620(self):
-        p = hmlpiano.piano(dati(plan_nuc8("3ea9"), gpu="3ea9"))
-        self.assertEqual((p["strada"], p["driver"]["metal"]), ("anathema", False))
+        p = hmlpiano.piano(dati(plan_nuc8("3ea9")))
+        self.assertEqual((p["strada"], p["driver"]["metal"]), ("anathema", True))
+
+    def test_opengl_dove_la_guida_lo_propone(self):
+        p = hmlpiano.piano(dati(plan_nuc8(), room=""))
+        self.assertEqual(switches(p)["opengl"], (True, True))
+        self.assertTrue(p["installa"]["driver"]["opengl"])
+        self.assertIn("licenze", p["chiedi"])            # OpenGL si scarica da Apple: licenze con un clic
+        p = hmlpiano.piano(dati(dict(plan_nuc8(), opengl=False), room=""))
+        self.assertEqual(switches(p)["opengl"], (False, False))
 
     def test_fisso_uhd630_114(self):
-        for dev in ("3e92", "3e98"):
-            p = hmlpiano.piano(dati(plan_uhd630(dev), gpu=dev))
-            self.assertEqual(p["strada"], "anathema")
-            self.assertFalse(p["driver"]["metal"])
-            self.assertTrue(any("DisplayPort" in a for a in p["avvisi"]), p["avvisi"])
-            self.assertEqual(p["esito"], "avvisi")
-            self.assertEqual(p["rete"]["tipo"], "1")
-            self.assertFalse(p["rete"]["wifi"])
-            self.assertNotIn("wifi", p["chiedi"])
-        self.assertTrue(any("mai stati provati" in a for a in hmlpiano.piano(dati(plan_uhd630("3e98"), gpu="3e98"))["avvisi"]))
+        p = hmlpiano.piano(dati(plan_uhd630("3e92")))
+        self.assertEqual(p["strada"], "anathema")
+        self.assertTrue(p["driver"]["metal"])
+        self.assertTrue(any("DisplayPort" in a for a in p["avvisi"]), p["avvisi"])
+        self.assertEqual(p["esito"], "avvisi")
+        self.assertEqual(p["rete"]["tipo"], "1")
+        self.assertNotIn("wifi", p["chiedi"])
+        p = hmlpiano.piano(dati(plan_uhd630("3e98")))
+        self.assertEqual(switches(p)["metal"], (False, True))      # mai provato: spento, ma si può accendere
+        self.assertTrue(any("mai stati provati" in a for a in p["avvisi"]))
 
     def test_fisso_uhd630_live_senza_driver(self):
-        # una live senza la variante per la UHD 630 (1.13): intel_plan dà il conflitto → Tahoe con OpenCore
-        p = hmlpiano.piano(dati(PLAN_CLASH, gpu="3e92"))
-        self.assertEqual(p["strada"], "hackmate")
+        p = hmlpiano.piano(dati(PLAN_CLASH))
+        self.assertEqual((p["strada"], p["sistema"]), ("hackmate", "macOS Tahoe 26"))
         self.assertEqual(p["chiedi"], ["chiavetta"])
-        self.assertIn("macOS Tahoe 26", p["strada_perche"])
-        self.assertEqual(p["esperti"], [])          # nemmeno macOS 27 senza driver: con il conflitto lo schermo resta nero
+        self.assertEqual(p["esperti"], [])
+        self.assertEqual(p["impostazioni"], [])
 
-    def test_hd530_metal_sicuro(self):
-        p = hmlpiano.piano(dati(PLAN_HD530, gpu="1912"))
+    def test_hd530(self):
+        p = hmlpiano.piano(dati(PLAN_HD530))
         self.assertEqual((p["driver"]["metal"], p["driver"]["scelta"]), (True, "metal"))
-        self.assertEqual(p["installa"]["driver"], {"intel": True, "metal": True, "opengl": False})
-        self.assertEqual(p["rete"]["tipo"], "re")
-        # senza l'ID della scheda decide il nome
-        self.assertTrue(hmlpiano.piano(dati(PLAN_HD530))["driver"]["metal"])
-        # senza AVX2 niente Metal
-        self.assertFalse(hmlpiano.piano(dati(dict(PLAN_HD530, metal="no"), gpu="1912"))["driver"]["metal"])
+        self.assertFalse(hmlpiano.piano(dati(dict(PLAN_HD530, metal="no")))["driver"]["metal"])     # senza AVX2
+        self.assertEqual(switches(hmlpiano.piano(dati(dict(PLAN_HD530, metal="no"))))["metal"], (False, False))
 
     def test_rx570(self):
-        doc = {"macos": {"status": "ok", "recommended": {"name": "macOS Tahoe 26"}}, "worst_level": "ok"}
-        p = hmlpiano.piano(dati(PLAN_RX570, doc=doc))
+        p = hmlpiano.piano(dati(PLAN_RX570))
         self.assertEqual(p["strada"], "hackmate")
-        self.assertIn("niente accelerazione", p["strada_perche"])
-        self.assertTrue(any("senza driver" in e for e in p["esperti"]))
+        self.assertIn("non ha driver", p["strada_perche"])
+        self.assertEqual(p["esperti"], ["macOS 27"])
 
     def test_latitude(self):
-        p = hmlpiano.piano(dati(PLAN_LATITUDE, gpu="5916"))
+        p = hmlpiano.piano(dati(PLAN_LATITUDE))
         self.assertEqual(p["strada"], "anathema")
-        self.assertFalse(p["driver"]["metal"])
+        self.assertTrue(p["driver"]["metal"])
         self.assertEqual((p["rete"]["tipo"], p["rete"]["wifi_driver"]), ("wifi", "itlwm"))
-        self.assertIn("itlwm", p["rete"]["perche"])
         self.assertTrue(any("32 MB" in a for a in p["avvisi"]))
         self.assertIn("wifi", p["chiedi"])
 
@@ -154,32 +166,76 @@ class TestProfili(Base):
 
 class TestRegole(Base):
     def test_macos27_non_pronto(self):
-        p = hmlpiano.piano(dati(plan_nuc8(), gpu="3ea5", pronto=False))
+        p = hmlpiano.piano(dati(plan_nuc8(), pronto=False))
         self.assertEqual(p["strada"], "hackmate")
         self.assertIn("non è pronto", p["strada_perche"])
-        self.assertEqual(p["esperti"], [])
 
     def test_memoria_bios(self):
-        p = hmlpiano.piano(dati(dict(plan_nuc8(), needs_mb=58), gpu="3ea5"))
+        p = hmlpiano.piano(dati(dict(plan_nuc8(), needs_mb=58)))
         self.assertEqual(p["strada"], "hackmate")
         self.assertIn("BIOS", p["strada_perche"])
 
     def test_licenze_se_non_pronti(self):
-        p = hmlpiano.piano(dati(plan_nuc8(), gpu="3ea5", pronti={"metal": False, "schermo": False}))
+        p = hmlpiano.piano(dati(plan_nuc8(), pronti={"metal": False, "schermo": False}))
         self.assertIn("licenze", p["chiedi"])
         self.assertFalse(p["driver"]["pronti"])
 
     def test_processori_uno(self):
-        p = hmlpiano.piano(dati(plan_nuc8(), gpu="3ea5", cpu=CPU_UNO))
-        self.assertEqual(p["processori"]["valore"], "1")
+        p = hmlpiano.piano(dati(plan_nuc8(), cpu=CPU_UNO))
         self.assertEqual(p["installa"]["processori"], "1")
+        self.assertEqual(switches(p)["processori"], (False, True))
         self.assertIn("contatore", p["processori"]["perche"])
+
+    def test_interruttori(self):
+        p = hmlpiano.piano(dati(plan_nuc8()))
+        q = hmlpiano.installa_da(p, {"metal": False, "audio": False, "attesa": False, "disco_intero": False,
+                                     "opengl": True})                  # opengl qui non si può: resta spento
+        self.assertEqual(q["installa"]["driver"], {"intel": True, "metal": False, "opengl": False})
+        self.assertEqual((q["installa"]["audio"], q["installa"]["attesa"], q["installa"]["modo"]), (False, False, ""))
+        self.assertIn("posto", q["chiedi"])
+        q = hmlpiano.installa_da(p, {"driver_intel": False})
+        self.assertEqual(q["installa"]["driver"], {"intel": False, "metal": False, "opengl": False})
+        self.assertFalse(q["installa"]["rete"])
+        self.assertNotIn("licenze", q["chiedi"])
+
+    def test_nomi_semplici(self):
+        for plan in (plan_nuc8(), PLAN_CLASH, PLAN_LATITUDE):
+            p = hmlpiano.piano(dati(plan, nomi=NOMI))
+            short = [p["sistema"], *p["esperti"]] + [s["titolo"] for s in p["impostazioni"]] + \
+                [x["cosa"] + x["motivo"] + x["nome"] for x in p["pezzi"]]
+            for text in short:
+                for word in ("Anathema", "sperimental", "prova", "ricerca"):
+                    self.assertNotIn(word, text)
+
+    def test_pezzi_nuc8(self):
+        p = hmlpiano.piano(dati(plan_nuc8(), nomi=NOMI, dischi=[disk("nvme0n1"), disk("sdz", ok=False, why="piccolo")]))
+        by = {x["tipo"]: x for x in p["pezzi"] if x["tipo"] != "disco"}
+        self.assertEqual((by["grafica"]["nome"], by["grafica"]["cosa"], by["grafica"]["stato"]),
+                         ("Intel Iris Plus 655", "driver grafici con Metal", "si"))
+        self.assertEqual((by["rete"]["cosa"], by["rete"]["interruttore"]), ("driver di rete", "rete"))
+        self.assertEqual((by["wifi"]["nome"], by["wifi"]["cosa"]), ("Intel Wireless-AC 9560", "driver Wi-Fi"))
+        self.assertEqual(by["audio"]["cosa"], "driver audio")
+        self.assertEqual(by["processore"]["cosa"], "tutti i processori")
+        disks = [x for x in p["pezzi"] if x["tipo"] == "disco"]
+        self.assertEqual([d["stato"] for d in disks], ["si", "no"])
+        self.assertEqual(disks[1]["motivo"], "piccolo")
+
+    def test_pezzi_senza_driver(self):
+        nomi = dict(NOMI, wifi="Realtek RTL8821CE")
+        p = hmlpiano.piano(dati(dict(plan_uhd630(), audio="", audio_codec=""), nomi=nomi))
+        by = {x["tipo"]: x for x in p["pezzi"]}
+        self.assertEqual((by["wifi"]["stato"], by["wifi"]["interruttore"]), ("no", ""))
+        self.assertIn("non ha un driver", by["wifi"]["motivo"])
+        self.assertEqual(by["audio"]["stato"], "no")
+        p = hmlpiano.piano(dati(PLAN_RX570, nomi=dict(NOMI, grafica="AMD Radeon RX 570")))
+        self.assertTrue(all(x["stato"] == "si" and "HackMate" in x["cosa"] for x in p["pezzi"]))
 
     def test_inglese(self):
         hmli18n._current = "en"
-        p = hmlpiano.piano(dati(plan_nuc8(), gpu="3ea5"))
-        self.assertIn("simulator", p["driver"]["perche"])
+        p = hmlpiano.piano(dati(plan_nuc8(), nomi=NOMI))
+        self.assertEqual(switches(p)["metal"], (True, True))
         self.assertIn("only suitable disk", p["disco"]["perche"])
+        self.assertEqual([s["titolo"] for s in p["impostazioni"]][0], "Intel graphics drivers")
 
 
 class TestDisco(Base):
@@ -189,19 +245,13 @@ class TestDisco(Base):
         self.assertFalse(d["deciso"])
         self.assertIn("2 dischi", d["perche"])
 
-    def test_altro_sistema_spazio_libero(self):
+    def test_altro_sistema_tutto_il_disco_proposto_non_deciso(self):
         free = [{"start": 100, "end": 900, "size": 200 * GB, "ok": True}, {"start": 1, "end": 2, "size": 1, "ok": False}]
         d = hmlpiano.scegli_disco([disk("nvme0n1", empty=False, windows=True, free=free)])
         self.assertFalse(d["deciso"])
-        self.assertEqual((d["modo"], d["inizio"], d["fine"]), ("libero", 100, 900))
-        self.assertIn("spazio libero", d["perche"])
-        p = hmlpiano.piano(dati(plan_nuc8(), gpu="3ea5", dischi=[disk("nvme0n1", empty=False, windows=True, free=free)]))
-        self.assertEqual(p["installa"], dict(p["installa"], modo="libero", inizio=100, fine=900))
-
-    def test_altro_sistema_senza_spazio(self):
-        d = hmlpiano.scegli_disco([disk("nvme0n1", empty=False, windows=True)])
-        self.assertFalse(d["deciso"])
-        self.assertIn("cancellando tutto", d["perche"])
+        self.assertEqual(d["modo"], "intero")
+        self.assertEqual(d["libero"], {"inizio": 100, "fine": 900, "misura": 200 * GB})
+        self.assertIn("si cancella", d["perche"])
 
     def test_dati_senza_sistema(self):
         d = hmlpiano.scegli_disco([disk("sda", empty=False)])
@@ -209,7 +259,7 @@ class TestDisco(Base):
         self.assertIn("dati", d["perche"])
 
     def test_nessun_disco(self):
-        p = hmlpiano.piano(dati(plan_nuc8(), gpu="3ea5", dischi=[disk("sda", ok=False, why="piccolo")]))
+        p = hmlpiano.piano(dati(plan_nuc8(), dischi=[disk("sda", ok=False, why="piccolo")]))
         self.assertFalse(p["adatto"])
         self.assertIn("Nessun disco adatto", p["strada_perche"])
 

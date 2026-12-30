@@ -136,7 +136,7 @@ di sopra, con le stesse regole comuni (`?lingua=`, token, Origin/Host, `200` con
 `{"ok": false, "errore": "…", "codice": "…"}`). Il servizio usa sempre le funzioni della guida (`hmlsys`, `hmlanathema`,
 `hmlassist`, `hmlsoloefi`, `hmlpiano`): la pagina non decide niente da sola.
 
-**Token anche su alcune GET.** `piano`, `rete`, `wifi/reti`, `controlli`, `strade`, `chiavette`, `anathema`, `dopo`,
+**Token anche su alcune GET.** `piano`, `impostazioni`, `pezzi`, `rete`, `wifi/reti`, `controlli`, `strade`, `chiavette`, `anathema`, `dopo`,
 `processori/dischi`, `pause/dischi`, `soloefi` e `assistenza` montano partizioni in sola lettura, accendono il Wi-Fi,
 rifanno la rilevazione o mostrano il codice dell'assistenza: vogliono il token come le POST (intestazione `X-HML-Token`
 oppure il biscotto `hml_token`, che il browser manda da solo con `fetch` della stessa origine). Senza: `403` con
@@ -173,48 +173,114 @@ Come la scelta della lingua della guida (`set_lang`: vale anche per la guida tes
 
 #### POST /api/modo `{"modo": "automatico"}` → `{"ok": true, "modo": "automatico"}`
 
-### Il piano automatico
+### Il piano automatico, gli interruttori, i pezzi
 
 #### GET /api/piano
 
-Le scelte consigliate per questo computer (`hmlpiano.piano()`), con le ragioni già nella lingua della richiesta. Nel
-modo automatico la pagina le usa così come sono e chiede alla persona solo quello che c'è in `chiedi`.
+Le scelte per questo computer (`hmlpiano.piano()`), con le ragioni già nella lingua della richiesta. Nell'installazione
+automatica è acceso di base **tutto quello che vale per questo PC**; la persona conferma solo il disco, la password e,
+se servono, le licenze Apple (con un clic: il servizio non le dà mai per lei).
 
 ```json
-{"adatto": true, "esito": "ok",
- "strada": "anathema",
- "strada_perche": "macOS 27 è già pronto su questa chiavetta e questa grafica Intel ha i suoi driver.",
- "driver": {"intel": true, "metal": false, "opengl": false, "scelta": "schermo",
-            "perche": "Metal è stato provato solo nel simulatore su questa grafica: si aggiunge solo nel modo per esperti."},
- "rete": {"tipo": "anawifi", "wifi": true, "wifi_driver": "anathema",
-          "perche": "Wi-Fi Intel 9df0 con il driver Wi-Fi di Anathema, e la rete Intel via cavo."},
- "audio": {"driver": "ioaudiohda", "perche": "…"},
- "processori": {"valore": "tutti", "perche": "…"},
- "disco": {"dev": "/dev/nvme0n1", "modo": "libero", "inizio": 586860544, "fine": 976773134, "partizione": null,
-           "deciso": false, "perche": "Ci sono due dischi adatti: scegli tu."},
- "assistenza": true,
- "chiedi": ["disco", "password", "licenze"],
- "avvisi": ["Il monitor va collegato a una DisplayPort: le prese HDMI di questa scheda madre restano spente."],
- "esperti": ["Metal (provato solo nel simulatore)", "OpenGL accelerato (sperimentale)"],
- "installa": {"disco": "/dev/nvme0n1", "modo": "libero", "inizio": 586860544, "fine": 976773134,
-              "driver": {"intel": true, "metal": false, "opengl": false}, "processori": "tutti", "assistenza": true}}
+{"adatto": true, "esito": "ok", "strada": "anathema", "sistema": "macOS 27",
+ "strada_perche": "macOS 27 è pronto su questa chiavetta e la grafica Intel Iris Plus 655 ha i suoi driver.",
+ "driver": {"intel": true, "metal": true, "opengl": false, "scelta": "metal", "pronti": true},
+ "rete": {"tipo": "anawifi", "wifi": true, "wifi_driver": "anathema", "perche": "Wi-Fi Intel 9df0 e la rete Intel via cavo."},
+ "audio": {"driver": "ioaudiohda", "perche": "Audio Realtek ALC233."},
+ "processori": {"valore": "tutti", "perche": "Intel recente con contatore del tempo invariante: …"},
+ "disco": {"dev": "/dev/nvme0n1", "modo": "intero", "deciso": true, "perche": "È l'unico disco adatto ed è vuoto.",
+           "libero": null, "inizio": null, "fine": null, "partizione": null},
+ "assistenza": true, "macos_tahoe": "macOS Tahoe 26", "esperti": ["macOS Tahoe 26"],
+ "chiedi": ["disco", "password", "wifi"],
+ "avvisi": ["Collega il monitor a una DisplayPort: …"],
+ "impostazioni": [{"id": "metal", "titolo": "Metal (accelerazione grafica)", "acceso": true, "modificabile": true,
+                   "info": "Accelerazione grafica: finestre, video e programmi più veloci. …"}, "…"],
+ "valori": {"driver_intel": true, "metal": true, "opengl": false, "rete": true, "audio": true, "processori": true,
+            "attesa": true, "assistenza": true, "disco_intero": true},
+ "pezzi": [{"tipo": "grafica", "nome": "Intel Iris Plus 655", "cosa": "driver grafici con Metal", "stato": "si",
+            "motivo": "", "interruttore": "driver_intel"}, "…"],
+ "installa": {"disco": "/dev/nvme0n1", "modo": "intero", "processori": "tutti",
+              "driver": {"intel": true, "metal": true, "opengl": false}, "rete": true, "audio": true, "attesa": true,
+              "assistenza": true}}
 ```
 
-- `esito`: `"ok"`, `"avvisi"` (si può, con qualcosa da sapere) o `"non_adatto"` (con `adatto` falso: niente
-  installazione automatica; la pagina mostra `strada_perche` e propone il modo per esperti).
-- `strada`: `"anathema"` (macOS 27), `"hackmate"` (fino a Tahoe 26 con OpenCore) o `""` se non adatto.
-- `chiedi`: le cose che la persona deve confermare: sempre `"disco"` (il nome scritto a mano, come oggi) e
-  `"password"` (utente e password di macOS 27: si può tenere quella proposta), `"licenze"` solo se i driver gratuiti
-  vanno scaricati da Apple, `"chiavetta"` per la strada HackMate, `"wifi"` se nel caricatore ci sarà il Wi-Fi.
-- `disco.deciso`: vero solo se c'è **un solo** disco adatto e non contiene altri sistemi. Altrimenti la pagina mostra la
-  scelta dei dischi con `disco.dev` già evidenziato (se c'è) e la persona sceglie.
-- `driver.pronti`: i driver scelti sono già sulla chiavetta (altrimenti in `chiedi` c'è `"licenze"` e la pagina passa da
-  `POST /api/driver/prepara` con `AGREE` prima di installare). `macos_tahoe`: la versione consigliata per la strada
-  HackMate (anche quando la strada consigliata è macOS 27).
-- Regole (in `hmlpiano.py`): Metal da solo solo dove è stato provato su un PC vero (`METAL_SICURO`, oggi la HD 530
-  8086:1912), OpenGL mai da solo; processori come `cpu_default()` della guida; rete, Wi-Fi e audio come `intel_plan()`.
-- `installa`: il corpo di `POST /api/installa` già pronto (senza `nome`, `password`, `identita`, `tabella`, `wifi`, che
-  aggiunge la pagina dopo le conferme). Nel modo automatico la pagina lo manda così.
+- `sistema`: solo `"macOS 27"` o `"macOS Tahoe 26"` (`""` se non adatto). `strada` resta l'id tecnico (`"anathema"`,
+  `"hackmate"`). `esperti`: gli altri sistemi possibili, con gli stessi nomi.
+- `esito`: `"ok"`, `"avvisi"` o `"non_adatto"` (con `adatto` falso: niente installazione automatica; la pagina mostra
+  `strada_perche` e propone il modo per esperti).
+- Regole (in `hmlpiano.py`, le stesse della guida): driver grafici, rete e Wi-Fi, audio come `intel_plan()`; **Metal
+  acceso dove `METAL_TESTED` di hwprobe dice «desktop»** (HD 530, HD 620 dei portatili, Iris Plus 655 e UHD 620 dei NUC8,
+  UHD 630 dei fissi dalla 1.14) e il processore ha AVX2, spento ma accendibile dove la guida lo offre lo stesso («never»),
+  non disponibile senza AVX2; **OpenGL acceso solo dove la guida lo propone** (la live lo sa fare e c'è posto nell'area:
+  sulla chiavetta completa di solito no); tutti i processori dove hwprobe non ha una prova contraria (`cpu_advice`);
+  attesa della grafica accorciata; assistenza; **tutto il disco come proposta**.
+- `disco.deciso`: vero solo se c'è **un solo** disco adatto, vuoto. Con più dischi, altri sistemi o dati la pagina mostra
+  la scelta (con `disco.dev` evidenziato) e la conferma scritta, come sempre. `disco.libero`: lo spazio libero più grande
+  (`{"inizio", "fine", "misura"}`), per chi spegne «Usa tutto il disco».
+- `chiedi`: sempre `"disco"` e `"password"`; `"licenze"` se i driver (o l'OpenGL) vanno scaricati da Apple: la pagina
+  mostra il testo delle licenze e chiama `POST /api/driver/prepara {"usa_impostazioni": true, "licenze": "AGREE"}` solo
+  dopo il clic della persona, poi installa; `"wifi"` se ci sarà il Wi-Fi; `"posto"` se «Usa tutto il disco» è spento;
+  `"chiavetta"` per macOS Tahoe 26.
+- `installa`: il corpo di `POST /api/installa` già fatto dagli interruttori (senza `nome`, `password`, `identita`,
+  `tabella`, `wifi`, che la pagina aggiunge dopo le conferme). Campi nuovi di `POST /api/installa`: `rete` e `audio`
+  (falsi: i driver senza rete o senza audio), `attesa` (falso: senza l'attesa della grafica accorciata,
+  `HML_ATTESA_GRAFICA=0`), `usa_impostazioni` (vero: driver, rete, audio, attesa, processori e assistenza vengono dagli
+  interruttori salvati nel servizio, qualunque cosa mandi la pagina). Con `driver.opengl` vero l'OpenGL deve essere già nel
+  caricatore (dopo `POST /api/driver/prepara`), altrimenti `codice: "driver_non_pronti"`.
+
+#### GET /api/impostazioni e POST /api/impostazioni
+
+La schermata «Impostazioni installazione» (solo per macOS 27; per macOS Tahoe 26 l'elenco è vuoto: le domande le fa
+HackMate).
+
+```json
+{"impostazioni": [
+   {"id": "driver_intel", "titolo": "Driver grafici Intel", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "metal", "titolo": "Metal (accelerazione grafica)", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "opengl", "titolo": "OpenGL accelerato", "acceso": false, "modificabile": false, "info": "… qui non si può aggiungere …"},
+   {"id": "rete", "titolo": "Rete e Wi-Fi", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "audio", "titolo": "Audio", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "processori", "titolo": "Tutti i processori", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "attesa", "titolo": "Attesa della grafica accorciata", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "assistenza", "titolo": "Assistenza a distanza", "acceso": true, "modificabile": true, "info": "…"},
+   {"id": "disco_intero", "titolo": "Usa tutto il disco", "acceso": true, "modificabile": true, "info": "…"}],
+ "installa": {"…": "come in /api/piano"}, "chiedi": ["disco", "password"]}
+```
+
+- `titolo`: breve, nella lingua della richiesta. `info`: il testo lungo per «Maggiori informazioni» (qui vanno anche gli
+  avvisi: provato solo nel simulatore, mai provato, scarica da Apple…). `modificabile` falso: l'interruttore resta
+  com'è (per esempio Metal senza AVX2, OpenGL senza posto). Gli interruttori che non valgono per il PC non ci sono
+  (`rete` senza una scheda guidabile, `audio` senza codec, `assistenza` se manca).
+- `POST /api/impostazioni {"valori": {"metal": false, "attesa": false}}` → la stessa risposta con `"ok": true`. Un id
+  sconosciuto o un valore non booleano: `codice: "interruttore"`; cambiare uno non modificabile: `codice:
+  "non_modificabile"`. Lo stato resta nel servizio finché la finestra è aperta e vale per `GET /api/piano`,
+  `/api/pezzi` e per `POST /api/installa` con `usa_impostazioni`.
+
+#### GET /api/pezzi
+
+La schermata del rapporto hardware: ogni pezzo visto e che cosa si installa o accende per lui (le stesse voci sono in
+`piano.pezzi`).
+
+```json
+[{"tipo": "processore", "nome": "Intel Core i5-8259U", "cosa": "tutti i processori", "stato": "si", "motivo": "",
+  "interruttore": "processori"},
+ {"tipo": "grafica", "nome": "Intel Iris Plus 655", "cosa": "driver grafici con Metal", "stato": "si", "motivo": "",
+  "interruttore": "driver_intel"},
+ {"tipo": "rete", "nome": "Intel I219-V", "cosa": "driver di rete", "stato": "si", "motivo": "", "interruttore": "rete"},
+ {"tipo": "wifi", "nome": "Intel Wireless-AC 9560", "cosa": "driver Wi-Fi", "stato": "si", "motivo": "",
+  "interruttore": "rete"},
+ {"tipo": "audio", "nome": "Realtek ALC233", "cosa": "driver audio", "stato": "si", "motivo": "", "interruttore": "audio"},
+ {"tipo": "disco", "nome": "Samsung SSD 970 EVO Plus 500GB /dev/nvme0n1", "cosa": "si può installare qui",
+  "stato": "da_scegliere", "motivo": "", "interruttore": "disco_intero"},
+ {"tipo": "disco", "nome": "Chiavetta /dev/sdb", "cosa": "niente", "stato": "no",
+  "motivo": "è la chiavetta di HackMate-Live, da cui è partito il computer", "interruttore": ""}]
+```
+
+- `tipo`: `processore`, `grafica`, `rete`, `wifi`, `audio`, `disco`. `nome`: dal riepilogo di hwprobe (o dall'ID).
+- `stato`: `"si"` (si installa o si accende), `"no"` (con `motivo`, per esempio «macOS 27 non ha un driver per questa
+  scheda Wi-Fi»), `"da_scegliere"` (dischi: li sceglie la persona). Se un interruttore è spento, il pezzo legato diventa
+  `"no"` (o «un processore»). `interruttore`: l'id in `/api/impostazioni` (`""` se nessuno).
+- Per macOS Tahoe 26: un pezzo per tipo con `cosa` «lo prepara HackMate per macOS Tahoe 26».
 
 ### Rete e Wi-Fi
 
@@ -286,18 +352,21 @@ rapporto per gli sviluppatori di Anathema, cartella «Anathema-Rapporto»). → 
 #### GET /api/strade
 
 ```json
-{"consigliata": "anathema",
+{"consigliata": "anathema", "sistema": "macOS 27",
  "strade": [
-  {"id": "hackmate", "titolo": "Fino a macOS Tahoe 26 · HackMate e OpenCore", "esito": "possibile",
-   "perche": "Per questo computer consiglio macOS Tahoe 26.", "sperimentale": false},
-  {"id": "anathema", "titolo": "macOS 27 · Anathema", "esito": "consigliata", "perche": "…", "sperimentale": true},
-  {"id": "stambha", "titolo": "macOS 27 · Stambha", "esito": "non_adatta", "perche": "…", "sperimentale": true},
-  {"id": "soloefi", "titolo": "Ho già macOS: solo la cartella EFI", "esito": "possibile", "perche": "…",
-   "sperimentale": false}]}
+  {"id": "hackmate", "titolo": "macOS Tahoe 26", "sottotitolo": "con OpenCore, su una chiavetta", "esito": "possibile",
+   "perche": "Per questo computer HackMate propone macOS Tahoe 26.", "info": "…"},
+  {"id": "anathema", "titolo": "macOS 27", "sottotitolo": "su un disco di questo computer", "esito": "consigliata",
+   "perche": "…", "info": "Usa Anathema, un progetto di ricerca: … Alcuni driver sono stati provati solo in un simulatore."},
+  {"id": "stambha", "titolo": "macOS 27", "sottotitolo": "su una chiavetta, altro metodo di avvio", "esito": "non_adatta",
+   "perche": "Questo computer non ha i requisiti.", "info": "Usa Stambha: …"},
+  {"id": "soloefi", "titolo": "Solo la cartella EFI", "sottotitolo": "ho già macOS su questo computer",
+   "esito": "possibile", "perche": "…", "info": "…"}]}
 ```
 
-`esito`: `consigliata`, `possibile`, `sperimentale`, `non_adatta`. Nel modo automatico si vedono solo la consigliata e,
-più piccolo, «Scegli un'altra strada (esperti)».
+Nomi dei sistemi: solo «macOS Tahoe 26» e «macOS 27». Nomi dei progetti e avvisi (ricerca, sperimentale, simulatore)
+stanno solo in `info` («Maggiori informazioni»). `esito`: `consigliata`, `possibile`, `non_adatta`. Nel modo automatico
+si vede solo la consigliata e, più piccolo, «Scegli un altro sistema (esperti)».
 
 #### POST /api/strada `{"strada": "stambha", "anche_se_non_adatta": false}`
 
@@ -378,7 +447,7 @@ Una copia personale cifrata (`start_import`, `start_import_url`). La chiave non 
 
 ```json
 {"…": "come prima",
- "scelte": [{"id": "metal", "testo": "Driver grafici Intel con Metal, la rete e l'audio (prova)", "pronta": true,
+ "scelte": [{"id": "metal", "testo": "Driver grafici Intel con Metal, la rete e l'audio", "pronta": true,
              "licenze": false, "spazio": ""},
             {"id": "schermo", "testo": "…senza Metal", "pronta": true, "licenze": false, "spazio": ""},
             {"id": "solo", "testo": "Solo i driver grafici Intel", "pronta": false, "licenze": true, "spazio": ""}],
@@ -398,6 +467,10 @@ Una copia personale cifrata (`start_import`, `start_import_url`). La chiave non 
 ```json
 {"scelta": "metal", "opengl": false, "licenze": "AGREE"}
 ```
+
+Oppure `{"usa_impostazioni": true, "licenze": "AGREE"}`: driver, Metal, OpenGL, rete e audio dagli interruttori
+(installazione automatica). `"licenze": "AGREE"` la pagina lo manda solo dopo il clic della persona sul testo delle
+licenze.
 
 `start_intel` con le stesse scelte della guida (`metal`, `schermo`, `solo`). → `{"ok": true}` (avanzamento in
 `/api/avanzamento`, fase «intel»), `{"ok": false, "codice": "licenze", "errore": "…", "domanda": "…"}` se servono le

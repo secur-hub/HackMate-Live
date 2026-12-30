@@ -136,7 +136,8 @@ def planned_steps(mode: str, drivers: dict, wifi: bool, assist: bool) -> list[li
 
 _SUMMARY_KEYS = {"modello": ("Modello", "Model"), "processore": ("Processore", "Processor"),
                  "memoria": ("Memoria", "Memory"), "grafica": ("Scheda grafica", "Graphics card"),
-                 "tipo": ("Tipo", "Type"), "rete": ("Rete cablata", "Wired network"), "wifi": ("Wi-Fi", "Wi-Fi")}
+                 "tipo": ("Tipo", "Type"), "rete": ("Rete cablata", "Wired network"), "wifi": ("Wi-Fi", "Wi-Fi"),
+                 "audio": ("Audio", "Audio")}
 
 
 class Service:
@@ -148,6 +149,7 @@ class Service:
         self._assist, self._soloefi = assist, soloefi
         self._probe = hardware or _probe_hardware
         self._area_msg = ""
+        self._settings: dict[str, bool] = {}      # gli interruttori cambiati dalla persona (POST /api/impostazioni)
         self.exit_now = False                  # dopo questa risposta la finestra si chiude (POST /api/esci e simili)
         self._lock = threading.Lock()          # una scrittura o un annullamento alla volta
         self._stick_tried = False
@@ -370,14 +372,20 @@ class Service:
                 extra.update(h.place_extra(d, places, choice))
             else:
                 raise Refused(400, L("Scelta del posto sconosciuta.", "Unknown place choice."), "modo")
+            # gli interruttori (POST /api/impostazioni): se la pagina lo chiede, o se li ha cambiati e non manda i driver
+            if body.get("usa_impostazioni") or (self._settings and "driver" not in body):
+                sw = self.piano().get("installa") or {}
+                body = dict(body, **{k: sw[k] for k in ("driver", "rete", "audio", "attesa", "processori", "assistenza")
+                                     if k in sw})
             # i driver (guide _ask_write e _ask_intel): mai quelli di un altro computer
             plan, on = h.intel_plan() or {}, h.intel_state()
             want = body.get("driver") or {}
             want = {k: bool(want.get(k)) for k in ("intel", "metal", "opengl")} if isinstance(want, dict) else {}
             intel_job = None
             if want.get("intel") and plan and not plan.get("clash"):
-                net, audio = plan.get("network") or "0", plan.get("audio", "")
-                metal = want.get("metal") and plan.get("metal", "no") not in ("no", "never")
+                net = (plan.get("network") or "0") if body.get("rete", True) else "0"
+                audio = plan.get("audio", "") if body.get("audio", True) else ""
+                metal = want.get("metal") and plan.get("metal", "no") != "no"
                 have = on and not h.loader_for_other_pc(plan, on) and (not metal or on.get("metal") == "1") \
                     and (not want.get("opengl") or on.get("opengl") == "1")
                 if not have:
@@ -407,6 +415,9 @@ class Service:
                 if why:
                     raise Refused(400, why, "wifi")
                 extra.update(HML_WIFI_SSID=ssid, HML_WIFI_CHIAVE=key)
+            # l'attesa della grafica accorciata (anathema/attesa_grafica.py): di base sì, come l'interruttore dello script
+            if body.get("attesa") is False:
+                extra["HML_ATTESA_GRAFICA"] = "0"
             # l'assistenza a distanza (guide _ask_assist: di base sì, spenta)
             assist = body.get("assistenza", True) and h.assist_available()
             if assist:
@@ -432,8 +443,9 @@ class Service:
                 ok, why = h.release_disk(d)
                 if not ok:
                     raise Refused(409, why, "partizioni_aperte")
-            steps = planned_steps(mode, {"intel": bool(intel_job), "metal": bool(intel_job and intel_job[2]),
-                                         "opengl": False}, "HML_WIFI_SSID" in extra, bool(assist))
+            gl = bool(want.get("opengl")) and (on.get("opengl") == "1" or bool(intel_job and want.get("opengl")))
+            steps = planned_steps(mode, {"intel": bool(intel_job) or bool(on), "metal": bool(intel_job and intel_job[2]),
+                                         "opengl": gl}, "HML_WIFI_SSID" in extra, bool(assist))
             self._job = {"steps": steps, "summary_lines": len(hs.read(str(self._summary_file())).splitlines()),
                          "wifi_key": extra.get("HML_WIFI_CHIAVE", "")}
             self._stopped = False
@@ -548,12 +560,41 @@ class Service:
         return {"ok": True, "modo": mode}
 
     def piano(self) -> dict:
+        """Il piano per questo PC (hmlpiano), con gli interruttori come li ha lasciati la persona."""
         import hmlpiano
         disks = self.dischi() if self.hana.built() else []
-        data = hmlpiano.raccogli(self.hana, self.hs, disks)
+        nomi = {k: self._row(k) for k in ("processore", "grafica", "rete", "wifi", "audio")}
+        data = hmlpiano.raccogli(self.hana, self.hs, disks, nomi)
         if not data["doc"]:
             data["doc"] = self._doc()
-        return hmlpiano.piano(data)
+        out = hmlpiano.piano(data)
+        if out.get("impostazioni") and self._settings:
+            out.update(hmlpiano.installa_da(out, self._settings))
+            for sw in out["impostazioni"]:
+                sw["acceso"] = out["valori"][sw["id"]]
+            out["pezzi"] = hmlpiano.pezzi(out, data["plan"], nomi, disks)
+        return out
+
+    def impostazioni(self) -> dict:
+        p = self.piano()
+        return {"impostazioni": p.get("impostazioni") or [], "installa": p.get("installa") or {}, "chiedi": p.get("chiedi")}
+
+    def impostazioni_cambia(self, body: dict) -> dict:
+        values = body.get("valori")
+        if not isinstance(values, dict):
+            raise Refused(400, L("Mancano i valori degli interruttori.", "The switch values are missing."), "valori")
+        known = {sw["id"]: sw for sw in self.piano().get("impostazioni") or []}
+        for key, value in values.items():
+            if key not in known or not isinstance(value, bool):
+                raise Refused(400, L(f"Interruttore sconosciuto: {key}", f"Unknown switch: {key}"), "interruttore")
+            if not known[key]["modificabile"] and value != known[key]["acceso"]:
+                raise Refused(409, L(f"«{known[key]['titolo']}» qui non si può cambiare.",
+                                     f"\"{known[key]['titolo']}\" cannot be changed here."), "non_modificabile")
+        self._settings.update(values)
+        return dict(self.impostazioni(), ok=True)
+
+    def pezzi(self) -> list:
+        return self.piano().get("pezzi") or []
 
     # rete e Wi-Fi (NetScreen)
     def rete(self, query: dict | None = None) -> dict:
@@ -629,39 +670,59 @@ class Service:
 
     # le strade (HwScreen._choose_route)
     def strade(self) -> dict:
+        """I sistemi da scegliere, con i nomi semplici («macOS Tahoe 26», «macOS 27»); gli avvisi stanno in «info»."""
         doc = self._doc()
         advice = doc.get("macos") or {}
         best = (advice.get("recommended") or {}).get("name") or ""
         verdict = (doc.get("stambha") or {}).get("verdict") or "unknown"
         p = self.piano()
         route = p.get("strada") or ""
-
-        def esito(rid: str, ok: bool, experimental: bool = False) -> str:
-            return "consigliata" if rid == route else ("sperimentale" if experimental else "possibile") if ok else "non_adatta"
         tahoe_ok = advice.get("status") in ("ok", "compromise") and bool(best)
+
+        def esito(rid: str, ok: bool) -> str:
+            return "consigliata" if rid == route else "possibile" if ok else "non_adatta"
         out = [
-            {"id": "hackmate", "titolo": L("Fino a macOS Tahoe 26 · HackMate e OpenCore",
-                                           "Up to macOS Tahoe 26 · HackMate and OpenCore"),
-             "esito": esito("hackmate", tahoe_ok), "sperimentale": False,
-             "perche": L(f"Per questo computer consiglio {best}.", f"For this computer I recommend {best}.") if tahoe_ok
-             else L("HackMate non propone una versione per questo hardware.", "HackMate offers no version for this hardware.")},
-            {"id": "anathema", "titolo": L("macOS 27 · Anathema", "macOS 27 · Anathema"),
-             "esito": esito("anathema", route == "anathema" or self.hana.built(), True), "sperimentale": True,
-             "perche": p.get("strada_perche", "") if route == "anathema" else L(
-                 "Progetto di ricerca: macOS 27 pronto sulla chiavetta completa, o costruito sul disco (ore).",
-                 "Research project: macOS 27 ready on the complete stick, or built on the disk (hours).")},
-            {"id": "stambha", "titolo": L("macOS 27 · Stambha", "macOS 27 · Stambha"),
-             "esito": "non_adatta" if verdict == "no" else "sperimentale", "sperimentale": True,
-             "perche": {"ok": L("Requisiti soddisfatti.", "Requirements met."),
-                        "experimental": L("Grafica sperimentale per Stambha.", "Experimental graphics for Stambha."),
-                        "no": L("Questo computer non ha i requisiti di Stambha.",
-                                "This computer does not meet Stambha's requirements.")}.get(
-                 verdict, L("Requisiti non verificati.", "Requirements not checked."))},
-            {"id": "soloefi", "titolo": L("Ho già macOS: solo la cartella EFI", "I already have macOS: only the EFI folder"),
-             "esito": "possibile", "sperimentale": False,
+            {"id": "hackmate", "titolo": "macOS Tahoe 26", "sottotitolo": L("con OpenCore, su una chiavetta",
+                                                                             "with OpenCore, on a stick"),
+             "esito": esito("hackmate", tahoe_ok),
+             "perche": (p.get("strada_perche", "") if route == "hackmate" else
+                        L(f"Per questo computer HackMate propone {best}.", f"For this computer HackMate offers {best}.")
+                        if tahoe_ok else L("Non c'è una versione adatta a questo hardware.",
+                                           "There is no version that suits this hardware.")),
+             "info": L("HackMate prepara una chiavetta OpenCore fatta su misura per questo computer e scarica macOS da "
+                       "Apple. È la strada più collaudata.",
+                       "HackMate prepares an OpenCore stick tailored to this computer and downloads macOS from Apple. It "
+                       "is the best proven route.")},
+            {"id": "anathema", "titolo": "macOS 27", "sottotitolo": L("su un disco di questo computer",
+                                                                       "on a disk of this computer"),
+             "esito": esito("anathema", route == "anathema" or self.hana.built()),
+             "perche": p.get("strada_perche", "") if route == "anathema" else
+             L("macOS 27 si installa su un SSD o un disco che scegli.", "macOS 27 is installed on an SSD or disk you choose."),
+             "info": L("Usa Anathema, un progetto di ricerca: macOS 27 per i Mac con processore Intel ricostruito per i PC. "
+                       "Alcuni driver sono stati provati solo in un simulatore. Se non è pronto sulla chiavetta, si "
+                       "costruisce sul disco in alcune ore.",
+                       "It uses Anathema, a research project: macOS 27 for Intel Macs rebuilt for PCs. Some drivers were "
+                       "tested only in a simulator. If it is not ready on the stick, it is built on the disk in a few "
+                       "hours.")},
+            {"id": "stambha", "titolo": "macOS 27", "sottotitolo": L("su una chiavetta, altro metodo di avvio",
+                                                                      "on a stick, another start method"),
+             "esito": "non_adatta" if verdict == "no" else "possibile",
+             "perche": {"ok": L("Questo computer ha i requisiti.", "This computer meets the requirements."),
+                        "experimental": L("Questa scheda grafica potrebbe non andare.", "This graphics card may not work."),
+                        "no": L("Questo computer non ha i requisiti.", "This computer does not meet the requirements.")}.get(
+                 verdict, L("Requisiti non verificati.", "Requirements not checked.")),
+             "info": L("Usa Stambha: avvia il macOS 27 dei Mac con Apple Silicon traducendolo mentre gira. È nuovo, più "
+                       "lento di un vero Mac e i suoi autori lo dichiarano sperimentale.",
+                       "It uses Stambha: it starts the macOS 27 of Apple Silicon Macs translating it as it runs. It is new, "
+                       "slower than a real Mac and its authors call it experimental.")},
+            {"id": "soloefi", "titolo": L("Solo la cartella EFI", "Only the EFI folder"),
+             "sottotitolo": L("ho già macOS su questo computer", "I already have macOS on this computer"),
+             "esito": "possibile",
              "perche": L("Prepara o controlla la cartella EFI di OpenCore, senza installare né cancellare niente.",
-                         "Prepares or checks the OpenCore EFI folder, installing and erasing nothing.")}]
-        return {"consigliata": route, "strade": out}
+                         "Prepares or checks the OpenCore EFI folder, installing and erasing nothing."),
+             "info": L("Per chi ha già macOS qui: niente installazione, niente cancellato.",
+                       "For people who already have macOS here: no installation, nothing erased.")}]
+        return {"consigliata": route, "sistema": p.get("sistema", ""), "strade": out}
 
     def strada(self, body: dict) -> dict:
         route = str(body.get("strada") or "")
@@ -834,8 +895,8 @@ class Service:
         h = self.hana
         if not plan or plan.get("clash") or plan.get("without_intel"):
             return {}
-        names = {"metal": L("Driver grafici Intel con Metal, la rete e l'audio (prova)",
-                            "Intel graphics drivers with Metal, networking and sound (trial)"),
+        names = {"metal": L("Driver grafici Intel con Metal, la rete e l'audio",
+                            "Intel graphics drivers with Metal, networking and sound"),
                  "schermo": L("Driver grafici Intel, la rete e l'audio, senza Metal",
                               "Intel graphics drivers, networking and sound, without Metal"),
                  "solo": L("Solo i driver grafici Intel, senza altro", "Only the Intel graphics drivers, nothing else")}
@@ -864,7 +925,17 @@ class Service:
             plan = dict(h.intel_plan() or {})
             if plan.get("needs_mb"):
                 raise Refused(409, h.intel_memory_text(plan), "memoria_bios")
-            choice = self._choices(plan).get(str(body.get("scelta") or "")) if plan and not plan.get("clash") else None
+            if body.get("usa_impostazioni"):     # la scelta dagli interruttori (installazione automatica)
+                sw = self.piano().get("installa") or {}
+                want = sw.get("driver") or {}
+                if not want.get("intel"):
+                    raise Refused(409, L("I driver grafici sono spenti nelle impostazioni.",
+                                         "The graphics drivers are off in the settings."), "scelta")
+                choice = (((plan.get("network") or "0") if sw.get("rete") else "0"), bool(want.get("metal")),
+                          plan.get("audio", "") if sw.get("audio") else "", None)
+                body = dict(body, opengl=bool(want.get("opengl")))
+            else:
+                choice = self._choices(plan).get(str(body.get("scelta") or "")) if plan and not plan.get("clash") else None
             if not choice:
                 raise Refused(409, L("Questa scelta di driver non c'è per questo computer.",
                                      "This driver choice does not exist for this computer."), "scelta")
@@ -1080,7 +1151,8 @@ GET_ROUTES = {"/api/stato": "stato", "/api/hardware": "hardware", "/api/dischi":
               "/api/controlli": "controlli", "/api/rapporto/destinazioni": "rapporto_destinazioni",
               "/api/strade": "strade", "/api/chiavette": "chiavette", "/api/anathema": "anathema",
               "/api/accesso": "accesso", "/api/dopo": "dopo", "/api/processori/dischi": "processori_dischi",
-              "/api/pause/dischi": "pause_dischi", "/api/soloefi": "soloefi", "/api/assistenza": "assistenza"}
+              "/api/pause/dischi": "pause_dischi", "/api/soloefi": "soloefi", "/api/assistenza": "assistenza",
+              "/api/impostazioni": "impostazioni", "/api/pezzi": "pezzi"}
 POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/riavvia": "riavvia", "/api/esci": None,
                "/api/lingua": "lingua", "/api/tastiera": "tastiera", "/api/modo": "modo",
                "/api/wifi/collega": "wifi_collega", "/api/controlli/rifai": "controlli_rifai",
@@ -1089,11 +1161,12 @@ POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/ria
                "/api/anathema/importa": "anathema_importa", "/api/driver/prepara": "driver_prepara",
                "/api/driver/togli": "driver_togli", "/api/accesso/controlla": "accesso_controlla",
                "/api/processori": "processori", "/api/pause": "pause", "/api/soloefi/controlla": "soloefi_controlla",
-               "/api/assistenza": "assistenza_azione", "/api/assistenza/rispondi": "assistenza_rispondi"}
+               "/api/assistenza": "assistenza_azione", "/api/assistenza/rispondi": "assistenza_rispondi",
+               "/api/impostazioni": "impostazioni_cambia"}
 QUERY_GETS = {"rete", "wifi_reti", "chiavette", "anathema", "soloefi"}     # leggono anche i parametri dell'indirizzo
 # le letture nuove che montano partizioni in sola lettura, accendono il Wi-Fi, rifanno la rilevazione o mostrano il codice
 # dell'assistenza: anche per loro serve il token (o il biscotto), come per le POST
-TOKEN_GETS = {"/api/" + p for p in ("piano", "rete", "wifi/reti", "controlli", "strade", "chiavette", "anathema", "dopo",
+TOKEN_GETS = {"/api/" + p for p in ("piano", "impostazioni", "pezzi", "rete", "wifi/reti", "controlli", "strade", "chiavette", "anathema", "dopo",
                                     "processori/dischi", "pause/dischi", "soloefi", "assistenza")}
 API_LOCK = threading.Lock()      # la lingua di ogni richiesta (?lingua=) vale per tutto il processo: una richiesta alla volta
 COOKIE = "hml_token"
