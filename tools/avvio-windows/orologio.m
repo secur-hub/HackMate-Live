@@ -53,11 +53,13 @@ static Info leggi(pid_t p, const char *prefisso) {
         if (u + l + 2 < sizeof r.comando) { if (u) strcat(r.comando, " "); strncat(r.comando, c, l); }
         c += l + 1;
     }
+    // le variabili: come variabiliDi() dell'app si guardano tutte le stringhe del blocco, senza fidarsi di argc, perché Wine
+    // riscrive gli argomenti (il nome che si vede in ps) e la prima WINEPREFIX= che si trova è quella giusta
     size_t lp = strlen(prefisso);
-    while (c < e && *c) {
-        size_t l = strnlen(c, e - c);
-        if (l == 11 + lp && !strncmp(c, "WINEPREFIX=", 11) && !strncmp(c + 11, prefisso, lp)) r.del_prefisso = 1;
-        c += l + 1;
+    for (char *x = b + sizeof(int); x < e; ) {
+        size_t l = strnlen(x, e - x);
+        if (l > 11 && !strncmp(x, "WINEPREFIX=", 11)) { r.del_prefisso = l == 11 + lp && !strncmp(x + 11, prefisso, lp); break; }
+        x += l + 1;
     }
     free(b); return r;
 }

@@ -131,8 +131,9 @@ scomponi() { # ID PREFISSO
   persistente "$p"; for k in 1 2 3; do c2+=("$(cronometra vino "$p" "$WINE" cmd /c exit 0)"); done; spegni "$p"
   f=$R/registri/$id/loaddll.log; spegni "$p"
   if [ "$id" = ciao ] || [ -n "$EXEW" ]; then
-    DEBUG="+timestamp,+loaddll,+process,err+all" misura "$id" analisi diretto 1 "$p" > /dev/null; mv "$R/registri/$id/analisi-diretto-1.log" "$f"; spegni "$p"
+    DEBUG="+timestamp,+pid,+loaddll,+process,err+all" misura "$id" analisi diretto 1 "$p" > /dev/null; mv "$R/registri/$id/analisi-diretto-1.log" "$f"; spegni "$p"
     "${AN[@]}" loaddll "$f" > "$T/loaddll.json" || echo '{}' > "$T/loaddll.json"
+    echo "  registro con i tempi: $(wc -l < "$f" | tr -d ' ') righe, $(grep -c ':loaddll:' "$f") di loaddll"; grep -m3 ':loaddll:' "$f" | cut -c1-160 | sed 's/^/    /' 
   else echo '{}' > "$T/loaddll.json"; fi
   scrivi "$S" "$(cat "$T/loaddll.json")" tipo=programma programma="$id" system_reg_kb="$(( $(stat -f%z "$p/system.reg" 2>/dev/null || echo 0) / 1024 ))" \
     user_reg_kb="$(( $(stat -f%z "$p/user.reg" 2>/dev/null || echo 0) / 1024 ))" prefisso_mb="$(du -sm "$p" | cut -f1)" \

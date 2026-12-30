@@ -80,7 +80,8 @@ def meta(argv):
     Path(argv[0]).write_text(json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
 
 
-RIGA = re.compile(r"^\s*(\d+)\.(\d+):([0-9a-f]+):([0-9a-f]+):(\w+):(\w+):(\S+)\s?(.*)$")
+# Wine: «secondi.millesimi:» con +timestamp, «pid:» solo con +pid, poi «tid:classe:canale:funzione messaggio»
+RIGA = re.compile(r"^\s*(\d+)\.(\d+):(?:([0-9a-f]{4,8}):)?([0-9a-f]{4,8}):(\w+):(\w+):(\S+)\s?(.*)$")
 
 
 def loaddll(f):
@@ -91,7 +92,7 @@ def loaddll(f):
             continue
         righe += 1
         t = int(m.group(1)) * 1000 + int(m.group(2))
-        pid = m.group(3)
+        pid = m.group(3) or m.group(4)
         if prime is None:
             prime = t
         processi.setdefault(pid, {"pid": pid, "inizio_ms": t - prime, "dll": 0, "nome": None})
