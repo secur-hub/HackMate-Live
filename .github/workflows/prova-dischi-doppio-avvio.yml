@@ -88,7 +88,7 @@ jobs:
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk qemu-utils python3-pip >/dev/null
           sudo pip install -q --break-system-packages textual >/dev/null 2>&1; python3 -c 'import textual; print("textual", textual.__version__)'
-          sudo python3 -m unittest tests.test_accanto tests.test_scelta_disco tests.test_hmlanathema 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
+          sudo python3 -m unittest tests.test_accanto tests.test_scelta_disco tests.test_hmlanathema tests.test_disco_intero tests.test_assistenza_macos tests.test_accesso_macos tests.test_italiano_macos 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
           python3 -m unittest tests.test_guide 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]
 
   disco:

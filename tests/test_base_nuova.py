@@ -18,6 +18,7 @@ QUI = REPO / "tools/ricerca-desktop/base-nuova"
 sys.path.insert(0, str(REPO / "rootfs-overlay/usr/local/lib/hackmate-live"))
 os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-test-"))      # as the other tests: hmlsys reads it once
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 
 
 class Workflow(unittest.TestCase):

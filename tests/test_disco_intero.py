@@ -406,6 +406,7 @@ class GuidaDopoLaScrittura(unittest.TestCase):
 
     def setUp(self):
         import hmlanathema as hana
+        hana._accanto().BLOCCO = False       # il blocco è in test_accanto.py
         self.hana = hana
         self.tmp = Path(tempfile.mkdtemp(prefix="hml-dw-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)

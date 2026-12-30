@@ -22,6 +22,7 @@ _TMP = tempfile.mkdtemp(prefix="hml-ana-")
 os.environ.setdefault("HML_RUN", _TMP)
 
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 import hmlefi  # noqa: E402
 import hmlsys as hs  # noqa: E402
 

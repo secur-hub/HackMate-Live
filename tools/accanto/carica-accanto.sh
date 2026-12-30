@@ -1,7 +1,7 @@
 #!/bin/sh
 # HackMate-Live 1.13 già accesa: aggiunge l'installazione di macOS 27 al posto di UNA SOLA partizione, indicata prima con
-# «blocca», lasciando le altre come sono (tutto il disco e lo spazio libero non si possono scegliere). Senza rifare la chiavetta. Cambia solo file della live, che sta in memoria:
-# al riavvio del PC torna tutto come prima. Non installa niente da solo, e sui dischi interni scrive solo «rimetti-tabella».
+# «blocca», lasciando le altre come sono: tutto il disco e lo spazio libero non si possono scegliere. Non serve rifare la
+# chiavetta: cambia solo file della live, che sta in memoria. Al riavvio del PC torna tutto come prima. Non installa niente da solo, e sui dischi interni scrive solo «rimetti-tabella».
 #
 #   sh carica-accanto.sh controlla [DISCO]   sola lettura: partizioni, EFI, BitLocker, che cosa proporrebbe la guida
 #   sh carica-accanto.sh applica             controlla la live, scarica i file cambiati (impronte fisse), salva quelli di

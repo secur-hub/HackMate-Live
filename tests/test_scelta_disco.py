@@ -18,6 +18,7 @@ import test_hmlanathema as tha
 LIB = Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"
 sys.path.insert(0, str(LIB))
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 import hmlsys as hs  # noqa: E402
 
 GB = 10**9

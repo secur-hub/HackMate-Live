@@ -455,6 +455,7 @@ class MacosSpento(Base):
     def test_reads_without_mounting(self):
         ha = self.ha
         import hmlanathema as hana
+        hana._accanto().BLOCCO = False       # il blocco è in test_accanto.py
         radice = self.dir / "alpine"
         for f in ("etc/alpine-release", "work/metal/anathema-media"):
             (radice / f).parent.mkdir(parents=True, exist_ok=True)

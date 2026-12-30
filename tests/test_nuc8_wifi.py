@@ -19,6 +19,7 @@ TOP = Path(__file__).resolve().parent.parent
 LIB = TOP / "rootfs-overlay/usr/local/lib/hackmate-live"
 sys.path.insert(0, str(LIB))
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 
 NUC8 = "cfl||no||anawifi|ioaudiohda"
 

@@ -22,6 +22,7 @@ TOP = Path(__file__).resolve().parent.parent
 LIB = TOP / "rootfs-overlay/usr/local/lib/hackmate-live"
 sys.path.insert(0, str(LIB))
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 
 CHIAVETTA = TOP / "tools/ricerca-igpu/chiavetta-intel.sh"
 COSTRUISCI = LIB / "anathema/costruisci-in-alpine.sh"

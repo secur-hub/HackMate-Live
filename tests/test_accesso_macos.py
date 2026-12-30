@@ -22,6 +22,7 @@ spec.loader.exec_module(am)
 sys.path.insert(0, str(LIB))
 os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-test-"))      # as the other tests: hmlsys reads it once
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 
 GIRI = 45454        # gen_credentials.py of Anathema
 BASE = hana.LOGIN_BASE.encode()

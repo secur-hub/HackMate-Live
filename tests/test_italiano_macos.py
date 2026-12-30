@@ -21,6 +21,7 @@ spec.loader.exec_module(im)
 sys.path.insert(0, str(LIB))
 os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-test-"))      # as the other tests: hmlsys reads it once
 import hmlanathema as hana  # noqa: E402
+hana._accanto().BLOCCO = False       # qui si prova il resto; il blocco è in test_accanto.py
 
 # anathema-media: the volume is a folder; all the operations of one call or none, as the real one
 FINTO = r'''
