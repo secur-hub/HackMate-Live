@@ -99,8 +99,10 @@ final class Centro {
             let voci = Set((try m.elenco(registro: r)).voci.map(\.chiave)); m.copiaRegistro()
             let p: Process; guard let w = percorsoWindows(f.path) else { throw Guaio(titolo: "«\(nome)» ha un nome che Windows non accetta", consiglio: consiglioNome) }
             self.cambiaSospese { $0.append(Sospesa(id: t.id, file: f.path, ambiente: a, quando: Date(), pid: getpid())) }
-            if msi { p = try m.avvia(["msiexec", "/i", w], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
-            else { p = try m.avvia([w], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
+            // solo nelle prove automatiche (HML_PROVA): parametri in più per l'installatore, per esempio quelli per installare senza domande
+            let piu = risposta("argomenti").map(argomenti) ?? []
+            if msi { p = try m.avvia(["msiexec", "/i", w] + piu, in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
+            else { p = try m.avvia([w] + piu, in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
             self.principale { t.stato = .aperto; t.testo = "Sto aprendo la finestra di «\(nome)»…" }
             // da qui in poi l'ambiente è libero: si può installare o aprire altro insieme
             DispatchQueue.global().async { self.segui(t, p, f, m, racc, r, prima, voci, scrivania, msi) }
