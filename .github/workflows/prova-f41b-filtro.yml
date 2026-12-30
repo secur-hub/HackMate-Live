@@ -18,7 +18,7 @@ on:
       offset:
         description: "Cosa guardare: offset esadecimali (ritorni), scrive:DISP, casella:DISP:IMMAGINI|*, funzione:OFFSET"
         type: string
-        default: "simile:280:3f0 vtabelle:10:3f0 chiamanti:2236cc funzione:1bc2e8 funzione:81839 funzione:2236cc scrive:280"
+        default: "simile:280:3f0 funzione:1bc2e8 vtdi:1bc2e8 chiamanti:1bc356 chiamanti:1bc5d6 funzione:199bf4 funzione:102f2e funzione:1bdd70 funzione:13dcae funzione:103376 vtdi:27d3c7 vtdi:10003e"
       immagine:
         description: "Immagine della cache"
         type: string
@@ -39,7 +39,7 @@ jobs:
       copie: ${{ steps.p.outputs.copie }}
     steps:
       - id: p
-        env: { COPIE: "${{ inputs.copie || '015 d7a1104' }}" }
+        env: { COPIE: "${{ inputs.copie || '015' }}" }
         run: |
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
@@ -122,7 +122,7 @@ jobs:
           rm -f /work/m27.raw
 
       - name: Analisi (solo testo)
-        env: { OFFSET: "${{ inputs.offset || 'simile:280:3f0 vtabelle:10:3f0 chiamanti:2236cc funzione:1bc2e8 funzione:81839 funzione:2236cc scrive:280' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
+        env: { OFFSET: "${{ inputs.offset || 'simile:280:3f0 funzione:1bc2e8 vtdi:1bc2e8 chiamanti:1bc356 chiamanti:1bc5d6 funzione:199bf4 funzione:102f2e funzione:1bdd70 funzione:13dcae funzione:103376 vtdi:27d3c7 vtdi:10003e' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
         run: |
           set -o pipefail
           [[ "$IMMAGINE" =~ ^/System/[A-Za-z0-9./_-]+$ ]] || { echo "::error::immagine non valida"; exit 1; }

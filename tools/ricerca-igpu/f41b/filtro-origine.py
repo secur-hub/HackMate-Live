@@ -482,6 +482,8 @@ def main(argv):
                     analizza(cache, sim, md, img, r)
             elif o.startswith("vtabelle:"):
                 vtabelle(cache, sim, img, [int(x, 16) for x in o.split(":")[1:]])
+            elif o.startswith("vtdi:"):
+                vt_di(cache, sim, img, int(o.split(":")[1], 16))
             elif o.startswith("chiamanti:"):
                 chiamanti(cache, sim, md, img, int(o.split(":")[1], 16))
             elif o.startswith("funzione:"):
@@ -587,6 +589,29 @@ def vtabelle(cache, sim, img, caselle_):
     print(f"  ({n_lunghe} tabelle con più di {massimo // 8} caselle)")
 
 
+def vt_di(cache, sim, img, off):
+    """Le tabelle virtuali che la funzione a OFF scrive in un oggetto, con lunghezza e prime caselle."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    if not hasattr(sim, "_punti"):
+        sim._punti = punti_vtabelle(cache, sim, img)
+    ordinati = sorted(sim._punti)
+    print(f"\n==== tabelle virtuali scritte da f_{off:x}")
+    for i, t in enumerate(ordinati):
+        if off not in sim._punti[t]:
+            continue
+        limite = ordinati[i + 1] if i + 1 < len(ordinati) else t + 0x2000
+        cas = []
+        for k in range(0, min((limite - t) // 8, 130)):
+            v = cache.pointer(t + k * 8)
+            img_v = cache.image_at(v) if v else None
+            if v and not (img_v and any(sg.name == "__TEXT" and sg.vmaddr <= v < sg.end for sg in img_v.segments)):
+                break
+            cas.append(v)
+        print(f"  vt {t - text.vmaddr:#x}: {len(cas)} caselle prima di qualcosa che non è codice; " + ", ".join(f"+{k * 8:#x}=" + ((sim.nome(v) or hex(v)) if v else "0") for k, v in enumerate(cas[:6])))
+        if len(cas) > 6:
+            print(f"     ultime: " + ", ".join(f"+{k * 8:#x}=" + ((sim.nome(v) or hex(v)) if v else "0") for k, v in list(enumerate(cas))[-3:]))
+
+
 def chiamanti(cache, sim, md, img, off):
     """Chi chiama direttamente la funzione a OFF, con le 6 istruzioni prima (gli argomenti)."""
     text = next(s for s in img.segments if s.name == "__TEXT")
@@ -645,7 +670,7 @@ def mostra_funzione(cache, sim, md, img, off):
     a = text.vmaddr + off if off < 0x10000000 else off
     f0, fn, fine = sim.limiti(a)
     print(f"\n==== funzione {sim.nome(a)} ({fine - f0} byte), prime istruzioni:")
-    for ins in list(md.disasm(cache.read(f0, min(fine - f0, 120)), f0))[:16]:
+    for ins in list(md.disasm(cache.read(f0, min(fine - f0, 420)), f0))[:60]:
         print(riga(cache, sim, md, ins, f0))
 
 
