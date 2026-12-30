@@ -5,7 +5,7 @@ name: prova-installatore-grafico
 on:
   # dal ramo: si avvia cambiando tools/installatore-grafico/prova-qemu/avvia.txt (il file del workflow non è su main)
   push:
-    branches: [prova/f35b, prova/f36c, prova/f36d]
+    branches: [prova/f35b, prova/f36c, prova/f36d, rilascio/v1.14]
     paths: ["tools/installatore-grafico/prova-qemu/avvia.txt"]
   workflow_dispatch:
     inputs:
