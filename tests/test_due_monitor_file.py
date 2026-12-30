@@ -34,6 +34,15 @@ class Prova(unittest.TestCase):
         lungo = c.Collezione(finta({"pci": (1, 1), "hml": (2, 3), "fb": (3, 1)}))
         self.assertEqual(c.confronto(a, lungo), (False, {"hml": PAG}))
 
+    def test_dettagli(self):
+        # un driver con un comando UUID (24 byte dopo l'intestazione): cambia solo quello
+        def con(u):
+            d = bytearray(finta({"pci": (0, 1)}))
+            d[c.TESTA:c.TESTA + 32] = struct.pack("<8I", 0xFEEDFACF, 0x01000007, 3, 11, 1, 24, 0, 0)
+            d[c.TESTA + 32:c.TESTA + 56] = struct.pack("<II", 0x1B, 24) + bytes([u]) * 16
+            return c.Collezione(bytes(d))
+        self.assertEqual(c.dettagli(con(1), con(2), "pci"), "1 tratti; UUID 16")
+
     def test_trapianto(self):
         libs = {"hml": {"pci": "1"}}
         inst = c.Collezione(finta({"pci": (1, 1), "hml": (2, 2), "audio": (3, 1)}, libs))

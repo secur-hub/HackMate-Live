@@ -1,17 +1,17 @@
 #!/bin/bash
 # Un avvio nel simulatore (finta HD 530, un monitor) del disco scritto dalla chiavetta del PC, Metal compreso, con uno dei due
 # xkc-try.bin. Dice solo «si avvia, nessun panic»: la scheda finta non disegna e non ha due monitor. Niente da Apple.
-#   $1 = xkc-try.bin; MINUTI, ANATHEMA_REV; già fatti apri-chiavetta.sh e l'immagine docker hml-qemu-igd
+#   $1 = xkc-try.bin; MINUTI, ANATHEMA_REV, HML_HDMI, HML_RETE, HML_AUDIO; già fatti apri-chiavetta.sh e l'immagine docker hml-qemu-igd
 set -euo pipefail
 PROVA=${1:?serve xkc-try.bin}; Q=$(cd "$(dirname "$0")" && pwd); E=/work/disco.raw@@20480
 export MTOOLS_SKIP_CHECK=1
 no() { echo "::error::$*"; exit 1; }
-sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" alpine:3.25 sh -c '
+sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e HML_HDMI="$HML_HDMI" -e HML_RETE="$HML_RETE" -e HML_AUDIO="$HML_AUDIO" alpine:3.25 sh -c '
 	set -e
 	A=/work/ch/alpine; M=$A/work/m27; cp -R /work/hml "$A/hml"
 	mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
 	fase() { chroot "$A" /usr/bin/env "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -2 /work/fase.txt; }
-	fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_AUDIO=ioaudiohda HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+	fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=$HML_HDMI HML_MEMORIA= HML_RETE=$HML_RETE HML_AUDIO=$HML_AUDIO HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
 	grep "caricatore già pronto" "$A/work/logs/intel-driver.log"; grep -x metal=1 "$M/intel.txt"
 	truncate -s 48G /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
 	trap "losetup -d $L" EXIT

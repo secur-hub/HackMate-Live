@@ -10,8 +10,20 @@ for v in normale ytile ytile-due; do
 	cmp -s "/work/inst/xkernel" "$F/$v/xkernel" || no "$v: il kernel rifatto non è quello del PC"
 done
 echo "kernel: identico a quello del PC nelle tre costruzioni"
-echo "== installata e rifatta uguale (se è identica, la costruzione è la stessa fino all'ultimo byte)"
-$C confronta $I $F/normale/xkc.bin || no "la collezione rifatta non ha i driver negli stessi posti di quella del PC"
+echo "== rifatta senza modifiche e installata (xkc-prima.bin)"
+sha256sum $F/normale/xkc.bin
+if cmp -s /work/inst/xkc-prima.bin $F/normale/xkc.bin; then echo si > /work/identica; else echo no > /work/identica; fi
+$C confronta /work/inst/xkc-prima.bin $F/normale/xkc.bin --dettagli || no "la collezione rifatta non ha i driver negli stessi posti di quella del PC"
+python3 -I - $F/normale/xkc.bin <<'PY'
+import sys
+sys.path.insert(0, "/work/hml")
+import attesa_grafica as g
+d = open(sys.argv[1], "rb").read()
+assert g.stato(d) == "originale"
+open(sys.argv[1], "wb").write(g.corretta(d))
+PY
+echo "== la stessa con la correzione dell'attesa (xkc.bin di adesso)"; sha256sum $F/normale/xkc.bin
+[ "$(cat /work/identica)" = no ] || cmp $I $F/normale/xkc.bin || no "con la correzione dell'attesa non è quella del PC"
 echo "== normale e con AAPL,GfxYTile"; $C confronta $F/normale/xkc.bin $F/ytile/xkc.bin --solo $HML || no "differenze non volute"
 echo "== con AAPL,GfxYTile e con in più due-monitor.py"; $C confronta $F/ytile/xkc.bin $F/ytile-due/xkc.bin --solo $FB || no "differenze non volute"
 mkdir -p "$U/1-ytile" "$U/2-ytile-e-due-monitor"
@@ -42,6 +54,7 @@ done
 echo "attesa di 10 s: corretta nei due file"
 # la EFI del PC è di 200 MiB: ci devono stare la collezione di prima, la prova e la copia che ne fa il caricatore, anche se
 # resta una xkc-tried.bin vecchia (il caricatore la riscrive)
+# (sul PC ci sono circa 118 MB liberi)
 cp /work/inst/stick.img /work/efi.img; export MTOOLS_SKIP_CHECK=1
 mcopy -o -i /work/efi.img $I ::/anathema/xkc-prima.bin
 mcopy -o -i /work/efi.img "$U/1-ytile/xkc-try.bin" ::/anathema/xkc-try.bin

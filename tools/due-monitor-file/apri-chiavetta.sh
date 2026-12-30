@@ -15,7 +15,7 @@ for x in "$L"p*; do [ "$(sudo blkid -p -o value -s LABEL "$x" 2>/dev/null)" != H
 [ -b "$p" ] || { echo "::error::nella chiavetta manca la partizione HML-MACOS27"; exit 1; }
 sudo mount "$p" /work/ch
 M=/work/ch/alpine/work/m27
-sudo test -f $M/stick/stick.img && sudo test -f $M/target_uuid && sudo test -f "$M/corredo/$CARICATORE"
+sudo test -f $M/stick/stick.img && sudo test -f $M/target_uuid
 [ "$(sudo cat $M/corredo/anathema)" = "$ANATHEMA_REV" ] || { echo "::error::la chiavetta è di un'altra versione di Anathema"; exit 1; }
 # gli script della live di quella versione (le stesse righe di chiavetta-completa.yml)
 mkdir -p /work/hml /work/T

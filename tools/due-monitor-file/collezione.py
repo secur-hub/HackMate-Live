@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Confronta due collezioni di driver di Anathema (\\anathema\\xkc.bin) e ne sposta un driver dall'una all'altra.
 
-  collezione.py confronta A B [--solo ID,ID...]
-        dice in quali driver A e B sono diverse. Con --solo, uscita 5 se sono diverse fuori da quei driver.
+  collezione.py confronta A B [--solo ID,ID... | --dettagli]
+        dice in quali driver A e B sono diverse. Con --solo, uscita 5 se sono diverse fuori da quei driver;
+        con --dettagli, per ogni driver in quali sezioni e in quanti tratti.
   collezione.py trapianta INSTALLATA COSTRUITA USCITA ID [ID...]
         USCITA = INSTALLATA, byte per byte, con dentro i soli driver ID di COSTRUITA. Un driver collegato vale solo agli
         indirizzi per cui è stato collegato: tutte e due le collezioni devono avere gli stessi driver negli stessi posti, e
@@ -89,6 +90,40 @@ def confronto(a: Collezione, b: Collezione) -> tuple[bool, dict]:
     return True, out
 
 
+def sezioni(k: bytes, base: int) -> list:
+    """[(inizio, fine, nome)] nel driver, più i comandi Mach-O (l'UUID è quello che cambia più spesso)."""
+    out, p = [(0, 32, "intestazione")], 32
+    for _ in range(struct.unpack_from("<I", k, 16)[0]):
+        cmd, n = struct.unpack_from("<II", k, p)
+        if n < 8 or p + n > len(k):
+            break
+        out.append((p, p + n, "UUID" if cmd == 0x1B else f"comando {cmd:#x}"))
+        if cmd == 0x19:
+            for i in range(struct.unpack_from("<I", k, p + 64)[0]):
+                s = p + 72 + i * 80
+                va, lungo = struct.unpack_from("<QQ", k, s + 32)
+                nome = k[s + 16:s + 32].rstrip(b"\0").decode() + "," + k[s:s + 16].rstrip(b"\0").decode()
+                out.append((va - base, va - base + lungo, nome))
+        p += n
+    return out
+
+
+def dettagli(a: Collezione, b: Collezione, bid: str) -> str:
+    x, y, i = a.driver(bid), b.driver(bid), a.posti[bid][0]
+    try:
+        dove = sezioni(x, a.base + i - TESTA)
+    except (struct.error, UnicodeDecodeError):
+        dove = []
+    conta, tratti, prima = {}, 0, -2
+    for n in range(len(x)):
+        if x[n] != y[n]:
+            tratti += n != prima + 1
+            prima = n
+            nome = next((s for da, fino, s in dove if da <= n < fino), "altro")
+            conta[nome] = conta.get(nome, 0) + 1
+    return f"{tratti} tratti; " + ", ".join(f"{s} {q}" for s, q in conta.items())
+
+
 def trapianta(inst: Collezione, cost: Collezione, bids: list) -> bytes:
     stessi, dove = confronto(inst, cost)
     if not stessi:
@@ -114,13 +149,14 @@ def leggi(p: str) -> Collezione:
 
 def main(a: list) -> int:
     try:
-        if a[:1] == ["confronta"] and (len(a) == 3 or (len(a) == 5 and a[3] == "--solo")):
-            stessi, dove = confronto(leggi(a[1]), leggi(a[2]))
+        if a[:1] == ["confronta"] and (len(a) == 3 or (len(a) == 5 and a[3] == "--solo") or a[3:] == ["--dettagli"]):
+            uno, due = leggi(a[1]), leggi(a[2])
+            stessi, dove = confronto(uno, due)
             if not stessi:
                 print("driver in posti diversi:", ", ".join(f"{k} ({v:+d} byte)" for k, v in sorted(dove.items())) or "solo spostati")
                 return 5
             for k, v in sorted(dove.items()):
-                print(f"diverso: {k}, {v} byte")
+                print(f"diverso: {k}, {v} byte" + (f" ({dettagli(uno, due, k)})" if a[3:] == ["--dettagli"] and k in uno.posti else ""))
             if not dove:
                 print("identiche")
             if len(a) == 5 and set(dove) - set(a[4].split(",")):
