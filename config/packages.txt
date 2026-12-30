@@ -67,6 +67,7 @@ iasl
 
 # --- Python e dipendenze di HackMate ---------------------------------------
 python3
+python3-zstd
 py3-textual
 py3-pip
 git

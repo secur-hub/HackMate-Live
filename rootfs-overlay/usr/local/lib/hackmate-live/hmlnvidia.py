@@ -149,7 +149,7 @@ def _uuid_avvio(args: str) -> str:
 def _esamina(disco: dict, parti: list[dict], man: dict) -> dict:
     """Un disco USB: {'disco','nome','efi','apfs','perche'}; perche vuoto = è quello della prova."""
     d = {"disco": _percorso(disco), "nome": " ".join(str(disco.get("model") or "").split()), "byte": int(disco.get("size") or 0),
-         "efi": "", "apfs": "", "perche": "", "nostro": False}
+         "efi": "", "apfs": "", "volume": "", "perche": "", "nostro": False}
     tipi = [(p.get("parttype") or "").lower() for p in parti]
     efi = [p for p, t in zip(parti, tipi) if t == hana.GPT_EFI]
     apfs = [p for p, t in zip(parti, tipi) if t == hana.GPT_APFS]
@@ -157,6 +157,8 @@ def _esamina(disco: dict, parti: list[dict], man: dict) -> dict:
         d["perche"] = "non ha solo le due partizioni di macOS 27: può avere dati di altri"
         return d
     d["efi"], d["apfs"] = _percorso(efi[0]), _percorso(apfs[0])
+    # apfs-edit non sa quanto è lunga una partizione (per Linux un dispositivo «è lungo 0»): vuole il disco e il numero, e legge la GPT
+    d["volume"] = f"{d['disco']}@p{re.search(r'[0-9]+$', d['apfs']).group()}"
     with montata(d["efi"], "vfat") as m:
         if m is None:
             d["perche"] = "la sua partizione di avvio non si apre"
@@ -418,7 +420,7 @@ def accettata(risposta: str) -> bool:
 
 def contenitore(d: dict) -> int:
     """Byte liberi nel contenitore APFS; Errore se non è pronto a essere scritto (macOS non spento bene)."""
-    rc, out = am("apfs-edit", d["apfs"])
+    rc, out = am("apfs-edit", d["volume"])
     m = re.search(r"blocks of (\d+) bytes, (\d+) free", out)
     if rc != 0 or not m:
         hs.log(f"nvidia apfs {d['apfs']}: {out.strip()[-400:]}")
@@ -464,21 +466,22 @@ def metti_firmware(d: dict, testo: bytes, file: dict[str, bytes]) -> None:
         raise Errore(f"Sul disco di macOS 27 non c'è posto: ne servono {hs.human_size(serve)}, ce ne sono "
                      f"{hs.human_size(libero)}. Non ho scritto niente.")
     with in_memoria() as (qui, dentro):
-        ops = [] if am("apfs-edit", d["apfs"], "--volume", "M27", "stat", NVCLEAN)[0] == 0 else \
+        ops = [] if am("apfs-edit", d["volume"], "--volume", "M27", "stat", NVCLEAN)[0] == 0 else \
             ["mkdir", NVCLEAN, "--mode", "755", "--owner", "0:0"]
         for n, b in tutti.items():
             (qui / n).write_bytes(b)
             ops += ["put", f"{NVCLEAN}/{n}", "--from", f"{dentro}/{n}", "--mode", "644", "--owner", "0:0"]
-        rc, out = am("apfs-edit", d["apfs"], "--volume", "M27", *ops)
+        rc, out = am("apfs-edit", d["volume"], "--volume", "M27", *ops)
         os.sync()
-        hs.run(["blockdev", "--flushbufs", d["apfs"]], timeout=60)
+        for dev in (d["disco"], d["apfs"]):                  # si rilegge dal disco, non dalla memoria
+            hs.run(["blockdev", "--flushbufs", dev], timeout=60)
         if rc != 0:
             hs.log(f"nvidia firmware: {out.strip()[-600:]}")
             raise Errore("La scrittura non è riuscita. macOS resta com'era: il volume si aggiorna tutto insieme o per niente.")
         for n in tutti:
             (qui / n).unlink()
         for n, b in tutti.items():
-            rc, out = am("apfs-edit", d["apfs"], "--volume", "M27", "stat", f"{NVCLEAN}/{n}")
+            rc, out = am("apfs-edit", d["volume"], "--volume", "M27", "stat", f"{NVCLEAN}/{n}")
             if estrai(d, f"{NVCLEAN}/{n}", dentro, qui) != b or rc != 0 or " mode 100644 uid 0 gid 0 " not in out:
                 raise Errore(f"Ho scritto {n}, ma riletto non è uguale: il disco può essere rovinato. Non fare la prova. Il "
                              "macOS normale non usa quei file.")
@@ -487,10 +490,10 @@ def metti_firmware(d: dict, testo: bytes, file: dict[str, bytes]) -> None:
 def togli_firmware(d: dict) -> bool:
     """Toglie i file di NVIDIA dal volume di macOS. False se non c'erano."""
     contenitore(d)
-    ci_sono = [n for n in (*FIRMWARE, LICENZA) if am("apfs-edit", d["apfs"], "--volume", "M27", "stat", f"{NVCLEAN}/{n}")[0] == 0]
+    ci_sono = [n for n in (*FIRMWARE, LICENZA) if am("apfs-edit", d["volume"], "--volume", "M27", "stat", f"{NVCLEAN}/{n}")[0] == 0]
     if not ci_sono:
         return False
-    rc, out = am("apfs-edit", d["apfs"], "--volume", "M27", *[x for n in ci_sono for x in ("rm", f"{NVCLEAN}/{n}")])
+    rc, out = am("apfs-edit", d["volume"], "--volume", "M27", *[x for n in ci_sono for x in ("rm", f"{NVCLEAN}/{n}")])
     os.sync()
     if rc != 0:
         hs.log(f"nvidia firmware: {out.strip()[-600:]}")

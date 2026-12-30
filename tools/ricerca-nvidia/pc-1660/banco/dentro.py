@@ -151,7 +151,7 @@ def firmware_giusto():
 def firmware_tutto_o_niente():
     """Dopo una corrente tolta: o i tre file ci sono e sono giusti, o non c'è niente."""
     d, _, _ = disco()
-    c = nv.am("apfs-edit", d["apfs"])[1]
+    c = nv.am("apfs-edit", d["volume"])[1]
     rc, out = nv.am("fsls", d["apfs"], nv.NVCLEAN)
     if rc != 0:
         dico("BANCO dopo il taglio: niente")
@@ -231,7 +231,7 @@ def mac_finito(state=b"", presa=True):
     if state:
         with nv.in_memoria() as (qui, dentro):
             (qui / "s").write_bytes(state)
-            rc, out = nv.am("apfs-edit", d["apfs"], "--volume", "M27", "put", "/private/var/db/nvclean.state", "--from", f"{dentro}/s")
+            rc, out = nv.am("apfs-edit", d["volume"], "--volume", "M27", "put", "/private/var/db/nvclean.state", "--from", f"{dentro}/s")
             pretendi(rc == 0, out)
 
 

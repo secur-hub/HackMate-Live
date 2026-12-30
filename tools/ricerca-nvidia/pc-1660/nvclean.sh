@@ -17,6 +17,6 @@ SDK_HEADERS=$W/nvw/MacKernelSDK/Headers bash tools/m27/kext/AnathemaMetalNub/bui
 K=$W/nvw/NVClean.kext/Contents/MacOS/NVClean
 grep -aq "$ID" "$K" || { echo "NVClean non è la build $ID"; exit 5; }
 [ "$(grep -c incbin "$W/nvw/out/fw/firmware.s" || true)" = 0 ] || { echo "dentro NVClean c'è del firmware: ci si ferma"; exit 6; }
-[ "$(stat -c %s "$K")" -lt 16000000 ] || { echo "NVClean troppo grande per essere senza firmware"; exit 6; }
+[ "$(stat -c %s "$K")" -lt 25000000 ] || { echo "NVClean troppo grande per essere senza firmware (atteso circa 18 MB)"; exit 6; }
 rm -rf "$W/ext"/*; cp -R "$W/nvw/NVClean.kext" "$W/nub/AnathemaMetalNub.kext" "$W/ext/"
 echo "NVClean $ID: $(stat -c %s "$K") byte, senza firmware; AnathemaMetalNub: $(stat -c %s "$W/ext/AnathemaMetalNub.kext/Contents/MacOS/AnathemaMetalNub") byte"

@@ -38,7 +38,9 @@ jobs:
       - run: pip install -q "textual>=8,<9"
       - name: Script di shell
         run: |
-          for f in rootfs-overlay/usr/local/bin/hml-session rootfs-overlay/usr/local/bin/hml-prova-nvidia tools/ricerca-nvidia/pc-1660/*.sh tools/ricerca-nvidia/pc-1660/banco/*.sh; do sh -n "$f"; done
+          for f in rootfs-overlay/usr/local/bin/hml-session rootfs-overlay/usr/local/bin/hml-prova-nvidia tools/ricerca-nvidia/pc-1660/*.sh tools/ricerca-nvidia/pc-1660/banco/*.sh; do
+            case $(head -1 "$f") in *bash) bash -n "$f" ;; *) sh -n "$f" ;; esac
+          done
       - name: Prova NVIDIA e guida
         run: |
           python3 tests/test_hmlnvidia.py

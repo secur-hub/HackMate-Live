@@ -144,7 +144,7 @@ class Mondo(unittest.TestCase):
             shutil.rmtree(d)                    # quella vera è un tmpfs: smontata, sparisce
 
     def _am(self, cosa, dev, *r, timeout=0):
-        self.assertEqual(dev, "/dev/sdc2", "si tocca solo il volume del disco della prova")
+        self.assertEqual(dev, "/dev/sdc2" if cosa == "extract" else "/dev/sdc@p2", "si tocca solo il volume del disco della prova")
         r = list(r)
         if cosa == "extract":
             if r[0] not in self.volume:
