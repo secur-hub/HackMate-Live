@@ -24,6 +24,10 @@ extern long read(int, void *, size_t);
 extern uint32_t IOSurfaceGetPixelFormat(void *);
 extern void *IOSurfaceCreate(void *);
 
+/* le regole accese quando non ci sono né HML_METAL_TEXTURE né il file: nei rami di ricerca nessuna */
+#ifndef TX_PREDEFINITO
+#define TX_PREDEFINITO ""
+#endif
 static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_val, tx_buf, tx_letto;
 static __thread int tx_da_buffer; /* dentro newTextureWithDescriptor:offset:bytesPerRow: di un buffer, in questo filo */
 static unsigned tx_righe;
@@ -92,7 +96,8 @@ static void tx_leggi(void)
 			e = f;
 		}
 	}
-	if (!e || !*e) return;
+	if (!e) e = TX_PREDEFINITO; /* né ambiente né file: le regole accese di base («spento» nel file le spegne tutte) */
+	if (!*e) return;
 	int tutto = tx_parola(e, "ripiego");
 	tx_reg = tx_parola(e, "registro");
 	tx_mem = tutto || tx_parola(e, "memoria");
