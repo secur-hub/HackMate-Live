@@ -928,13 +928,14 @@ class AnathemaScreen(StepScreen):
         lines += [f" {s.badge('ok' if r['ok'] else 'block')} {escape(r['text'])}" for r in reqs]
         usable = [c for c in self._cands if c["ok"] or c["has_area"]]
         lines += ["", L("[b]Dove lavorare:[/b]", "[b]Where to work:[/b]")]
-        if not self._cands:
+        if not any(c["fstype"] in hana.FS_OK for c in self._cands):
             lines.append(L("   Non trovo partizioni adatte (NTFS, exFAT o Linux) su un disco del computer.",
                            "   No suitable partitions (NTFS, exFAT or Linux) found on the computer's disks."))
-        for c in self._cands:
+        for c in self._cands:      # anche i dischi vuoti, le FAT32, quelli di un Mac: si vede perché non vanno
             if not (c["ok"] or c["has_area"]):
-                lines.append(f"   [{C_DIM}]{escape(c['dev'])} {escape(hana.FS_NAMES.get(c['fstype'], c['fstype']))}"
-                             f" {escape(c['label'])}: {escape(c['why'])}[/]")
+                what = " ".join(x for x in (hana.fs_name(c["fstype"]), c["label"], c["model"],
+                                            hs.human_size(c["size"]) if c.get("size") else "") if x)
+                lines.append(f"   [{C_DIM}]{escape(c['dev'])} {escape(what)}: {escape(c['why'])}[/]")
         self.set_text("#hana-state", "\n".join(lines))
         lst.clear_options()
         for i, c in enumerate(usable):
@@ -2081,23 +2082,35 @@ class AnathemaScreen(StepScreen):
               "again, or in the macOS Terminal sudo sysctl -w net.anxwifi.ssid=\"NAME\" net.anxwifi.psk=\"PASSWORD\" "
               "(lasts until restart).")), chosen)
 
+    MISSING_DISK = ("Manca un disco? Se è dentro il computer e non compare, nel BIOS è probabilmente attivo Intel RST o "
+                    "VMD (modalità RAID): metti i dischi in modalità AHCI e disattiva VMD. Un disco USB appena "
+                    "collegato si vede tornando indietro e scegliendo di nuovo «Installa su un disco».",
+                    "A disk missing? If it is inside the computer and does not show, Intel RST or VMD (RAID mode) is "
+                    "probably on in the BIOS: set the disks to AHCI mode and turn VMD off. A USB disk just plugged "
+                    "in shows up after going back and choosing \"Install on a disk\" again.")
+
     def _ask_disk(self, extra: dict | None = None) -> None:
         disks = hana.install_targets()
         usable = [d for d in disks if d["ok"]]
         if not usable:
-            others = "; ".join(f"{d['dev']}: {d['why']}" for d in disks)
+            others = "; ".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks) or \
+                L("non vedo nessun disco.", "I see no disk at all.")
             self._say("warn", L(f"Nessun disco adatto: serve un SSD, un disco interno o una chiavetta da almeno "
                                 f"{hs.human_size(hana.TARGET_BYTES)}, diverso da quello di HackMate-Live e da quello "
-                                f"dell'area di lavoro. {others}",
+                                f"dell'area di lavoro. {others} ",
                                 f"No suitable disk: an SSD, internal disk or stick of at least "
                                 f"{hs.human_size(hana.TARGET_BYTES)} is needed, other than HackMate-Live's and the work "
-                                f"area's. {others}"))
+                                f"area's. {others} ") + L(*self.MISSING_DISK))
             return
         kinds = {"usb": L("USB", "USB"), "nvme": L("interno NVMe", "internal NVMe"),
-                 "sata": L("interno SATA", "internal SATA")}
+                 "sata": L("interno SATA", "internal SATA"), "mmc": L("scheda SD o eMMC", "SD card or eMMC")}
 
         def label(d: dict) -> str:
-            text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds[d['kind']]})"
+            text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds.get(d['kind'], d['kind'])})"
+            if d.get("empty"):
+                text += L("  —  vuoto", "  —  empty")
+            if d.get("open"):
+                text += L("  —  ha partizioni aperte: le chiudo io", "  —  has open partitions: I close them")
             if d.get("boots"):
                 names = ", ".join(d["boots"])
                 text += L(f"  —  ATTENZIONE: da qui si avvia {names}", f"  —  WARNING: {names} starts from here")
@@ -2125,10 +2138,11 @@ class AnathemaScreen(StepScreen):
         choices = [(d["dev"], label(d)) for d in usable]
         # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
         excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
-        note = L("Si può scegliere anche un disco pieno o con Windows: viene cancellato dopo una conferma.",
-                 "A full disk or one with Windows can be chosen too: it is erased after a confirmation.")
+        note = L("Si può scegliere anche un disco pieno, con Windows o con macOS: viene cancellato dopo una conferma.",
+                 "A full disk, or one with Windows or macOS, can be chosen too: it is erased after a confirmation.")
         if excluded:
             note += "\n" + L("Non disponibili:", "Not available:") + "\n" + excluded
+        note += "\n" + L(*self.MISSING_DISK)
 
         def type_name(d: dict) -> None:
             identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
@@ -2140,10 +2154,32 @@ class AnathemaScreen(StepScreen):
                 d["name"], L("Cancella e installa", "Erase and install")),
                 lambda ok: self._write(d["dev"], dict(extra or {}, **identity)) if ok else None)
 
+        def release(d: dict) -> None:
+            ok, why = hana.release_disk(d)
+            if not ok:
+                self._say("warn", why)
+                return
+            go(d)
+
         def chosen(dev: str) -> None:
             d = next((x for x in usable if x["dev"] == dev), None)
             if not d:
                 return
+            if d.get("open"):
+                # partizioni aperte (montate a mano, o la swap): prima si chiudono, con un sì; non si scrive niente
+                opened = ", ".join(d["open"])
+                self.app.push_screen(ConfirmModal(
+                    L("Chiudere le partizioni aperte?", "Close the open partitions?"),
+                    L(f"Su {d['dev']} ci sono partizioni aperte ({opened}). Per installarci macOS 27 le chiudo (non "
+                      "cancello niente: se qualche programma le sta usando, chiudilo prima).",
+                      f"{d['dev']} has open partitions ({opened}). To install macOS 27 on it I close them (nothing "
+                      "is erased: if some program is using them, close it first)."),
+                    L("Chiudi e continua", "Close and continue")),
+                    lambda ok: release(d) if ok else None)
+                return
+            go(d)
+
+        def go(d: dict) -> None:
             if d["usb"]:
                 type_name(d)
                 return
@@ -2159,6 +2195,9 @@ class AnathemaScreen(StepScreen):
                      "menu will show «macOS 27 (Anathema)», in first place. The other disks are not touched.")
             if lost(d):
                 text += "\n" + lost(d)
+            if d.get("macos") and "macOS" not in d.get("boots", []):
+                text += "\n" + L("ATTENZIONE: qui c'è macOS (un volume APFS o HFS+): verrà cancellato.",
+                                 "WARNING: macOS is here (an APFS or HFS+ volume): it will be erased.")
             if d["windows"] and "Windows" not in d.get("boots", []):
                 text += "\n" + L("ATTENZIONE: su questo disco c'è Windows o ci sono dati di Windows. Se è il disco da cui "
                                  "avvii Windows, Windows non partirà più.",

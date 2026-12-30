@@ -195,6 +195,10 @@ else
 fi
 echo "$found" >/run/hml/bootdev
 echo "$bootdisk" >/run/hml/bootdisk
+# Numero di sequenza del disco (diskseq, dal kernel 5.15): cresce per ogni disco nuovo. Con il sistema in memoria la
+# chiavetta si può togliere, e un disco collegato dopo può prendere lo stesso nome (sdb): così non lo si scambia
+# per la chiavetta di avvio.
+cat "/sys/class/block/$bootdisk/diskseq" >/run/hml/bootdiskseq 2>/dev/null || rm -f /run/hml/bootdiskseq
 
 memkb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
 sqkb=$(du -k "/run/live/media/$SQUASH_REL" | awk '{print $1}')

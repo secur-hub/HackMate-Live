@@ -144,8 +144,16 @@ def live_mode() -> str:
 
 
 def boot_disk() -> str:
-    """Nome del disco da cui è partito il sistema (es. 'sdb'), o ''."""
-    return read(RUN / "bootdisk")
+    """Nome del disco da cui è partito il sistema (es. 'sdb'), o ''. '' anche se quel disco non c'è più: con il
+    sistema in memoria la chiavetta si può togliere, e un disco collegato dopo può prendere lo stesso nome; lo si
+    riconosce dal numero di sequenza (diskseq) letto all'avvio, che per un disco nuovo è diverso."""
+    name = read(RUN / "bootdisk")
+    seq = read(RUN / "bootdiskseq")
+    if name and seq:
+        now = read(SYS / "class/block" / name / "diskseq")
+        if now != seq:      # tolta (nessun diskseq) o sostituita da un altro disco
+            return ""
+    return name
 
 
 def text_mode() -> bool:

@@ -288,7 +288,8 @@ class Build(Base):
     def test_install_targets_include_internal_disks(self):
         hana.save_state(dev="/dev/nvme0n1p3", fstype="ntfs")
         by = {d["dev"]: d for d in hana.install_targets()}
-        self.assertNotIn("/dev/sda", by, "never the live system's disk")
+        self.assertFalse(by["/dev/sda"]["ok"], "never the live system's disk...")
+        self.assertIn("HackMate-Live", by["/dev/sda"]["why"], "...but it is listed, with the reason")
         self.assertFalse(by["/dev/nvme0n1"]["ok"])
         self.assertIn("area di lavoro", by["/dev/nvme0n1"]["why"])
         self.assertTrue(by["/dev/nvme0n1"]["windows"])
@@ -320,13 +321,13 @@ class Build(Base):
         self.assertNotIn(cm, self.mounted)
         self.assertTrue(by["/dev/nvme0n1"]["ok"], by["/dev/nvme0n1"]["why"])
         self.assertTrue(by["/dev/nvme0n1"]["windows"])
-        # something else still open on it: not offered, and the reason says which mount
+        # something else still open on it: offered all the same, the guide closes it after asking (release_disk)
         disks["blockdevices"][1]["children"][2]["mountpoint"] = "/mnt/dati"
         hs.run = lambda cmd, timeout=15, input_text=None: (0, json.dumps(disks)) if cmd[0] == "lsblk" \
             else base_run(cmd, timeout, input_text)
         by = {d["dev"]: d for d in hana.install_targets()}
-        self.assertFalse(by["/dev/nvme0n1"]["ok"])
-        self.assertIn("/mnt/dati", by["/dev/nvme0n1"]["why"])
+        self.assertTrue(by["/dev/nvme0n1"]["ok"])
+        self.assertEqual(by["/dev/nvme0n1"]["open"], ["/mnt/dati"])
 
     def test_usb_targets(self):
         hs_usb = hs.usb_disks
