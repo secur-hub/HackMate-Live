@@ -18,7 +18,7 @@ sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e 
 	fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
 	umount "$A/proc"; umount -l "$A/dev"'
 sudo chmod a+rw /work/disco.raw
-sudo umount /work/ch; sudo losetup -d "$(cat /work/loop)"; sudo rm -f /work/arc/hackmate-live-macos27.img
+bash "$Q/chiudi-chiavetta.sh"
 # il disco com'è sul PC: la collezione corretta, poi la prova accanto
 python3 -I /work/attesa_grafica.py immagine correggi "$E"
 stabile=$(mcopy -n -i "$E" ::/anathema/xkc.bin - | sha256sum | cut -d' ' -f1); prova=$(sha256sum < "$PROVA" | cut -d' ' -f1)
