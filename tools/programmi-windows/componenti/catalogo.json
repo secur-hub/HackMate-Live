@@ -1082,6 +1082,7 @@
      "nome": "windowsdesktop-runtime-8.0.34-win-x86.exe",
      "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.34/windowsdesktop-runtime-8.0.34-win-x86.exe",
      "sha256": "5c3b9172c69593b28b42df5e9def6d4e1e35085f7bc9b38fb3ac085ed790bcae",
+     "sha512": "85172b8067f0201b6a4907c27e005947865859bd1be7bd17c9383474a68e7d5ec36ad2751d4fc5c10d4cce03a70fc03ee52a6652217c6f9eaa3ea683e1e71b7b",
      "dimensione": 53693344,
      "arch": "32",
      "verificato": "2026-12-30"
@@ -1090,6 +1091,7 @@
      "nome": "windowsdesktop-runtime-8.0.34-win-x64.exe",
      "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.34/windowsdesktop-runtime-8.0.34-win-x64.exe",
      "sha256": "37aa8a02acc1973ddd7e3de993a02007ccef26b48fa35b09d087fa8ab4602795",
+     "sha512": "e5d9049668425fdf88029005b33b563cd4793d5afc6841c9b9e1622119a06466536a60cb09708e0b6d58457c1c0c49ac415decba47ec7a06ebdf828aff903f62",
      "dimensione": 58431296,
      "arch": "64",
      "verificato": "2026-12-30"

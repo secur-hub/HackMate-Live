@@ -8,7 +8,7 @@ name: verifica-componenti-windows
 # Le prove che installano davvero i componenti stanno in prova-componenti-windows (ramo prova/f32c), con licenze_microsoft=AGREE.
 on:
   push:
-    branches: [prova/f32a, prova/f32e]
+    branches: [prova/f32a, prova/f32e, prova/f32f]
     paths: [".github/workflows/verifica-componenti-windows.yml", "tools/programmi-windows/componenti/**"]
   workflow_dispatch:
 
@@ -59,15 +59,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Attrezzi
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools > /dev/null
-      - name: Le ultime versioni di .NET 8 Desktop Runtime (solo per sapere se il catalogo è indietro)
+      - name: Le ultime versioni di .NET 8 e 10 Desktop Runtime (impronte sha512 pubblicate da Microsoft)
         run: |
-          curl -fsSL https://builds.dotnet.microsoft.com/dotnet/release-metadata/8.0/releases.json \
-            | jq -r '.["latest-release"] as $l | .releases[] | select(.["release-version"] == $l) | .windowsdesktop.files[]
-                     | select(.rid == "win-x86" or .rid == "win-x64") | select(.name | endswith(".exe")) | "\(.rid) \(.url) sha512=\(.hash)"' | tee net8.txt
+          for v in 8.0 10.0; do
+            curl -fsSL --retry 4 -o "rilasci-$v.json" "https://builds.dotnet.microsoft.com/dotnet/release-metadata/$v/releases.json"
+            jq -r '.["latest-release"] as $l | .releases[] | select(.["release-version"] == $l) | .windowsdesktop.files[]
+                   | select(.rid == "win-x86" or .rid == "win-x64") | select(.name | endswith(".exe")) | "\(.rid) \(.url) sha512=\(.hash)"' "rilasci-$v.json"
+          done | tee net.txt
       - name: Scarica, confronta, cancella
         run: |
-          C=tools/programmi-windows/componenti; X=()
-          if [ -f $C/prove/scopri.txt ]; then cat $C/prove/scopri.txt > scopri.txt; cut -d' ' -f2 net8.txt >> scopri.txt; X=(--scopri scopri.txt); fi
+          C=tools/programmi-windows/componenti
+          # da scoprire: gli indirizzi di prove/scopri.txt e le ultime versioni di .NET che il catalogo non ha ancora
+          { [ ! -f $C/prove/scopri.txt ] || cat $C/prove/scopri.txt; cut -d' ' -f2 net.txt | while read -r u; do grep -qF "\"$u\"" $C/catalogo.json || echo "$u"; done; } > scopri.txt
+          X=(--rilasci rilasci-8.0.json,rilasci-10.0.json); [ ! -s scopri.txt ] || X+=(--scopri scopri.txt)
           python3 -I $C/verifica-catalogo.py $C/catalogo.json --elenca --esito esito.json "${X[@]}"
       - name: Nessun file di Microsoft rimasto qui
         if: always()
