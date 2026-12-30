@@ -480,6 +480,10 @@ def main(argv):
                 _, a, b = o.split(":")
                 for r in simili(cache, sim, img, int(a, 16), int(b, 16)):
                     analizza(cache, sim, md, img, r)
+            elif o.startswith("vtabelle:"):
+                vtabelle(cache, sim, img, [int(x, 16) for x in o.split(":")[1:]])
+            elif o.startswith("chiamanti:"):
+                chiamanti(cache, sim, md, img, int(o.split(":")[1], 16))
             elif o.startswith("funzione:"):
                 mostra_funzione(cache, sim, md, img, int(o.split(":")[1], 16))
             else:
@@ -511,6 +515,102 @@ def simili(cache, sim, img, campo, casella):
             ultime.append(o)
     print(f"\n==== chiamate [registro+{casella:#x}] dopo una lettura di [registro+{campo:#x}]: " + ", ".join(f"ritorno {x:#x} (f_{sim.limiti(text.vmaddr + x)[0] - text.vmaddr:x})" for x in out))
     return out[:4]
+
+
+def punti_vtabelle(cache, sim, img):
+    """Senza RTTI e senza simboli: gli indirizzi che i costruttori scrivono nel primo campo di un oggetto
+    (lea REG, [rip+T] e poco dopo mov qword ptr [R], REG), con T fuori da __TEXT. {T: [funzioni]}"""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    veloce = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    punti = collections.defaultdict(set)
+    for f0, f1 in funzioni(sim, img, text):
+        if f1 - f0 > 200000:
+            continue
+        lea = {}
+        for a, n, m, o in veloce.disasm_lite(cache.read(f0, f1 - f0), f0):
+            if m == "lea" and "[rip " in o:
+                reg, resto = o.split(", ", 1)
+                try:
+                    d = int(resto.split("rip ")[1].strip("]").replace(" ", ""), 16)
+                except ValueError:
+                    continue
+                t = a + n + d
+                if not (text.vmaddr <= t < text.end):
+                    lea[reg] = (t, 4)
+                continue
+            if m == "mov" and o.startswith("qword ptr [") and "+" not in o.split("]")[0]:
+                reg = o.rsplit(", ", 1)[-1]
+                if reg in lea:
+                    punti[lea[reg][0]].add(f0 - text.vmaddr)
+            for r in list(lea):
+                t, k = lea[r]
+                if k <= 1 or o.startswith(r + ","):
+                    del lea[r]
+                else:
+                    lea[r] = (t, k - 1)
+    return punti
+
+
+def vtabelle(cache, sim, img, caselle_):
+    """Le tabelle virtuali trovate dai costruttori, con il valore alle caselle chieste (0 in evidenza)."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    punti = punti_vtabelle(cache, sim, img)
+    ordinati = sorted(punti)
+    print(f"\n==== tabelle virtuali di {img.path.rsplit('/', 1)[-1]} trovate dai costruttori: {len(ordinati)}; caselle " + ", ".join(hex(c) for c in caselle_))
+    massimo = max(caselle_)
+    n_lunghe = 0
+    for i, t in enumerate(ordinati):
+        limite = ordinati[i + 1] if i + 1 < len(ordinati) else t + 0x2000
+        # lunghezza: parole che sono puntatori al codice (o 0, fino a 2 di fila) prima del limite
+        lung, zeri = 0, 0
+        while t + lung * 8 + 8 <= limite and cache.mapped(t + lung * 8, 8):
+            v = cache.pointer(t + lung * 8)
+            if v == 0:
+                zeri += 1
+                if zeri > 2:
+                    break
+            elif not (cache.image_at(v) is not None and any(sg.name == "__TEXT" and sg.vmaddr <= v < sg.end for sg in cache.image_at(v).segments)):
+                break
+            else:
+                zeri = 0
+            lung += 1
+        lung -= zeri
+        if lung * 8 <= massimo:
+            continue
+        n_lunghe += 1
+        valori = []
+        for c in caselle_:
+            v = cache.pointer(t + c)
+            valori.append(f"+{c:#x}=" + (sim.nome(v) or hex(v) if v else "0 <== ZERO"))
+        cos = ", ".join(f"f_{x:x}" for x in sorted(punti[t])[:4])
+        print(f"  vt {t - text.vmaddr:#x} ({lung} caselle; costruttori {cos}): " + "; ".join(valori))
+    print(f"  ({n_lunghe} tabelle con più di {massimo // 8} caselle)")
+
+
+def chiamanti(cache, sim, md, img, off):
+    """Chi chiama direttamente la funzione a OFF, con le 6 istruzioni prima (gli argomenti)."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    bersaglio = text.vmaddr + off
+    veloce = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    print(f"\n==== chi chiama f_{off:x}")
+    n = 0
+    for f0, f1 in funzioni(sim, img, text):
+        if f1 - f0 > 200000:
+            continue
+        codice = cache.read(f0, f1 - f0)
+        colpi = [a for a, s_, m, o in veloce.disasm_lite(codice, f0) if m in ("call", "jmp") and o == hex(bersaglio)]
+        if not colpi:
+            continue
+        lista = list(md.disasm(codice, f0))
+        for c in colpi:
+            n += 1
+            if n > 12:
+                continue
+            k = next(i for i, ins in enumerate(lista) if ins.address == c)
+            print(f"  -- in f_{f0 - text.vmaddr:x} (+{c - f0}):")
+            for ins in lista[max(0, k - 6):k + 1]:
+                print(riga(cache, sim, md, ins, f0))
+    print(f"  ({n} chiamate)")
 
 
 def chi_scrive(cache, sim, md, img, disp):
