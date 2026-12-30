@@ -45,7 +45,9 @@ def voce(data):
 
 
 def stampa(path):
-    v = {x["name"]: x for x in variabili(path)["variables"] if x.get("guid", "").lower() == GLOBALE}
+    tutte = variabili(path)["variables"]
+    v = {x["name"]: x for x in tutte if x.get("guid", "").lower() == GLOBALE}
+    print(f"variabili lette: {len(tutte)}, globali: {len(v)}")
     for k in ("BootOrder", "BootNext", "BootCurrent"):
         if k in v:
             b = bytes.fromhex(v[k]["data"])

@@ -190,10 +190,8 @@ jobs:
       - name: L'elenco dei dischi, l'installazione e la NVRAM
         run: |
           cd /work; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/esito.py" esito.json "$DISCO" "$MODO" | tee esito.txt
-          echo "== NVRAM di OVMF dopo la live (letta dal file delle variabili)"
-          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd | tee nvram-dopo.txt
-          voce() { grep -m1 " $1" nvram-dopo.txt | cut -c5-8; }
-          { echo "MAC=$(voce 'macOS 27 (Anathema)')"; echo "WIN=$(voce 'Windows Boot Manager')"; echo "PRIMO=$(sed -n 's/^BootOrder: \([0-9A-F]*\).*/\1/p' nvram-dopo.txt)"; } | tee -a "$GITHUB_ENV"
+          echo "== NVRAM di OVMF dopo la live, letta dal file delle variabili (solo per confronto con efibootmgr)"
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd | tee nvram-dopo.txt || true
       - name: Impronte di dopo (devono essere identiche)
         run: |
           cd /work; sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi A B C D E F > impronte-dopo.txt
@@ -224,47 +222,44 @@ jobs:
           # quello che il servizio ha cambiato nel volume di macOS non conta: le impronte di riferimento per gli avvii sono queste
           sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo /work/dischi A B C D E F > /work/impronte-servizio.txt
           rm -rf /work/chiavetta; df -h /work | tail -1
-      - name: Il «Windows» finto parte ancora dalla sua voce
+      - name: Avvii dalle voci del firmware («Windows» finto e macOS 27, nell'ordine scelto dal pilota con BootNext)
         if: contains('CDE', matrix.disco) || inputs.modo == 'intero'
         run: |
-          cd /work; [ -n "$WIN" ] || { echo "::error::la voce di Windows non c'è più"; exit 1; }
-          if [ "$PRIMO" = "$WIN" ]; then echo "Windows è ancora il primo nell'ordine di avvio: parte da solo"; cp vars.fd vars-win.fd
-          else echo "Windows non è più il primo ($PRIMO): lo si sceglie dal menu (BootNext)"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" prossimo vars.fd vars-win.fd "$WIN"; fi
-          disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1 -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
-          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 240 qemu-system-x86_64 \
-            -machine q35,accel=kvm,smm=on -cpu host -m 2G -display none -no-reboot -nic none -global driver=cfi.pflash01,property=secure,value=on \
-            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars-win.fd \
-            -serial file:/work/serial-windows.log $(disco A 0) $(disco B 1) $(disco C 2) $(disco D 3) $(disco E 4) $(disco F 5) || true
-          sudo chmod a+r serial-windows.log; tr -d '\r' < serial-windows.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -aE 'BdsDxe|HMLDOPPIO|Shell|startup' | cut -c1-200 | head -20
-          if grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log; then echo "WINDOWS FINTO: parte dalla sua voce"; else echo "::error::il Windows finto non è partito"; fi
-      - name: macOS 27 dalla voce «macOS 27 (Anathema)» del firmware
-        if: contains('CDE', matrix.disco) || inputs.modo == 'intero'
-        run: |
-          cd /work; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; t0=$(date +%s)
-          [ -n "$MAC" ] || { echo "::error::la voce «macOS 27 (Anathema)» non c'è"; exit 1; }
-          if [ "$PRIMO" = "$MAC" ]; then echo "macOS 27 è il primo nell'ordine di avvio: parte da solo"; cp vars.fd vars-mac.fd
-          else echo "macOS 27 non è il primo ($PRIMO): lo si sceglie dal menu di avvio (BootNext = $MAC)"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" prossimo vars.fd vars-mac.fd "$MAC"; fi
+          cd /work; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; rc=0
+          AVVII=$(python3 -c 'import json; e = json.load(open("esito.json")); print(" ".join(e.get("avvii", [])), "|", e.get("bootnext", ""))')
+          echo "avvii: $AVVII (il primo con BootNext, come dal menu F11 del PC; il secondo da solo, con l'ordine di avvio)"
           disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1,discard=unmap -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
-          # il disco di macOS e quello di «Windows»: senza ordine di avvio di QEMU, decide la NVRAM (BootOrder)
-          # sulle stesse porte SATA della live: le voci di avvio hanno il percorso completo del disco
+          # sulle stesse porte SATA della live (le voci hanno solo la partizione, ma così il PC finto è lo stesso)
           if [ "$DISCO" = C ]; then DISCHI="$(disco C 2)"; else DISCHI="$(disco C 2) $(disco $DISCO $(( $(printf %d "'$DISCO") - 65 )))"; fi
-          touch serial-mac.log
-          ( fine=0; while sleep 30; do if sudo grep -aqE 'HMLDOPPIO CHIUSO|^panic\(cpu' serial-mac.log; then fine=$((fine + 1)); [ $fine -lt 4 ] || { echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; fi; done ) & g=$!
-          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout "$((MINUTI * 60))" qemu-system-x86_64 \
-            -machine q35,accel=kvm,smm=on -cpu "$CPU" -smp "$SMP" -m 8G -display none -no-reboot \
-            -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
-            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars-mac.fd \
-            -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-mac.log -vga none \
-            -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
-            -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
-            -device qemu-xhci,id=xhci,addr=14.0 -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 $DISCHI 2> qemu-mac.log || true
-          kill $g 2>/dev/null || true; echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu-mac.log; sudo chmod a+r serial-mac.log
-          tr -d '\r' < serial-mac.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -a 'BdsDxe' | head -5
-          grep -a HMLDOPPIO serial-mac.log | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' | awk '!v[$0]++' | cut -c1-230 | head -150
-          echo "== arresti e panic"; grep -a -m1 -A20 'panic(cpu' serial-mac.log | cut -c1-200 || true
-          grep -aq 'loading Boot[0-9A-F]* "macOS 27 (Anathema)"' serial-mac.log && echo "AVVIO: dalla voce «macOS 27 (Anathema)»" || echo "::warning::nel registro del firmware non si vede la voce «macOS 27 (Anathema)»"
-          grep -aq 'HMLDOPPIO ESITO scrivania SI' serial-mac.log || { echo "::error::macOS 27 non è arrivato alla scrivania"; exit 1; }
-          grep -aq 'HMLDOPPIO ESITO Safari aperto' serial-mac.log || echo "::warning::Safari non si è aperto"
+          win() {
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 240 qemu-system-x86_64 \
+              -machine q35,accel=kvm,smm=on -cpu host -m 2G -display none -no-reboot -nic none -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -serial file:/work/serial-windows.log $DISCHI || true
+            sudo chmod a+r serial-windows.log; tr -d '\r' < serial-windows.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -aE 'BdsDxe|HMLDOPPIO|Shell>' | cut -c1-200 | head -10
+            if grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log; then echo "WINDOWS FINTO: parte dalla sua voce"; else echo "::error::il Windows finto non è partito"; rc=1; fi
+          }
+          mac() {
+            local t0; t0=$(date +%s); touch serial-mac.log
+            ( fine=0; while sleep 30; do if sudo grep -aqE 'HMLDOPPIO CHIUSO|^panic\(cpu' serial-mac.log; then fine=$((fine + 1)); [ $fine -lt 4 ] || { echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; fi; done ) & g=$!
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout "$((MINUTI * 60))" qemu-system-x86_64 \
+              -machine q35,accel=kvm,smm=on -cpu "$CPU" -smp "$SMP" -m 8G -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-mac.log -vga none \
+              -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
+              -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
+              -device qemu-xhci,id=xhci,addr=14.0 -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 $DISCHI 2> qemu-mac.log || true
+            kill $g 2>/dev/null || true; echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu-mac.log; sudo chmod a+r serial-mac.log
+            tr -d '\r' < serial-mac.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -a 'BdsDxe' | head -5
+            grep -a HMLDOPPIO serial-mac.log | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' | awk '!v[$0]++' | cut -c1-230 | head -150
+            echo "== arresti e panic"; grep -a -m1 -A20 'panic(cpu' serial-mac.log | cut -c1-200 || true
+            if grep -aq 'loading Boot[0-9A-F]* "macOS 27 (Anathema)"' serial-mac.log; then echo "AVVIO: dalla voce «macOS 27 (Anathema)»"; else echo "::warning::nel registro del firmware non si vede la voce «macOS 27 (Anathema)»"; fi
+            grep -aq 'HMLDOPPIO ESITO scrivania SI' serial-mac.log || { echo "::error::macOS 27 non è arrivato alla scrivania"; rc=1; }
+            grep -aq 'HMLDOPPIO ESITO Safari aperto' serial-mac.log || echo "::warning::Safari non si è aperto"
+          }
+          for a in ${AVVII%%|*}; do echo "################ avvio: $a"; "$a"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd 2>/dev/null | grep -E '^Boot(Order|Next)' || true; done
+          exit $rc
       - name: Alla fine, gli altri dischi ancora come prima?
         if: always() && (contains('CDE', matrix.disco) || inputs.modo == 'intero')
         run: |

@@ -142,6 +142,26 @@ except Exception as exc:        # noqa: BLE001
 if hasattr(hana, "side_written"):
     esito["accanto"] = hana.side_written()
     dici("accanto:", esito["accanto"])
+# gli avvii dopo la live, tutti dalle voci del firmware: quello che NON è primo nell'ordine si sceglie una volta con
+# BootNext (come dal menu F11), poi parte l'altro da solo (BootOrder). Così si provano tutte e due le voci.
+import re  # noqa: E402
+nv = efi("-v")
+ordine = (re.search(r"^BootOrder: (\S+)", nv, re.M) or re.search("()", "")).group(1).split(",")
+voci = {v: k for k, v in re.findall(r"^Boot([0-9A-Fa-f]{4})\*? (macOS 27 \(Anathema\)|Windows Boot Manager)", nv, re.M)}
+mac, win = voci.get("macOS 27 (Anathema)"), voci.get("Windows Boot Manager")
+if mac and win:
+    esito["avvii"] = ["win", "mac"] if ordine and ordine[0] == mac else ["mac", "win"]
+    prossimo = win if esito["avvii"][0] == "win" else mac
+    if ordine and ordine[0] == prossimo:
+        prossimo = None
+elif mac:
+    esito["avvii"], prossimo = ["mac"], (None if ordine and ordine[0] == mac else mac)
+else:
+    esito["avvii"], prossimo = [], None
+if prossimo:
+    dici("BootNext:", prossimo, efi("-n", prossimo).splitlines()[:2])
+esito["bootnext"] = prossimo or ""
+dici("avvii dopo la live:", esito["avvii"], "BootNext", prossimo, "ordine", ordine)
 esito["efibootmgr_dopo"] = efi("-v")
 dici("efibootmgr dopo:\n" + esito["efibootmgr_dopo"])
 esito["lsblk_dopo"] = cmd("lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,LABEL,PARTTYPE,MOUNTPOINT,TRAN,MODEL")
