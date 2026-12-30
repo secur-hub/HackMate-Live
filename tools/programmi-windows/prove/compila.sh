@@ -10,6 +10,12 @@ prova() { # nome colore(RRGGBB) posto [architettura]
 prova programma ff00ff 40,60; prova gioco 0000ff 80,120; prova pacchetto ffff00 120,180 i686-w64-mingw32; prova portatile 00ff00 160,240
 installatore() { makensis -V2 "-DNOME=$1" "-DEXE=$T/$2.exe" "-DICONA=$T/$2.ico" "-DUSCITA=$U/$3" "-DTIPO=$4" ${5:+"-DLENTO=$5"} "$Q/installa.nsi"; }
 installatore "Prova Programma" programma "Installa Prova Programma.exe" docx; installatore "Prova Gioco" gioco "Installa Prova Gioco.exe" hmgioco; installatore "Prova Aggiunta" gioco "Installa Prova Aggiunta.exe" hmaggiunta; installatore "Prova Lenta" programma "Installa Prova Lenta.exe" hmlenta 60000
+# una DLL nostra e un programma che ne ha bisogno: se la DLL manca, l'app deve riconoscerla (con il catalogo finto dei componenti)
+printf '__declspec(dllexport) int hml_finta(void) { return 42; }\n' > finta.c; $G-gcc -shared -O2 -s -o "$U/hmlfinta.dll" finta.c -Wl,--out-implib,libhmlfinta.a
+python3 "$Q/icona.py" 00ffff manca.ico; echo '1 ICON "manca.ico"' > manca.rc; $G-windres manca.rc manca.o
+$G-gcc -municode -mwindows -O2 -Wall -Wno-cast-function-type -s -DFINTA "-DCOLORE=RGB(0x00,0xff,0xff)" -DPOSTO=200,300 -o manca.exe "$Q/prova.c" manca.o -L. -lhmlfinta -luser32 -lgdi32 -lshell32
+cp manca.exe "$U/"; installatore "Prova Manca" manca "Installa Prova Manca.exe" hmmanca
+x86_64-w64-mingw32-objdump -p manca.exe | grep -q 'DLL Name: hmlfinta.dll'
 wixl -o "$U/Prova Pacchetto.msi" "$Q/pacchetto.wxs"; cp portatile.exe "$U/"
 # programmi che non possono partire: l'app deve spiegare perché
 python3 - "$U" <<'P'

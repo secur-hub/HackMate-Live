@@ -1,6 +1,6 @@
 #!/bin/bash
 # Su un Mac: prova l'app come la usa una persona, con «open» al posto del doppio clic e programmi nostri.
-#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna
+#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | componenti
 # I registri restano in ./registri. Nessuna fotografia dello schermo resta su disco: servono a contare i colori.
 set -uo pipefail
 G=$1 DMG=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") N=$(cd "$3" && pwd); Q=$(cd "$(dirname "$0")" && pwd)
@@ -25,7 +25,7 @@ chiudi_app() { osascript -e 'quit app "Programmi Windows"' > /dev/null 2>&1 || t
 spegni() { for a in Programmi Giochi; do [ ! -d "$B/$a" ] || WINEPREFIX="$B/$a" "$APP/Contents/Resources/motore/bin/wineserver" -k 2>/dev/null; done; pkill -f 'Contents/MacOS/avvia' 2>/dev/null; sleep 3; }
 avvii() { tr -d '\r' < "$1" 2>/dev/null; }
 fine() { echo "== esiti"; cat "$R/esiti.txt"; { echo "### $G"; echo '```'; cat "$R/esiti.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  for f in "$B"/Registri/*.log; do [ ! -f "$f" ] || cp "$f" "$R/$(basename "$f" | tr '?*"<>|:' -)"; done; chiudi_app; spegni; launchctl unsetenv HML_PROVA; ! grep -q '^NO' "$R/esiti.txt"; exit $?; }
+  for f in "$B"/Registri/*.log; do [ ! -f "$f" ] || cp "$f" "$R/$(basename "$f" | tr '?*"<>|:' -)"; done; chiudi_app; spegni; launchctl unsetenv HML_PROVA; launchctl unsetenv HML_COMPONENTI; ! grep -q '^NO' "$R/esiti.txt"; exit $?; }
 trap fine EXIT
 
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
@@ -144,5 +144,55 @@ aggiorna() {
   chiudi_app; spegni; mkdir -p "$HOME/Applications"; mv "$APP" "$HOME/Applications/Programmi Windows.app"; APP="$HOME/Applications/Programmi Windows.app"; prova "gli avviatori la trovano anche se è stata spostata" apri "Prova Programma" ff00ff
   sessione "app nel Cestino"
   spegni; mkdir -p "$HOME/.Trash"; mv "$APP" "$HOME/.Trash/Programmi Windows.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$HOME/.Trash/Programmi Windows.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
+}
+componenti() {   # solo con il catalogo finto (prove/componenti-finti): niente di Microsoft, nessuno scaricamento
+  local C="$T/componenti"; cp -R "$Q/componenti-finti" "$C"; cp "$N/hmlfinta.dll" "$C/"; : > "$C/chiamate.txt"; launchctl setenv HML_COMPONENTI "$C"
+  niente() { test ! -s "$C/chiamate.txt"; }
+  togli_finta() { rm -f "$B/Programmi/drive_c/windows/system32/hmlfinta.dll" "$B/Programmi/componenti-finti/finto-vc"; : > "$C/chiamate.txt"; }
+  sessione "creazione: la casella dei componenti essenziali c'è ed è spenta di base"
+  prova "Programmi creato e programma installato" installa "Installa Prova Manca.exe" Programmi "Prova Manca"
+  prova "la domanda aveva la casella" grep -q 'domanda ambiente.*casella: Prepara anche i componenti essenziali di Windows' "$D"
+  prova "spenta: non si scarica niente" niente
+
+  sessione "riconoscimento: senza «Accetto» non si scarica niente"
+  rispondi "licenza=Non ora" "avviatore=Chiudi"; segna; open "$AV/Prova Manca.app"
+  prova "la DLL mancante è riconosciuta e porta al componente giusto" aspetta 90 dopo 'riconosciuto .*hmlfinta.dll.* -> .*hmlfinta.dll=finto-vc'
+  prova "propone il componente con la licenza" aspetta 30 dopo 'domanda licenza: .*A «Prova Manca» serve Librerie finte \(prova\) di Microsoft. Vuoi scaricarlo da Microsoft'
+  prova "risposto «Non ora»" aspetta 10 dopo 'risposta licenza: Non ora'; prova "e lo spiega" aspetta 30 dopo 'domanda avviatore: «Prova Manca» non può partire senza'
+  prova "nessuno scaricamento" niente; prova "nessun consenso salvato" test ! -e "$B/componenti-di-microsoft.json"
+
+  sessione "con «Accetto» e «da solo»: scarica, installa e riapre"
+  rispondi "licenza=Accetto" "licenza.casella=1" "avviatore=Chiudi"; segna; open "$AV/Prova Manca.app"
+  prova "installato da solo, con la dipendenza" aspetta 150 dopo 'installato da solo finto-base,finto-vc per Prova Manca'
+  prova "prima la dipendenza, sempre con la licenza accettata" test "$(awk '{print $2, $3}' "$C/chiamate.txt" | tr '\n' ' ')" = "finto-base --accetto-licenza finto-vc --accetto-licenza "
+  prova "il programma riparte e si vede" aspetta 90 vede 00ffff; pkill -f 'Prova Manca'; aspetta 30 nonvede 00ffff
+  prova "consenso salvato per l'utente" grep -q '"sempre" : true' "$B/componenti-di-microsoft.json"
+  prova "scelte e registri nella cartella dell'ambiente" bash -c "grep -q finto-vc '$B/Programmi/hackmate-componenti/scelte.json' && ls '$B/Programmi/hackmate-componenti/registri/'*finto-vc.log"
+
+  sessione "la volta dopo fa da solo, senza domande"
+  togli_finta; rispondi "avviatore=Chiudi"; segna; open "$AV/Prova Manca.app"
+  prova "riconosciuto e installato senza chiedere" aspetta 150 dopo 'installato da solo finto-vc per Prova Manca'; prova "nessuna domanda" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda licenza'"
+  prova "e riparte" aspetta 90 vede 00ffff; pkill -f 'Prova Manca'; aspetta 30 nonvede 00ffff
+
+  sessione "il consenso si toglie"
+  comando "consenso-via x"; aspetta 10 grep -q 'consenso componenti tolto' "$D"; togli_finta; rispondi "licenza=Non ora" "avviatore=Chiudi"; segna; open "$AV/Prova Manca.app"
+  prova "tolto il consenso, chiede di nuovo" aspetta 90 dopo 'risposta licenza: Non ora'; prova "e senza «Accetto» niente" niente
+
+  sessione "aperto dall'app senza installarlo"
+  cp "$N/manca.exe" "$HOME/Desktop/"; rispondi "ambiente=Programmi" "licenza=Non ora"; segna; open "$HOME/Desktop/manca.exe"
+  prova "anche dall'app: riconosciuto" aspetta 120 dopo 'riconosciuto hmlfinta.dll'; prova "con la domanda della licenza" aspetta 30 dopo 'risposta licenza: Non ora'; prova "niente scaricato" niente
+
+  sessione "la finestra «Componenti di Windows…»"
+  segna; comando "componenti Programmi"; prova "si apre e legge l'elenco" aspetta 60 dopo 'finestra componenti Programmi: 4 nel catalogo, 1 installati'
+  comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; mkdir -p foto; cp "$T/finestra.png" foto/componenti.png
+  rispondi "licenza=Non ora"; segna; comando "essenziali Programmi"; prova "a mano, senza «Accetto»: niente" aspetta 20 dopo 'componenti a mano: licenza non accettata'; prova "nessuno scaricamento" niente
+  rispondi "licenza=Accetto"; segna; comando "essenziali Programmi"; prova "a mano, con «Accetto»: installa gli essenziali che mancano" aspetta 120 dopo 'finestra componenti Programmi: 4 nel catalogo, 2 installati'
+  prova "solo quello che mancava" test "$(awk '{print $2, $3}' "$C/chiamate.txt" | tr '\n' ' ')" = "finto-vc --accetto-licenza "
+
+  sessione "creazione con la casella accesa"
+  : > "$C/chiamate.txt"; rispondi "ambiente=Giochi" "ambiente.casella=1" "licenza=Accetto"
+  prova "Giochi creato e programma installato" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "con i componenti essenziali" grep -q 'essenziali in Giochi: 2 di 2' "$D"
+  prova "dopo la licenza accettata" test "$(awk '{print $2, $3}' "$C/chiamate.txt" | tr '\n' ' ')" = "finto-base --accetto-licenza finto-vc --accetto-licenza "
+  echo "-- chiamate agli script finti"; cat "$C/chiamate.txt"; cp "$C/chiamate.txt" "$R/"; cp -R "$B/Programmi/hackmate-componenti" "$R/componenti-Programmi" 2>/dev/null
 }
 "$G"

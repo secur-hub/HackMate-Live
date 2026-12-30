@@ -23,7 +23,7 @@ codesign -s - -f "$M/lib/winbridge.dylib"
 echo "wine-11.23 unito-$(cat "$N/SHA256.txt" "$N/office.reg" "$R"/*.m "$R"/*.c | shasum -a 256 | cut -c1-10) mono-11.3.0 gecko-2.47.4" | tee "$M/versione.txt"
 
 echo "== app"; P="$Q/app"
-swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Motore,Avviatori,Attivita,Avviatore,Finestra}.swift
+swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$A/Frameworks/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$P"/{Nucleo,Riconosci,Motore,Componenti,Avviatori,Attivita,Avviatore,Finestra}.swift
 $C -o "$A/MacOS/Programmi Windows" "$P/main.c" -L"$A/Frameworks" -lProgrammi -Wl,-rpath,@executable_path/../Frameworks
 $C -fobjc-arc -framework AppKit -o "$A/Resources/avvia" "$P/avvia.m"
 swiftc -o disegna "$P/icona.swift"; ./disegna "$A/Resources/icona.icns"; ./disegna --generica "$A/Resources/generica.icns"
@@ -38,6 +38,7 @@ echo "librerie portate dal Wine di Gcenx:"; (cd "$M/lib" && ls *.dylib | tr '\n'
 
 echo "== controlli"
 if find "$L/Programmi Windows.app" -iname '*lsteamclient*' | grep .; then echo "::error::c'è il ponte con Steam"; exit 1; fi
+if [ -d "$A/Resources/componenti" ] && find "$A/Resources/componenti" -type f \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.msi' -o -iname '*.cab' -o -iname '*.msu' -o -iname '*.ttf' -o -iname '*.zip' \) | grep .; then echo "::error::file binari fra i componenti: devono scaricarsi da Microsoft, non stare nell'app"; exit 1; fi
 if find "$L/Programmi Windows.app" -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'segoe*' -o -iname 'consola*' -o -iname 'winword*' -o -iname 'riched20.dll.ms' \) | grep .; then echo "::error::file di Microsoft"; exit 1; fi
 for f in "$A/MacOS/Programmi Windows" "$A/Frameworks/libProgrammi.dylib" "$A/Resources/avvia" "$M/bin/wine" "$M/bin/wineserver" "$M/lib/winbridge.dylib"; do echo "$(basename "$f"): $(lipo -archs "$f"), da macOS $(otool -l "$f" | awk '/minos|LC_VERSION_MIN/{print $2; exit} /version /{print $2; exit}')"; done
 xattr -cr "$L/Programmi Windows.app"; codesign -s - -f "$A/Frameworks/libProgrammi.dylib"; codesign -s - -f "$A/Resources/avvia"; codesign -s - -f "$L/Programmi Windows.app"; codesign --verify --strict "$L/Programmi Windows.app"; echo "firma buona"

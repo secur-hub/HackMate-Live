@@ -1,0 +1,14 @@
+{
+  "versione": 1,
+  "nota": "Catalogo FINTO per le prove: stessa forma di componenti/catalogo.json, ma niente di Microsoft. Gli script finti non scaricano niente.",
+  "componenti": [
+    {"id": "finto-base", "nome": {"it": "Base finta (prova)", "en": "Fake base (test)"}, "descrizione": {"it": "Serve agli altri componenti finti.", "en": "Needed by the other fake components."},
+     "licenza": {"nome": "Licenza finta A", "url": "https://example.invalid/licenza-a"}, "dipendenze": [], "gruppi": ["essenziali"], "dimensione": 2097152},
+    {"id": "finto-vc", "nome": {"it": "Librerie finte (prova)", "en": "Fake libraries (test)"}, "descrizione": {"it": "Porta hmlfinta.dll, la DLL nostra che manca a manca.exe.", "en": "Brings hmlfinta.dll."},
+     "licenza": {"nome": "Licenza finta A", "url": "https://example.invalid/licenza-a"}, "dipendenze": ["finto-base"], "gruppi": ["essenziali"], "dll": ["hmlfinta.dll"], "dimensione": 26214400},
+    {"id": "finto-net", "nome": {"it": "Ambiente finto .NET (prova)", "en": "Fake .NET (test)"}, "descrizione": {"it": "Solo per provare il gruppo .NET.", "en": "Only to test the .NET group."},
+     "licenza": {"nome": "Licenza finta B", "url": "https://example.invalid/licenza-b"}, "dipendenze": ["finto-base"], "gruppi": [".NET"], "dimensione": 73400320},
+    {"id": "finto-rotto", "nome": {"it": "Componente che non si scarica (prova)", "en": "Broken (test)"}, "descrizione": {"it": "Lo scaricamento finisce sempre male: serve a provare gli errori.", "en": "Always fails."},
+     "licenza": {"nome": "Licenza finta B", "url": "https://example.invalid/licenza-b"}, "dipendenze": [], "gruppi": []}
+  ]
+}

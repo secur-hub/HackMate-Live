@@ -31,7 +31,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "chiudi": a.map(Sezione.chiudi)
         case "rimuovi": p.map(Tessera.rimuovi)
         case "avvia": p.map(Centro.solo.avvia)
-        case "foto": if let v = finestra?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
+        case "componenti": a.map(FinestraComponenti.mostra)
+        case "essenziali": a.map { FinestraComponenti.mostra($0); FinestraComponenti.essenziali($0) }
+        case "impostazioni": FinestraImpostazioni.mostra()
+        case "consenso-via": Componenti.togli()
+        case "foto": if let v = (NSApp.keyWindow ?? finestra)?.contentView, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: c[1])) }
         default: diario("comando sconosciuto")
         }
     }
@@ -55,12 +59,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         diario("apri \(f.path)")
         do {
             let msi = try Centro.controlla(f), c = Centro.solo
-            guard let a = scelto ?? c.ambienteNoto(f) ?? domandaAmbiente(f) else { return }
-            c.ricorda(f, a); c.apri(f, in: a, msi: msi)
+            var essenziali = false
+            guard let a = scelto ?? c.ambienteNoto(f) ?? domandaAmbiente(f, &essenziali) else { return }
+            var e: [Componente] = []
+            if essenziali {   // la casella della domanda: i componenti essenziali di Microsoft, solo con la licenza accettata
+                let x = Componenti.catalogo().filter(\.essenziale)
+                if !x.isEmpty, Componenti.chiediLicenze("Preparo anche i componenti essenziali di Windows?", "Insieme a «\(a.nome)» scarico dai server di Microsoft e installo: \(elencoNomi(x)).", x, casella: false).accetta { e = x }
+            }
+            c.ricorda(f, a); c.apri(f, in: a, msi: msi, essenziali: e)
         } catch { let g = error as! Guaio; _ = chiedi("guaio", g.titolo, g.consiglio, ["OK"]) }
     }
-    private func domandaAmbiente(_ f: URL) -> Ambiente? {
-        let i = chiedi("ambiente", "Dove metto «\(f.lastPathComponent)»?", "Programmi: Office e gli altri programmi di Windows.\nGiochi: i giochi, che usano la scheda grafica.\n\nI due ambienti sono separati. Per questo file la scelta resta ricordata.", ["Programmi", "Giochi", "Annulla"])
+    private func domandaAmbiente(_ f: URL, _ essenziali: inout Bool) -> Ambiente? {
+        let t = "Dove metto «\(f.lastPathComponent)»?", s = "Programmi: Office e gli altri programmi di Windows.\nGiochi: i giochi, che usano la scheda grafica.\n\nI due ambienti sono separati. Per questo file la scelta resta ricordata.", b = ["Programmi", "Giochi", "Annulla"]
+        // finché un ambiente non c'è, si può chiedere di prepararlo con i componenti essenziali di Microsoft (spento di base)
+        let i: Int
+        if Ambiente.allCases.contains(where: { !Centro.solo.motori[$0]!.esiste }), Componenti.catalogo().contains(where: \.essenziale) {
+            let r = chiedi("ambiente", t, s, b, casella: "Prepara anche i componenti essenziali di Windows (scaricati da Microsoft)"); i = r.bottone; essenziali = r.casella && i < 2
+        } else { i = chiedi("ambiente", t, s, b) }
         return i == 0 ? .programmi : i == 1 ? .giochi : nil
     }
     @objc func installa(_ s: Any?) {
@@ -78,6 +93,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard chiedi("dimentica", "Dimentico in quale ambiente va ogni file?", "La prossima volta che apri un .exe o un .msi te lo chiedo di nuovo. I programmi installati non cambiano.", ["Dimentica", "Annulla"]) == 0 else { return }
         try? Centro.solo.scelte.scrivi([:])
     }
+    @objc func impostazioni(_ s: Any?) { FinestraImpostazioni.mostra() }
     @objc func licenze(_ s: Any?) { NSWorkspace.shared.open(risorse.appendingPathComponent("Licenze")) }
     @objc func aiuto(_ s: Any?) { NSWorkspace.shared.open(risorse.appendingPathComponent("LEGGIMI.txt")) }
     @objc func registri(_ s: Any?) { try? fm.createDirectory(at: Posti.registri, withIntermediateDirectories: true); NSWorkspace.shared.open(Posti.registri) }
@@ -91,7 +107,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let b = NSMenu()
         func voce(_ t: String, _ a: Selector?, _ k: String = "", _ d: AnyObject? = nil, _ m: NSEvent.ModifierFlags = .command) -> NSMenuItem { let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.target = d; i.keyEquivalentModifierMask = m; return i }
         func sotto(_ t: String, _ v: [NSMenuItem]) { let i = NSMenuItem(), m = NSMenu(title: t); v.forEach(m.addItem); i.submenu = m; b.addItem(i); if t == "Finestra" { NSApp.windowsMenu = m }; if t == "Aiuto" { NSApp.helpMenu = m } }
-        sotto("Programmi Windows", [voce("Informazioni su Programmi Windows", #selector(informazioni), "", self), voce("Licenze", #selector(licenze), "", self), .separator(), voce("Nascondi Programmi Windows", #selector(NSApplication.hide(_:)), "h"), voce("Nascondi altre", #selector(NSApplication.hideOtherApplications(_:)), "h", nil, [.command, .option]), voce("Mostra tutte", #selector(NSApplication.unhideAllApplications(_:))), .separator(), voce("Esci da Programmi Windows", #selector(NSApplication.terminate(_:)), "q")])
+        sotto("Programmi Windows", [voce("Informazioni su Programmi Windows", #selector(informazioni), "", self), voce("Licenze", #selector(licenze), "", self), .separator(), voce("Impostazioni…", #selector(impostazioni), ",", self), .separator(), voce("Nascondi Programmi Windows", #selector(NSApplication.hide(_:)), "h"), voce("Nascondi altre", #selector(NSApplication.hideOtherApplications(_:)), "h", nil, [.command, .option]), voce("Mostra tutte", #selector(NSApplication.unhideAllApplications(_:))), .separator(), voce("Esci da Programmi Windows", #selector(NSApplication.terminate(_:)), "q")])
         sotto("Archivio", [voce("Installa un programma…", #selector(installa), "o", self), voce("Dimentica gli ambienti scelti…", #selector(dimenticaScelte), "", self), .separator(), voce("Mostra i registri", #selector(registri), "", self), .separator(), voce("Chiudi finestra", #selector(NSWindow.performClose(_:)), "w")])
         sotto("Composizione", [voce("Copia", #selector(NSText.copy(_:)), "c"), voce("Seleziona tutto", #selector(NSText.selectAll(_:)), "a")])
         sotto("Finestra", [voce("Contrai", #selector(NSWindow.performMiniaturize(_:)), "m"), voce("Ridimensiona", #selector(NSWindow.performZoom(_:)))])
@@ -105,7 +121,7 @@ private func testo(_ s: String, _ f: NSFont, _ c: NSColor = .labelColor, righe: 
     t.lineBreakMode = righe == 1 ? .byTruncatingTail : .byWordWrapping; t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); return t
 }
 /// Spazio vuoto che si allarga: spinge a destra quello che viene dopo.
-private func molla() -> NSView { let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal); v.setContentCompressionResistancePriority(.init(1), for: .horizontal); return v }
+func molla() -> NSView { let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal); v.setContentCompressionResistancePriority(.init(1), for: .horizontal); return v }
 /// Un bottone che porta con sé che cosa fare.
 final class Bottone: NSButton {
     private var fa: (() -> Void)?
@@ -197,7 +213,7 @@ final class Sezione: NSView {
         super.init(frame: .zero); registerForDraggedTypes([.fileURL])
         let titolo = testo(x.nome, .systemFont(ofSize: 20, weight: .semibold)), sotto = testo(x.spiega, .systemFont(ofSize: 12), .secondaryLabelColor)
         let nomi = NSStackView(views: [titolo, NSStackView(views: [sotto, stato])]); nomi.orientation = .vertical; nomi.alignment = .leading; nomi.spacing = 1; nomi.setHuggingPriority(.defaultLow, for: .horizontal)
-        bottoni = [Bottone("Apri la cartella") { NSWorkspace.shared.open(Posti.dischi(x)) }, Bottone("Chiudi tutto") { Sezione.chiudi(x) }, Bottone("Ripara") { Sezione.ripara(x) }]
+        bottoni = [Bottone("Apri la cartella") { NSWorkspace.shared.open(Posti.dischi(x)) }, Bottone("Chiudi tutto") { Sezione.chiudi(x) }, Bottone("Ripara") { Sezione.ripara(x) }, Bottone("Componenti di Windows…") { FinestraComponenti.mostra(x) }]
         let testa = NSStackView(views: [nomi, molla()] + bottoni); testa.spacing = 8; testa.alignment = .centerY
         scatola.boxType = .custom; scatola.cornerRadius = 10; scatola.borderWidth = 1; scatola.borderColor = .separatorColor; scatola.fillColor = .controlBackgroundColor; scatola.contentViewMargins = NSSize(width: 12, height: 12)
         let dentro = NSStackView(views: [vuoto, griglia]); dentro.orientation = .vertical; dentro.alignment = .leading; dentro.translatesAutoresizingMaskIntoConstraints = false; scatola.contentView = NSView(); scatola.contentView!.addSubview(dentro)
@@ -211,7 +227,7 @@ final class Sezione: NSView {
     func aggiorna() {
         let c = Centro.solo, m = c.motori[a]!, p = c.raccolte[a]!.programmi(), lavora = c.occupato(a)
         stato.stringValue = "· " + (lavora ? "Al lavoro…" : !m.esiste ? "Si prepara da solo la prima volta" : m.sano ? (p.isEmpty ? "Pronto" : p.count == 1 ? "1 programma" : "\(p.count) programmi") : "Da riparare: premi «Ripara»")
-        bottoni.forEach { $0.isEnabled = m.esiste && !lavora }; bottoni[0].isEnabled = m.esiste
+        bottoni.forEach { $0.isEnabled = m.esiste && !lavora }; bottoni[0].isEnabled = m.esiste; bottoni[3].isEnabled = m.esiste
         vuoto.isHidden = !p.isEmpty; griglia.isHidden = p.isEmpty
         if mostrati != p { mostrati = p; griglia.metti(p.map { Tessera($0, app) }) }
     }

@@ -77,7 +77,7 @@ final class Motore {
     func variabili(_ segno: String? = nil) -> [String: String] {
         var v = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("WINE") && !$0.key.hasPrefix("DYLD_") && !$0.key.hasPrefix("DXMT") && !$0.key.hasPrefix("ARRACK") && !$0.key.hasPrefix("HML_") }
         v["WINEPREFIX"] = prefisso.path; v["WINEMSYNC"] = "1"; v["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
-        v["WINEDEBUG"] = risposta("debug") ?? (ambiente == .giochi ? "-all" : "fixme-all")
+        v["WINEDEBUG"] = risposta("debug") ?? (ambiente == .giochi ? "-all,err+module,err+mscoree" : "fixme-all")   // le DLL mancanti si devono leggere: servono al riconoscimento dei componenti
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"
