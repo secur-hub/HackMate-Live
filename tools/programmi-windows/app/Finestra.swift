@@ -14,7 +14,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         togliQuarantena(qui)
         try? fm.createDirectory(at: Posti.base, withIntermediateDirectories: true)
         try? qui.write(to: Posti.base.appendingPathComponent("app.txt"), atomically: true, encoding: .utf8)   // gli avviatori ci trovano da qui, anche se l'app cambia posto
-        finestra = Finestra(self); finestra!.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); pronta = true
+        Raccolta.sposta(); finestra = Finestra(self); finestra!.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); pronta = true
         diario("app pronta, motore \(Motore.versione)"); Centro.solo.riprendi()
         let f = inAttesa; inAttesa = []; f.forEach(apri)
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in Centro.solo.sorveglia() }

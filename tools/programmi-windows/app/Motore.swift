@@ -8,7 +8,15 @@ let fm = FileManager.default
 
 enum Posti {
     static let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Programmi Windows")
-    static let avviatori = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Programmi Windows")
+    /// Le icone dei programmi stanno in Applicazioni, accanto all'app; se lì non si può scrivere senza password, o quella cartella è di un altro
+    /// utente del Mac, in ~/Applications. Si ricontrolla ogni volta.
+    static let applicazioni = URL(fileURLWithPath: "/Applications"), avviatoriComuni = applicazioni.appendingPathComponent("Programmi Windows")
+    static let avviatoriMiei = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Programmi Windows")
+    static var avviatori: URL {
+        var s = stat(); let c = avviatoriComuni.path
+        if lstat(c, &s) == 0 { return s.st_mode & S_IFMT == S_IFDIR && s.st_uid == getuid() && access(c, W_OK | X_OK) == 0 ? avviatoriComuni : avviatoriMiei }
+        return access(applicazioni.path, W_OK | X_OK) == 0 ? avviatoriComuni : avviatoriMiei
+    }
     static let registri = base.appendingPathComponent("Registri")
     static let preparazione = base.appendingPathComponent("In preparazione")
     static let daParte = base.appendingPathComponent("Messi da parte")
