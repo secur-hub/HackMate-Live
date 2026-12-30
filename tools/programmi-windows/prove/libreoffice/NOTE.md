@@ -104,3 +104,35 @@ Perché le librerie di LibreOffice lo fanno partire: `vcruntime140_1.dll` di Win
 provare a toglierla (o lasciarla come rete di sicurezza). Prova minima senza LibreOffice: un programma nostro con
 `try { try { throw 1; } catch (...) { throw; } } catch (...) {}` compilato con MSVC FH4 o con clang-cl `/EHsc` (x64).
 La DLL `vcruntime140_1.dll` del motore va rifatta? No: il difetto è in ntdll, basta `ntdll.dll` corretta.
+
+## Cosa fa partire LibreOffice senza cambiare il motore (giri 52713858796 e 52720330237, macOS 15 Intel)
+
+PDF da un nostro .odt con `soffice --headless --convert-to pdf`, profilo nuovo a ogni prova, limite 240 s.
+
+| prova | Wine 11.23 originale, LO 26.8.4 | wine-unito, LO 26.8.4 | wine-unito, LO 25.8.7 |
+|---|---|---|---|
+| come viene (base, anche con profilo già creato) | cade (uscita 5, ~35 s) | si blocca 240 s / cade | cade o si blocca |
+| tutte le librerie di Visual C++ di LibreOffice (`n,b`) | **PDF** 75-87 s | **PDF** 63-84 s | **PDF** 28-37 s |
+| solo `vcruntime140=n,b` | **PDF** 106 s | **PDF** 80 s | **PDF** 38 s |
+| solo `concrt140` / solo `msvcp140_*` | cade | cade | cade / si blocca |
+| tutte le librerie di Wine (`b`) | cade | si blocca | si blocca |
+| win7, win11 | cade | si blocca | cade |
+| SAL_DISABLEGL, SAL_SKIA=raster, --nologo..., un solo filo | cade | si blocca | si blocca |
+| .docx, .html, .csv con le librerie di LO | **PDF** | **PDF** | **PDF** |
+| regola nel registro `AppDefaults\soffice.bin` e `soffice.exe` | **PDF** (.odt e .docx) | **PDF** (.odt e .docx) | aggiornamento di LO in corso (uscita 53) |
+| finestra di Writer con le librerie di LO | **«prova.odt — LibreOffice Writer» aperta** | da rifare | si apre l'aggiornamento di LO |
+| finestra di Writer senza | finestra «Error / Application Error» o niente | «Application Error» | «Application Error» |
+
+Nota: LibreOffice 25.8.7 dopo il primo avvio parte da solo con l'aggiornamento («Please wait while we update your
+installation»): conviene installarlo con `ISCHECKFORPRODUCTUPDATES=0`. Le versioni vecchie (25.2, 24.8, 7.6) non si sono
+potute provare: l'archivio downloadarchive.documentfoundation.org risponde 503 ai computer di GitHub.
+
+### La regola da mettere nell'app (nessun file nostro, nessun componente da scaricare, niente AGREE)
+Dopo l'installazione di LibreOffice, nell'ambiente «Programmi»:
+```
+HKCU\Software\Wine\AppDefaults\soffice.bin\DllOverrides   vcruntime140 = native,builtin
+HKCU\Software\Wine\AppDefaults\soffice.exe\DllOverrides   vcruntime140 = native,builtin
+```
+(basta `vcruntime140`; nella prova c'era l'elenco intero). La libreria è quella che l'MSI di LibreOffice mette in
+`system32`: se manca (LibreOffice portatile, o un'altra installazione) la regola non fa danni e Wine usa la sua.
+Con il motore corretto da F37b (commit di Wine 5981c27) la regola non serve più.
