@@ -575,6 +575,40 @@ def open_graphic_installer(app) -> int:
     return rc
 
 
+GRAPHIC_REQUEST = "installatore-uscita"     # installatore_web.py, POST /api/esci {"verso": ...}
+GRAPHIC_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni")
+
+
+def graphic_request() -> str:
+    """Dove va la persona dopo l'installatore grafico (POST /api/esci): una volta sola, poi il file si toglie."""
+    path = hs.RUN / GRAPHIC_REQUEST
+    way = hs.read(path).strip()
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return way if way in GRAPHIC_WAYS else ""
+
+
+def apply_graphic_request(app, way: str) -> None:
+    """Quello che la pagina ha chiesto chiudendosi: avvia HackMate o Stambha con la chiavetta scelta nella pagina, apre
+    una schermata della guida, riavvia o spegne (con la domanda della guida). «guida» o niente: si resta dove si era."""
+    if not way or way == "guida":
+        return
+    hs.log(f"guida: dopo l'installatore grafico: {way}")
+    app.state = hs.load_state()             # la pagina può aver scelto strada e chiavetta (stesso file di stato)
+    if way in ("hackmate", "stambha"):
+        app.start_tool(way)
+    elif way == "soloefi":
+        app.push_screen(SoloEfiScreen())
+    elif way == "anathema":
+        app.push_screen(AnathemaScreen())
+    elif way == "riavvia":
+        app.ask_power(EXIT_REBOOT)
+    elif way == "spegni":
+        app.ask_power(EXIT_POWEROFF)
+
+
 class _Btn:
     """Descrizione di un pulsante (testo, attivo, visibile): la schermata lo ricrea se cambia."""
 
@@ -1025,6 +1059,10 @@ class AnathemaScreen(StepScreen):
         """L'installatore grafico: le stesse funzioni e le stesse conferme, in una finestra. Se la grafica non parte si resta
         qui, con un avviso: tutto si può fare anche da questa guida."""
         rc = open_graphic_installer(self.app)
+        way = graphic_request()
+        if way and way != "guida":
+            apply_graphic_request(self.app, way)
+            return
         if rc != 0:
             self._say("warn", L("L'installatore grafico non è partito su questo schermo: continua da qui, è la stessa "
                                 "installazione.",
@@ -5191,6 +5229,10 @@ class Guide(App):
         else:
             self.push_screen(LanguageScreen())
         self.set_interval(1, self.assist_tick)
+        # aperta dopo l'installatore grafico della voce di avvio (hml-session): quello che la pagina ha chiesto chiudendosi
+        way = graphic_request()
+        if way and way != "guida":
+            self.set_timer(0.3, lambda: apply_graphic_request(self, way))
 
     def _first_screen(self) -> Screen:
         if hs.read(hs.RUN / "guide-stage") == "post":
@@ -5298,6 +5340,9 @@ class Guide(App):
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
         ]
+        if graphic_installer_available():
+            choices.insert(1, ("grafica", L("Grafica completa: tutta la guida nell'installatore grafico",
+                                            "Full graphics: the whole guide in the graphical installer")))
         if hana.assist_available():
             choices.append(("assist-mac", assist_mac_name()))
 
@@ -5329,6 +5374,8 @@ class Guide(App):
             elif key == "soloefi":
                 if not isinstance(self.screen, SoloEfiScreen):
                     self.set_timer(0.1, lambda: self.push_screen(SoloEfiScreen()))
+            elif key == "grafica":
+                self.set_timer(0.1, self.open_graphic)
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":
@@ -5337,6 +5384,17 @@ class Guide(App):
                 self.ask_power(EXIT_POWEROFF)
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
+
+    def open_graphic(self) -> None:
+        """«Grafica completa» del menu F9: l'installatore grafico per tutto (lingua, rete, computer, strade, installazione,
+        dopo, assistenza). Quando si chiude si torna qui, o si fa quello che la pagina ha chiesto."""
+        rc = open_graphic_installer(self)
+        way = graphic_request()
+        if way and way != "guida":
+            apply_graphic_request(self, way)
+        elif rc != 0:
+            self.notify(L("L'installatore grafico non è partito su questo schermo: continua da qui.",
+                          "The graphical installer did not start on this screen: carry on from here."), timeout=8)
 
     # -- assistenza a distanza per un macOS 27 già installato ---------------------
 
