@@ -5,6 +5,7 @@
 // le finestrelle). Il comando resta acceso: lo spegne chi chiama. Non fotografa niente e non legge i titoli.
 #import <Cocoa/Cocoa.h>
 #include <spawn.h>
+#include <fcntl.h>
 #include <mach/mach_time.h>
 extern char **environ;
 static double ora(void) { static mach_timebase_info_data_t b; if (!b.denom) mach_timebase_info(&b); return (double)mach_absolute_time() * b.numer / b.denom / 1e6; }
@@ -15,7 +16,11 @@ int main(int n, char **v) { @autoreleasepool {
     NSMutableSet *prima = [NSMutableSet set];
     for (NSDictionary *w in elenco()) [prima addObject:w[(id)kCGWindowNumber]];
     pid_t pid; double t0 = ora();
-    if (posix_spawnp(&pid, v[2], NULL, NULL, v + 2, environ) != 0) { perror("posix_spawnp"); return 3; }
+    // il programma non deve tenere aperta l'uscita del cronometro (chi chiama aspetterebbe la sua fine): stdin e stdout su /dev/null,
+    // stderr resta quello del cronometro (di solito un file di registro)
+    posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0); posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+    if (posix_spawnp(&pid, v[2], &fa, NULL, v + 2, environ) != 0) { perror("posix_spawnp"); return 3; }
     while (ora() - t0 < limite) {
         for (NSDictionary *w in elenco()) {
             if ([prima containsObject:w[(id)kCGWindowNumber]]) continue;
