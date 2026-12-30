@@ -224,12 +224,13 @@ final class FinestraComponenti: NSWindow, NSWindowDelegate {
     }
 }
 
-/// Impostazioni: l'ambiente e l'uscita dei file .bat e .cmd, e il consenso ai componenti di Microsoft, che qui si dà o si toglie.
+/// Impostazioni: l'ambiente e l'uscita dei file .bat e .cmd, il consenso ai componenti di Microsoft, che qui si dà o si toglie, e per quanto
+/// tempo Wine resta pronto dopo l'ultimo programma.
 final class FinestraImpostazioni: NSWindow {
     static var sola: FinestraImpostazioni?
     static func mostra() { let f = sola ?? FinestraImpostazioni(titolo: "Impostazioni"); sola = f; f.aggiorna(); f.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     private let casella = NSButton(checkboxWithTitle: "Installa da solo i componenti di Microsoft quando un programma li chiede", target: nil, action: nil)
-    private let ambienteScript = NSPopUpButton(), uscitaScript = NSPopUpButton()
+    private let ambienteScript = NSPopUpButton(), uscitaScript = NSPopUpButton(), pronto = NSPopUpButton()
     private init(titolo: String) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 520, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = titolo; isReleasedWhenClosed = false
@@ -240,6 +241,12 @@ final class FinestraImpostazioni: NSWindow {
         uscitaScript.addItem(withTitle: "In una finestra di Programmi Windows"); uscitaScript.lastItem?.representedObject = "finestra"
         uscitaScript.addItem(withTitle: "Nella console di Wine"); uscitaScript.lastItem?.representedObject = "console"
         for b in [ambienteScript, uscitaScript] { b.target = self; b.action = #selector(cambiaScript) }
+        for m in ImpostazioniAvvio.scelte { pronto.addItem(withTitle: m == 0 ? "No, spegni subito" : "Per \(m) minuti"); pronto.lastItem?.representedObject = m }
+        pronto.target = self; pronto.action = #selector(cambiaPronto)
+        let titoloPronto = NSTextField(labelWithString: "Avvio veloce"); titoloPronto.font = .systemFont(ofSize: 13, weight: .semibold)
+        let grigliaPronto = NSGridView(views: [[NSTextField(labelWithString: "Dopo l'ultimo programma, tieni pronto Windows:"), pronto]]); grigliaPronto.columnSpacing = 8
+        let spiegaPronto = NSTextField(wrappingLabelWithString: "Quando chiudi l'ultimo programma, Windows resta acceso ancora un po' senza finestre: se riapri un programma, o ne apri un altro, parte molto prima. Usa un po' di memoria finché è acceso; «Chiudi tutto» lo spegne subito.")
+        let riga0 = NSBox(); riga0.boxType = .separator
         let titoloScript = NSTextField(labelWithString: "File .bat e .cmd"); titoloScript.font = .systemFont(ofSize: 13, weight: .semibold)
         let celle: [[NSView]] = [[NSTextField(labelWithString: "Ambiente per i file .bat e .cmd:"), ambienteScript], [NSTextField(labelWithString: "Dove vedere quello che scrivono:"), uscitaScript]], griglia = NSGridView(views: celle)
         griglia.column(at: 0).xPlacement = .trailing; griglia.rowSpacing = 8; griglia.columnSpacing = 8
@@ -247,12 +254,13 @@ final class FinestraImpostazioni: NSWindow {
         let riga = NSBox(); riga.boxType = .separator
         let titoloComp = NSTextField(labelWithString: "Componenti di Microsoft"); titoloComp.font = .systemFont(ofSize: 13, weight: .semibold)
         let spiega = NSTextField(wrappingLabelWithString: "Se è acceso, quando a un programma manca un componente gratuito di Microsoft (Visual C++, .NET, DirectX…) l'app lo scarica da Microsoft, lo installa e riapre il programma. Hai accettato le licenze di Microsoft la prima volta: togliendo il segno non si scarica più niente senza chiedere.")
-        for t in [spiega, spiegaScript] { t.font = .systemFont(ofSize: 11); t.textColor = .secondaryLabelColor }
-        let s = NSStackView(views: [titoloScript, griglia, spiegaScript, riga, titoloComp, casella, spiega]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 8; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20); s.translatesAutoresizingMaskIntoConstraints = false
-        s.setCustomSpacing(16, after: spiegaScript); s.setCustomSpacing(16, after: riga)
+        for t in [spiega, spiegaScript, spiegaPronto] { t.font = .systemFont(ofSize: 11); t.textColor = .secondaryLabelColor }
+        let s = NSStackView(views: [titoloScript, griglia, spiegaScript, riga, titoloComp, casella, spiega, riga0, titoloPronto, grigliaPronto, spiegaPronto]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 8; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20); s.translatesAutoresizingMaskIntoConstraints = false
+        s.setCustomSpacing(16, after: spiegaScript); s.setCustomSpacing(16, after: riga); s.setCustomSpacing(16, after: spiega); s.setCustomSpacing(16, after: riga0)
         let v = NSView(); v.addSubview(s); contentView = v
         NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo: v.leadingAnchor), s.trailingAnchor.constraint(equalTo: v.trailingAnchor), s.topAnchor.constraint(equalTo: v.topAnchor), s.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            spiega.widthAnchor.constraint(equalToConstant: 480), spiegaScript.widthAnchor.constraint(equalToConstant: 480), riga.widthAnchor.constraint(equalToConstant: 480)])
+            spiega.widthAnchor.constraint(equalToConstant: 480), spiegaScript.widthAnchor.constraint(equalToConstant: 480), riga.widthAnchor.constraint(equalToConstant: 480),
+            spiegaPronto.widthAnchor.constraint(equalToConstant: 480), riga0.widthAnchor.constraint(equalToConstant: 480)])
         center()
     }
     func aggiorna() {
@@ -260,6 +268,12 @@ final class FinestraImpostazioni: NSWindow {
         let i = Script.impostazioni.leggi()
         ambienteScript.selectItem(at: ambienteScript.indexOfItem(withRepresentedObject: i.ambienteScelto?.rawValue ?? ImpostazioniScript.chiedi))
         uscitaScript.selectItem(at: uscitaScript.indexOfItem(withRepresentedObject: i.inConsole ? "console" : "finestra"))
+        let m = Motore.impostazioniAvvio.leggi().minuti, k = pronto.indexOfItem(withRepresentedObject: m)
+        if k >= 0 { pronto.selectItem(at: k) } else { pronto.addItem(withTitle: "Per \(m) minuti"); pronto.lastItem?.representedObject = m; pronto.select(pronto.lastItem) }
+    }
+    @objc private func cambiaPronto() {
+        let m = pronto.selectedItem?.representedObject as? Int ?? ImpostazioniAvvio().minutiPronto
+        try? Motore.impostazioniAvvio.scrivi(ImpostazioniAvvio(minutiPronto: m)); diario("Wine pronto: \(m) minuti")
     }
     @objc private func cambiaScript() {
         let a = ambienteScript.selectedItem?.representedObject as? String ?? Ambiente.programmi.rawValue, u = uscitaScript.selectedItem?.representedObject as? String ?? "finestra"

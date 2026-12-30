@@ -245,6 +245,20 @@ func spiegaUscita(_ codice: Int32, msi: Bool) -> (testo: String, annullata: Bool
     return ("Il programma si è chiuso con un errore (codice \(codice)).", false, false)
 }
 
+// MARK: Wine pronto
+
+/// I processi che Wine accende per sé (server, servizi, desktop, driver): non sono programmi dell'utente.
+let processiDiWine: Set<String> = ["wineserver", "services.exe", "explorer.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "conhost.exe", "wineboot.exe", "lsass.exe"]
+/// Il nome del programma dal primo argomento di un processo: Wine lo riscrive con il percorso di Windows («C:\windows\system32\services.exe»).
+func nomeProcesso(_ primo: String) -> String { String(primo.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? "").lowercased() }
+func èDiWine(_ primo: String) -> Bool { processiDiWine.contains(nomeProcesso(primo)) }
+/// Per quanti minuti Wine resta pronto dopo che si è chiuso l'ultimo programma (0 = si spegne subito, come prima).
+struct ImpostazioniAvvio: Codable, Equatable {
+    static let scelte = [0, 2, 10, 30]
+    var minutiPronto = 10
+    var minuti: Int { max(0, min(120, minutiPronto)) }
+}
+
 // MARK: file .bat e .cmd
 
 /// I file che si eseguono con cmd.exe di Wine.

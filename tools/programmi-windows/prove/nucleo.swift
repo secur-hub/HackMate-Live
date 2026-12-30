@@ -47,6 +47,9 @@ func ok(_ n: String, _ b: Bool, _ d: Any = "") { print(b ? "ok   \(n)" : "NO   \
     let inizio = primeRighe(Data([0xef, 0xbb, 0xbf] + Array("@echo off\r\nrem Perch".utf8) + [0x8a] + Array("\r\n".utf8) + Array(repeating: UInt8(ascii: "x"), count: 300)), 8, pagina: 850)
     ok("prime righe di uno script", inizio.count == 3 && inizio[0] == "@echo off" && inizio[1] == "rem Perchè" && inizio[2].count == 200, inizio)
     ok("prime righe: non più di quelle chieste", primeRighe(Data(String(repeating: "a\n", count: 50).utf8), 8, pagina: 437).count == 8)
+    ok("processi di Wine riconosciuti dal nome di Windows", èDiWine("C:\\windows\\system32\\services.exe") && èDiWine("C:\\windows\\system32\\EXPLORER.EXE") && èDiWine("/Applications/Programmi Windows.app/Contents/Resources/motore/bin/wineserver"))
+    ok("i programmi non sono di Wine", !èDiWine("C:\\Program Files\\Notepad++\\notepad++.exe") && !èDiWine("/Users/io/Desktop/explorer.exe.lnk") && !èDiWine("C:\\windows\\system32\\start.exe") && !èDiWine(""))
+    ok("Wine pronto: 10 minuti di base, mai più di due ore", ImpostazioniAvvio().minuti == 10 && ImpostazioniAvvio(minutiPronto: 500).minuti == 120 && ImpostazioniAvvio(minutiPronto: -3).minuti == 0)
     print(male == 0 ? "NUCLEO: tutte riuscite" : "NUCLEO: \(male) non riuscite"); exit(male == 0 ? 0 : 1)
 } }
 let fm = FileManager.default
