@@ -1,0 +1,75 @@
+name: prova-avvio-motore
+
+# Cronometro semplice dell'avvio di programmi Windows gratuiti con il motore wine-unito, a freddo e a caldo, e dove va il tempo
+# (campioni di sample, librerie caricate). Che cosa misurare lo dice tools/wine-unito/avvio/giro.env. Nessun file di Microsoft
+# o di Apple: gli installatori si scaricano dai siti ufficiali con impronta fissata e restano sulla macchina; nei registri solo testo.
+on:
+  push:
+    branches: [prova/f40d]
+    paths: [".github/workflows/prova-avvio-motore.yml", "tools/wine-unito/avvio/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: "prova-avvio-motore-${{ github.ref_name }}"
+  cancel-in-progress: true
+
+env:
+  ARRACK_REV: cdfc9b1
+  GH_TOKEN: "${{ github.token }}"
+
+jobs:
+  scelta:
+    runs-on: ubuntu-24.04
+    outputs:
+      mac: ${{ steps.s.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: s
+        run: |
+          . tools/wine-unito/avvio/giro.env
+          echo "mac=$(for m in $MAC; do case $m in intel) echo macos-15-intel;; arm) echo macos-15;; esac; done | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  misura:
+    needs: scelta
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: ${{ fromJSON(needs.scelta.outputs.mac) }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rosetta (solo sui Mac con Apple Silicon)
+        if: matrix.mac == 'macos-15'
+        run: arch -x86_64 /usr/bin/true && echo "Rosetta c'è" || { echo "::error::Rosetta non c'è su questo Mac"; exit 1; }
+      - name: Wine 11.23 di Gcenx, compilatore Windows, motori
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components)
+          mkdir -p o mingw motori; tar xf arrack/downloads/wine-devel-*.tar.xz -C o; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1
+          . tools/wine-unito/avvio/giro.env
+          for m in $MOTORI; do n=${m%%=*}; g=${m#*=}
+            bash tools/wine-unito/scarica.sh "$g" wine-unito "pezzi-$n"
+            # -p tiene le date: se wine.inf sembra nuovo, Wine rifà la cartella Windows a ogni avvio
+            cp -cRp "o/Wine Devel.app/Contents/Resources/wine" "motori/$n"
+            (cd "pezzi-$n/motore" && find . -type f) | while read -r f; do mkdir -p "motori/$n/$(dirname "$f")"; cp "pezzi-$n/motore/$f" "motori/$n/$f.nuovo"; chmod +x "motori/$n/$f.nuovo"; mv -f "motori/$n/$f.nuovo" "motori/$n/$f"; done
+            echo "giro $g" > "motori/$n/versione.txt"; cp "pezzi-$n/office.reg" "office-$n.reg" 2>/dev/null || true
+          done; ls motori
+      - name: Attrezzi di misura
+        run: |
+          mkdir -p lavoro
+          clang -fobjc-arc -O2 -Wno-deprecated-declarations -o lavoro/conta-finestra tools/wine-unito/avvio/conta-finestra.m -framework Foundation -framework CoreGraphics
+          mingw/bin/x86_64-w64-mingw32-clang -O2 -municode -Wall -o lavoro/moduli.exe tools/wine-unito/avvio/moduli.c
+      - name: Misure
+        run: |
+          . tools/wine-unito/avvio/giro.env
+          v=(); for x in $VARIANTI; do n=${x%%=*}; r=${x#*=}; m=${r%%,*}; v+=("$n=$PWD/motori/$m${r#$m}"); done
+          b=${VARIANTI%% *}; b=${b#*=}; b=${b%%,*}; export OFFICE_REG="$PWD/office-$b.reg"; mkdir -p lavoro/registri
+          PROFILO=$PROFILO SECONDI_PROFILO=$SECONDI_PROFILO bash tools/wine-unito/avvio/misura.sh lavoro "$GIRI" "$PROGRAMMI" "${v[@]}" 2>&1 | tee lavoro/registri/uscita.txt
+          { echo "### Avvio dei programmi, ${{ matrix.mac }}"; echo '```'; cat lavoro/registri/tabella.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "avvio-${{ matrix.mac }}", path: "lavoro/registri/**/*.txt\nlavoro/tempi.tsv", retention-days: 14, if-no-files-found: ignore }
