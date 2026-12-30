@@ -41,7 +41,7 @@ chiudi_vero() { # programma etichetta: come con la X
 senza_scheda() { # solo per la prova: i Mac di GitHub non hanno scheda grafica, disegna il processore
   printf 'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\Wine\\Mac Driver]\n"AllowSoftwareRendering"="y"\n' > "$T/senza-scheda.reg"; wine_qui regedit /S "Z:$T/senza-scheda.reg"; }
 installa_vero() { # x: il file che si apre con l'app
-  local s="$HOME/Downloads/Office" x=setup-office.exe min t uscito= i=0 p l
+  local s="$HOME/Downloads/Office" x=setup-office.exe min t uscito='' i=0 p l
   sessione "installazione"
   mv "$OFFICE_SORGENTE" "$s"; cp "$N/office/lancia.exe" "$s/$x"; printf 'setup.exe /configure prova.xml' > "$s/lancia.txt"
   l="Z:$(echo "$s" | tr / '\\')"; sed '/<!--/,/-->/d' "$OFFICE_XML" > "$T/prova.xml"

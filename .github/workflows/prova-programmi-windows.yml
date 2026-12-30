@@ -2,7 +2,7 @@ name: prova-programmi-windows
 
 # L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
-# Office di Microsoft si prova a parte: prova-programmi-office.yml.
+# Office di Microsoft si prova a parte, con prova-programmi-office.yml.
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office.
 on:
   push:
