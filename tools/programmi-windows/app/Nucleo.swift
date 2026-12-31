@@ -123,8 +123,8 @@ func diInstallati(_ percorso: String, _ l: [Programma]) -> Bool {
         return percorso == x || (c.split(separator: "\\").count > 2 && percorso.hasPrefix(c + "\\"))
     }
 }
-/// Quanto spazio libero serve per installare Office: scarica 4,6 GB e ne occupa 4,2 (misurati); mentre lavora li tiene tutti e due.
-let spazioOffice: Int64 = 10_000_000_000
+/// Quanto spazio libero serve per installare Office. Misurato il 30/12/2026, ambiente compreso: al massimo 5,9 GB se scarica da solo, 6,3 con anche Outlook.
+let spazioOffice: Int64 = 8_000_000_000
 /// È l'installatore di Office? Lo dicono il nome, la cartella dei suoi file accanto, o la descrizione scritta dentro il programma.
 func installaOffice(_ f: URL, _ d: Data) -> Bool {
     let n = f.lastPathComponent.lowercased(); guard f.pathExtension.lowercased() == "exe" else { return false }

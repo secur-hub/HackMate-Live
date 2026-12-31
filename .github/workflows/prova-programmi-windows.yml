@@ -20,8 +20,8 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52658185481"         # wine-unito, commit b594bba: in più le correzioni 58, 59 e 60 di Direct2D
-  UNITO_SHA: "4b5052ef5b328ba0bdbc0c05fade960bbbd9280e54dcff74c30557557fca1fa2"
+  UNITO_DA: "52749995713"         # wine-unito, commit 4146096: in più __finally una volta sola (LibreOffice)
+  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
 
   APP_DI_PRIMA: "52632321086"     # commit 2ba714d, motore 52528201098
   APP_DI_PRIMA_SHA: "6826b0eb129a9db2bd2a67fdb0e990f983c6b007719d4a998597568dc8781dbc"
@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Script
-        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh
+        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC1090,SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo

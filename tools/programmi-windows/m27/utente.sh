@@ -2,7 +2,7 @@
 # In macOS 27, come l'utente della scrivania: l'app usata con «open» al posto del doppio clic, nell'ordine d'importanza.
 # Qui dentro lo schermo non si fotografa: la riga «VEDI n colore nome» chiede a fuori.py di contare i colori dal simulatore.
 W=/Users/Shared/hml-programmi R=$W/registri; P=$R/prova; mkdir -p "$P"; T=$(mktemp -d); APP="/Applications/Programmi Windows.app"
-B="$HOME/Library/Application Support/Programmi Windows"; AV="$HOME/Applications/Programmi Windows"; D=$P/diario.txt; : > "$D"; NV=0
+B="$HOME/Library/Application Support/Programmi Windows"; AV="/Applications/Programmi Windows"; D=$P/diario.txt; : > "$D"; NV=0
 PP="$B/Programmi/drive_c/Program Files/Prova Programma"
 g() { "$W/guarda" "$@"; }
 aspetta() { local t=$1 i=0; shift; while ! "$@" > /dev/null 2>&1; do sleep 1; i=$((i + 1)); [ $i -lt "$t" ] || return 1; done; }
@@ -41,6 +41,10 @@ echo "== 2 ambienti e installazioni"
 prova "Programmi creato e .exe installato" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
 prova "Giochi creato e .exe installato" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"
 prova ".msi installato" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
+prova "le icone sono in Applicazioni, accanto all'app, e niente in ~/Applications" test -d "$AV" -a -d "$APP/Contents" -a ! -e "$HOME/Applications/Programmi Windows"
+LSR=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+prova "macOS le conosce come applicazioni" eval '[ "$("$LSR" -dump | grep -c "path:.*$AV/Prova .*[.]app")" -ge 3 ]'
+if aspetta 60 eval 'mdfind -onlyin "$AV" "kMDItemContentType == com.apple.application-bundle" | grep -q "Prova Programma.app"'; then echo "Spotlight: le trova ($(mdfind -onlyin "$AV" "kMDItemContentType == com.apple.application-bundle" | wc -l | tr -d ' '))"; else echo "Spotlight: non le trova; $(mdutil -s / 2>&1 | tail -1 | tr -d '\t')"; fi
 ls "$AV" | sed 's/^/  icona /'; du -sm "$B/Programmi" "$B/Giochi" | sed "s|$B/|MB |"; df -g / | tail -1
 prova "finestra con i programmi in ordine" disposta con-programmi
 echo "== 3 avviatori ad app chiusa"

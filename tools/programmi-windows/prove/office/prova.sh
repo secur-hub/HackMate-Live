@@ -42,7 +42,7 @@ office() {
   prova "Giochi, con un gioco" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "Programmi, con un programma" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
   chiudi_app; spegni; WINEPREFIX="$B/Giochi" "$APP/Contents/Resources/motore/bin/wineserver" -w; impronte "$B/Giochi" > "$T/giochi-prima.txt"; di_sistema > "$T/sistema-prima.txt"; echo "Giochi: $(wc -l < "$T/giochi-prima.txt" | tr -d ' ') file"
   s="$HOME/Downloads/Office"; cp -R "$N/office" "$s"; x="setup.exe"
-  : > "$D"; app; rispondi "ambiente=Programmi" "liberi=9000000000" "spazio=Annulla"; segna; open "$s/setup.exe"
+  : > "$D"; app; rispondi "ambiente=Programmi" "liberi=7000000000" "spazio=Annulla"; segna; open "$s/setup.exe"
   prova "con poco spazio lo dice prima di cominciare" aspetta 60 dopo 'risposta spazio: Annulla'; sleep 3; prova "e se si annulla non parte niente" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q '^[0-9]* wine '"
   rispondi "ambiente=Programmi" "spazio=Continua"; prova "un altro programma è aperto durante l'installazione" apri "Prova Programma" ff00ff
 
