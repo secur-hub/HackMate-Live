@@ -543,11 +543,24 @@ def main(argv):
             if base is None:
                 base = next((sg.vmaddr for sg in sp.img.segments if sg.name == "__TEXT"), 0)
             rit = base + int(a[1:], 16)
-            tab = sp.funzioni()
-            k = max(0, bisect.bisect_right([t[0] for t in tab], rit) - 1)
-            ini = tab[k][0] if tab and tab[k][0] <= rit and rit - tab[k][0] < 0x8000 else rit - 0x400
-            print(f"\n== ritorno {a}: {sp.nome(rit) or '?'}")
-            analizza(sp, md, a, ini, rit + 64, rit - ini, False)
+            print(f"\n== ritorno {a}: {sp.nome(rit) or '?'} (senza simboli locali: il nome è quello esportato prima)")
+            # un punto di partenza da cui le istruzioni arrivano esatte all'indirizzo di ritorno
+            ini = None
+            for st in range(rit - 420, rit - 60):
+                try:
+                    fine = [i.address + i.size for i in md.disasm(sp.read(st, rit - st + 16), st)]
+                except Exception:  # noqa: BLE001
+                    break
+                if rit in fine:
+                    ini = st
+                    break
+            if ini is None:
+                print("   istruzioni non allineate")
+                continue
+            vecchio = MAX_RIGHE
+            globals()["MAX_RIGHE"] = 0
+            analizza(sp, md, a, ini, rit + 96, rit - ini, False)
+            globals()["MAX_RIGHE"] = vecchio
             continue
         m = re.fullmatch(r"(.+?)(?:@(\d+))?(=nomi|=elenco)?", a)
         pat, centro, modo = m.group(1), m.group(2), m.group(3)
