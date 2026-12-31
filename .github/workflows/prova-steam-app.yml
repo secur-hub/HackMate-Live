@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386; sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl wine wine64 wine32:i386 xvfb > /dev/null
           bash tools/programmi-windows/prove/compila.sh nostri; mkdir nostri/steam; Q=tools/programmi-windows/prove; G=x86_64-w64-mingw32
-          $G-gcc -municode -O2 -Wall -Wextra -Werror -s -o nostri/steam/tocca.exe $Q/steam/tocca.c -luser32
+          $G-gcc -municode -O2 -Wall -Wextra -Werror -s -o nostri/steam/tocca.exe $Q/steam/tocca.c -luser32; $G-gcc -municode -O2 -Wall -Wextra -s -o nostri/steam/vk.exe $Q/steam/vk.c
           $G-gcc -municode -mwindows -O2 -Wall -Wno-cast-function-type -s '-DCOLORE=RGB(0,0,255)' '-DPOSTO=40,60' -o finto-steam.exe $Q/prova.c -luser32 -lgdi32 -lshell32
           makensis -V2 "-DEXE=$PWD/finto-steam.exe" "-DUSCITA=$PWD/nostri/steam/SteamSetup-finto.exe" $Q/steam/finto.nsi
       - name: Le pagine di un installatore finto, con il Wine di Linux
@@ -53,12 +53,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Che cosa porta il Wine di Gcenx
-        if: always()
-        run: |
-          curl -fsSL --retry 4 -o w.tar.xz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz; echo "65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40  w.tar.xz" | sha256sum -c
-          mkdir w; tar xf w.tar.xz -C w; find w -iname '*vulkan*' -o -iname '*molten*' -o -iname '*icd*' | grep -v '/include/' | xargs -d '\n' ls -ld; find w -iname '*icd*.json' -exec cat {} +; ls "w/Wine Devel.app/Contents" "w/Wine Devel.app/Contents/Resources"
-          f=$(find w -name 'libvulkan.1.*.dylib' | head -1); strings - "$f" | grep -E 'vulkan/|icd|/etc|/share' | head -40; file "$(find w -name win32u.so | head -1)" "$(find w -path '*bin/wine' | head -1)"; strings - "$(find w -name win32u.so | head -1)" | grep -iE 'portab|vulkan' | head
       - name: Il Vulkan di Chromium con Wine 11.23
         if: always()
         run: |
@@ -69,12 +63,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" bash tools/programmi-windows/prove/steam/vulkan-linux.sh vk.exe electron
 
   steam:
-    needs: controlli
+    needs: [controlli, vulkan]
     if: "!contains(github.event.head_commit.message, 'solo controlli')"
-    strategy: { fail-fast: false, matrix: { parte: [corretta, grafica] } }
+    strategy: { fail-fast: false, matrix: { parte: [vulkan, primi, robusta] } }
     name: steam ${{ matrix.parte }}
     runs-on: macos-15-intel
-    timeout-minutes: 100
+    timeout-minutes: 170
     env: { PARTE: "${{ matrix.parte }}" }
     steps:
       - uses: actions/checkout@v4

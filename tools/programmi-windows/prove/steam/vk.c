@@ -18,5 +18,10 @@ int wmain(int c, WCHAR **a)
     r = f(NULL, &k, NULL); e = calloc(k + 1, sizeof *e); if (!r) r = f(NULL, &k, e);
     for (i = 0; i < k; i++) { s |= !strcmp(e[i].nome, "VK_KHR_surface"); w |= !strcmp(e[i].nome, "VK_KHR_win32_surface"); }
     printf("esito %d, estensioni %u, VK_KHR_surface %s, VK_KHR_win32_surface %s, disegnatore software %s\n", r, k, s ? "si" : "no", w ? "si" : "no", GetModuleHandleW(L"vk_swiftshader.dll") ? "caricato" : "non caricato");
+    /* e i dispositivi che si vedono, come li chiede un programma di Windows */
+    { typedef void *(WINAPI *Trova)(void *, const char *); typedef INT32 (WINAPI *Crea)(const void *, const void *, void **); typedef INT32 (WINAPI *Schede)(void *, UINT32 *, void **);
+      struct { INT32 tipo; const void *altro; UINT32 modi; const void *app; UINT32 nl; const void *l; UINT32 ne; const void *e; } x = { 1, 0, 0, 0, 0, 0, 0, 0 }; void *h = 0; Trova g = (Trova)(void *)GetProcAddress(m, "vkGetInstanceProcAddr");
+      Crea z = (Crea)(void *)GetProcAddress(m, "vkCreateInstance"); r = z(&x, NULL, &h); k = 0; if (!r) { Schede y = (Schede)g(h, "vkEnumeratePhysicalDevices"); r = y(h, &k, NULL); }
+      printf("schede Vulkan: esito %d, %u\n", r, k); }
     return !(s && w);
 }

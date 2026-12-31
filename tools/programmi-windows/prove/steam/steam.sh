@@ -1,7 +1,8 @@
 #!/bin/bash
 # Steam per Windows dentro l'app: lo carica prove/prova.sh con ALTRE_PROVE, gruppo «steam_app». STEAM_SETUP: l'installatore, scaricato da Valve nella
 # stessa corsa. PARTE: com-e (l'app così com'è) | corretta (l'app con i sorgenti di adesso, Mac in italiano) |
-# grafica (solo Steam avviato in modi diversi: perché il disegno senza scheda grafica riparte tante volte). I giri di prima sono nella storia del ramo.
+# vulkan (solo aperture, alternate: con e senza il Vulkan che Steam porta con sé) | primi (sei installazioni da capo, con e senza l'impostazione dell'app) |
+# robusta (non è Steam: il gruppo «robusta» di prova.sh con i sorgenti di adesso, e il Vulkan del nostro motore). I giri di prima sono nella storia del ramo.
 # Ci si ferma alla pagina di accesso: nessun account, nessuna casella riempita. Di Steam non esce niente: numeri, nomi e foto cifrate.
 S="$(dirname "${BASH_SOURCE[0]}")"; GI="$B/Giochi"; ST="$GI/drive_c/Program Files (x86)/Steam"; W='C:\Program Files (x86)\Steam\steam.exe'
 giochi_qui() { WINEPREFIX="$GI" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d' "$APP/Contents/Resources/motore/bin/wine" "$@" 2> /dev/null < /dev/null; }
@@ -51,21 +52,23 @@ dove_ferma() { # che cosa fanno i processi di Steam: i fili e le funzioni in cui
 righe_wine() { grep -aE 'err:|fixme:|warn:' "$T/variante.log" | sed -E 's/0x[0-9a-fA-F]+/0x/g; s/[0-9A-F]{8,}/N/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -14; }
 prova_varianti() { # lo stesso Steam avviato in modi diversi, ognuno da zero
   segui_pagine_steam || return; sleep 25; ferma_giochi; chiudi_app; echo "impostazioni di Steam nel registro:"; giochi_qui reg query 'HKCU\Software\Valve\Steam' | tr -d '\r' | grep REG_ | awk '{print $1, $2, ($2 == "REG_DWORD" ? $3 : "")}' | tr '\n' ';'; echo
-  DB=err+all,fixme-all; local c='C:\Program Files (x86)\Steam\bin\cef\cef.win64' i; giochi_qui reg add "$CH" /v GPUAccelWebViewsV3 /t REG_DWORD /d 0 /f > /dev/null
-  echo "Vulkan portato da Steam: $(cd "$ST/bin/cef/cef.win64" && find . -iname '*vulkan*' -o -iname '*swiftshader*' | tr '\n' ' ')"; echo "livello dei programmi: $(giochi_qui whoami /groups | tr -d '\r' | grep -oE 'S-1-16-[0-9]+|S-1-5-32-544' | sort -u | tr '\n' ' ')"
-  export VK_LOADER_DEBUG=all; DB=err+all,fixme-all,warn+debugstr; variante parla; unset VK_LOADER_DEBUG; DB=err+all,fixme-all
-  echo "-- caricatore di Vulkan"; grep -aiE 'elevated|VK_ICD|VK_DRIVER|icd|swiftshader|manifest|surface' "$T/variante.log" | sed -E 's/^[0-9a-f.:]+//; s/0x[0-9a-fA-F]+/0x/g; s/[0-9A-F]{8,}/N/g' | cut -c1-230 | sort | uniq -c | sort -rn | head -40
-  for i in 1 2 3; do
-    giochi_qui reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$c\\vk_swiftshader_icd.json" /t REG_DWORD /d 0 /f > /dev/null; GUARDA=1 variante "vulkan-$i"
-    giochi_qui reg delete 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /f > /dev/null; variante "registro-$i"
+  local i; DB=err+all,fixme-all,+loaddll
+  for i in 1 2 3 4; do
+    accelerate 0; vulkan_suo no; variante "spenta-$i"; quale_vulkan
+    vulkan_suo si; GUARDA=1 variante "spenta-vulkan-$i"; quale_vulkan
+    accelerate 1; GUARDA=1 variante "accesa-vulkan-$i"; quale_vulkan
   done; }
+accelerate() { giochi_qui reg add "$CH" /v GPUAccelWebViewsV3 /t REG_DWORD /d "$1" /f > /dev/null; }
+VS='HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides'
+vulkan_suo() { if [ "$1" = si ]; then giochi_qui reg add "$VS" /v vulkan-1 /d native /f > /dev/null; else giochi_qui reg delete "$VS" /f > /dev/null; fi; }
+quale_vulkan() { echo "  caricati: $(grep -aiE 'Loaded.*(vulkan|swiftshader)' "$T/variante.log" | grep -oiE '[a-z0-9_-]*(vulkan|swiftshader)[a-z0-9_-]*\.dll.*: (native|builtin)' | sed 's/" at [0-9A-Fa-f]*//' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; }
 segui_pagine_steam() { # l'installazione, senza misure: serve alle varianti
-  mv "$STEAM_SETUP" "$HOME/Downloads/SteamSetup.exe"; : > "$D"; app; rispondi "ambiente=Giochi"; segna; open "$HOME/Downloads/SteamSetup.exe"; aspetta 420 dopo 'finestra di SteamSetup.exe'
+  cp "$STEAM_SETUP" "$HOME/Downloads/SteamSetup.exe"; : > "$D"; app; rispondi "ambiente=Giochi"; segna; open "$HOME/Downloads/SteamSetup.exe"; aspetta 420 dopo 'finestra di SteamSetup.exe'
   segui_pagine SteamSetup.exe 420 | grep -vE '^(spenta|accesa)\|'; [ "${PIPESTATUS[0]}" = 0 ] || { no "installatore"; return 1; }
   aspetta 600 eval "di_steam | grep -q -- '--type=gpu-process'" || { no "Steam non arriva al suo browser"; return 1; }; ok "Steam installato e aggiornato"; }
 variante() { # nome opzioni...: un avvio, le opzioni che arrivano a steamwebhelper, disegnata sì o no, processore
   local n=$1; shift; sessione "variante: $n"; rm -f "$ST"/logs/cef_log.txt "$ST"/logs/webhelper*.txt; steam_qui "$@"
-  if fino_accesso "$n" 150; then nota "variante $n: disegnata dopo $QUANDO s, $MIS"; veglia "$n" 40; else nota "variante $n: NON disegnata in $QUANDO s, $MIS"; [ -z "${GUARDA:-}" ] || dove_ferma; fi
+  if fino_accesso "$n" 240; then nota "variante $n: disegnata dopo $QUANDO s, $MIS"; veglia "$n" 40; else nota "variante $n: NON disegnata in $QUANDO s, $MIS"; [ -z "${GUARDA:-}" ] || dove_ferma; fi
   echo "  opzioni di steamwebhelper: $(opzioni)"; registri_steam 6; chiudi_steam "$n" || true; ferma_giochi; }
 
 app_nuova() { # i sorgenti di questo ramo dentro la stessa app, con lo stesso motore
@@ -76,11 +79,32 @@ CH='HKCU\Software\Valve\Steam'
 scelta() { giochi_qui reg query "$CH" /v GPUAccelWebViewsV3 | tr -d '\r' | awk '$2 == "REG_DWORD" {print $3}'; }
 ripara_giochi() { ferma_giochi; app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; segna; comando "ripara Giochi"; aspetta 400 dopo 'riparato Giochi|guaio Giochi'; prova "«Ripara» riesce in Giochi" dopo 'riparato Giochi'; sleep 10; chiudi_app; }
 
+# Sei prime volte: ambiente nuovo uguale ogni volta, installatore, aggiornamento, browser di Steam. Con e senza l'impostazione dell'app, alternate
+primi() {
+  local i c t nuovo="$T/Giochi-nuovo" n=0; prova "app con i sorgenti di adesso" app_nuova || return; installa "Installa Prova Gioco.exe" Giochi "Prova Gioco" || { no "ambiente Giochi"; return; }; chiudi_app; ferma_giochi
+  prova "l'impostazione c'è" test "$(scelta)" = 0x0; ferma_giochi; cp -cR "$GI" "$nuovo" || return
+  for i in 1 2 3 4 5 6; do
+    c=con; [ $((i % 2)) = 1 ] || c=senza; sessione "prima volta $i, $c impostazione"; mv "$GI" "$T/usato-$i"; cp -cR "$nuovo" "$GI"; rm -rf "/Applications/Programmi Windows/Steam.app"
+    [ $c = con ] || { giochi_qui reg delete 'HKCU\Software\Valve' /f > /dev/null; ferma_giochi; }; echo "  impostazione: $(scelta)"; ferma_giochi
+    cp "$STEAM_SETUP" "$HOME/Downloads/SteamSetup.exe"; : > "$D"; app; rispondi "ambiente=Giochi" "debug=err+all,fixme-all"; segna; open "$HOME/Downloads/SteamSetup.exe"; aspetta 420 dopo 'finestra di SteamSetup.exe'
+    segui_pagine SteamSetup.exe 420 | grep -E 'FERMO|condizioni|Finish'; [ "${PIPESTATUS[0]}" = 0 ] || { no "prima volta $i: installatore"; chiudi_app; ferma_giochi; continue; }
+    t=$(date +%s); if aspetta 600 eval "di_steam | grep -q steamwebhelper"; then ok "prima volta $i, $c: aggiornato, arriva al suo browser" "$(($(date +%s) - t)) s"
+      if [ $c = con ]; then if fino_accesso "primi-$i" 240; then nota "prima volta $i, $c: pagina di accesso $QUANDO s dopo il browser"; else nota "prima volta $i, $c: NIENTE pagina di accesso in $QUANDO s"; fi; fi
+    else no "prima volta $i, $c: fermo prima del suo browser" "600 s, Steam $(du -sm "$ST" | cut -f1) MB"; misura "primi-$i-fermo"; echo "  $MIS"; foto_pagina "primi-$i-schermo"; cp "$(ls -t "$B/Registri"/*.log | head -1)" "$T/variante.log"; dove_ferma; registri_steam; tail -12 "$ST/logs/bootstrap_log.txt" | sed -E 's#https?://[^ "]*#URL#g' | cut -c1-160; fi
+    prova "prima volta $i: per l'app l'installazione è finita" dopo 'finito SteamSetup.exe'; chiudi_app; ferma_giochi; rm -rf "${T:?}/usato-$i"
+  done; }
+# Il Vulkan del nostro motore: c'è MoltenVK ma non viene trovato? E con la scheda dove il caricatore la cerca?
+vulkan_del_motore() {
+  local m="$APP/Contents/Resources/motore" u; u="$m/lib/wine/x86_64-unix/vulkan/icd.d"; sessione "Vulkan del motore"; ls -l "$m/lib/libMoltenVK.dylib" "$m/share/vulkan/icd.d" | awk '{print $5, $9}'
+  echo "com'è:"; giochi_qui "$N/steam/vk.exe" 'C:\windows\system32' senza-variabile | tr -d '\r'
+  mkdir -p "$u"; sed 's#"../../../lib/libMoltenVK.dylib"#"../../../../libMoltenVK.dylib"#' "$m/share/vulkan/icd.d/MoltenVK_icd.json" > "$u/MoltenVK_icd.json"; grep library_path "$u/MoltenVK_icd.json"; ferma_giochi; echo "con la scheda al posto giusto:"; giochi_qui "$N/steam/vk.exe" 'C:\windows\system32' senza-variabile | tr -d '\r'
+  grep -v portability "$u/MoltenVK_icd.json" | sed 's/"1.4.0",/"1.4.0"/' > "$T/icd.json"; cp "$T/icd.json" "$u/MoltenVK_icd.json"; ferma_giochi; echo "e senza chiedere il permesso per i driver parziali:"; giochi_qui "$N/steam/vk.exe" 'C:\windows\system32' senza-variabile | tr -d '\r'; ferma_giochi; }
+
 steam_app() {
   local t i a t_inst x=SteamSetup.exe
   clang -arch x86_64 -fobjc-arc -O2 -Wno-deprecated-declarations -o "$T/vista" "$S/vista.m" -framework Cocoa -framework Metal -framework Vision || { no "vista"; return; }; . "$S/pagine.sh"
   nota "schede con Metal di questo Mac: $(v metal x | tr '\n' ' ')"; echo "schermo: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Chipset' | tr -s ' ' | tr '\n' ' ')"
-  if [ "$PARTE" = grafica ]; then prova_varianti; return; fi
+  case "$PARTE" in vulkan) prova_varianti; return ;; primi) primi; return ;; robusta) prova "app con i sorgenti di adesso" app_nuova || return; robusta; chiudi_app; spegni; vulkan_del_motore; return ;; esac
   if [ "$PARTE" = corretta ]; then
     defaults write -g AppleLanguages -array it-IT; defaults write -g AppleLocale it_IT; prova "app con i sorgenti di adesso" app_nuova
     sessione "un installatore nostro che alla fine apre il programma"; prova "l'app dice che ha finito, con il programma aperto" installa "Installa Prova Aperta.exe" Giochi "Prova Aperta" 240; prova "e il programma è rimasto aperto" vede ff00ff; ferma_giochi; chiudi_app
