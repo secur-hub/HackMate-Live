@@ -67,6 +67,27 @@ volta all'avvio, niente Lilu/WhateverGreen.
   mette una volta all'avvio; farlo di nuovo da fuori, mentre il driver usa lo stesso canale AUX, rischia di rovinare le sue
   transazioni. Sul NUC il convertitore resta in PCON finché è alimentato (lo schermo non lampeggia mai): non è la prima pista.
 
+## Il driver CFL di Tahoe 25G342 dentro la collezione (parte `nucfb`, run 52996118726 e 53001425327)
+
+`fb-nuc.py analizza` mette accanto il driver del KDK (con i simboli; scaricato e cancellato nella macchina della prova) e la
+collezione della chiavetta 1.13 (voce `cfl_base_no_intera_reteanawifi_audio-ioaudiohda`). Il driver è quello del KDK con i
+contatori di copertura (`inc qword [rip+…]` dappertutto, segmento `__LLVM_COV`); il codice sta in `__TEXT` (niente
+`__TEXT_EXEC`); i byte della collezione sono quelli del KDK tranne gli indirizzi collegati.
+
+- `AppleIntelFramebuffer::getDisplayStatus(AppleIntelDisplayPath*)`: 590 byte, **un solo ritorno**; il risultato sta in r15d
+  (1 acceso, 0 spento con `IsHPDLow` o un errore, 2 con `GetDPSinkCount` = convertitore senza monitor) e finisce con
+  `mov eax, r15d; add rsp, 0x18; pop …; ret`. Prima del ritorno il driver scrive nel suo registro il valore vero. La chiamano 7
+  posti: `doSetPowerState`, `enableController`, `getDisplayStatus(AppleIntelFramebuffer*)`, `GetPortStatus` (AGDC) e altri.
+  Nessun puntatore a lei nei dati (non è virtuale). Firma di 24 byte unica in tutta la collezione:
+  `55 48 89 e5 41 57 41 56 53 48 83 ec 18 48 ff 05 .. .. .. .. 49 89 f6 48 89 fb`.
+- `RegisterAGDCCallback(AGDCRegisterLinkControl_t*)`: 36 byte, salva il callback in controller+0x39c0/+0x39c8 e risponde 0;
+  la chiama solo `IntelFBClientControl::doAttribute` (la richiesta 0x923 non è un confronto diretto: passa per gli
+  intervalli e `vendor_doDeviceAttribute`).
+- Testi del driver: «[AGDC] AGDC not registered. Unmanaged display», «Link training failed - notifying AGDC to take display
+  offline», «Too many link integrity failures - notifying AGDC to take display offline», e due proprietà che il driver legge da
+  solo: `AAPL0%d,no-hotplug-interrupt` e `AAPL0%d,no-hotplug-support` (per framebuffer).
+- `getPlatformID`: i byte di chiavetta-intel.sh ci sono una volta. Spazio libero in fondo a `__TEXT` (dopo `__eh_frame`): 3504 byte.
+
 ## Le varianti (tools/ricerca-igpu/a53/fb-nuc.py), spente di base
 
 DA COMPLETARE CON I RISULTATI DELLE PROVE

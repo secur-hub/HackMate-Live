@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
 """A53: il driver dello schermo CFL di Tahoe (25G342) nella collezione dei driver del NUC8 BE, e le varianti da provare.
 
-Le configurazioni pubbliche dei NUC8 con OpenCore usano WhateverGreen (Lilu) per tre cose che sotto Anathema non ci sono:
-force-online (igfxonln=1), disable-agdc (igfxagdc=0) e una piattaforma da NUC (0x3EA50004 o 0x3EA50009). Qui si fanno
-le stesse cose cambiando pochi byte del driver dentro la collezione (\\anathema\\xkc.bin), come fa attesa_grafica.py per
+Le configurazioni pubbliche dei NUC8 con OpenCore usano WhateverGreen (Lilu) per cose che sotto Anathema non ci sono:
+force-online (igfxonln=1), disable-agdc (igfxagdc=0) e una piattaforma da NUC (0x3EA50004 o 0x3EA50009). Qui si fanno le
+due che servono cambiando pochi byte del driver dentro la collezione (\\anathema\\xkc.bin), come fa attesa_grafica.py per
 l'attesa della grafica: niente da compilare, niente da scaricare sul PC, e si torna indietro rimettendo i byte di Apple.
+disable-agdc non serve: sotto Anathema AppleGraphicsDevicePolicy non c'è e nessuno si registra («AGDC not registered»).
 
   fb-nuc.py analizza KEXT XKC        (solo nelle prove) il driver del KDK, con i simboli, messo accanto alla collezione:
-                                     dove stanno le funzioni, chi le chiama, firme dei byte e spazio libero. Solo testo.
+                                     dove stanno le funzioni, chi le chiama, firme dei byte. Solo testo.
   fb-nuc.py stato XKC                quali varianti ci sono nella collezione
-  fb-nuc.py metti VARIANTI XKC       VARIANTI separate da virgole: online, agdc, p3ea50004, p3ea50009 (o «nessuna»);
+  fb-nuc.py metti VARIANTI XKC       VARIANTI separate da virgole: online, p3ea50004, p3ea50009 (o «nessuna» = come Apple);
                                      scrive solo i byte cambiati, al loro posto nel file
   fb-nuc.py immagine stato|metti VARIANTI|togli IMMAGINE    lo stesso dentro una chiavetta o una partizione EFI (mtools)
 
-Le varianti (ognuna vale da sola; «metti» parte sempre dai byte di Apple, quindi «metti online» toglie le altre):
+Le varianti («metti» parte sempre dai byte di Apple, quindi «metti online» toglie le altre):
   online     come force-online di WhateverGreen: AppleIntelFramebuffer::getDisplayStatus risponde «acceso» (1) anche quando
-             il driver direbbe spento (0) o convertitore senza monitor (2). La funzione di Apple gira comunque: all'inizio
-             un salto porta a un pezzetto scritto nello spazio vuoto in fondo al codice del driver, che la chiama e poi
-             cambia la risposta.
-  agdc       come disable-agdc: IntelFBClientControl::doAttribute rifiuta la richiesta 0x923 (registrazione di AGDC)
-             con kIOReturnUnsupported. Sotto Anathema di solito non serve: AppleGraphicsDevicePolicy non c'è.
+             il driver direbbe spento (0) o convertitore senza monitor (2). La funzione di Apple fa tutto come prima (anche la
+             riga nel suo registro con il valore vero); cambia solo l'ultima istruzione prima del ritorno, «mov eax, r15d»,
+             che diventa «push 1; pop rax» (3 byte). Come WhateverGreen senza force-online-framebuffers: vale per tutte le uscite.
   p3ea50004, p3ea50009   la piattaforma predefinita del driver (getPlatformID) come nelle configurazioni dei NUC8.
 Uscita 0 a posto; 4 i byte non sono quelli attesi (non si scrive niente); 1 errore.
 """
@@ -30,6 +29,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 KEXT = "com.apple.driver.AppleIntelCFLGraphicsFramebuffer"
 XKC = "::/anathema/xkc.bin"
@@ -109,100 +109,27 @@ def firma_cerca(xkc: bytes, firma: str, inizio: int, fine: int) -> list[int]:
 
 
 # --- le varianti --------------------------------------------------------------------------------------------------------
-def _spazio(xkc: bytes, base: int, inizio: int, fine: int, serve: int):
-    """posto libero (zeri) in fondo al segmento eseguibile del driver, dentro la sua grandezza in memoria"""
-    segs, _ = segmenti(xkc, inizio)
-    va, vs, _, _ = segs["__TEXT_EXEC"] if "__TEXT_EXEC" in segs else segs["__TEXT"]      # 25G342: il codice sta in __TEXT
-    f0, f1 = TESTA + va - base, TESTA + va - base + vs
-    if not inizio <= f0 < f1 <= fine:
-        raise ValueError("segmento eseguibile fuori dal driver")
-    k = f1
-    while k > f0 and xkc[k - 1] == 0:
-        k -= 1
-    k = (k + 15) & ~15
-    if f1 - k < serve + 16:
-        raise ValueError(f"poco spazio in fondo al codice: {f1 - k} byte")
-    return k + 16, f1                                # 16 zeri di margine dopo il codice
-
-
-TROVA_CAVE = b"\x48\x83\xec\x08\xe8"       # inizio del pezzetto di «online»: sub rsp,8; call
-
-
-def _trova_online(xkc: bytes, firma: str, inizio: int, fine: int) -> list[int]:
-    """dove sta getDisplayStatus, con i byte di Apple o già con il salto al pezzetto (i primi 5-8 byte cambiati)"""
+def _online(xkc: bytearray, inizio: int, fine: int, firma: str, mettere: bool) -> str:
+    """force-online: il «mov eax, r15d» prima dell'unico ritorno di getDisplayStatus diventa «push 1; pop rax»"""
     posti = firma_cerca(xkc, firma, inizio, fine)
-    parti = firma.split()
-    for n in range(5, 9):
-        posti += firma_cerca(xkc, " ".join(["e9", "..", "..", "..", ".."] + ["90"] * (n - 5) + parti[n:]), inizio, fine)
-    return sorted(set(posti))
-
-
-def _online(xkc: bytearray, base: int, inizio: int, fine: int, firma: str, mettere: bool) -> str:
-    posti = _trova_online(xkc, firma, inizio, fine)
     if len(posti) != 1:
         return f"firma di getDisplayStatus trovata {len(posti)} volte"
     f = posti[0]
     zona = bytes(xkc[f:f + LUNGA["getDisplayStatus"]])
     apple, nostra = zona.count(FINE_APPLE), zona.count(FINE_NOSTRA)
-    if nostra == 1 and apple == 0:                   # già corretta con la fine cambiata
+    if (apple, nostra) == (0, 1):
         if mettere:
             return "già"
         i = f + zona.find(FINE_NOSTRA)
         xkc[i:i + len(FINE_APPLE)] = FINE_APPLE
         return "tolta"
-    if mettere and apple == 1 and xkc[f] != 0xE9:    # la strada semplice: tre byte
-        i = f + zona.find(FINE_APPLE)
-        xkc[i:i + len(FINE_NOSTRA)] = FINE_NOSTRA
-        return f"messa (risposta 1 alla fine della funzione, a +{i - f:#x})"
-    if xkc[f] == 0xE9:                               # già corretta: salto verso il pezzetto
-        c = f + 5 + struct.unpack_from("<i", xkc, f + 1)[0]
-        if xkc[c:c + 5] != TROVA_CAVE:
-            return "getDisplayStatus comincia con un salto che non è nostro"
-        if mettere:
-            return "già"
-        n = xkc[c + 0x20]                            # quanti byte spostati
-        xkc[f:f + n] = xkc[c + 0x21:c + 0x21 + n]
-        xkc[c:c + 0x40] = bytes(0x40)
-        return "tolta"
+    if (apple, nostra) != (1, 0):
+        return f"fine di getDisplayStatus inattesa ({apple} di Apple, {nostra} nostre)"
     if not mettere:
         return "non c'è"
-    # i primi byte, a istruzioni intere: push rbp (55), mov rbp,rsp (48 89 e5), push r15..r12 (41 57..41 54), push rbx (53)
-    n, i = 0, f
-    while n < 5:
-        if xkc[i] in (0x55, 0x53):
-            l = 1
-        elif xkc[i:i + 3] == b"\x48\x89\xe5":
-            l = 3
-        elif xkc[i] == 0x41 and 0x50 <= xkc[i + 1] <= 0x57:
-            l = 2
-        else:
-            return f"inizio di getDisplayStatus inatteso ({xkc[f:f + 8].hex()})"
-        n, i = n + l, i + l
-    c, _ = _spazio(xkc, base, inizio, fine, 0x40)
-    va = lambda off: off - TESTA + base      # noqa: E731
-    # pezzetto: sub rsp,8; call corpo; add rsp,8; cmp eax,1; je fine; mov eax,1; fine: ret   (0x18 byte)
-    p = bytearray(b"\x48\x83\xec\x08\xe8\0\0\0\0\x48\x83\xc4\x08\x83\xf8\x01\x74\x05\xb8\x01\0\0\0\xc3")
-    corpo = c + 0x30
-    struct.pack_into("<i", p, 5, corpo - (c + 9))
-    pezzo = bytearray(0x40)
-    pezzo[0:len(p)] = p
-    pezzo[0x20] = n                                  # i byte spostati, anche come copia per «togli»
-    pezzo[0x21:0x21 + n] = xkc[f:f + n]
-    # corpo (a +0x30): i byte spostati, poi jmp all'istruzione dopo di loro nella funzione di Apple
-    pezzo[0x30:0x30 + n] = xkc[f:f + n]
-    pezzo[0x30 + n] = 0xE9
-    struct.pack_into("<i", pezzo, 0x30 + n + 1, (f + n) - (corpo + n + 5))
-    if 0x30 + n + 5 > 0x40 or 0x21 + n > 0x30:
-        return "troppi byte da spostare"
-    xkc[c:c + 0x40] = pezzo
-    salto = b"\xe9" + struct.pack("<i", c - (f + 5))
-    xkc[f:f + n] = salto + b"\x90" * (n - 5)
-    return f"messa (pezzetto a {va(c):#x}, {n} byte spostati)"
-
-
-def _agdc(xkc: bytearray, inizio: int, fine: int, firma: str, mettere: bool) -> str:
-    """nella firma di doAttribute il punto «cmp …, 0x923; jne» diventa un ritorno kIOReturnUnsupported"""
-    return "da fare dopo l'analisi" if firma else "firma sconosciuta"
+    i = f + zona.find(FINE_APPLE)
+    xkc[i:i + len(FINE_NOSTRA)] = FINE_NOSTRA
+    return f"messa (risposta 1 alla fine della funzione, a +{i - f:#x})"
 
 
 def applica(xkc: bytes, varianti: list[str]) -> tuple[bytes, list[str]]:
@@ -212,7 +139,10 @@ def applica(xkc: bytes, varianti: list[str]) -> tuple[bytes, list[str]]:
     note = []
     # prima tutto com'era
     if FIRME["getDisplayStatus"]:
-        note.append("online: " + _online(d, base, inizio, fine, FIRME["getDisplayStatus"], False))
+        r = _online(d, inizio, fine, FIRME["getDisplayStatus"], False)
+        if r.startswith(("firma", "fine")):
+            raise ValueError("online: " + r)
+        note.append("online: " + r)
     for v in ("p3ea50004", "p3ea50009"):
         vecchio = b"\xb8" + struct.pack("<I", PIATTAFORME[v]) + PIATTAFORMA[5:]
         i = d.find(vecchio, inizio, fine)
@@ -223,12 +153,10 @@ def applica(xkc: bytes, varianti: list[str]) -> tuple[bytes, list[str]]:
         if v == "online":
             if not FIRME["getDisplayStatus"]:
                 raise ValueError("online: firma di getDisplayStatus sconosciuta")
-            r = _online(d, base, inizio, fine, FIRME["getDisplayStatus"], True)
+            r = _online(d, inizio, fine, FIRME["getDisplayStatus"], True)
             if not r.startswith("messa"):
                 raise ValueError("online: " + r)
             note.append("online: " + r)
-        elif v == "agdc":
-            raise ValueError("agdc: " + _agdc(d, inizio, fine, FIRME["doAttribute"], True))
         elif v in PIATTAFORME:
             posti = [m.start() for m in re.finditer(re.escape(PIATTAFORMA), bytes(d[inizio:fine]))]
             if len(posti) != 1:
@@ -248,9 +176,8 @@ def stato(xkc: bytes) -> str:
         return f"sconosciuta ({e})"
     out = []
     if FIRME["getDisplayStatus"]:
-        posti = _trova_online(xkc, FIRME["getDisplayStatus"], inizio, fine)
-        if len(posti) == 1 and (xkc[posti[0]] == 0xE9 or
-                                xkc[posti[0]:posti[0] + LUNGA["getDisplayStatus"]].count(FINE_NOSTRA) == 1):
+        posti = firma_cerca(xkc, FIRME["getDisplayStatus"], inizio, fine)
+        if len(posti) == 1 and xkc[posti[0]:posti[0] + LUNGA["getDisplayStatus"]].count(FINE_NOSTRA) == 1:
             out.append("online")
         elif len(posti) != 1:
             out.append(f"online?({len(posti)})")
@@ -267,8 +194,8 @@ def analizza(kext_path: str, xkc_path: str) -> int:
     import bisect
     import capstone
     from capstone import x86 as X
-    k = open(kext_path, "rb").read()
-    xkc = open(xkc_path, "rb").read()
+    k = Path(kext_path).read_bytes()
+    xkc = Path(xkc_path).read_bytes()
     base, inizio, fine = kext_nella_collezione(xkc)
     ksegs, ksez = segmenti(k)
     csegs, csez = segmenti(xkc, inizio)
@@ -396,12 +323,6 @@ def analizza(kext_path: str, xkc_path: str) -> int:
     print("\n== sezioni del driver nella collezione")
     for sg, nm, a, n, o in csez:
         print(f"   {sg},{nm}: {a:#x}+{n:#x} (fine {a + n:#x})")
-    print("\n== spazio libero in fondo al segmento eseguibile")
-    try:
-        c, f1 = _spazio(xkc, base, inizio, fine, 0x40)
-        print(f"   pezzetto possibile a {c - TESTA + base:#x}, fine del segmento {f1 - TESTA + base:#x} ({f1 - c} byte)")
-    except ValueError as e:
-        print(f"   {e}")
     print("\n== testi del driver con AGDC, online, hotplug (fino a 60)")
     for m in list(re.finditer(rb"[\x20-\x7e]{6,}", xkc[inizio:fine])):
         t = m.group().decode()
@@ -423,11 +344,8 @@ def analizza(kext_path: str, xkc_path: str) -> int:
             nuovo, note = applica(xkc, ["online"])
             back, _ = applica(nuovo, [])
             print(f"   online (firma 24 di questa prova): {note}; stato dopo: {stato(nuovo)}; tolta = come Apple: {back == xkc}")
-            c = cva_off(cv)
-            print("   inizio della funzione dopo: " + "; ".join(f"{i.mnemonic} {i.op_str}" for i in list(cs.disasm(nuovo[c:c + 16], cv))[:3]))
-            dst = cv + 5 + struct.unpack_from("<i", nuovo, c + 1)[0]
-            print("   pezzetto: " + "; ".join(f"{i.mnemonic} {i.op_str}" for i in cs.disasm(nuovo[cva_off(dst):cva_off(dst) + 0x18], dst)))
-            print("   corpo: " + "; ".join(f"{i.mnemonic} {i.op_str}" for i in cs.disasm(nuovo[cva_off(dst) + 0x30:cva_off(dst) + 0x40], dst + 0x30))[:300])
+            c = cva_off(cv) + nuovo[cva_off(cv):cva_off(cv) + lung].find(FINE_NOSTRA)
+            print("   fine della funzione dopo: " + "; ".join(f"{i.mnemonic} {i.op_str}" for i in cs.disasm(nuovo[c:c + 14], c)))
         except ValueError as e:
             print(f"   online: {e}")
     return 0
@@ -455,8 +373,9 @@ def sul_posto(path: str, prima: bytes, dopo: bytes) -> None:
             fh.write(dopo[a:b])
         fh.flush()
         os.fsync(fh.fileno())
-    if open(path, "rb").read() != dopo:
-        raise OSError("xkc.bin riletta diversa da quella scritta")
+    with open(path, "rb") as fh:
+        if fh.read() != dopo:
+            raise OSError("xkc.bin riletta diversa da quella scritta")
 
 
 # --- immagine (mtools) ---------------------------------------------------------------------------------------------------
@@ -481,10 +400,10 @@ def main(argv: list[str]) -> int:
         if argv[:1] == ["analizza"] and len(argv) == 3:
             return analizza(argv[1], argv[2])
         if argv[:1] == ["stato"] and len(argv) == 2:
-            print(stato(open(argv[1], "rb").read()))
+            print(stato(Path(argv[1]).read_bytes()))
             return 0
         if argv[:1] == ["metti"] and len(argv) == 3:
-            d = open(argv[2], "rb").read()
+            d = Path(argv[2]).read_bytes()
             nuovo, note = applica(d, argv[1].split(","))
             sul_posto(argv[2], d, nuovo)
             print("; ".join(note) or "com'era", "->", stato(nuovo))
