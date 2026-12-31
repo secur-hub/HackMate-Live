@@ -49,8 +49,9 @@ installa_vero() { # x: il file che si apre con l'app
   l="Z:$(echo "$s" | tr / '\\')"; sed '/<!--/,/-->/d' "$OFFICE_XML" > "$T/prova.xml"
   if [ "$PARTE" = rete ]; then sed 's/ SourcePath="@QUI@"//' "$T/prova.xml"; else sed "s|@QUI@|${l//\\/\\\\}|" "$T/prova.xml"; fi > "$s/prova.xml"; grep '<Add' "$s/prova.xml"
   echo "file già sul disco: $(du -sm "$s" | cut -f1) MB; liberi: $(liberi) MB"; prova "nessun ambiente prima" test ! -e "$B/Programmi"
-  : > "$D"; app; risp "ambiente=Programmi" "liberi=9000000000" "spazio=Annulla"; segna; open "$s/setup.exe"
+  : > "$D"; app; risp "ambiente=Programmi" "liberi=7000000000" "spazio=Annulla"; segna; open "$s/setup.exe"
   prova "il setup.exe di Microsoft è riconosciuto: con poco spazio lo dice" aspetta 60 dopo 'risposta spazio: Annulla'; sleep 3
+  dopo "risposta spazio: Annulla" || return     # il setup sarebbe partito da solo: inutile andare avanti
   risp "ambiente=Programmi"; liberi > "$T/liberi.txt"; ( while sleep 2; do liberi >> "$T/liberi.txt"; done ) & min=$!
   segna; t=$(date +%s); open "$s/$x"
   while ! dopo "finito $x" && [ $i -lt "$([ "${PROVA_GENERALE:-}" = si ] && echo 400 || echo 4200)" ]; do

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Outlook classico dentro l'app: gruppo «outlook» di prove/prova.sh (lo carica ALTRE_PROVE), dal giro prova-programmi-outlook.yml.
 # Installa Office con anche Outlook, poi: senza posta, con il profilo vuoto di /PIM, e con una casella inventata su un server che gira nello
-# stesso Mac (server.sh). Nessun account vero. Le pagine che non si conoscono si fotografano e non si toccano. Tutto questo sta solo nella prova.
+# stesso Mac (server.sh). Nessun account vero. Se la finestra resta ferma si legge chi aspetta. Le pagine che non si conoscono si fotografano e non si toccano. Tutto questo sta solo nella prova.
 K="$(cd "$(dirname "$ALTRE_PROVE")" && pwd)"; NP=${POSTA_EXE:?}; PO="$RUNNER_TEMP/posta"; OL='C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE'
 nome_di() { case $1 in Word) echo WINWORD ;; Excel) echo EXCEL ;; Outlook) echo OUTLOOK ;; *) echo POWERPNT ;; esac; }
 classe_di() { case $1 in Word) echo OpusApp ;; Excel) echo XLMAIN ;; Outlook) echo rctrl_renwnd32 ;; *) echo PPTFrameClass ;; esac; }
