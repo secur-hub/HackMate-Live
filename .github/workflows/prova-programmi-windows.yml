@@ -5,7 +5,7 @@ name: prova-programmi-windows
 # Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
 on:
   push:
-    branches: [prova/programmi-windows, prova/f32b, prova/f32f, prova/f38, prova/f39]
+    branches: [prova/programmi-windows, prova/f32b, prova/f32f, prova/f38, prova/f39, prova/f40d]
     paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
 
 permissions:
@@ -19,8 +19,8 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52749995713"         # wine-unito, commit 4146096, con finally-una-volta (LibreOffice)
-  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+  UNITO_DA: "52876699677"         # wine-unito di prova/f40d (440383e+0ea7741): come 52749995713 più servizi-dopo e cache-certificati, spente di base
+  UNITO_SHA: "e45cfc8a066736f2f8fd4f9248a35c0ed5692c1e420618f9fbefc1c84c1882ea"
 
 jobs:
   controlli:        # tutto quello che si può controllare senza un Mac
