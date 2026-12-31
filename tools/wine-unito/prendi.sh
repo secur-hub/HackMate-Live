@@ -13,4 +13,8 @@ for x in $OFFICE:tools/office-patch $MINORI:tools/office-minori $FINESTRE:tools/
     for i in 1 2 3; do git fetch -q --depth 1 origin "${x%%:*}" && break; sleep 10; done
     IFS=: read -r c p d <<< "$x"; git archive "$c" "$p" | tar x -C "$1/${d:-.}" --strip-components=1      # gli ultimi due stanno a parte, in d2d1
 done
+# il motore ha anche una cartella che nel Wine di Gcenx non c'è, quella con la scheda di MoltenVK: va creata
+python3 - "$1/wine-finestre/motore.sh" <<'P'
+import sys; p = sys.argv[1]; s = open(p).read(); a = 'cp "$p/$f" "$m/$f.nuovo"'; assert s.count(a) == 1; open(p, "w").write(s.replace(a, 'mkdir -p "$m/${f%/*}"; ' + a))
+P
 ls "$1"; ls "$1"/office-{patch,minori}/patches/* | wc -l
