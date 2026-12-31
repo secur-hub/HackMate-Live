@@ -18,6 +18,8 @@ Un prefisso si può copiare e dare a un altro utente: Wine crea le sue cartelle 
 WINEMSYNC=1 accende la sincronizzazione veloce.
 WINE_SERVIZI_DOPO=1 fa partire i programmi prima quando Wine è spento: i servizi di Windows (registro eventi, plugplay,
 lsass, quelli dei programmi installati) si avviano subito dopo, invece che prima; i driver restano prima. Senza la variabile come sempre.
+WINE_CACHE_CERTIFICATI=1 tiene in cache i certificati scaricati per controllare le firme anche quando il sito non dice fino a
+quando valgono (un giorno, o il max-age del sito): non si riscaricano a ogni avvio. Senza la variabile come sempre.
 Le attività pianificate partono da sole mentre Wine è acceso, e Wine resta acceso finché lavorano; quelle che vogliono la rete
 non partono se non c'è. Se nel Mac non c'è nessuna stampante c'è «PDF (Wine)», che scrive un PDF in Documenti; sparisce appena ce n'è una vera.
 

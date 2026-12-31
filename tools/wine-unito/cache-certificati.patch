@@ -1,0 +1,67 @@
+Titolo:  cache-certificati
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Chi controlla la firma di un programma (Notepad++, gli installatori, Office) spesso deve scaricare un certificato intermedio
+  dal sito dell'autorità (per esempio http://secure.globalsign.com/cacert/...crt). Wine lo teneva nella cache di Internet solo se
+  il sito mandava l'intestazione Expires: molti siti non la mandano, e allora lo scaricava di nuovo a ogni avvio di ogni programma.
+  Con WINE_CACHE_CERTIFICATI=1 lo tiene per il tempo di Cache-Control max-age, o per un giorno, come fa Windows; niente cache
+  se il sito dice no-store o no-cache. Senza la variabile non cambia niente.
+
+--- a/dlls/cryptnet/cryptnet_main.c
++++ b/dlls/cryptnet/cryptnet_main.c
+@@ -706,6 +706,45 @@
+     return ret;
+ }
+ 
++/* With WINE_CACHE_CERTIFICATI=1, an object downloaded without an Expires header (many certificate authorities send
++ * only Cache-Control, or nothing) is kept for its max-age, or for a day, like Windows keeps it in CryptnetUrlCache:
++ * otherwise every program that checks a signature downloads the same certificates again at every start. */
++static BOOL cache_without_expires(HINTERNET hHttp, FILETIME *expires)
++{
++    static int enabled = -1;
++    WCHAR value[512], *p;
++    DWORD len = sizeof(value), index = 0;
++    ULONGLONG seconds = 24 * 60 * 60;
++    ULARGE_INTEGER t;
++
++    if (enabled == -1)
++    {
++        WCHAR on[4];
++        enabled = GetEnvironmentVariableW(L"WINE_CACHE_CERTIFICATI", on, ARRAY_SIZE(on)) == 1 && on[0] == '1';
++    }
++    if (!enabled) return FALSE;
++
++    if (HttpQueryInfoW(hHttp, HTTP_QUERY_CACHE_CONTROL, value, &len, &index))
++    {
++        value[ARRAY_SIZE(value) - 1] = 0;
++        wcslwr(value);
++        if (wcsstr(value, L"no-store") || wcsstr(value, L"no-cache")) return FALSE;
++        if ((p = wcsstr(value, L"max-age=")))
++        {
++            seconds = wcstoul(p + 8, NULL, 10);
++            if (!seconds) return FALSE;
++        }
++    }
++    GetSystemTimeAsFileTime(expires);
++    t.u.LowPart = expires->dwLowDateTime;
++    t.u.HighPart = expires->dwHighDateTime;
++    t.QuadPart += seconds * 10000000;
++    expires->dwLowDateTime = t.u.LowPart;
++    expires->dwHighDateTime = t.u.HighPart;
++    TRACE("no Expires header, kept for %I64u seconds\n", seconds);
++    return TRUE;
++}
++
+ /* Finds the object specified by pszURL in the cache.  If it's not found,
+  * creates a new cache entry for the object and writes the object to it.
+  * Sets the expiration time of the cache entry to expires.
+@@ -942,6 +981,8 @@
+                         if (HttpQueryInfoW(hHttp, HTTP_QUERY_EXPIRES | HTTP_QUERY_FLAG_SYSTEMTIME,
+                                     &st, &len, NULL) && SystemTimeToFileTime(&st, &ft))
+                             CRYPT_CacheURL(pszURL, pObject, dwRetrievalFlags, ft);
++                        else if (cache_without_expires(hHttp, &ft))
++                            CRYPT_CacheURL(pszURL, pObject, dwRetrievalFlags, ft);
+                     }
+                     InternetCloseHandle(hHttp);
+                 }

@@ -27,7 +27,7 @@ FUORI="  "
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
          "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch \
          "$altri"/wine-finestre/riaggancio/riaggancio-{win32u,winemac}.patch "$altri/disegno-wined3d/wined3d-misura-prima-della-copia.patch" "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
-         "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch" "$qui/finally-una-volta.patch" "$qui/servizi-dopo.patch" \
+         "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch" "$qui/finally-una-volta.patch" "$qui/servizi-dopo.patch" "$qui/cache-certificati.patch" \
          "$altri"/d2d1/office-patch/patches/58-d2d1-shader-condivisi.patch "$altri"/d2d1/office-installa/59-d2d1-curve-coincidenti.patch "$altri"/d2d1/office-patch/patches/60-d2d1-shader-piccoli.patch; do
     case "$FUORI" in *" $(basename "$p") "*) echo "lasciata fuori: $(basename "$p")"; continue;; esac
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
@@ -40,7 +40,7 @@ UNIX="dlls/ntdll/ntdll.so dlls/win32u/win32u.so dlls/dnsapi/dnsapi.so dlls/winem
 # Le librerie Windows toccate dalle correzioni; le msvcr hanno lo stesso sorgente di msvcrt, quindi la stessa correzione.
 LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices
  mfsensorgroup wintrust twinapi.appcore kerberos taskschd schedsvc ncrypt ntdll msvcrt ucrtbase xmllite msxml3 ntoskrnl.exe msvcr80 msvcr90 msvcr100 msvcr110 msvcr120
- crtdll msvcr70 msvcr71 msvcrtd services.exe slc wintypes windowscodecs localspl winspool.drv wineps.drv dnsapi wineboot.exe"
+ crtdll msvcr70 msvcr71 msvcrtd services.exe cryptnet slc wintypes windowscodecs localspl winspool.drv wineps.drv dnsapi wineboot.exe"
 case " $cambiati " in *" wow64cpu "*) LIB+=" wow64cpu";; esac     # solo con la 57
 OFFICE="d3d11 d3d10core dxgi wined3d"
 for d in $cambiati; do case " $(echo $LIB $OFFICE) win32u winemac.drv " in *" $d "*) ;; *) echo "::error::$d cambia ma non si compila"; exit 1;; esac; done
