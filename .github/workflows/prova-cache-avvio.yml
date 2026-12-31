@@ -7,6 +7,7 @@ name: prova-cache-avvio
 # Nessun componente di Microsoft (Paint.NET ha il suo .NET dentro). Nel messaggio del commit:
 #   «solo intel»      niente Mac con Apple Silicon;   «solo rosetta»  solo il Mac con Apple Silicon
 #   «cache caratteri» accende la cache dei caratteri del motore (WINE_CACHE_CARATTERI=1; serve un motore che la abbia)
+#   «cache separate» Paint.NET portatile, LibreOffice e 7-Zip senza cache, solo caratteri, solo certificati
 #   «niente misure»   nessun Mac (solo per un cambio degli script)
 #   «confronto cache» ogni misura senza e con la cache dei caratteri, una dopo l'altra;   «senza diagnosi» salta caratteri, file letti e registro
 #   «motore XXXX»     usa il motore wine-unito del giro XXXX invece di MOTORE_DA
@@ -47,9 +48,10 @@ jobs:
           bash unito/monta.sh pieno/motore; echo "wine-11.23 unito del giro ${m:-$MOTORE_DA}" > pieno/motore/versione.txt
       - name: Misure
         env:
-          CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'confronto cache') && 'confronto' || (contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '') }}"
+          CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'separate' || (contains(github.event.head_commit.message, 'confronto cache') && 'confronto' || (contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '')) }}"
+          PROGRAMMI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'paintnetp libreoffice 7zip' || 'notepad notepadpp 7zip sumatra libreoffice' }}"
           DIAGNOSI: "${{ contains(github.event.head_commit.message, 'senza diagnosi') && 'no' || 'si' }}"
-          MODI: "${{ contains(github.event.head_commit.message, 'confronto cache') && 'spento purge acceso' || 'spento purge acceso anticipato' }}"
+          MODI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'spento acceso' || (contains(github.event.head_commit.message, 'confronto cache') && 'spento purge acceso' || 'spento purge acceso anticipato') }}"
         run: bash tools/cache-avvio/misura.sh pieno "$L" risultati; { echo "### Avvio dei programmi, motore $MOTORE (Intel)"; echo '```'; cat risultati/sommario.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Solo testo negli artifact
         if: always()

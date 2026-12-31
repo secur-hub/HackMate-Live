@@ -5,7 +5,8 @@
 #   USCITA   qui finiscono risultati.tsv, sommario.txt e i registri (solo testo)
 # Variabili: PROGRAMMI (id separati da spazi), GIRI (ripetizioni, 3), MODI (spento purge acceso anticipato), DOTNET (si/no),
 #            DIAGNOSI (si/no: caratteri, file letti, registro), CACHE_CARATTERI (si: accende la cache dei caratteri del motore
-#            per tutto; confronto: ogni misura senza e con le cache dei caratteri e dei certificati).
+#            per tutto; confronto: ogni misura senza e con le cache dei caratteri e dei certificati; separate: senza, solo
+#            caratteri, solo certificati).
 # Modi: spento   = Wine spento prima di ogni avvio (come oggi quando non c'è niente aperto da più di 3 secondi)
 #       purge    = come spento, più la cache dei dischi di macOS svuotata (somiglia al primo avvio dopo l'accensione del Mac)
 #       acceso   = Wine resta acceso fra un avvio e l'altro (wineserver -p): servizi, explorer e caratteri già pronti
@@ -48,7 +49,15 @@ installa() {
   esac >> "$O/installa-$id.log" 2>&1; local c=$?
   say "$id installato in $(( $(ms) - t )) ms (codice $c)"; spegni
 }
+# Paint.NET portatile (come nel banco di F40a): l'installatore in Wine dice che i file sono danneggiati
+portatile() {
+  local f=$T/scaricati/pdn.zip; mkdir -p "$T/scaricati" "$T/portatili/paintnet"
+  for i in 1 2 3; do curl -sSfL --retry 3 -o "$f" https://github.com/paintdotnet/release/releases/download/v5.2.1/paint.net.5.2.1.portable.x64.zip && break; sleep 10; done
+  [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = 1796ca08747513530982f6f6a8bca05327f399268253557604abbe56f80abb40 ] || { say "paintnetp: impronta sbagliata"; return 1; }
+  ditto -x -k "$f" "$T/portatili/paintnet"; say "paintnetp: $(find "$T/portatili/paintnet" -iname paintdotnet.exe | head -1 | sed "s|$T/||")"
+}
 exe() { case $1 in
+  paintnetp) find "$T/portatili/paintnet" -iname paintdotnet.exe 2>/dev/null | head -1 ;;
   notepad) echo "$WINEPREFIX/drive_c/windows/system32/notepad.exe" ;;
   notepadpp) echo "$WINEPREFIX/drive_c/Program Files/Notepad++/notepad++.exe" ;;
   7zip) echo "$WINEPREFIX/drive_c/Program Files/7-Zip/7zFM.exe" ;;
@@ -56,7 +65,7 @@ exe() { case $1 in
   libreoffice) echo "$WINEPREFIX/drive_c/Program Files/LibreOffice/program/soffice.exe" ;;
   sumatra) echo "$WINEPREFIX/drive_c/Program Files/SumatraPDF/SumatraPDF.exe" ;;
 esac; }
-for p in $PROGRAMMI; do [ $p = notepad ] || [ -f "$(exe $p)" ] || installa $p; [ -f "$(exe $p)" ] || say "$p: manca $(exe $p)"; done
+for p in $PROGRAMMI; do [ $p != paintnetp ] || portatile; [ $p = notepad ] || [ -f "$(exe $p)" ] || installa $p; [ -f "$(exe $p)" ] || say "$p: manca $(exe $p)"; done
 say "registro: system.reg $(stat -f %z "$WINEPREFIX/system.reg") byte, user.reg $(stat -f %z "$WINEPREFIX/user.reg") byte, userdef.reg $(stat -f %z "$WINEPREFIX/userdef.reg") byte"
 say "caratteri in C:\\windows\\Fonts: $(ls "$WINEPREFIX/drive_c/windows/Fonts" | wc -l | tr -d ' ')"
 
@@ -83,6 +92,8 @@ say "== avvii, $GIRI giri per modo"
 # CACHE_CARATTERI=confronto: ogni misura due volte, senza e con la cache dei caratteri del motore, una dopo l'altra sullo stesso Mac
 for p in $PROGRAMMI; do for m in $MODI; do
   misura $p $m base; [ "${CACHE_CARATTERI:-}" != confronto ] || misura $p $m cache WINE_CACHE_CARATTERI=1 WINE_CACHE_CERTIFICATI=1
+  # separate: quale delle due cache fa che cosa
+  if [ "${CACHE_CARATTERI:-}" = separate ]; then misura $p $m caratteri WINE_CACHE_CARATTERI=1; misura $p $m certificati WINE_CACHE_CERTIFICATI=1; fi
 done; done
 [ "${CACHE_CARATTERI:-}" != confronto ] || say "cache dei caratteri: $(stat -f %z "$WINEPREFIX/drive_c/windows/fontfiles.dat" 2>/dev/null || echo 0) byte in C:\\windows\\fontfiles.dat"
 spegni
