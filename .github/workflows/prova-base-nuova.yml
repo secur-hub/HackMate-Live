@@ -89,7 +89,7 @@ jobs:
           import json, os
           parti = os.environ["PARTI"].split()
           import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -512,10 +512,11 @@ jobs:
             if [[ $PARTE = *-mac* ]]; then      # da macOS: ripara-meteo-mac.sh nel disco, lo lancia texture.sh come root (come sudo), con i riavvii
               m="kit di Meteo da macOS"; cp /work/ripara-meteo-mac.sh "$X/"
             fi
-            if [[ $PARTE = *-predefinito* ]]; then      # come nel ramo per la chiavetta: le regole accese di base, nessun file
-              m="nessun file, di base validazione,formato,memoria,compressione,uso"; rm "$X/metal-texture"
-              sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "validazione,formato,memoria,compressione,uso"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
-              grep -q '^#define TX_PREDEFINITO "validazione' tools/ricerca-igpu/HMLMetalAdattatore/texture.c; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
+            if [[ $PARTE = *-predefinito* || $PARTE = *-meteo* ]]; then      # come nel ramo per la chiavetta: le regole accese di base, nessun file
+              r=validazione,formato,memoria,compressione,uso; [[ $PARTE != *-meteo* ]] || r=registro,$r      # -meteo: anche il registro, che nelle app in sandbox va nella loro cartella temporanea
+              m="nessun file, di base $r"; rm "$X/metal-texture"
+              sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "'$r'"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
+              grep -q '^#define TX_PREDEFINITO "'$r'"$' tools/ricerca-igpu/HMLMetalAdattatore/texture.c; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
             fi
             sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
               set -e; AM="/work/metal/anathema-media apfs-edit"; X=/work/f41d; dove=
@@ -787,6 +788,7 @@ jobs:
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
           if [ -s HMLMetal.log ]; then echo "== righe delle texture dell'adattatore in WindowServer"; grep -a 'texture' HMLMetal.log | cut -c1-300 | head -150 | tee /work/rapporto/texture-windowserver.txt; fi
           for f in serial-*.log; do [ -f "$f" ] || continue; echo "== programma delle texture ($f)"
+            echo "-- Meteo: adattatore e registro"; grep -a -E 'HMLBN (meteo-adattatore|meteo-registro|registro dell)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-300 | awk '!v[$0]++' | head -120
             echo "-- rapporti d'arresto"; grep -a -E 'HMLBN (altro rapporto|rapporto|ESITO Meteo)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -40
             awk '/HMLBN altro rapporto Weather-/ {w = 1; next} /HMLBN altro rapporto/ {w = 0} w && /HMLBN altro-arresto/' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-220 | head -170
             grep -a 'HMLBN tex-' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | grep -aE 'CADUTO|NIL|FERMO|riassunto|validazione|ripiego [a-z]|ESITO texture|ambiente: dispositivo|has |must be|not a supported|unknown bits|does not support' | cut -c1-220 | awk '!v[$0]++' | head -250; done
