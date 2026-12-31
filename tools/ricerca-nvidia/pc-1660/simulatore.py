@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 DISCO, PEZZI, OUT = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 MAN = json.loads((PEZZI / "manifesto.json").read_text())
@@ -77,8 +77,11 @@ def guarda(foto):
     colori = len(im.getcolors(1 << 24) or [])
     if colori < 200:
         return "", colori, []
-    im.resize((im.width * 2, im.height * 2)).save(OUT / "grande.png")
-    t = subprocess.run(["tesseract", str(OUT / "grande.png"), "-", "-l", "ita+eng", "--psm", "11"], capture_output=True).stdout.decode(errors="replace")
+    # il doppio non basta: nella prova 52992116633 la pagina della password c'era in 5 schermate su 5 e ne leggeva 2
+    g, t = ImageOps.autocontrast(im.convert("L").resize((im.width * 3, im.height * 3))), ""
+    for v in (g, ImageOps.invert(g)):
+        v.save(OUT / "grande.png")
+        t += " " + subprocess.run(["tesseract", str(OUT / "grande.png"), "-", "-l", "ita+eng", "--psm", "11"], capture_output=True).stdout.decode(errors="replace")
     (OUT / "grande.png").unlink()
     lette = set(re.findall(r"[a-zà-ù]{3,}", t.lower()))
     s, a = sorted(lette & SCRIVANIA), sorted(lette & ACCESSO)
