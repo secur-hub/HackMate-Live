@@ -217,6 +217,8 @@ int main(int argc, char **argv)
     if (argc == 1) { /* doppio clic: l'esito accanto al programma, e il cubo resta fermo un poco */
         wchar_t q[MAX_PATH]; DWORD k = GetModuleFileNameW(NULL, q, MAX_PATH); if (k > 4 && k < MAX_PATH) { wcscpy(q + k - 3, L"txt"); esito = _wfopen(q, L"w"); } tieni = 8; }
     for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "-tieni") && i + 1 < argc) tieni = atoi(argv[i + 1]); if (!strcmp(argv[i], "-solo-scheda")) solo = 1; if (!strcmp(argv[i], "-scheda") && i + 1 < argc) scelta = atoi(argv[i + 1]); }
+    if (argc == 2 && !strcmp(argv[1], "-finestra")) { /* niente Vulkan: solo una finestra che si apre e si chiude, per avvii.sh */
+        HWND h = CreateWindowW(L"STATIC", L"Prova", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 300, 200, NULL, NULL, NULL, NULL); UpdateWindow(h); DestroyWindow(h); return !h; }
     SetProcessDPIAware(); SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS); SetUnhandledExceptionFilter(caduta); CreateThread(NULL, 0, guardia, NULL, 0, NULL);
     const char *(CDECL *wv)(void) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll"), "wine_get_version");
     riga("Prova Vulkan di HackMate, %d bit, %s%s", (int)sizeof(void *) * 8, wv ? "Wine " : "Windows", wv ? wv() : "");

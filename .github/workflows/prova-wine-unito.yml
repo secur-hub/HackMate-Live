@@ -27,7 +27,7 @@ env:
   # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u con vulkan-portabilita, e la scheda di MoltenVK
   CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/vulkan/icd.d/MoltenVK_icd.json"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
-  UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  UNITO_DA: "52997557930"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
@@ -100,12 +100,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
-  # Con «solo d2d1» si fa solo il lavoro d2d1.
+  # Con «solo d2d1» si fa solo il lavoro d2d1; con «solo finestre e misure» solo finestre, disegno, misure e vulkan.
   # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome (e solo nome, se c'è anche «solo nome»).
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo finestre e misure') && !contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -156,7 +156,7 @@ jobs:
 
   office:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo finestre e misure') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -221,7 +221,7 @@ jobs:
 
   libreoffice:     # LibreOffice 26.8.4 (libero, scaricato dal sito ufficiale con sha256 fissato) con il motore di prima e con questo
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo finestre e misure') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     env:
@@ -252,7 +252,7 @@ jobs:
 
   nome:     # un Mac tutto suo: con il DNS muto GitHub può perdere il computer, e con lui i registri di tutto il lavoro
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo finestre e misure') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -288,7 +288,7 @@ jobs:
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo finestre e misure') && !contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -386,13 +386,19 @@ jobs:
           bash unito/monta.sh motore; bash prima-pezzi/monta.sh motore-prima; ls motore/lib/*.dylib
       - name: Il motore di prima (Vulkan non risponde)
         run: SOLO_CONTROLLO=1 bash tools/vulkan/mac.sh motore-prima programmi registri prima
-      - name: Il motore nuovo
-        run: bash tools/vulkan/mac.sh motore programmi registri nuovo 3 | tee registri/esito-nuovo.txt; e=${PIPESTATUS[0]}; { echo '```'; cat registri/esito-nuovo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
-      - name: Lo stesso motore con l'ultimo MoltenVK, per confronto
-        if: always()
+      - name: MoltenVK senza Wine, quello del motore e i due dopo
         run: |
-          bash tools/vulkan/moltenvk.sh m; cp -cR motore motore-mvk; cp m/libMoltenVK.dylib motore-mvk/lib/libMoltenVK.dylib.nuovo; mv -f motore-mvk/lib/libMoltenVK.dylib.nuovo motore-mvk/lib/libMoltenVK.dylib
-          bash tools/vulkan/mac.sh motore-mvk programmi registri mvk142 3 | tee registri/esito-mvk142.txt || true
+          mkdir -p registri mvk/140; cp motore/lib/libMoltenVK.dylib mvk/140/; for v in 1.4.1 1.4.2; do bash tools/vulkan/moltenvk.sh mvk/${v//./} $v; done
+          clang -arch x86_64 -fobjc-arc -O1 -g -w -Imvk/142/include -o nativo tools/vulkan/nativo.m -framework Metal -framework Foundation -framework CoreGraphics
+          for v in 140 141 142; do for h in 1 0; do echo "== MoltenVK $v, heap $h"; MVK_CONFIG_LOG_LEVEL=1 MVK_CONFIG_USE_MTLHEAP=$h ./nativo mvk/$v/libMoltenVK.dylib || echo "uscita $?"; done; done 2>&1 | tee registri/nativo.txt
+      - name: Quanto ci mette ad aprirsi un programma, motore di prima e nuovo
+        run: bash tools/vulkan/avvii.sh programmi/prova-vulkan64.exe 12 prima="$PWD/motore-prima" nuovo="$PWD/motore" | tee registri/avvii.txt
+      # La scheda finta dei Mac di GitHub risponde 0 a heapBufferSizeAndAlign: con gli heap di Metal nessuna memoria si può chiedere. Sulle schede vere non serve.
+      - name: Il motore nuovo, e lo stesso con i due MoltenVK dopo
+        env: { MVK_CONFIG_USE_MTLHEAP: "0" }
+        run: |
+          for v in 141 142; do cp -cR motore motore-$v; cp mvk/$v/libMoltenVK.dylib motore-$v/lib/libMoltenVK.dylib.nuovo; mv -f motore-$v/lib/libMoltenVK.dylib.nuovo motore-$v/lib/libMoltenVK.dylib; done; b=""
+          for v in "" -141 -142; do bash tools/vulkan/mac.sh "motore$v" programmi registri "mvk${v:--140}" 1 | tee "registri/esito$v.txt"; [ "${PIPESTATUS[0]}" = 0 ] && b="$b ${v:--140}"; done; echo "tutto bene:${b:- nessuno}"; { echo '```'; cat registri/nativo.txt registri/avvii.txt registri/esito*.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; [ -n "$b" ]
       - name: Le foto, cifrate
         if: always()
         run: |
@@ -490,7 +496,7 @@ jobs:
 
   d2d1:     # la 58, la 59 e la 60: gli stessi disegni prima e dopo, forme con curve uguali, disegnatori creati e buttati, lavoro del compilatore OpenGL
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    if: "!contains(github.event.head_commit.message, 'solo finestre e misure') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo blocchi e testo')"
     name: "d2d1 (${{ matrix.nome }})"
     runs-on: macos-15-intel
     timeout-minutes: 120
