@@ -20,7 +20,7 @@ until [ -n "$f" ] || [ $i -ge 300 ] || { [ $i -ge 30 ] && ! pgrep -f 'vkQuake.ex
 if [ $e = 1 ] && [ -n "${SOLO_QUAKE:-}" ]; then
     cat > "$R/../g.py" <<'P'
 import gdb, time
-for c in ("set pagination off", "set debuginfod enabled on", "handle all nostop noprint pass", "handle SIGSEGV stop noprint pass"): gdb.execute(c)
+for c in ("set pagination off", "handle all nostop noprint pass", "handle SIGSEGV stop print pass"): gdb.execute(c)
 gdb.execute("continue")
 for n in range(4000):
     if not gdb.selected_inferior().pid: break
@@ -32,7 +32,7 @@ for n in range(4000):
 P
     cd "$P/vkquake" || exit 1; export DEBUGINFOD_URLS=https://debuginfod.ubuntu.com; openbox > /dev/null 2>&1 & ob=$!
     entro 280 wine vkQuake.exe -nosound -window -width 640 -height 480 +vid_vsync 0 +timedemo demo1 > /dev/null 2>&1 &
-    sleep 6; pid=$(pgrep -f 'vkQuake.exe -nosound' | tail -1); sudo -E timeout -k 5 250 gdb -batch -p "$pid" -x "$R/../g.py" > "$R/gdb.txt" 2>&1; sed -n '/^== caduto/,$p' "$R/gdb.txt" | cut -c1-240 | head -60; tail -3 "$R/gdb.txt"; wineserver -k; kill $ob
+    sleep 6; pid=$(pgrep -f 'vkQuake.exe -nosound' | tail -1); sudo -E timeout -k 5 250 gdb -batch -iex "set debuginfod enabled on" -p "$pid" -x "$R/../g.py" > "$R/gdb.txt" 2>&1; sed -n '/^== caduto/,$p' "$R/gdb.txt" | cut -c1-240 | head -60; tail -3 "$R/gdb.txt"; wineserver -k; kill $ob
 fi
 # lo stesso gioco per Linux, senza Wine: se cade anche lui è la scheda finta di Mesa, non Wine
 curl -fsSL --retry 4 -o "$R/../vkq.AppImage" https://github.com/Novum/vkQuake/releases/download/1.38.0/vkQuake-1.38.0-x86_64.AppImage; echo "e034e35a4252773beddba048b85694b5029ec824338480aadc2bb54d57b9e8bd  $R/../vkq.AppImage" | sha256sum -c - || exit 1
