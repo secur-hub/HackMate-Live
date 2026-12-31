@@ -17,7 +17,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "52750852776"
+  APP_DA: "52804474931"           # commit 517c81d, motore 52749995713
 
 jobs:
   controlli:
@@ -47,6 +47,26 @@ jobs:
         run: python3 -m venv py; py/bin/pip install -q asn1crypto certifi; curl -fsSL -o py.exe https://www.python.org/ftp/python/3.12.4/python-3.12.4-amd64.exe; py/bin/python -I tools/programmi-windows/prove/steam/firma.py py.exe 'Python Software Foundation' "$(py/bin/python -c 'import certifi; print(certifi.where())')"; ! py/bin/python -I tools/programmi-windows/prove/steam/firma.py py.exe 'Valve Corp.' "$(py/bin/python -c 'import certifi; print(certifi.where())')"
       - uses: actions/upload-artifact@v4
         with: { name: programmi-steam, path: nostri, retention-days: 7 }
+
+  vulkan:       # perché al browser di Steam manca VK_KHR_surface: solo pezzi liberi, niente di Steam
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Che cosa porta il Wine di Gcenx
+        if: always()
+        run: |
+          curl -fsSL --retry 4 -o w.tar.xz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz; echo "65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40  w.tar.xz" | sha256sum -c
+          mkdir w; tar xf w.tar.xz -C w; find w -iname '*vulkan*' -o -iname '*molten*' -o -iname '*icd*' | grep -v '/include/' | xargs -d '\n' ls -ld; find w -iname '*icd*.json' -exec cat {} +; ls "w/Wine Devel.app/Contents" "w/Wine Devel.app/Contents/Resources"
+          f=$(find w -name 'libvulkan.1.*.dylib' | head -1); strings - "$f" | grep -E 'vulkan/|icd|/etc|/share' | head -40; file "$(find w -name win32u.so | head -1)" "$(find w -path '*bin/wine' | head -1)"; strings - "$(find w -name win32u.so | head -1)" | grep -iE 'portab|vulkan' | head
+      - name: Il Vulkan di Chromium con Wine 11.23
+        if: always()
+        run: |
+          sudo dpkg --add-architecture i386; sudo mkdir -pm755 /etc/apt/keyrings; sudo curl -fsSL -o /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key; sudo curl -fsSL -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 xvfb unzip winehq-devel=11.23~noble-1 wine-devel=11.23~noble-1 wine-devel-amd64=11.23~noble-1 wine-devel-i386=11.23~noble-1 > apt.txt 2>&1 || tail -20 apt.txt
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -s -o vk.exe tools/programmi-windows/prove/steam/vk.c
+          curl -fsSL --retry 4 -o e.zip https://github.com/electron/electron/releases/download/v31.7.7/electron-v31.7.7-win32-x64.zip; curl -fsSL https://github.com/electron/electron/releases/download/v31.7.7/SHASUMS256.txt | grep 'electron-v31.7.7-win32-x64.zip' | sed 's/\*.*/ e.zip/' | sha256sum -c; mkdir electron; unzip -q e.zip -d electron; ls -l electron | grep -iE 'vulkan|vk_|libGLES|libEGL'
+          xvfb-run -a -s "-screen 0 1280x800x24" bash tools/programmi-windows/prove/steam/vulkan-linux.sh vk.exe electron
 
   steam:
     needs: controlli
