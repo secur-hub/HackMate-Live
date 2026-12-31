@@ -189,7 +189,8 @@ suono)
     echo "HMLBN rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'
     fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | p ws-arresto; done
   for f in /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips; do [ -f "$f" ] || continue; case ${f##*/} in WindowServer*|JetsamEvent*) continue ;; esac
-    echo "HMLBN altro rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'; fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | head -$(case ${f##*/} in Weather-*) echo 160 ;; *) echo 30 ;; esac) | p altro-arresto; done
+    echo "HMLBN altro rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'; r=30; case ${f##*/} in Weather-*) r=160 ;; esac      # di Meteo anche il filo caduto (dentro $() il case non va con il bash di macOS)
+    fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | head -$r | p altro-arresto; done
   fermo 120 /usr/bin/log show --last 30m --style compact --predicate '(process == "WindowServer" AND (messageType == error OR messageType == fault)) OR (process == "coreaudiod" AND messageType == fault) OR (sender == "IOAudioHDA")' 2>/dev/null \
     | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40 | p ws-registro
   /usr/bin/log show --last boot --style compact --predicate 'senderImagePath CONTAINS "IOAudioHDA"' 2>/dev/null | cut -c25- | head -60 | p ioaudiohda ;;
