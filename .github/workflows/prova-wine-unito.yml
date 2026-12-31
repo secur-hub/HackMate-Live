@@ -27,7 +27,7 @@ env:
   # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u.so (cache-caratteri) e crypt32 (cache-certificati)
   CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/crypt32.dll lib/wine/i386-windows/crypt32.dll"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
-  UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  UNITO_DA: "52873647196"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit (prova/f40c)
 
 jobs:
   costruisci:
@@ -102,12 +102,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
-  # Con «solo d2d1» si fa solo il lavoro d2d1. Con «senza disegno» si saltano disegno, d2d1 e nome (per una correzione che non li tocca).
+  # Con «solo office» (e «senza disegno») si fa solo il lavoro office. Con «solo d2d1» si fa solo il lavoro d2d1. Con «senza disegno» si saltano disegno, d2d1 e nome (per una correzione che non li tocca).
   # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome (e solo nome, se c'è anche «solo nome»).
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'solo office')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -182,19 +182,21 @@ jobs:
       - name: Caratteri con la cache dei caratteri accesa (WINE_CACHE_CARATTERI=1)
         if: always()
         run: |
-          e=0; cp -R motore/template pfx-senza; cp -R motore/template pfx-cache; c=pfx-cache/drive_c/windows/fontfiles.dat
+          # qui conta solo che senza e con la cache esca lo stesso: dal secondo giro il carattere finto è già installato e lo script
+          # stesso dà errore anche senza cache, quindi il suo codice di uscita non si guarda
+          set +e; e=0; cp -R motore/template pfx-senza; cp -R motore/template pfx-cache; c=pfx-cache/drive_c/windows/fontfiles.dat
           for g in 1 2 3; do
             if [ $g = 3 ]; then python3 -c 'import sys; f=open(sys.argv[1],"r+b"); f.seek(200); f.write(b"rovinato"); f.close()' $c && echo "cache rovinata apposta"; fi
-            bash tools/wine-unito/caratteri-prova.sh motore pfx-senza uscita-prove > senza-$g.txt || e=1
-            WINE_CACHE_CARATTERI=1 bash tools/wine-unito/caratteri-prova.sh motore pfx-cache uscita-prove > cache-$g.txt || e=1
-            if diff senza-$g.txt cache-$g.txt; then echo "giro $g: uguale senza e con la cache ($(wc -c < $c 2>/dev/null || echo 0) byte)"; else echo "::error::giro $g diverso con la cache"; e=1; fi
+            bash tools/wine-unito/caratteri-prova.sh motore pfx-senza uscita-prove > senza-$g.txt; a=$?
+            WINE_CACHE_CARATTERI=1 bash tools/wine-unito/caratteri-prova.sh motore pfx-cache uscita-prove > cache-$g.txt; b=$?
+            if diff senza-$g.txt cache-$g.txt && [ $a = $b ]; then echo "giro $g: uguale senza e con la cache, codice $a ($(wc -c < $c 2>/dev/null || echo 0) byte)"; else echo "::error::giro $g diverso con la cache ($a, $b)"; e=1; fi
           done
-          [ -s $c ] || { echo "::error::la cache non c'è"; e=1; }; cat cache-1.txt; exit $e
+          [ -s $c ] || { echo "::error::la cache non c'è"; e=1; }; cmp -s caratteri.txt cache-1.txt || { echo "::error::il primo giro con la cache è diverso dalla prova di sopra"; e=1; }; exit $e
       # cache-certificati accesa: stessi certificati radice, a 64 e 32 bit, tre giri a Wine spento (il primo fa l'impronta)
       - name: Certificati radice senza e con la cache (WINE_CACHE_CERTIFICATI=1)
         if: always()
         run: |
-          e=0; cp -R motore/template pfx-radice; export WINEPREFIX=$PWD/pfx-radice WINEDEBUG=-all
+          set +e; e=0; cp -R motore/template pfx-radice; export WINEPREFIX=$PWD/pfx-radice WINEDEBUG=-all
           for v in senza con; do for b in 64 32; do for g in 1 2 3; do
             motore/bin/wineserver -k 2>/dev/null; motore/bin/wineserver -w
             r=$( (if [ $v = con ]; then export WINE_CACHE_CERTIFICATI=1; fi; motore/bin/wine uscita-prove/radice$b.exe) < /dev/null 2>/dev/null | tr -d '\r')
@@ -248,7 +250,7 @@ jobs:
 
   libreoffice:     # LibreOffice 26.8.4 (libero, scaricato dal sito ufficiale con sha256 fissato) con il motore di prima e con questo
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'solo office')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     env:
@@ -315,7 +317,7 @@ jobs:
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'solo office')"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -348,7 +350,7 @@ jobs:
 
   finestre:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'solo office')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -428,7 +430,7 @@ jobs:
 
   misure:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1')"
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'solo office')"
     runs-on: macos-15-intel
     timeout-minutes: 120
     strategy:
