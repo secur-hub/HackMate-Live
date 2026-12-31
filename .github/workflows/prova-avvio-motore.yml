@@ -63,12 +63,14 @@ jobs:
           mkdir -p lavoro
           clang -fobjc-arc -O2 -Wno-deprecated-declarations -o lavoro/conta-finestra tools/wine-unito/avvio/conta-finestra.m -framework Foundation -framework CoreGraphics
           mingw/bin/x86_64-w64-mingw32-clang -O2 -municode -Wall -o lavoro/moduli.exe tools/wine-unito/avvio/moduli.c
+          mingw/bin/x86_64-w64-mingw32-clang -O2 -municode -Wall -o lavoro/certificati.exe tools/wine-unito/avvio/certificati.c -lcrypt32 -lcryptnet
+          mingw/bin/x86_64-w64-mingw32-clang -O2 -Wall -o lavoro/radici.exe tools/wine-unito/avvio/radici.c -lcrypt32
       - name: Misure
         run: |
           . tools/wine-unito/avvio/giro.env
           v=(); for x in $VARIANTI; do n=${x%%=*}; r=${x#*=}; m=${r%%,*}; v+=("$n=$PWD/motori/$m${r#$m}"); done
           b=${VARIANTI%% *}; b=${b#*=}; b=${b%%,*}; export OFFICE_REG="$PWD/office-$b.reg"; mkdir -p lavoro/registri
-          export PROFILO SECONDI_PROFILO MODI PROFILO_MODI SILENZI PROFILO_VARIANTI TRACCIA RIPOSO; bash tools/wine-unito/avvio/misura.sh lavoro "$GIRI" "$PROGRAMMI" "${v[@]}" 2>&1 | tee lavoro/registri/uscita.txt
+          export PROFILO SECONDI_PROFILO MODI PROFILO_MODI SILENZI PROFILO_VARIANTI TRACCIA RIPOSO CERTIFICATI; bash tools/wine-unito/avvio/misura.sh lavoro "$GIRI" "$PROGRAMMI" "${v[@]}" 2>&1 | tee lavoro/registri/uscita.txt
           { echo "### Avvio dei programmi, ${{ matrix.mac }}"; echo '```'; cat lavoro/registri/tabella.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()

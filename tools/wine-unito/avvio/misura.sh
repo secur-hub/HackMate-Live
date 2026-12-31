@@ -65,6 +65,17 @@ if [ "${RIPOSO:-0}" = 1 ]; then
     rm -rf "$L/pfx-riposo"
 fi
 
+if [ "${CERTIFICATI:-0}" = 1 ]; then
+    echo "== certificati scaricati per le firme e radici, per variante (un processo nuovo ogni volta)"
+    for n in "${NOMI[@]}"; do spegni $n; vino $n cmd /c ver > /dev/null 2>&1
+        for u in http://secure.globalsign.com/cacert/codesigningrootr45.crt; do
+            echo "   $n: $(vino $n "$L/certificati.exe" "$u" 2>/dev/null | tr -d '\r'); poi $(vino $n "$L/certificati.exe" "$u" solo-cache 2>/dev/null | tr -d '\r'); di nuovo $(vino $n "$L/certificati.exe" "$u" 2>/dev/null | tr -d '\r')"
+        done
+        for i in 1 2 3; do echo "   $n, radici: $(vino $n "$L/radici.exe" 2>/dev/null | tr -d '\r')"; done
+        spegni $n
+    done
+fi
+
 # Un avvio: stampa i secondi fino alla prima finestra (o NIENTE) e lascia il programma acceso
 avvio() { # variante programma
     local x; x=$(entro 200 env $(amb "$1" | tr '\n' ' ') "$CONTA" 120 200 100 "$(get DIR $1)/bin/wine" "C:\\$(echo "$(get EXE $2 | sed "s#^drive_c/##")" | tr / '\\')" 2>/dev/null | tail -1)
