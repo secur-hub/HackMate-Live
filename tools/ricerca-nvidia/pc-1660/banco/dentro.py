@@ -338,11 +338,12 @@ def terminale():
     import fcntl
 
     import hmlmacosdisco
+    hmlmacosdisco.BASE = Path("/run/macos")                 # qui la radice è in sola lettura, nella live no
     r = hmlmacosdisco.Disco().apri()
     dico(r["messaggio"], *r["problemi"])
-    pretendi(r["ok"] and "/mnt/macos/" in Path("/proc/mounts").read_text(), "apfs-fuse non ha aperto il disco")
+    pretendi(r["ok"] and "/run/macos/" in Path("/proc/mounts").read_text(), "apfs-fuse non ha aperto il disco")
     contiene(tastiera("1", "0"), "Ho chiuso il disco di macOS")
-    pretendi("/mnt/macos/" not in Path("/proc/mounts").read_text(), "il disco di macOS è rimasto aperto")
+    pretendi("/run/macos/" not in Path("/proc/mounts").read_text(), "il disco di macOS è rimasto aperto")
     with open(hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8") as altra:
         fcntl.flock(altra, fcntl.LOCK_EX)
         contiene(tastiera("5", "TOGLI"), "già aperta in un'altra finestra")
