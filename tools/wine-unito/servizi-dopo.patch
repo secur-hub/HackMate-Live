@@ -1,0 +1,116 @@
+Titolo:  servizi-dopo
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Al primo avvio di Wine il programma aspetta wineboot, e wineboot aspetta che services.exe abbia avviato uno dopo l'altro
+  tutti i servizi automatici, ognuno nel suo processo (registro eventi, plugplay, lsass, quelli dei programmi installati).
+  Con WINE_SERVIZI_DOPO=1 services.exe avvia subito i driver (mountmgr, nsiproxy, winebus...), dice di essere pronto e avvia
+  gli altri servizi subito dopo, nello stesso ordine, mentre il programma parte. Chi chiede un servizio prima che sia acceso
+  lo avvia come sempre (StartService). Senza la variabile non cambia niente.
+
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -417,8 +417,57 @@
+     return !wcsnicmp(path, dir, len) || !wcsnicmp(path, L"%SystemRoot%", 12);
+ }
+ 
++/* With WINE_SERVIZI_DOPO=1 the services that run in their own Windows process (not the drivers) start after
++ * services.exe says it's ready: wineboot, and the program waiting for it, go on in the meantime. One at a time,
++ * in the same order, taking the startup lock for each one so that StartService from a program isn't kept waiting. */
++struct later_services
++{
++    struct service_entry *lsa;
++    unsigned int count;
++    struct service_entry **services;
++};
++
++static BOOL start_services_later(void)
++{
++    static int later = -1;
++    if (later == -1)
++    {
++        WCHAR value[4];
++        later = GetEnvironmentVariableW( L"WINE_SERVIZI_DOPO", value, ARRAY_SIZE(value) ) == 1 && value[0] == '1';
++    }
++    return later;
++}
++
++static void start_one_later(struct service_entry *service)
++{
++    DWORD err;
++
++    scmdatabase_lock_startup(active_database, INFINITE);
++    if (service->status.dwCurrentState == SERVICE_STOPPED)
++    {
++        TRACE("starting %s after the others\n", debugstr_w(service->name));
++        if ((err = service_start(service, 0, NULL)) != ERROR_SUCCESS && err != ERROR_SERVICE_ALREADY_RUNNING)
++            WINE_FIXME("Auto-start service %s failed to start: %ld\n", wine_dbgstr_w(service->name), err);
++    }
++    scmdatabase_unlock_startup(active_database);
++    release_service(service);
++}
++
++static DWORD WINAPI later_services_thread(void *arg)
++{
++    struct later_services *later = arg;
++    unsigned int i;
++
++    if (later->lsa) start_one_later(later->lsa);
++    for (i = 0; i < later->count; i++) start_one_later(later->services[i]);
++    free(later->services);
++    free(later);
++    return 0;
++}
++
+ static void scmdatabase_autostart_services(struct scmdatabase *db)
+ {
++    struct later_services *later = NULL;
+     BOOL need_lsa = FALSE;
+     struct service_entry **services_list;
+     unsigned int i = 0;
+@@ -475,7 +524,18 @@
+     qsort(services_list, size, sizeof(services_list[0]), compare_service);
+     scmdatabase_lock_startup(db, INFINITE);
+ 
+-    if (lsa)
++    if (start_services_later() && (later = calloc(1, sizeof(*later))) &&
++        !(later->services = malloc(size * sizeof(later->services[0]))))
++    {
++        free(later);
++        later = NULL;
++    }
++    if (lsa && later)
++    {
++        if (need_lsa) later->lsa = lsa;
++        else release_service(lsa);
++    }
++    else if (lsa)
+     {
+         DWORD err = need_lsa ? service_start(lsa, 0, NULL) : ERROR_SUCCESS;
+         if (err != ERROR_SUCCESS && err != ERROR_SERVICE_ALREADY_RUNNING)
+@@ -493,6 +553,11 @@
+             services_list[delayed_cnt++] = service;
+             continue;
+         }
++        if (later && (service->config.dwServiceType & SERVICE_WIN32))
++        {
++            later->services[later->count++] = service;
++            continue;
++        }
+         err = service_start(service, 0, NULL);
+         if (err != ERROR_SUCCESS)
+             WINE_FIXME("Auto-start service %s failed to start: %ld\n",
+@@ -502,6 +567,13 @@
+ 
+     scmdatabase_unlock_startup(db);
+ 
++    if (later)
++    {
++        HANDLE thread = CreateThread(NULL, 0, later_services_thread, later, 0, NULL);
++        if (thread) CloseHandle(thread);
++        else later_services_thread(later);
++    }
++
+     if (!delayed_cnt || !schedule_delayed_autostart(services_list, delayed_cnt))
+         free(services_list);
+     SetupDiDestroyDeviceInfoList(set);
