@@ -85,7 +85,7 @@ def guarda(foto):
     return "scrivania" if len(s) >= 3 else "accesso" if a else "", colori, s + a
 
 
-def parti(nome, minuti=20):
+def parti(nome, minuti):
     """Una partenza. Finita bene quando nella schermata si leggono la scrivania o la pagina di accesso, e un minuto dopo ci sono ancora, senza panic."""
     intel = "GenuineIntel" in Path("/proc/cpuinfo").read_text()
     ser, qmp, var = OUT / f"{nome}.txt", OUT / "qmp", OUT / "vars.fd"
@@ -93,11 +93,11 @@ def parti(nome, minuti=20):
     qmp.unlink(missing_ok=True)
     p = subprocess.Popen([
         "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" if intel else "EPYC-Rome,kvm=on",
-        "-m", "8G", "-smp", "1", "-vga", "std", "-display", "none", "-nic", "none", "-serial", f"file:{ser}", "-qmp", f"unix:{qmp},server,nowait",
+        "-m", "8G", "-smp", "4,sockets=1,cores=2,threads=2", "-vga", "std", "-display", "none", "-nic", "none", "-serial", f"file:{ser}", "-qmp", f"unix:{qmp},server,nowait",
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={var}",
         "-device", "qemu-xhci,id=x", "-device", "usb-kbd,bus=x.0", "-drive", f"file={DISCO},format=raw,if=none,id=u,cache=unsafe",
         "-device", "usb-storage,bus=x.0,drive=u,bootindex=0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    t0, visto, panico, che, colori, parole = time.time(), 0.0, False, "", 0, []
+    t0, visto, panico, che, colori, parole, tappe = time.time(), 0.0, False, "", 0, [], []
     foto = OUT / f"{nome}.ppm"
     while p.poll() is None and time.time() - t0 < minuti * 60:
         time.sleep(15)
@@ -105,7 +105,10 @@ def parti(nome, minuti=20):
         if panico:
             break
         if qmp.exists() and fotografa(qmp, foto):
+            prima = colori
             che, colori, parole = guarda(foto)
+            if abs(colori - prima) > max(20, prima // 4):
+                tappe.append(f"{round(time.time() - t0)}s:{colori}")
             if not che:
                 visto = 0.0
             elif not visto:
@@ -117,7 +120,7 @@ def parti(nome, minuti=20):
         p.send_signal(signal.SIGKILL)
         p.wait()
     seriale = ser.read_text(errors="replace") if ser.exists() else ""
-    return {"schermo": che if vivo and visto and time.time() - visto > 60 else "", "panic": panico or "panic(" in seriale, "colori": colori,
+    return {"schermo": che if vivo and visto and time.time() - visto > 60 else "", "panic": panico or "panic(" in seriale, "tappe": tappe,
             "parole": parole, "secondi": round((visto or time.time()) - t0), "seriale": seriale}
 
 
@@ -127,18 +130,19 @@ def main():
     if stabile["xkc.bin"] not in MAN["stabili"]:
         sys.exit("la collezione del disco non è quella del manifesto")
     male = 0
-    print("| partenza | schermata, ancora lì dopo un minuto | panic | secondi | colori | parole lette | prova usata | stabile intatta | NVClean |\n|---|---|---|---|---|---|---|---|---|")
+    print("| partenza | schermata, ancora lì dopo un minuto | panic | secondi | colori nel tempo | parole lette | prova usata | stabile intatta | NVClean |\n|---|---|---|---|---|---|---|---|---|")
     for nome, arg in (("normale-1", None), ("prova-nvc0", ["nvc=0"]), ("normale-2", None), ("prova-senza-scheda", []), ("normale-3", None)):
         if arg is not None:
             metti(arg)
-        r = parti(nome)
+        # la prima partenza di un macOS appena scritto è la più lunga; quella di prova la chiude il guardiano a 20 minuti
+        r = parti(nome, 19 if arg is not None else 45 if nome == "normale-1" else 35)
         e = elenco()
         usata = arg is None or ({"xkc-tried.bin", "xargs-tried.txt"} <= e and not {"xkc-try.bin", "xargs-try.txt"} & e)
         intatta = {n: hashlib.sha256(leggi(n)).hexdigest() for n in stabile} == stabile
         nv = "acceso lo schermo?!" if "display: lit" in r["seriale"] else "fermo"
         bene = bool(r["schermo"]) and not r["panic"] and usata and intatta and nv == "fermo"
         male += not bene
-        print(f"| {nome} | {r['schermo'] or 'NO'} | {'SÌ' if r['panic'] else 'no'} | {r['secondi']} | {r['colori']} | {' '.join(r['parole']) or '-'} | {'-' if arg is None else 'sì' if usata else 'NO'} | {'sì' if intatta else 'NO'} | {nv} |", flush=True)
+        print(f"| {nome} | {r['schermo'] or 'NO'} | {'SÌ' if r['panic'] else 'no'} | {r['secondi']} | {' '.join(r['tappe'][-8:]) or '-'} | {' '.join(r['parole']) or '-'} | {'-' if arg is None else 'sì' if usata else 'NO'} | {'sì' if intatta else 'NO'} | {nv} |", flush=True)
     sys.exit(1 if male else 0)
 
 
