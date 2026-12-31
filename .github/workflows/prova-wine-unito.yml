@@ -24,8 +24,8 @@ env:
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52749995713"         # il motore unito di prima (F39, con finally-una-volta, senza cache-caratteri), per confronto
   D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
-  # il solo file del motore che può cambiare rispetto a PRIMA_DA: con cache-caratteri, win32u.so (la parte del Mac)
-  CAMBIANO: "lib/wine/x86_64-unix/win32u.so"
+  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u.so (cache-caratteri) e crypt32 (cache-certificati)
+  CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/crypt32.dll lib/wine/i386-windows/crypt32.dll"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
   UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
@@ -85,6 +85,7 @@ jobs:
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32
             $M/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32 -lole32 -luuid
+            $M/${a%:*}-w64-mingw32-clang -O1 -Wall -municode -o prove/radice${a#*:}.exe tools/wine-unito/radice.c -lcrypt32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/blocco${a#*:}.exe $F/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/disegno${a#*:}.exe altri/disegno-prove/disegno.cpp -ld3d9 -ld3d11 -ldxgi -ld2d1 -lopengl32 -lgdi32 -luser32 -luuid -ldxguid
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
@@ -189,6 +190,18 @@ jobs:
             if diff senza-$g.txt cache-$g.txt; then echo "giro $g: uguale senza e con la cache ($(wc -c < $c 2>/dev/null || echo 0) byte)"; else echo "::error::giro $g diverso con la cache"; e=1; fi
           done
           [ -s $c ] || { echo "::error::la cache non c'è"; e=1; }; cat cache-1.txt; exit $e
+      # cache-certificati accesa: stessi certificati radice, a 64 e 32 bit, tre giri a Wine spento (il primo fa l'impronta)
+      - name: Certificati radice senza e con la cache (WINE_CACHE_CERTIFICATI=1)
+        if: always()
+        run: |
+          e=0; cp -R motore/template pfx-radice; export WINEPREFIX=$PWD/pfx-radice WINEDEBUG=-all
+          for v in senza con; do for b in 64 32; do for g in 1 2 3; do
+            motore/bin/wineserver -k 2>/dev/null; motore/bin/wineserver -w
+            r=$( (if [ $v = con ]; then export WINE_CACHE_CERTIFICATI=1; fi; motore/bin/wine uscita-prove/radice$b.exe) < /dev/null 2>/dev/null | tr -d '\r')
+            echo "$v $b bit giro $g: $r"; echo "$r" | grep -q '^RADICE [1-9]' || e=1; echo "$v $b $(echo "$r" | awk '{print $2}')" >> conti.txt
+          done; done; done
+          for b in 64 32; do [ "$(awk -v b=$b '$2 == b {print $3}' conti.txt | sort -u | wc -l | tr -d ' ')" = 1 ] || { echo "::error::$b bit: numero di certificati diverso con la cache"; e=1; }; done
+          motore/bin/wineserver -k; exit $e
       - name: Prove della serie Office
         if: always()
         run: |

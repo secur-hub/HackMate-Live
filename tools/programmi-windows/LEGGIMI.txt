@@ -30,6 +30,7 @@ Avvio veloce
   - «Chiudi tutto» lo spegne subito. Un aggiornamento dell'app lo spegne da solo se non c'è nessun programma aperto.
   - I caratteri (quelli del Mac, di Wine e di C:\Windows\Fonts) si leggono una volta e poi si ricordano in
     C:\Windows\fontfiles.dat; se un carattere cambia si rilegge. Il file si può cancellare: si rifà da solo.
+  - Anche i certificati del Mac si confrontano con quelli di Windows solo quando cambiano, non a ogni programma.
 
 I comandi di ogni ambiente
   Apri la cartella   i file dell'ambiente (è il disco C: di Windows)
