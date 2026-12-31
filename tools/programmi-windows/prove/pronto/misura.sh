@@ -72,6 +72,16 @@ crea() { # fase: Programmi (installando Prova Programma) e Giochi (aprendo porta
   pkill -f 'portatile\.exe'; aspetta 60 dopo 'finito portatile.exe' || true
   grep -E 'modello|wineboot --init di|copiato' "$D" | tail -4 | sed 's/^/  diario: /'; }
 
+if [ "${7:-}" = riposo ]; then   # solo il processore a riposo, con SDL spento (base dell'app nuova) e acceso, a Wine giovane e vecchio
+  metti_app "$DOPO"; open "$APP"; aspetta 60 grep -q 'app pronta' "$D"; crea dopo; NOME_prova="Prova Programma"; chiudi_app
+  sdl() { spegni; WINEPREFIX="$PFX" WINEDEBUG=-all "$APP/Contents/Resources/motore/bin/wine" reg add 'HKLM\System\CurrentControlSet\Services\winebus' /v 'Enable SDL' /t REG_DWORD /d "$1" /f > /dev/null 2>&1; spegni; }
+  for giro in 1 2; do for x in 0 1; do
+    sdl $x; t0=$(date +%s); riposo prova "SDL $x, Wine appena acceso, giro $giro"
+    sleep $((240 - ($(date +%s) - t0))); ps -axo pid=,time=,command= > "$T/r1"; sleep 60; ps -axo pid=,time=,command= > "$T/r2"
+    echo "  riposo (SDL $x, Wine acceso da 4 minuti, giro $giro): $(python3 -I "$Q/riposo.py" "$T/r1" "$T/r2" 60)" | tee -a "$E"
+  done; done
+  FATTO=1; exit 0
+fi
 echo "== app di prima: ambienti da zero"
 metti_app "$PRIMA"; open "$APP"; aspetta 60 grep -q 'app pronta' "$D"; crea prima
 NOME_prova="Prova Programma"

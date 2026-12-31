@@ -32,6 +32,10 @@ on:
         description: "fra prova 7zip notepadpp libreoffice (vuoto = tutti)"
         required: false
         default: ""
+      modo:
+        description: "vuoto = tutte le misure; riposo = solo il processore di Wine tenuto pronto, con SDL spento e acceso"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -77,7 +81,7 @@ jobs:
           fi
           ls -l prima dopo nostri
       - name: Misure
-        run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni || '3' }}" "${{ inputs.programmi }}"
+        run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni || '3' }}" "${{ inputs.programmi }}" "${{ inputs.modo }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "tempi-avvio-${{ runner.arch }}", path: registri, retention-days: 30, if-no-files-found: ignore }
