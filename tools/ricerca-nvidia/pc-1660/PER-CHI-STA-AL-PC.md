@@ -51,7 +51,10 @@ Radeon»** e non prepara niente. Non è un guasto. In ordine:
 
 ## 3. La prima volta
 
-1. Parti dalla **chiavetta**. Premi **F9** e scegli **«Prova della scheda NVIDIA con macOS 27»**.
+1. Parti dalla **chiavetta** con la prima voce, **«Avvia HackMate-Live»**. Quando c'è la guida premi **F9** e scegli
+   **«Prova della scheda NVIDIA con macOS 27»**. Se invece hai aperto l'installazione grafica: a sinistra
+   **«Strumenti (menu F9)»**, poi la stessa voce, la prima, e **«Apri la prova»**. Non usare le altre voci: qui non si installa
+   niente e non serve «Apri il disco di macOS».
 2. Scrivi **1**: deve dire che vede la scheda, che la schermata d'avvio è **sulla GTX** e che vede il disco. Foto. Se dice
    «COSÌ LA PROVA NON SI PUÒ FARE» leggi il motivo; se il disco manca, fermati.
    Con l'**SSD interno**, dalla voce 2 in poi la chiavetta mostra il nome del disco e chiede di **riscriverlo**. Confrontalo

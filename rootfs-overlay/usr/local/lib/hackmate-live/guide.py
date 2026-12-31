@@ -681,7 +681,7 @@ def open_graphic_installer(app, page: str = "") -> int:
 
 
 GRAPHIC_REQUEST = "installatore-uscita"     # installatore_web.py, POST /api/esci {"verso": ...}
-GRAPHIC_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni")
+GRAPHIC_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni", "nvidia")
 
 
 def graphic_request() -> str:
@@ -708,6 +708,8 @@ def apply_graphic_request(app, way: str) -> None:
         app.push_screen(SoloEfiScreen())
     elif way == "anathema":
         app.push_screen(AnathemaScreen())
+    elif way == "nvidia":
+        app.finish(EXIT_NVIDIA)
     elif way == "riavvia":
         app.ask_power(EXIT_REBOOT)
     elif way == "spegni":

@@ -578,7 +578,7 @@ const FINTO = (() => {
         const finito = strumento && Date.now() - strumento.inizio > (veloce ? 2500 : 5000);
         return { lingua, lingue: [["it", "Italiano"], ["en", "English"]], lingua_scelta: qs.has("lingua"),
                  tastiera: "it", tastiere: [["it", L(lingua, "Italiana", "Italian")], ["us", L(lingua, "Americana (US)", "American (US)")], ["uk", L(lingua, "Inglese (UK)", "British (UK)")], ["de", L(lingua, "Tedesca", "German")], ["fr", L(lingua, "Francese", "French")]],
-                 modo: "", strada: strumento ? strumento.nome : "", prova: true, versione: "HackMate-Live 1.14",
+                 modo: "", strada: strumento ? strumento.nome : "", prova: true, nvidia: qs.has("nvidia"), versione: "HackMate-Live 1.14",
                  dopo_strumento: finito ? strumento.nome : "", batteria: P.batteria ? { laptop: true, ac: false, percent: P.batteria } : { laptop: false, ac: null, percent: null } };
       }
       case "/api/lingua": return { ok: true, lingua: c.lingua };

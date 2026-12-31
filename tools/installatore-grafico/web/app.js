@@ -1102,6 +1102,7 @@
   // ------------------------------------------------------------------ servizi: strumenti (il menu F9)
   function vistaStrumenti() {
     const voci = [
+      ...((D.inizio || {}).nvidia ? [["nvidia", "processore", t("st_nvidia"), t("st_nvidia_testo")]] : []),
       ["processori", "processore", t("st_processori"), t("st_processori_testo")],
       ["pause", "tempo", t("st_pause"), t("st_pause_testo")],
       ["assistenza-mac", "assistenza", t("st_assist_mac"), t("st_assist_mac_testo")],
@@ -1662,7 +1663,7 @@
       D.strumentoAperto = false;
       return vai("home");
     }
-    if (k === "guida") return esci("guida");
+    if (k === "guida" || k === "nvidia") return esci(k);
     if (k === "terminale") return TERM.apri();
     if (k === "macos-disco") return TERM.apri().then(() => TERM.macos());
     if (k === "semplice") return apriSemplice();
@@ -1709,7 +1710,9 @@
   // chiude la pagina e passa alla guida testuale (o a una sua schermata)
   async function esci(verso = "guida") {
     const testo = t(verso === "soloefi" ? "g_esci_soloefi" : verso === "anathema" ? "g_esci_anathema" : S.prog && S.prog.running ? "g_esci_installa" : "g_esci_testo");
-    if (!await dialogo({ titolo: t("sv_guida"), testo, si: t("g_esci_si"), no: t("annulla") })) return;
+    const nv = verso === "nvidia";
+    if (!await dialogo({ titolo: t(nv ? "st_nvidia" : "sv_guida"), testo: nv && !(S.prog && S.prog.running) ? t("st_nvidia_testo") : testo,
+      si: t(nv ? "st_nvidia_si" : "g_esci_si"), no: t("annulla") })) return;
     api("/api/esci", { verso }).catch(() => {});
   }
   async function assistAvvia() {

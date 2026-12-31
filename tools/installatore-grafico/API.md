@@ -439,7 +439,8 @@ solo quando la persona dà la conferma finale **dentro** HackMate o Stambha). Se
 
 Chiude l'installatore e passa a: `"guida"` (la guida testuale, com'era), `"hackmate"` o `"stambha"` (avvia lo strumento
 con la chiavetta scelta, come «Avvia HackMate»), `"soloefi"` (la guida apre «Solo la cartella EFI»), `"anathema"` (la
-guida apre la schermata di macOS 27), `"riavvia"`, `"spegni"` (con la domanda della guida). → `{"ok": true}` e la
+guida apre la schermata di macOS 27), `"riavvia"`, `"spegni"` (con la domanda della guida), `"nvidia"` (la prova della scheda
+NVIDIA, solo sulla chiavetta di quella prova: `inizio.nvidia`). → `{"ok": true}` e la
 finestra si chiude; una destinazione sconosciuta → `{"ok": false, "codice": "verso"}` e resta aperta. Senza corpo vale
 `"guida"`. Come funziona: il servizio scrive la destinazione in `/run/hml/installatore-uscita`, la guida la legge una
 volta sola quando la finestra si chiude (`guide.graphic_request`) e la fa (`apply_graphic_request`); vale sia per il

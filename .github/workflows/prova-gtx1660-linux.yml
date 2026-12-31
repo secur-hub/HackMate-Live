@@ -16,6 +16,10 @@ on:
       - "rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/**"
       - "rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**"
       - "rootfs-overlay/usr/local/bin/hml-session"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/installatore_web.py"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/hmlmacosdisco.py"
+      - "tools/installatore-grafico/web/**"
+      - "tests/test_installatore_sistema.py"
       - "config/packages.txt"
       - "tests/test_hmlnvidia.py"
       - "tests/test_hwprobe_nvidia.py"
@@ -50,6 +54,12 @@ jobs:
           python3 tests/test_hmlnvidia.py
           python3 tests/test_hwprobe_nvidia.py
           python3 -m unittest discover -s tests -p 'test_guide.py'
+      # la voce della prova è anche nella grafica nuova (Strumenti)
+      - name: Grafica
+        run: |
+          python3 tests/test_installatore_web.py
+          python3 tests/test_installatore_sistema.py
+          for f in tools/installatore-grafico/web/*.js; do node --check "$f"; done
 
   # quello che della collezione si può provare senza Apple: NVClean 39f8921 si costruisce senza firmware ed è la build giusta, e le
   # nostre modifiche al passo 70 valgono per i sorgenti di Anathema 0.1.5. I .kext non escono dal runner

@@ -57,7 +57,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 WRITE_FAILED = ("usb-metal", "usb-wifi", "usb-controllo", "usb-disco")    # come la guida: il disco non è a posto
 EXIT_FILE = "installatore-uscita"           # lo legge la guida (guide.graphic_request) quando la finestra si chiude
-EXIT_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni")
+EXIT_WAYS = ("guida", "hackmate", "stambha", "soloefi", "anathema", "riavvia", "spegni", "nvidia")
 
 
 def write_exit(sysmod, way: str) -> None:
@@ -701,6 +701,7 @@ class Service:
                 "modo": st.get("modo_grafico", ""), "strada": st.get("route_grafica") or st.get("route", ""),
                 "prova": bool(getattr(self.hana, "prova", False)), "versione": self.hana.live_version(),
                 "dopo_strumento": last if last in ("hackmate", "stambha") else "",
+                "nvidia": self.prova_nvidia(),
                 "batteria": self.hs.on_battery()}       # per «collega l'alimentatore» (come la guida prima di scrivere)
 
     def lingua(self, body: dict) -> dict:
@@ -1317,9 +1318,14 @@ class Service:
         hs.log(f"installatore: HackMate Assistenza su {target['part']}: {'copiata' if ok else 'non copiata'}")
         return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "copia"}
 
+    def prova_nvidia(self) -> bool:
+        """La prova della scheda NVIDIA c'è solo sulla chiavetta fatta per quella prova (come nel menu F9)."""
+        import hmlnvidia
+        return hmlnvidia.disponibile()
+
     def esci_verso(self, body: dict) -> str:
         way = str(body.get("verso") or "guida")
-        if way not in EXIT_WAYS:
+        if way not in EXIT_WAYS or (way == "nvidia" and not self.prova_nvidia()):
             raise Refused(400, L("Destinazione sconosciuta.", "Unknown destination."), "verso")
         write_exit(self.hs, way)
         return way

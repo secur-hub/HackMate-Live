@@ -10,6 +10,7 @@ import sys
 import textwrap
 
 import hmlanathema as hana
+import hmlmacosdisco
 import hmlnvidia as nv
 
 SEPARA = "-" * 60
@@ -195,6 +196,17 @@ VOCI = (("1", "Controlla scheda, disco e a che punto siamo"), ("2", "Licenza e f
 def main() -> int:
     print("\nProva della scheda NVIDIA sotto macOS 27\n" + SEPARA)
     print("Lavora solo sul disco di macOS 27 della prova. Windows e l'altro macOS non si aprono: è comunque meglio staccarli.")
+    try:
+        import fcntl
+    except ImportError:                                     # i test su Windows
+        fcntl = None
+    try:                                                    # dal terminale della grafica si potrebbe aprire due volte
+        nv.hs.RUN.mkdir(parents=True, exist_ok=True)
+        sola = open(nv.hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8")  # noqa: SIM115 - resta aperto finché dura la prova
+        fcntl and fcntl.flock(sola, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("Questa prova è già aperta in un'altra finestra: usa quella.")
+        return 1
     if hana.running():
         print("Una costruzione o un'installazione è in corso: aspetta che finisca.")
         return 1
@@ -203,6 +215,10 @@ def main() -> int:
     except nv.Errore as exc:
         print(exc)
         return 1
+    aperto = hmlmacosdisco.Disco()                          # «Apri il disco di macOS» lo lascia aperto fino al riavvio
+    if aperto.stato()["volumi"]:
+        aperto.chiudi()
+        print("Ho chiuso il disco di macOS che era aperto nel terminale.")
     with nv.protetti() as sicuri:
         if not sicuri:
             print("Non riesco a mettere in sola lettura tutti i dischi interni: la prova si può fare solo con un disco USB.")

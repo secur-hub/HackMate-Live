@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -532,6 +533,18 @@ class Chiavetta(Sistema):
         self.assertTrue(self.exited.wait(2))
         self.assertEqual((self.sys.RUN / iw.EXIT_FILE).read_text().strip(), "hackmate")
 
+    def test_esci_verso_nvidia_solo_sulla_chiavetta_della_prova(self):
+        import hmlnvidia
+        with unittest.mock.patch.object(hmlnvidia, "disponibile", lambda: False):
+            self.assertFalse(self.get("/api/inizio")["nvidia"])
+            self.assertEqual(self.post("/api/esci", {"verso": "nvidia"})["codice"], "verso")
+            self.assertFalse(self.exited.is_set())
+        with unittest.mock.patch.object(hmlnvidia, "disponibile", lambda: True):
+            self.assertTrue(self.get("/api/inizio")["nvidia"])
+            self.req("POST", "/api/esci", {"verso": "nvidia"})
+            self.assertTrue(self.exited.wait(2))
+        self.assertEqual((self.sys.RUN / iw.EXIT_FILE).read_text().strip(), "nvidia")
+
     def test_esci_verso_sbagliato(self):
         r = self.post("/api/esci", {"verso": "rm -rf"})
         self.assertFalse(r["ok"])
@@ -883,7 +896,13 @@ class GuidaDopoLaPagina(unittest.TestCase):
             def push_screen(self, screen):
                 self.done.append(("screen", type(screen).__name__))
 
+            def finish(self, code):
+                self.done.append(("esci", code))
+
         app = App()
+        for way in ("nvidia",):
+            g.apply_graphic_request(app, way)
+        self.assertEqual(app.done.pop(), ("esci", g.EXIT_NVIDIA))
         for way in ("guida", "", "stambha", "riavvia", "spegni"):
             g.apply_graphic_request(app, way)
         self.assertEqual(app.done, [("tool", "stambha"), ("power", g.EXIT_REBOOT), ("power", g.EXIT_POWEROFF)])

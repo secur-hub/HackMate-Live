@@ -280,6 +280,23 @@ class Mondo(unittest.TestCase):
         return out.getvalue()
 
 
+class Terminale(Mondo):
+    def test_closes_the_macos_disk_left_open(self):
+        aperto = mock.Mock(stato=lambda: {"volumi": [{"dev": "/dev/sdb2"}], "scrittura": True})
+        with mock.patch.object(ui.hmlmacosdisco, "Disco", lambda: aperto):
+            self.assertIn("Ho chiuso il disco di macOS", self.parla("0"))
+        aperto.chiudi.assert_called_once_with()
+
+    @unittest.skipIf(sys.platform == "win32", "flock")
+    def test_only_one_window(self):
+        import fcntl
+        nv.hs.RUN.mkdir(parents=True, exist_ok=True)
+        with open(nv.hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8") as altra, contextlib.redirect_stdout(io.StringIO()) as out:
+            fcntl.flock(altra, fcntl.LOCK_EX)
+            self.assertEqual(ui.main(), 1)
+        self.assertIn("già aperta", out.getvalue())
+
+
 class Licenza(Mondo):
     def test_accepted_only_by_the_whole_word(self):
         self.assertTrue(nv.accettata(" accetto "))

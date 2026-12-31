@@ -327,6 +327,7 @@ def main():
     diverso = (copia(vergine, W / "diverso.img"), *si[1:])
     sh("sgdisk", "-U", "R", diverso[0])
     imp = sha(diverso[0])
+    passo("dal terminale della grafica: disco di macOS lasciato aperto, prova aperta due volte", "terminale", chi, win, altro, (copia(vergine, W / "terminale.img"), "usb"))
     passo("SSD interno con un altro codice: non si apre", "codice_diverso", chi, win, diverso)
     esito("  e resta identico", sha(diverso[0]) == imp)
     passo("lo stesso disco due volte, uno USB e uno interno", "due_dischi", chi, (copia(vergine, W / "x1.img"), "usb"), (copia(vergine, W / "x2.img"), "sata"))

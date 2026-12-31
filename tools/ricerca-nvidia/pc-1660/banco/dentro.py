@@ -333,6 +333,21 @@ def sola_lettura():
         pretendi(_scrive(x), f"{x} non è tornato com'era")
 
 
+def terminale():
+    """La strada della grafica nuova: il disco di macOS lasciato aperto dal terminale, e la prova aperta due volte."""
+    import fcntl
+
+    import hmlmacosdisco
+    r = hmlmacosdisco.Disco().apri()
+    dico(r["messaggio"], *r["problemi"])
+    pretendi(r["ok"] and "/mnt/macos/" in Path("/proc/mounts").read_text(), "apfs-fuse non ha aperto il disco")
+    contiene(tastiera("1", "0"), "Ho chiuso il disco di macOS")
+    pretendi("/mnt/macos/" not in Path("/proc/mounts").read_text(), "il disco di macOS è rimasto aperto")
+    with open(hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8") as altra:
+        fcntl.flock(altra, fcntl.LOCK_EX)
+        contiene(tastiera("5", "TOGLI"), "già aperta in un'altra finestra")
+
+
 def codice_diverso():
     """Un SSD uguale in tutto ma con un altro codice nella GPT: non si apre."""
     contiene(tastiera("3"), "Non trovo il disco", "Dischi interni non aperti")
