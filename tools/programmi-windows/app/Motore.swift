@@ -198,11 +198,13 @@ final class Motore {
         diario("creato \(ambiente.rawValue)")
     }
     /// Le impostazioni che Office vuole, solo in Programmi. Niente che riguardi licenza, privacy o accesso: quelle pagine le vede l'utente.
-    /// In Giochi una sola, di Steam: pagine web senza scheda grafica, altrimenti resta sulla schermata di caricamento. Non riguarda i giochi. Se il valore c'è già, l'ha scelto l'utente dentro Steam: resta il suo.
+    /// In Giochi due, solo per il browser di Steam, altrimenti resta sulla schermata di caricamento: pagine web senza scheda grafica (se il valore c'è già l'ha scelto
+    /// l'utente dentro Steam, e resta il suo), disegnate con il Vulkan che Steam porta con sé, perché quello di Wine non sa disegnare nelle finestre. I giochi non cambiano.
     private func impostazioni(registro r: URL) throws {
         guard ambiente == .programmi else {
             let v = ["HKCU\\Software\\Valve\\Steam", "/v", "GPUAccelWebViewsV3"]
             if try esegui(["reg", "query"] + v, entro: 180, registro: r) == 1 { try esegui(["reg", "add"] + v + ["/t", "REG_DWORD", "/d", "0", "/f"], entro: 180, registro: r) }
+            try esegui(["reg", "add", "HKCU\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides", "/v", "vulkan-1", "/d", "native", "/f"], entro: 180, registro: r)
             return
         }
         try esegui(["winecfg", "-v", "win11"], entro: 180, registro: r)
