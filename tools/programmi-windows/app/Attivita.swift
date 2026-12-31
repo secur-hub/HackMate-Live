@@ -111,7 +111,7 @@ final class Centro {
     }
 
     private func segui(_ t: Attivita, _ p: Process?, _ f: URL, _ m: Motore, _ racc: Raccolta, _ r: URL, _ prima: Set<String>, _ voci: Set<String>, _ scrivania: Set<String>, _ msi: Bool) {
-        var visti = prima, ultimi = prima, finestra = false, vuoti = 0; let nome = f.lastPathComponent, resti = Resti()
+        var visti = prima, ultimi = prima, finestra = false, vuoti = 0, lasciati = ""; let nome = f.lastPathComponent, resti = Resti()
         func scansione() -> [Programma] {
             var n: [Programma] = []
             codaElenchi[m.ambiente]!.sync { do { n = try racc.aggiorna(vociPrima: voci, scrivaniaPrima: scrivania, registro: r).nuovi } catch { diario("elenco non riuscito: \((error as? Guaio)?.titolo ?? error.localizedDescription)") } }
@@ -121,7 +121,9 @@ final class Centro {
         while true {
             sleep(1)
             var vivi = alLavoro(segno: t.id); let primo = p?.isRunning == true; if primo { vivi.insert(p!.processIdentifier) }
-            if vivi.isEmpty { vuoti += 1; if vuoti >= 3 { break } } else { vuoti = 0 }   // alcuni installatori si passano la mano fra due processi
+            // l'installatore è uscito e ha lasciato aperto il programma appena installato (come fa Steam): da qui in poi è un programma aperto, non un'installazione
+            else if !vivi.isEmpty { let gia = racc.programmi(), suoi = vivi.filter { x in rigaDi(x).flatMap(percorsoProgramma).map { diInstallati($0, gia) } ?? false }; vivi.subtract(suoi); lasciati = suoi.compactMap(programmaDi).sorted().joined(separator: ", ") }
+            if vivi.isEmpty { vuoti += 1; if vuoti >= 3 { if !lasciati.isEmpty { diario("\(nome) ha lasciato acceso: \(lasciati)") }; break } } else { vuoti = 0 }   // alcuni installatori si passano la mano fra due processi
             let mostra = !finestre(di: vivi).isEmpty; if mostra, !finestra { finestra = true; diario("finestra di \(nome)") }
             // l'installatore è uscito e chi ha lasciato acceso (un servizio, un programma vicino all'orologio) non mostra e non fa niente: è finita
             if resti.fermi(vivi, occupati: primo || mostra) { diario("\(nome) ha lasciato acceso: \(vivi.compactMap(programmaDi).sorted().joined(separator: ", "))"); break }

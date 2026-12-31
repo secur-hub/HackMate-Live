@@ -143,7 +143,7 @@ final class Motore {
     func prepara(crea: Bool, passo: @escaping (String) -> Void, fermati: (() -> Bool)? = nil) throws {
         if let s = Serratura(ambiente, esclusiva: false) {   // il caso di tutti i giorni
             defer { withExtendedLifetime(s) {} }
-            if esiste, sano, archivioStato.leggi().motore == Self.versione { try stessoMotore(); if !acceso { copiaRegistro(); try? archivioAcceso.scrivi(Self.versione) }; return }
+            if esiste, sano, archivioStato.leggi().motore == Self.versione { try stessoMotore(); if !acceso { copiaRegistro(); try? archivioAcceso.scrivi(Self.versione) } else if copiaIndietro { copiaRegistro(sempre: true) }; return }
         }
         passo("Aspetto che finisca un'altra operazione su «\(ambiente.nome)»…")
         guard let s = Serratura(ambiente, esclusiva: true, aspetta: 600) else {
@@ -156,6 +156,8 @@ final class Motore {
         } else if !sano {
             throw Guaio(titolo: "«\(ambiente.nome)» va riparato", consiglio: "Qualche file di Windows è rovinato, forse per uno spegnimento improvviso. Premi «Ripara»: programmi e documenti restano.", riparabile: true)
         } else if archivioStato.leggi().motore != Self.versione {
+            // app aggiornata: un servizio, come quello di Office, tiene acceso Wine anche a programmi chiusi, e all'utente non si può chiedere di chiudere quello che non vede
+            if acceso { let p = tuttiProcessi(); if finestre(di: p).isEmpty, soloServizi(p.map(programmaDi)) { passo("Preparo «\(ambiente.nome)» per la versione nuova…"); diario("spengo i servizi di \(ambiente.rawValue): \(chiudi(forza: false) ? "spenti" : "ancora accesi")") } }
             try stessoMotore()
             for _ in 0..<40 where acceso { usleep(200_000) }   // dopo l'ultimo programma Wine resta acceso ancora qualche secondo
             if acceso { throw Guaio(titolo: "Chiudi prima i programmi di «\(ambiente.nome)»", consiglio: "Programmi Windows è stato aggiornato: chiudi i programmi aperti in «\(ambiente.nome)» e riprova.") }
@@ -201,8 +203,15 @@ final class Motore {
         diario("creato \(ambiente.rawValue)")
     }
     /// Le impostazioni che Office vuole, solo in Programmi. Niente che riguardi licenza, privacy o accesso: quelle pagine le vede l'utente.
+    /// In Giochi due, solo per il browser di Steam, altrimenti resta sulla schermata di caricamento: pagine web senza scheda grafica (se il valore c'è già l'ha scelto
+    /// l'utente dentro Steam, e resta il suo), disegnate con il Vulkan che Steam porta con sé, perché quello di Wine non sa disegnare nelle finestre. I giochi non cambiano.
     private func impostazioni(registro r: URL) throws {
-        guard ambiente == .programmi else { return }
+        guard ambiente == .programmi else {
+            let v = ["HKCU\\Software\\Valve\\Steam", "/v", "GPUAccelWebViewsV3"]
+            if try esegui(["reg", "query"] + v, entro: 180, registro: r) == 1 { try esegui(["reg", "add"] + v + ["/t", "REG_DWORD", "/d", "0", "/f"], entro: 180, registro: r) }
+            try esegui(["reg", "add", "HKCU\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides", "/v", "vulkan-1", "/d", "native", "/f"], entro: 180, registro: r)
+            return
+        }
         try esegui(["winecfg", "-v", "win11"], entro: 180, registro: r)
         try esegui(["regedit", "/S", percorsoWindows(risorse.appendingPathComponent("office.reg").path) ?? risorse.appendingPathComponent("office.reg").path], entro: 180, registro: r)
     }
@@ -229,6 +238,13 @@ final class Motore {
             guard ["system.reg", "user.reg"].allSatisfy({ registroSano(parte.appendingPathComponent($0)) }), !fm.fileExists(atPath: qui.path) else { try? fm.removeItem(at: parte); return }
             try fm.moveItem(at: parte, to: qui); vecchie.dropLast(5).forEach { try? fm.removeItem(at: $0) }
         } catch { try? fm.removeItem(at: parte) }
+    }
+    /// Vero se dall'ultima copia sono arrivati programmi nuovi: il servizio di Office tiene Wine sempre acceso, e se l'app si chiude subito dopo
+    /// l'installazione la copia non si farebbe più. Wine scrive il registro sul disco entro mezzo minuto.
+    private var copiaIndietro: Bool {
+        func data(_ u: URL, _ k: FileAttributeKey) -> Date? { (try? fm.attributesOfItem(atPath: u.path)[k]) as? Date }
+        guard let i = data(prefisso.appendingPathComponent("programmi.json"), .modificationDate)?.addingTimeInterval(35), Date() > i else { return false }
+        return (copie().last.flatMap { data($0, .creationDate) } ?? .distantPast) < i
     }
     private func copie() -> [URL] {
         ((try? fm.contentsOfDirectory(at: Posti.copie(ambiente), includingPropertiesForKeys: nil)) ?? []).filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -344,12 +360,14 @@ func processi(_ giusto: ([String: String]) -> Bool) -> Set<pid_t> {
 func processi(segno: String) -> Set<pid_t> { processi { $0["HML_ATTIVITA"] == segno } }
 
 /// Il programma di Windows che gira in quel processo, solo il nome e in minuscolo.
-func programmaDi(_ pid: pid_t) -> String? {
+func programmaDi(_ pid: pid_t) -> String? { rigaDi(pid).flatMap(nomeProgramma) }
+/// Com'è stato avviato: il file che gira nel Mac e i primi argomenti.
+func rigaDi(_ pid: pid_t) -> [String]? {
     var m = [CTL_KERN, KERN_PROCARGS2, pid], n = 0
     guard sysctl(&m, 3, nil, &n, nil, 0) == 0, n > 8 else { return nil }
     var b = [UInt8](repeating: 0, count: n)
     guard sysctl(&m, 3, &b, &n, nil, 0) == 0, n > 8 else { return nil }
-    return nomeProgramma(b[4..<n].split(separator: 0).prefix(4).map { String(decoding: $0, as: UTF8.self) })
+    return b[4..<n].split(separator: 0).prefix(4).map { String(decoding: $0, as: UTF8.self) }
 }
 /// Quelli di un'installazione ancora in corso: senza i programmi di Windows, che restano accesi per conto loro anche se li ha fatti partire lei.
 func alLavoro(segno: String) -> Set<pid_t> { processi(segno: segno).filter { p in programmaDi(p).map { !diWindows.contains($0) } ?? true } }

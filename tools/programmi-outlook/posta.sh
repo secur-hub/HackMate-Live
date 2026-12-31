@@ -1,7 +1,7 @@
 #!/bin/bash
 # Outlook classico dentro l'app: gruppo «outlook» di prove/prova.sh (lo carica ALTRE_PROVE), dal giro prova-programmi-outlook.yml.
 # Installa Office con anche Outlook, poi: senza posta, con il profilo vuoto di /PIM, e con una casella inventata su un server che gira nello
-# stesso Mac (server.sh). Nessun account vero. Le pagine che non si conoscono si fotografano e non si toccano. Tutto questo sta solo nella prova.
+# stesso Mac (server.sh). Nessun account vero. Se la finestra resta ferma si legge chi aspetta. Le pagine che non si conoscono si fotografano e non si toccano. Tutto questo sta solo nella prova.
 K="$(cd "$(dirname "$ALTRE_PROVE")" && pwd)"; NP=${POSTA_EXE:?}; PO="$RUNNER_TEMP/posta"; OL='C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE'
 nome_di() { case $1 in Word) echo WINWORD ;; Excel) echo EXCEL ;; Outlook) echo OUTLOOK ;; *) echo POWERPNT ;; esac; }
 classe_di() { case $1 in Word) echo OpusApp ;; Excel) echo XLMAIN ;; Outlook) echo rctrl_renwnd32 ;; *) echo PPTFrameClass ;; esac; }
@@ -55,6 +55,8 @@ nuova_finestra() { # nome titolo argomenti…: chiede una cosa a Outlook già ap
   local n=$1 q=$2 t x; shift 2; t=$(ora_ms); avvia_outlook "$n" "$@"
   if aspetta 90 finestra_di Outlook "$q"; then ok "Outlook: $n" "$(passati "$t") s"; sleep 10; x=$(finestra_di Outlook "$q" | rett); fotografa "outlook-$n" "$x"; g leggi "$x" | cut -d' ' -f3- | cut -c1-90 | head -25 | tr '\n' '|'; echo; return 0; fi
   no "Outlook: $n"; solo_office | cut -c1-150; fotografa "outlook-$n"; perche; return 1; }
+# Che cosa si sono detti Outlook e il server finto: solo i nomi dei comandi e delle risposte, mai quello che c'è scritto accanto
+dialogo() { echo "-- sul server, dopo la password:"; tail -n +$((RIGHE + 1)) "$PO/server.log" | grep -aoE 'CAPABILITY|LOGIN failed|LOGIN|AUTHENTICATE [A-Z0-9-]+|AUTH [A-Z0-9-]+|STARTTLS|SELECT|LIST|LOGOUT|EHLO|SSL[A-Za-z]*Exception[^,]{0,80}|certificate_[a-z]+' | sort | uniq -c | sort -rn | head -25; }
 in_casella() { curl -sS -K "$PO/curl.txt" "imaps://localhost:3993/INBOX?SUBJECT%20$1" 2>/dev/null | grep -q '[0-9]'; }
 quanti() { curl -sS -K "$PO/curl.txt" 'imaps://localhost:3993/' -X 'STATUS INBOX (MESSAGES)' 2>/dev/null | tr -d '\r' | head -1; }
 
@@ -66,18 +68,16 @@ outlook() {
   local x e d
   PARTE=avvii installa_vero || return; prova "icona di Outlook, con il nome che le dà Microsoft" test -d "$AV/$IC.app"; prova "presa dal programma, non generica" grep -qF "icona vera per $IC" "$D"; da_capo
 
-  sessione "dalla sua icona, senza profilo"
-  segna; open "$AV/$IC.app"; sleep 3; REG=$(ls -t "$B"/Registri/*.log | head -1); guarda_outlook "senza profilo" 200; posta figli | head -40; da_capo
-
-  sessione "profilo senza posta, /PIM"
+  # Senza profilo, modalità provvisoria e finestra vuota sono già misurati nei giri prima. Qui si parte da Word, che passa le pagine della privacy
+  sessione "Word una volta, poi il profilo senza posta"
+  apri_vero Word prima; pagine Word 100 || return; chiudi_vero Word prima
   avvia_outlook pim /PIM Prova; guarda_outlook "profilo vuoto" 200; e=$?
   if [ $e = 0 ]; then
+    sleep 60; x=$(finestra_di Outlook | sed -E "s/.*\] '(.*)' .*/\1/"); if [ -z "$x" ]; then no "Outlook: un minuto dopo la finestra non ha ancora il titolo: l'avvio non è finito"; fermo_dove; else ok "Outlook: la finestra ha il suo titolo"; fi
     nuova_finestra calendario "Calendario" /select outlook:calendar; nuova_finestra contatti "Contatti|Persone" /select outlook:contacts; nuova_finestra "messaggio nuovo" "Senza titolo|Messaggio" /c ipm.note
     d="$HOME/Documents/Prova posta.eml"; sed 's/^Subject: .*/Subject: Messaggio da file/' "$K/prova.eml" > "$d"; nuova_finestra "file .eml" "Messaggio da file" /eml "Z:$d"
     chiudi_vero Outlook "la prima volta"; chiudi_outlook; sessione "di nuovo, dalla sua icona"; open "$AV/$IC.app"; guarda_outlook "riaperto dalla sua icona" 180 && chiudi_vero Outlook "riaperto"
-  else posta figli | head -40; da_capo; sessione "come sopra, ma dopo Word e le sue pagine della privacy"; apri_vero Word prima; pagine Word 100; chiudi_vero Word prima; avvia_outlook pim2 /PIM Prova; guarda_outlook "profilo vuoto dopo Word" 200
-    da_capo; sessione "come sopra, in modalità provvisoria"; avvia_outlook provvisoria /safe /PIM Prova; guarda_outlook "modalità provvisoria" 200; fi
-  da_capo
+  fi; chiudi_outlook
 
   sessione "server di posta nel Mac"
   bash "$K/server.sh" "$PO" 2>&1 | tee "$T/server.txt"; prova "il server da solo funziona, con curl" grep -q '^server a posto' "$T/server.txt" || return
@@ -87,7 +87,7 @@ outlook() {
   cp "$K/posta.prf" "$HOME/Documents/posta.prf"; avvia_outlook prf /importprf "Z:$HOME/Documents/posta.prf"; guarda_outlook "con la casella" 240; e=$?; posta figli | head -40
   if [ $e = 1 ]; then   # la password si batte solo se la chiede per il nostro server, e mai in una pagina di Microsoft
     x=$(echo "$ALTRO" | rett); g leggi "$x" > "$T/letto.txt"
-    if grep -qi 'password' "$T/letto.txt" && grep -qiE 'localhost|hackmate' "$T/letto.txt" && ! grep -qi 'microsoft' "$T/letto.txt"; then nota "chiede la password del server di prova: la batto"; posta scrivi "Z:$PO/password.txt"; posta tasto invio; guarda_outlook "dopo la password" 180; e=$?
+    if grep -qi 'password' "$T/letto.txt" && grep -qiE 'localhost|hackmate' "$T/letto.txt" && ! grep -qi 'microsoft' "$T/letto.txt"; then nota "chiede la password del server di prova: la batto"; RIGHE=$(wc -l < "$PO/server.log"); posta campo "Z:$PO/password.txt"; sleep 15; dialogo; guarda_outlook "dopo la password" 180; e=$?
     else nota "non è la richiesta della password del nostro server: mi fermo qui"; fi; fi
   if [ $e = 0 ]; then
     legge() { local r; r=$(finestra_di Outlook | rett); [ -n "$r" ] && g leggi "$r" | grep -qi "$1"; }

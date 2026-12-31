@@ -3,7 +3,7 @@ name: prova-programmi-windows
 # L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
 # Office di Microsoft si prova a parte, con prova-programmi-office.yml.
-# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office.
+# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office, «solo aggiorna e office» questi due gruppi.
 # Senza queste parole si provano tutti i gruppi: base, robusta, aggiorna, componenti, script e office (finto). Attenzione: basta
 # che le parole compaiano in un punto qualsiasi del messaggio, anche citate.
 on:
@@ -79,7 +79,7 @@ jobs:
   prove:
     needs: app
     if: "!contains(github.event.head_commit.message, 'solo app')"
-    strategy: { fail-fast: false, matrix: { gruppo: "${{ fromJSON(contains(github.event.head_commit.message, 'solo office') && '[\"office\"]' || '[\"base\",\"robusta\",\"aggiorna\",\"componenti\",\"script\",\"office\"]') }}" } }
+    strategy: { fail-fast: false, matrix: { gruppo: "${{ fromJSON(contains(github.event.head_commit.message, 'solo office') && '[\"office\"]' || contains(github.event.head_commit.message, 'solo aggiorna e office') && '[\"aggiorna\",\"office\"]' || '[\"base\",\"robusta\",\"aggiorna\",\"componenti\",\"script\",\"office\"]') }}" } }
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:

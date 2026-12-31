@@ -18,7 +18,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "52750852776"
+  APP_DA: "52957972090"
 
 jobs:
   attrezzi:
