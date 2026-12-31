@@ -4,7 +4,7 @@
 # ambiente, stessi programmi: cambia solo l'app.
 #   misura.sh PRIMA.dmg DOPO.dmg NOSTRI ELENCO [RIPETIZIONI] [PROGRAMMI]
 #     NOSTRI     i programmi di prova (prove/compila.sh);  ELENCO  freeware/elenco.tsv (indirizzi e impronte fissati)
-#     PROGRAMMI  id fra «prova 7zip notepadpp libreoffice» (di base tutti)
+#     PROGRAMMI  id fra «prova 7zip notepadpp libreoffice sumatra» (di base i primi quattro)
 # Scenari, ognuno RIPETIZIONI volte, per ogni programma (si apre dalla sua icona con «open», come il doppio clic):
 #   freddo       Wine spento (wineserver chiuso) da qualche secondo, disco già letto: la prima apertura della giornata dopo una pausa
 #   riapertura   chiuso il programma, si riapre dopo 15 secondi (con l'app di prima Wine si è già spento, con la nuova è pronto)
@@ -40,8 +40,8 @@ memoria() { ps -axo rss=,command= | grep -E 'wineserver|C:\\windows' | grep -v g
 
 # programmi: id, icona (regex fra le icone nuove), finestra e processi (regex negli argomenti)
 # (senza array associativi: il bash di macOS è il 3.2)
-icona() { case $1 in prova) echo '^Prova Programma$' ;; 7zip) echo '7-Zip' ;; notepadpp) echo 'Notepad\+\+' ;; libreoffice) echo '^LibreOffice' ;; esac; }
-proc() { case $1 in prova) echo 'Prova Programma.programma\.exe' ;; 7zip) echo '7zfm\.exe' ;; notepadpp) echo 'notepad\+\+\.exe' ;; libreoffice) echo 'soffice\.(bin|exe)' ;; esac; }
+icona() { case $1 in prova) echo '^Prova Programma$' ;; 7zip) echo '7-Zip' ;; notepadpp) echo 'Notepad\+\+' ;; libreoffice) echo '^LibreOffice' ;; sumatra) echo '^SumatraPDF' ;; esac; }
+proc() { case $1 in prova) echo 'Prova Programma.programma\.exe' ;; 7zip) echo '7zfm\.exe' ;; notepadpp) echo 'notepad\+\+\.exe' ;; libreoffice) echo 'soffice\.(bin|exe)' ;; sumatra) echo 'SumatraPDF\.exe' ;; esac; }
 nome() { eval "printf '%s' \"\${NOME_$1:-}\""; }
 chiudi() { pkill -9 -if "$(proc "$1")" 2>/dev/null; aspetta 30 test -z "$(pgrep -if "$(proc "$1")")"; aspetta 30 test -z "$(pgrep -f 'Contents/MacOS/avvia')" || pkill -f 'Contents/MacOS/avvia'; sleep 1; }
 misura() { # fase id scenario ripetizione
