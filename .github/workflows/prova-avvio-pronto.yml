@@ -29,7 +29,7 @@ on:
         required: false
         default: "3"
       programmi:
-        description: "fra prova 7zip notepadpp libreoffice (vuoto = tutti)"
+        description: "fra prova 7zip notepadpp libreoffice sumatra (vuoto = i primi quattro)"
         required: false
         default: ""
       modo:
@@ -44,8 +44,8 @@ permissions:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52749995713"         # come prova-programmi-windows
-  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+  UNITO_DA: "52920088329"         # come prova-programmi-windows
+  UNITO_SHA: "0bee805707a363d6ef014548c9f90a4c107ff56f8950c41cf56ef80527e923cf"
 
 jobs:
   nostri:

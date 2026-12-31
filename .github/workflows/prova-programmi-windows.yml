@@ -19,8 +19,8 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52873647196"         # wine-unito di prova/f40c: F39 più cache-caratteri e cache-certificati (spente di base, l'app le accende)
-  UNITO_SHA: "5c9eb4edeb82a16344e9b3d792cc374b0d7150a05b3dd53eaa1b152f11dc6f7a"
+  UNITO_DA: "52920088329"         # wine-unito di prova/f40e: F39 più cache-caratteri, cache-certificati e servizi-dopo (spente di base, l'app le accende)
+  UNITO_SHA: "0bee805707a363d6ef014548c9f90a4c107ff56f8950c41cf56ef80527e923cf"
 
 jobs:
   controlli:        # tutto quello che si può controllare senza un Mac
