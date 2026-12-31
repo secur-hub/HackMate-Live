@@ -5,7 +5,7 @@ name: prova-wine-unito
 on:
   push:
     branches: [prova/wine-unito, prova/f37b, prova/f39, prova/f40d]
-    paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
+    paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**", "!tools/wine-unito/avvio/**"]
 
 permissions:
   contents: read
