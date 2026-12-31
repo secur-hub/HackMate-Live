@@ -1,0 +1,5 @@
+1. Accendi dal disco USB della prova (F11), entra, metti RX570-correzione.command sulla Scrivania e fai doppio clic (se non si apre: Terminale, scrivi  sh ~/Desktop/RX570-correzione.command  e Invio). Scrivi la password, poi SI.
+2. Il PC si riavvia (se serve scegli di nuovo il disco USB con F11). Non toccare niente per 25 minuti; solo dopo 5 minuti stacca e riattacca il cavo HDMI dalla scheda video. Se vedi la Scrivania o qualcosa sullo schermo, fai una foto.
+3. Dopo circa 20 minuti si riavvia da solo e torna macOS normale. Se dopo 25 minuti non si è riavviato, premi una volta il tasto reset.
+4. Tornato alla Scrivania aspetta 5 minuti, poi doppio clic di nuovo sullo stesso file: sulla Scrivania compare RX570-risultati.zip. Mandalo a chi ti aiuta.
+5. Per togliere tutto, solo se te lo chiedono: Terminale,  sh ~/Desktop/RX570-correzione.command ripristina

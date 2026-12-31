@@ -1,5 +1,10 @@
 # Prova della RX 570: che cosa fare davanti al PC
 
+> **31/12, correzione per lo schermo nero (file `RX570-correzione.command`).** Si usa lo stesso disco USB, niente di
+> nuovo da scrivere. Basta il foglio `LEGGIMI.txt` che arriva insieme al file (5 righe): doppio clic, password, SI; 25
+> minuti senza toccare niente tranne staccare e riattaccare l'HDMI dopo 5 minuti; poi di nuovo doppio clic per lo zip
+> dei risultati. Il resto di questa pagina (BIOS, primo avvio, reset) vale come prima.
+
 Serve circa un'ora. Il PC parte da un disco USB a parte: gli altri dischi restano
 staccati, quindi non si possono rovinare. È una prova: può andare male, e va bene
 lo stesso. Tieni vicino il telefono, per le foto e per guardare l'ora.

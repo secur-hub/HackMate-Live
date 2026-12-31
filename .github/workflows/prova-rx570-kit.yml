@@ -1,0 +1,158 @@
+# Il kit RX570-correzione.command per la RX 570 del «PC B85» (tools/ricerca-amd/pc-b85/kit), provato nel simulatore SOPRA IL
+# DISCO USB DI C (chiavetta-rx570-b85, run 52772445669, lo stesso che ha chi sta al PC): non si costruisce niente di nuovo e
+# non si scarica niente da Apple. Il disco arriva cifrato (CHIAVE_PERSONALE) e resta sul runner, come la ROM vera (ROM_RX570).
+#
+#   1. dalla collezione AMD del disco (/usr/local/hackmate/rx570/xkc-amd.bin) kc-patch.py calcola la correzione (posizioni e
+#      impronte, nessun byte di Apple), fai-kit.sh scrive RX570-correzione.command: tutti e due escono come artifact (testo);
+#   2. con solo_kit=no, il giro: accesso automatico, il kit sulla Scrivania, la scheda finta 570-vera con la ROM vera e il
+#      monitor sulla seconda HDMI; avvio normale -> il kit prepara la prova -> avvio di prova (diagnosi a 3, 8, 15 minuti,
+#      guardiano a 20) -> avvio normale -> zip, stato, ripristina (tools/simulatore-amd/giro-kit.sh).
+# Escono solo righe di testo scelte e controllate (nessun pezzo della ROM, nessuna immagine dello schermo).
+#
+# Il push serve solo a far conoscere il workflow a GitHub: il lavoro parte soltanto a mano.
+name: prova-rx570-kit
+
+on:
+  workflow_dispatch:
+    inputs:
+      disco_da:
+        description: "Run di chiavetta-rx570-b85 con il disco USB di C (artifact PERSONALE-cifrato-rx570-b85)"
+        type: string
+        default: "52772445669"
+      variante:
+        description: "1 = la correzione (senza acceleratore AMD), 2 = driver AMD come nella prima prova, con la diagnosi"
+        type: choice
+        options: ["1", "2"]
+        default: "1"
+      solo_kit:
+        description: "si = solo correzione e kit, senza il giro nel simulatore"
+        type: choice
+        options: ["no", "si"]
+        default: "no"
+  push:
+    branches: [prova/f43-rx570-hdmi]
+    paths: [.github/workflows/prova-rx570-kit.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  kit:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+      VARIANTE: ${{ github.event.inputs.variante }}
+    steps:
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          ROM_PRESENTE: ${{ secrets.ROM_RX570 != '' }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          [ "$ROM_PRESENTE" = true ] || { echo "::error::Manca il segreto ROM_RX570."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+
+      - uses: actions/checkout@v4
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq lvm2 mtools socat p7zip-full unzip >/dev/null
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: anathema-media (apfs-edit) alla versione del disco
+        run: |
+          git init -q /work/anathema && cd /work/anathema
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          git apply "$GITHUB_WORKSPACE/tools/ricerca-igpu/anathema-media-x86.patch"
+          cargo build -q --release -p anathema-media
+          cp target/release/anathema-media /work/anathema-media && rm -rf target && /work/anathema-media --help 2>&1 | head -2 || true
+
+      - name: Il disco USB di C (cifrato)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCO_DA: ${{ github.event.inputs.disco_da }}
+        run: |
+          for t in 1 2 3; do
+            gh run download "$DISCO_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-rx570-b85 -D "/work/disco-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::Il disco non si scarica: tre tentativi falliti."; exit 1; }
+            sleep 20
+          done
+          mv "/work/disco-$t" /work/disco; ls -l /work/disco
+
+      - name: Apertura del disco
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set +x; cd /work
+          7z x -y -p"$CHIAVE" -o/work/aperto disco/rx570-b85.7z >/dev/null || { echo "::error::Il disco non si apre."; exit 1; }
+          rm -rf disco; mv aperto/rx570-b85.img usb.raw; ls -ls usb.raw
+          # utente e password dal LEGGIMI del disco (la password è quella pubblica della guida); non si stampano
+          umask 077; mkdir -p credenziali
+          sed -n 's/^ *3\. Utente di macOS: //p' aperto/LEGGIMI.txt | head -1 > credenziali/user
+          sed -n 's/^ *Password: \([^ ]*\) .*/\1/p' aperto/LEGGIMI.txt | head -1 > credenziali/password
+          [ -s credenziali/user ] && [ -s credenziali/password ] || { echo "::error::utente o password non trovati nel LEGGIMI"; exit 1; }
+          rm -rf aperto; echo "credenziali pronte"
+
+      - name: Collezione AMD del disco, correzione e kit
+        run: |
+          set -o pipefail; cd /work; export MTOOLS_SKIP_CHECK=1
+          dove=; for n in 1 2 3 4 5; do r=$(sudo ./anathema-media apfs-edit "usb.raw@p$n" 2>&1 || true)
+            if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="usb.raw@p$n"; break; fi; done
+          [ -n "$dove" ] || { echo "::error::nessun volume M27"; exit 1; }
+          sudo ./anathema-media apfs-edit "$dove" --volume M27 get /usr/local/hackmate/rx570/xkc-amd.bin --out xkc-amd.bin >/dev/null
+          sudo ./anathema-media apfs-edit "$dove" --volume M27 get /usr/local/hackmate/rx570/xkc-amd.sha256 --out xkc-amd.sha256 >/dev/null
+          sudo chown "$(id -u)" xkc-amd.bin xkc-amd.sha256
+          [ "$(sha256sum < xkc-amd.bin | cut -c1-64)" = "$(cat xkc-amd.sha256)" ] || { echo "::error::xkc-amd.bin diverso dalla sua impronta"; exit 1; }
+          echo "collezione AMD del disco: $(stat -c %s xkc-amd.bin) byte, $(cat xkc-amd.sha256)"
+          K=$GITHUB_WORKSPACE/tools/ricerca-amd/pc-b85/kit
+          python3 -I "$K/kc-patch.py" analizza xkc-amd.bin | tee analisi.txt
+          mkdir -p kit; python3 -I "$K/kc-patch.py" calcola xkc-amd.bin senza-acc kit/correzione-v1.txt
+          python3 -I "$K/kc-patch.py" applica xkc-amd.bin kit/correzione-v1.txt v1.bin && rm -f v1.bin
+          sh "$K/fai-kit.sh" kit/correzione-v1.txt kit
+          cp analisi.txt kit/; rm -f xkc-amd.bin; ls -l kit
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit-rx570-correzione
+          path: /work/kit/
+          retention-days: 30
+
+      - name: ROM vera della scheda (solo su questo runner, mai scritta nei registri)
+        if: github.event.inputs.solo_kit != 'si'
+        env:
+          ROM_XZ64: ${{ secrets.ROM_RX570 }}
+        run: |
+          set +x
+          umask 077; sudo install -d -m 700 -o "$(id -u)" /work/privata
+          printf '%s' "$ROM_XZ64" | base64 -d 2>/dev/null | xz -dc 2>/dev/null > /work/privata/rom || { rm -f /work/privata/rom; echo "::error::ROM_RX570 non si apre."; exit 1; }
+          echo "0ff60ea317ce3f27454481d1d0c05229872033cfc104a7068feb1d55f5e3ecd8  /work/privata/rom" | sha256sum -c --status \
+            || { rm -f /work/privata/rom; echo "::error::ROM_RX570 non è la ROM attesa."; exit 1; }
+          echo "ROM vera pronta: $(stat -c %s /work/privata/rom) byte"
+
+      - name: Giro del kit nel simulatore (avvio normale, prova, ritorno, zip, ripristina)
+        if: github.event.inputs.solo_kit != 'si'
+        run: |
+          sudo docker build -q -t hml-qemu-amd tools/simulatore-amd >/dev/null
+          cp tools/simulatore-amd/giro-kit-ospite.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/simulatore-amd/controlla-privata.py /work/
+          cp tools/ricerca-desktop/b85/accesso.py /work/accesso.py
+          if grep -q AuthenticAMD /proc/cpuinfo; then C=EPYC-Rome,kvm=on; else C=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; fi
+          sudo CPU="$C" VARIANTE="$VARIANTE" bash tools/simulatore-amd/giro-kit.sh
+
+      - name: Pulizia
+        if: always()
+        run: sudo rm -rf /work/privata /work/usb.raw /work/credenziali /work/giro /work/zip || true
