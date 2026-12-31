@@ -111,6 +111,8 @@ func nomeProgramma(_ a: [String]) -> String? {
     for x in a { if let r = x.range(of: ".exe", options: .caseInsensitive) { return x[..<r.upperBound].split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map { $0.lowercased() } } }
     return a.first?.hasSuffix("/wineserver") == true ? "wineserver" : nil
 }
+/// Restano accesi solo programmi di Windows e i servizi di Office? Questi si possono spegnere senza chiedere. Un programma che non si riconosce conta come aperto.
+func soloServizi(_ nomi: [String?]) -> Bool { nomi.allSatisfy { $0.map { diWindows.contains($0) || ["officeclicktorun.exe", "appvshnotify.exe"].contains($0) } ?? false } }
 /// Quanto spazio libero serve per installare Office. Misurato il 30/12/2026, ambiente compreso: al massimo 5,9 GB se scarica da solo, 6,3 con anche Outlook.
 let spazioOffice: Int64 = 8_000_000_000
 /// È l'installatore di Office? Lo dicono il nome, la cartella dei suoi file accanto, o la descrizione scritta dentro il programma.
