@@ -152,14 +152,24 @@ final class Motore {
         guard acceso, programmiAperti().isEmpty else { return false }
         server("-k"); server("-w"); diario("server di \(ambiente.rawValue) spento: nessun programma aperto"); return true
     }
+    /// Solo in Programmi: i controller dei giochi senza SDL. Con SDL il driver dei controller (winebus in winedevice.exe) si sveglia
+    /// cento volte al secondo e usa il processore anche quando non succede niente, tanto più con Wine tenuto pronto. I controller
+    /// restano visti da IOHID di macOS; nei Giochi SDL resta (serve ai controller). Vale dalla prossima accensione di Wine.
+    private var segnoSDL: URL { prefisso.appendingPathComponent("hackmate-senza-sdl") }
+    @discardableResult func senzaSDL(registro r: URL) throws -> Bool {
+        guard ambiente == .programmi, !fm.fileExists(atPath: segnoSDL.path) else { return false }
+        guard try esegui(["reg", "add", "HKLM\\System\\CurrentControlSet\\Services\\winebus", "/v", "Enable SDL", "/t", "REG_DWORD", "/d", "0", "/f"], entro: 120, registro: r) == 0 else { return false }
+        fm.createFile(atPath: segnoSDL.path, contents: Data()); diario("SDL spento in \(ambiente.rawValue)"); return true
+    }
     /// All'apertura dell'app: Wine si prepara nell'ambiente, così il primo programma trova server, servizi e scrivania già pronti.
     /// strumento.exe pronto non mostra niente: chiede la scrivania e carica le librerie più usate. Solo se nessuno ci sta lavorando.
     func preavvia() {
         let a = Self.avvio
         guard a.preavvio, a.serverAcceso > 0, esiste, daTenerePronto, let s = Serratura(ambiente, esclusiva: false) else { return }
         defer { withExtendedLifetime(s) {} }
-        guard !acceso else { tieniPronto(); return }   // già acceso: basta che resti
         let t = Date(), r = nuovoRegistro("Preparazione di \(ambiente.nome)")
+        if (try? senzaSDL(registro: r)) == true { _ = spegniSeLibero() }   // gli ambienti di prima, una volta sola; vale dalla prossima accensione
+        guard !acceso else { tieniPronto(); return }   // già acceso: basta che resti
         let c = try? esegui([Self.strumento.path, "pronto"], entro: 120, registro: r)
         diario("preavvio \(ambiente.rawValue): codice \(c.map(String.init) ?? "-") in \(Int(Date().timeIntervalSince(t) * 1000)) ms")
     }
@@ -263,6 +273,7 @@ final class Motore {
     /// Le impostazioni che Office vuole, solo in Programmi. Niente che riguardi licenza, privacy o accesso: quelle pagine le vede l'utente.
     private func impostazioni(registro r: URL) throws {
         guard ambiente == .programmi else { return }
+        try senzaSDL(registro: r)
         try esegui(["winecfg", "-v", "win11"], entro: 180, registro: r)
         try esegui(["regedit", "/S", percorsoWindows(risorse.appendingPathComponent("office.reg").path) ?? risorse.appendingPathComponent("office.reg").path], entro: 180, registro: r)
     }
