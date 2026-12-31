@@ -19,8 +19,8 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52749995713"         # wine-unito, commit 4146096, con finally-una-volta (LibreOffice)
-  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+  UNITO_DA: "52873647196"         # wine-unito di prova/f40c: F39 più cache-caratteri e cache-certificati (spente di base, l'app le accende)
+  UNITO_SHA: "5c9eb4edeb82a16344e9b3d792cc374b0d7150a05b3dd53eaa1b152f11dc6f7a"
 
 jobs:
   controlli:        # tutto quello che si può controllare senza un Mac
