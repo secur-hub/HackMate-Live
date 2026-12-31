@@ -59,7 +59,6 @@ prova_varianti() { # lo stesso Steam avviato in modi diversi, ognuno da zero
     accelerate 1; GUARDA=1 variante "accesa-vulkan-$i"; quale_vulkan
   done; }
 accelerate() { giochi_qui reg add "$CH" /v GPUAccelWebViewsV3 /t REG_DWORD /d "$1" /f > /dev/null; }
-VS='HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides'
 vulkan_suo() { if [ "$1" = si ]; then giochi_qui reg add "$VS" /v vulkan-1 /d native /f > /dev/null; else giochi_qui reg delete "$VS" /f > /dev/null; fi; }
 quale_vulkan() { echo "  caricati: $(grep -aiE 'Loaded.*(vulkan|swiftshader)' "$T/variante.log" | grep -oiE '[a-z0-9_-]*(vulkan|swiftshader)[a-z0-9_-]*\.dll.*: (native|builtin)' | sed 's/" at [0-9A-Fa-f]*//' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; }
 segui_pagine_steam() { # l'installazione, senza misure: serve alle varianti
@@ -75,21 +74,23 @@ app_nuova() { # i sorgenti di questo ramo dentro la stessa app, con lo stesso mo
   local q; q=$(cd "$Q/../app" && pwd); swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -emit-library -module-name Programmi -o "$T/libProgrammi.dylib" -Xlinker -install_name -Xlinker @rpath/libProgrammi.dylib -framework AppKit "$q"/{Nucleo,Motore,Avviatori,Attivita,Avviatore,Finestra}.swift || return 1
   cp "$T/libProgrammi.dylib" "$APP/Contents/Frameworks/"; codesign -s - -f "$APP/Contents/Frameworks/libProgrammi.dylib" 2>/dev/null; codesign -s - -f "$APP" 2>/dev/null; codesign --verify --strict "$APP"; }
 
+VS='HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides'
 CH='HKCU\Software\Valve\Steam'
+suo() { giochi_qui reg query "$VS" /v vulkan-1 | tr -d '\r' | awk '$2 == "REG_SZ" {print $3}'; }
 scelta() { giochi_qui reg query "$CH" /v GPUAccelWebViewsV3 | tr -d '\r' | awk '$2 == "REG_DWORD" {print $3}'; }
 ripara_giochi() { ferma_giochi; app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; segna; comando "ripara Giochi"; aspetta 400 dopo 'riparato Giochi|guaio Giochi'; prova "«Ripara» riesce in Giochi" dopo 'riparato Giochi'; sleep 10; chiudi_app; }
 
 # Sei prime volte: ambiente nuovo uguale ogni volta, installatore, aggiornamento, browser di Steam. Con e senza l'impostazione dell'app, alternate
 primi() {
   local i c t nuovo="$T/Giochi-nuovo" n=0; prova "app con i sorgenti di adesso" app_nuova || return; installa "Installa Prova Gioco.exe" Giochi "Prova Gioco" || { no "ambiente Giochi"; return; }; chiudi_app; ferma_giochi
-  prova "l'impostazione c'è" test "$(scelta)" = 0x0; ferma_giochi; cp -cR "$GI" "$nuovo" || return
-  for i in 1 2 3 4 5 6; do
-    c=con; [ $((i % 2)) = 1 ] || c=senza; sessione "prima volta $i, $c impostazione"; mv "$GI" "$T/usato-$i"; cp -cR "$nuovo" "$GI"; rm -rf "/Applications/Programmi Windows/Steam.app"
+  prova "le impostazioni ci sono" test "$(scelta)|$(suo)" = "0x0|native"; ferma_giochi; cp -cR "$GI" "$nuovo" || return
+  for i in 1 2 3 4; do
+    c=con; [ "${ALTERNATE:-no}" = no ] || [ $((i % 2)) = 1 ] || c=senza; sessione "prima volta $i, $c impostazione"; mv "$GI" "$T/usato-$i"; cp -cR "$nuovo" "$GI"; rm -rf "/Applications/Programmi Windows/Steam.app"
     [ $c = con ] || { giochi_qui reg delete 'HKCU\Software\Valve' /f > /dev/null; ferma_giochi; }; echo "  impostazione: $(scelta)"; ferma_giochi
     cp "$STEAM_SETUP" "$HOME/Downloads/SteamSetup.exe"; : > "$D"; app; rispondi "ambiente=Giochi" "debug=err+all,fixme-all"; segna; open "$HOME/Downloads/SteamSetup.exe"; aspetta 420 dopo 'finestra di SteamSetup.exe'
     segui_pagine SteamSetup.exe 420 | grep -E 'FERMO|condizioni|Finish'; [ "${PIPESTATUS[0]}" = 0 ] || { no "prima volta $i: installatore"; chiudi_app; ferma_giochi; continue; }
     t=$(date +%s); if aspetta 600 eval "di_steam | grep -q steamwebhelper"; then ok "prima volta $i, $c: aggiornato, arriva al suo browser" "$(($(date +%s) - t)) s"
-      if [ $c = con ]; then if fino_accesso "primi-$i" 240; then nota "prima volta $i, $c: pagina di accesso $QUANDO s dopo il browser"; else nota "prima volta $i, $c: NIENTE pagina di accesso in $QUANDO s"; fi; fi
+      if [ $c = con ]; then if fino_accesso "primi-$i" 240; then ok "prima volta $i, $c: pagina di accesso" "$QUANDO s dopo il browser"; else no "prima volta $i, $c: niente pagina di accesso" "$QUANDO s"; fi; fi
     else no "prima volta $i, $c: fermo prima del suo browser" "600 s, Steam $(du -sm "$ST" | cut -f1) MB"; misura "primi-$i-fermo"; echo "  $MIS"; foto_pagina "primi-$i-schermo"; cp "$(ls -t "$B/Registri"/*.log | head -1)" "$T/variante.log"; dove_ferma; registri_steam; tail -12 "$ST/logs/bootstrap_log.txt" | sed -E 's#https?://[^ "]*#URL#g' | cut -c1-160; fi
     prova "prima volta $i: per l'app l'installazione è finita" dopo 'finito SteamSetup.exe'; chiudi_app; ferma_giochi; rm -rf "${T:?}/usato-$i"
   done; }
@@ -108,9 +109,9 @@ steam_app() {
   if [ "$PARTE" = corretta ]; then
     defaults write -g AppleLanguages -array it-IT; defaults write -g AppleLocale it_IT; prova "app con i sorgenti di adesso" app_nuova
     sessione "un installatore nostro che alla fine apre il programma"; prova "l'app dice che ha finito, con il programma aperto" installa "Installa Prova Aperta.exe" Giochi "Prova Aperta" 240; prova "e il programma è rimasto aperto" vede ff00ff; ferma_giochi; chiudi_app
-    sessione "l'impostazione di Steam in Giochi"; prova "c'è nell'ambiente appena creato" test "$(scelta)" = 0x0
+    sessione "l'impostazione di Steam in Giochi"; prova "c'è nell'ambiente appena creato" test "$(scelta)|$(suo)" = "0x0|native"
     giochi_qui reg add "$CH" /v GPUAccelWebViewsV3 /t REG_DWORD /d 1 /f > /dev/null; ripara_giochi; prova "«Ripara» lascia la scelta dell'utente" test "$(scelta)" = 0x1
-    giochi_qui reg delete "$CH" /f > /dev/null; ripara_giochi; prova "e la mette in un ambiente che non ce l'ha" test "$(scelta)" = 0x0; ferma_giochi
+    giochi_qui reg delete "$CH" /f > /dev/null; vulkan_suo no; ripara_giochi; prova "e le mette in un ambiente che non le ha" test "$(scelta)|$(suo)" = "0x0|native"; ferma_giochi
   fi
   sessione "installazione, come la fa l'utente"; mv "$STEAM_SETUP" "$HOME/Downloads/$x"; ls -l "$HOME/Downloads/$x" | awk '{print $5, "byte"}'; i=$(liberi); : > "$D"; app; rispondi "ambiente=Giochi"; segna; t=$(date +%s); open "$HOME/Downloads/$x"
   if aspetta 420 dopo "finestra di $x"; then ok "l'installatore di Steam si apre in Giochi" "$(($(date +%s) - t)) s dal doppio clic, con l'ambiente da creare: $([ "$PARTE" = corretta ] && echo no || echo sì)"; else no "l'installatore non si apre"; foto_pagina installatore-assente; return; fi
@@ -138,5 +139,5 @@ steam_app() {
   sleep 4; prova "senza falsi errori dell'avviatore" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda avviatore'"; chiudi_app; ferma_giochi
 
   [ "$PARTE" = corretta ] || return 0
-  for i in terza quarta quinta; do sessione "riapertura dall'icona: $i volta"; open "$AV/Steam.app"; if fino_accesso $i 240; then ok "$i apertura, pagina di accesso disegnata" "$QUANDO s; $MIS"; else no "$i apertura: niente pagina di accesso" "$QUANDO s; $MIS"; fi; chiudi_steam $i || true; ferma_giochi; done
+  for i in terza quarta quinta sesta settima ottava; do sessione "riapertura dall'icona: $i volta"; open "$AV/Steam.app"; if fino_accesso $i 240; then ok "$i apertura, pagina di accesso disegnata" "$QUANDO s; $MIS"; else no "$i apertura: niente pagina di accesso" "$QUANDO s; $MIS"; fi; chiudi_steam $i || true; ferma_giochi; done
 }

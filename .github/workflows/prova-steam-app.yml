@@ -65,7 +65,7 @@ jobs:
   steam:
     needs: [controlli, vulkan]
     if: "!contains(github.event.head_commit.message, 'solo controlli')"
-    strategy: { fail-fast: false, matrix: { parte: [vulkan, primi, robusta] } }
+    strategy: { fail-fast: false, matrix: { parte: [corretta, primi, robusta] } }
     name: steam ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 170
