@@ -73,6 +73,9 @@ for f in "$u"/*.so "$m/bin/wineserver"; do strip -x "$f"; codesign -s - -f "$f" 
 # Vulkan: il caricatore di Khronos (libvulkan) cerca la scheda di MoltenVK accanto al programma che gira, cioè qui, non in share/vulkan.
 # Il percorso scritto dentro si conta dalla cartella della scheda.
 mkdir -p "$u/vulkan/icd.d"; sed 's#"library_path": *"[^"]*"#"library_path": "../../../../libMoltenVK.dylib"#' "$O/share/vulkan/icd.d/MoltenVK_icd.json" > "$u/vulkan/icd.d/MoltenVK_icd.json"
+# MoltenVK 1.4.2 di Khronos al posto dell'1.4.0 di Gcenx: con quello i programmi a 32 bit non possono creare né un buffer né un'immagine
+# (la 1.4.0 rifiuta la memoria data dal programma, che Wine usa per restare sotto i 4 GB).
+bash "$qui/../vulkan/moltenvk.sh" "$W/moltenvk" 1.4.2; mkdir -p "$m/lib"; cp "$W/moltenvk/libMoltenVK.dylib" "$m/lib/"; lipo "$m/lib/libMoltenVK.dylib" -verify_arch x86_64
 # Da qui in poi gli errori si contano e si dicono alla fine: il motore si carica lo stesso, per poterlo guardare.
 male=0; sbaglio() { echo "::error::$*"; male=1; }
 python3 - "$u" <<'P' || sbaglio "nel motore manca una delle correzioni"
@@ -96,7 +99,7 @@ for l in $LIB $OFFICE; do for c in $(arch $l); do
 done; done
 [ $male = 0 ] || sbaglio "qualche libreria offre meno funzioni dell'originale"
 
-grep -q '"\.\./\.\./\.\./\.\./libMoltenVK.dylib"' "$u/vulkan/icd.d/MoltenVK_icd.json" && [ -f "$O/lib/libMoltenVK.dylib" ] && [ -e "$O/lib/libvulkan.1.dylib" ] || sbaglio "Vulkan: scheda o libreria di MoltenVK fuori posto"
+grep -q '"\.\./\.\./\.\./\.\./libMoltenVK.dylib"' "$u/vulkan/icd.d/MoltenVK_icd.json" && [ -f "$m/lib/libMoltenVK.dylib" ] && [ -e "$O/lib/libvulkan.1.dylib" ] || sbaglio "Vulkan: scheda o libreria di MoltenVK fuori posto"
 echo "== DXMT 0.81 con la correzione, per i giochi"
 mkdir -p "$W/dxmt"; tar xf "$arrack"/downloads/dxmt-*.tar.gz -C "$W/dxmt" --strip-components=1
 for d in x86_64-windows i386-windows x86_64-unix; do cp "$W/dxmt/$d"/* "$m/lib/wine/$d/"; done
@@ -109,6 +112,7 @@ if find "$m" | grep -iE 'steam|msvcp|vcruntime'; then echo "::error::file che no
 
 mkdir -p "$uscita/licenze"; cp "$altri"/office-patch/licenze/* "$uscita/licenze/"
 cp "$arrack/LICENSE" "$uscita/licenze/GPL-3.0-arrack.txt"; cp "$arrack/LICENSES/LGPL-2.1.txt" "$uscita/licenze/LGPL-2.1.txt"; cp "$W/wine-11.23/LICENSE" "$uscita/licenze/LGPL-2.1-wine.txt"
+cp "$W/moltenvk/LICENSE" "$uscita/licenze/Apache-2.0-moltenvk.txt"
 curl -fsSL --retry 3 -o "$uscita/licenze/LICENZA-dxmt.txt" https://raw.githubusercontent.com/3Shain/dxmt/v0.81/LICENSE
 cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$uscita/"; bash "$qui/office-reg.sh" "$altri/office-patch/office.reg" > "$uscita/office.reg"
 bash "$qui/caratteri.sh" "$uscita"

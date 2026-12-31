@@ -17,3 +17,4 @@ for p in sorted(pathlib.Path(sys.argv[1]).glob("*.patch")):
         sys.exit(f"{p.name}: manca l'origine o la licenza")
     print(f"{p.name} | {o} | {l}")
 print("\nDXMT 0.81 (https://github.com/3Shain/dxmt) con dxmt-0.81-split-tessellation.patch di Arrack | LGPL-2.1 o successiva")
+print("MoltenVK 1.4.2 (https://github.com/KhronosGroup/MoltenVK, pubblicato da Khronos, non cambiato) | Apache-2.0")
