@@ -1,17 +1,8 @@
-Kit di Meteo per HackMate (grafica Intel con Metal, macOS 27 già installato)
-Vale per la chiavetta 1.12 (Anathema d7a1104, per esempio il PC con HD 530) e per la 1.13 (Anathema 0.1.5, per
-esempio il NUC8 BE): stesso kit, stessi passi. Lo script dice quale chiavetta ha trovato.
-
-Che cosa fa: Meteo si chiudeva da solo (MTLReportFailure nella validazione delle texture del driver Intel). Il kit
-cambia solo l'adattatore Metal nel disco di macOS (/usr/lib/HMLMetalAdattatore.dylib, un file di HackMate) con uno
-che cambia i formati a 10 bit «XR» (che la grafica Intel non ha) in quelli equivalenti che ha, e che non fa più
-validare i descrittori al driver Intel, come in macOS 26. Metal resta acceso. Niente reinstallazione.
-
-1. Spegni macOS (Spegni, non Sospendi).
-2. Copia la cartella kit-meteo sulla chiavetta (nella parte che si vede da Windows o da macOS).
-3. Avvia la live dalla stessa chiavetta completa con cui hai installato macOS (1.12 o 1.13), F9, shell, e scrivi (la cartella dipende da dove è montata la chiavetta):
-       sh /percorso/kit-meteo/hml-meteo.sh applica
-   Deve finire con «FATTO». L'adattatore di prima resta nella cartella del kit (originale-...).
-4. Riavvia macOS e apri Meteo.
-Per tornare indietro: sh /percorso/kit-meteo/hml-meteo.sh ripristina
-Per vedere quale c'è:  sh /percorso/kit-meteo/hml-meteo.sh stato
+Ripara Meteo (HackMate, grafica Intel con Metal) - vale per la chiavetta 1.12 e per la 1.13
+Da macOS (il modo più semplice):
+1. Copia ripara-meteo-mac.sh nella cartella Download.
+2. Apri il Terminale e scrivi:   sudo sh ~/Downloads/ripara-meteo-mac.sh   (poi la tua password)
+3. Alla scritta «Fatto: riavvia e apri Meteo», riavvia il Mac.
+Per tornare come prima:  sudo sh ~/Downloads/ripara-meteo-mac.sh ripristina
+Se dice «NON FATTO», dalla chiavetta: spegni macOS (Mela > Spegni), copia ripara-meteo.sh su una chiavetta FAT,
+avvia la live di HackMate, F9, shell, e scrivi:  sh /media/*/ripara-meteo.sh
