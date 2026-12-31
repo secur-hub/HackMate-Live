@@ -213,8 +213,11 @@ def candidates() -> list[dict]:
     [{'dev', 'fstype', 'label', 'model', 'size', 'free', 'ok', 'why', 'has_area'}]"""
     boot = hs.boot_disk()
     out = []
-    for d in _lsblk():
-        if d.get("type") != "part" or (d.get("fstype") or "") not in FS_OK:
+    flat = _lsblk()
+    for d in flat:
+        # una partizione, o un disco intero formattato senza tabella delle partizioni (exFAT o NTFS «sul disco»)
+        whole = d.get("type") == "disk" and not d.get("children") and not _skip_disk(d)
+        if (d.get("type") != "part" and not whole) or (d.get("fstype") or "") not in FS_OK:
             continue
         disk = d["_disk"]
         if disk.get("name") == boot:
@@ -234,7 +237,63 @@ def candidates() -> list[dict]:
                     "model": " ".join(str(disk.get("model") or "").split()), "size": int(d.get("size") or 0),
                     "free": free, "ok": not why, "why": why, "has_area": has_area,
                     "usb": (disk.get("tran") or "") == "usb"})
+    return out + _unusable_for_area(flat, boot)
+
+
+# Partizioni da non nominare nemmeno fra quelle che non vanno: la EFI e quella riservata di Microsoft (MSR)
+GPT_MSR = "e3c9e316-0b5c-4db8-817d-f92df00215ae"
+
+
+def _unusable_for_area(flat: list[dict], boot: str) -> list[dict]:
+    """Le partizioni e i dischi su cui l'area di lavoro non si può mettere, con il motivo, perché la guida li mostri
+    invece di farli sparire (un disco vuoto, una FAT32, un disco di un Mac...). Mai 'ok'. Non si monta niente."""
+    out = []
+
+    def add(d: dict, disk: dict, fstype: str, why: str) -> None:
+        out.append({"dev": d.get("path") or f"/dev/{d.get('name')}", "fstype": fstype, "label": d.get("label") or "",
+                    "model": " ".join(str(disk.get("model") or "").split()), "size": int(d.get("size") or 0),
+                    "free": 0, "ok": False, "why": why, "has_area": False, "usb": (disk.get("tran") or "") == "usb"})
+    for disk in flat:
+        if _skip_disk(disk) or disk.get("name") == boot:
+            continue
+        parts = [p for p in flat if p.get("type") == "part" and p.get("_disk") is disk]
+        disk_fs = (disk.get("fstype") or "").lower()
+        if not parts:
+            if not disk_fs:
+                add(disk, disk, "", L(
+                    "disco vuoto, senza partizioni: l'area di lavoro va in una partizione NTFS, exFAT o Linux. Puoi "
+                    "crearla con Windows o con un Mac (exFAT), oppure usare questo disco più avanti per installarci "
+                    "macOS 27", "empty disk, no partitions: the work area goes on an NTFS, exFAT or Linux partition. "
+                    "You can create one with Windows or a Mac (exFAT), or use this disk later to install macOS 27 on"))
+            elif disk_fs not in FS_OK:
+                add(disk, disk, disk_fs, _area_why(disk_fs))
+            continue
+        for p in parts:
+            fs = (p.get("fstype") or "").lower()
+            ptype = (p.get("parttype") or "").lower()
+            if fs in FS_OK or ptype in (GPT_EFI, GPT_MSR) or int(p.get("size") or 0) < 10**9:
+                continue
+            add(p, disk, fs, _area_why(fs))
     return out
+
+
+def _area_why(fs: str) -> str:
+    if fs in ("apfs", "hfsplus", "hfs"):
+        return L("partizione di un Mac: la live non ci scrive", "a Mac partition: the live does not write to it")
+    if fs == "bitlocker":
+        return L("cifrata con BitLocker: la live non la apre (in Windows si può sospendere o togliere BitLocker)",
+                 "encrypted with BitLocker: the live cannot open it (in Windows BitLocker can be suspended or removed)")
+    if fs == "vfat":
+        return L("FAT32: non tiene file più grandi di 4 GB, l'area è un file da 110 GB (va bene exFAT o NTFS)",
+                 "FAT32: it cannot hold files larger than 4 GB, the area is a 110 GB file (exFAT or NTFS is fine)")
+    if fs in RAID_MEMBERS:
+        return L(f"pezzo di un RAID ({RAID_MEMBERS[fs]}): la live non lo apre",
+                 f"part of a RAID ({RAID_MEMBERS[fs]}): the live does not open it")
+    if not fs:
+        return L("senza file system (mai formattata, o di un tipo che non conosco)",
+                 "no file system (never formatted, or of a kind I do not know)")
+    return L(f"{fs_name(fs)}: la live non sa usarla per l'area di lavoro",
+             f"{fs_name(fs)}: the live cannot use it for the work area")
 
 
 # --------------------------------------------------------------------------
@@ -887,6 +946,11 @@ def esp_boots(part: str) -> list[str] | None:
 def opencore_disks() -> list[str]:
     """I dischi (chiavette comprese, mai quello della live) con una EFI di OpenCore o Clover: il PC potrebbe avviare quella
     al posto di Anathema. Sola lettura."""
+    with _ESP_LOCK:     # le stesse cartelle di esp_boots() che usa install_targets()
+        return _opencore_disks()
+
+
+def _opencore_disks() -> list[str]:
     boot, out = hs.boot_disk(), []
     for p in _lsblk():
         if p.get("type") != "part" or (p.get("fstype") or "") != "vfat" or p["_disk"].get("name") == boot \
@@ -899,58 +963,362 @@ def opencore_disks() -> list[str]:
     return out
 
 
+# Firme che dicono «questo disco fa parte di un RAID»: cancellarne uno rompe tutto il RAID (e i dati sugli altri dischi)
+RAID_MEMBERS = {"isw_raid_member": "Intel RST", "ddf_raid_member": "RAID (DDF)", "linux_raid_member": "RAID di Linux",
+                "promise_fasttrack_raid_member": "RAID Promise", "nvidia_raid_member": "RAID NVIDIA",
+                "adaptec_raid_member": "RAID Adaptec", "jmicron_raid_member": "RAID JMicron",
+                "hpt45x_raid_member": "RAID HighPoint", "hpt37x_raid_member": "RAID HighPoint",
+                "silicon_medley_raid_member": "RAID Silicon Image", "via_raid_member": "RAID VIA",
+                "lsi_mega_raid_member": "RAID LSI"}
+# File system che si incontrano sui dischi ma che FS_NAMES non nomina (solo per descrivere che cosa c'è sopra)
+OTHER_FS = {"vfat": "FAT32", "apfs": "APFS (macOS)", "hfsplus": "HFS+ (Mac)", "hfs": "HFS (Mac)",
+            "swap": "swap di Linux", "lvm2_member": "LVM (Linux)", "crypto_luks": "cifrato LUKS (Linux)",
+            "iso9660": "immagine di un CD/DVD", "udf": "UDF", "refs": "ReFS (Windows)", "zfs_member": "ZFS",
+            "f2fs": "Linux F2FS", "jfs": "Linux JFS", "reiserfs": "Linux ReiserFS"}
+# I nostri montaggi di un momento, sempre in sola lettura (guardare dentro una EFI, misurare lo spazio libero, cercare
+# le copie): se uno è rimasto aperto lo si può chiudere senza chiedere niente a nessuno
+OWN_LOOKS = ("anathema-guarda", "anathema-esp", "anathema-probe", "anathema-cerca")
+
+
+def fs_name(fs: str) -> str:
+    return FS_NAMES.get(fs) or OTHER_FS.get(fs) or (fs.upper() if fs else L("senza file system", "no file system"))
+
+
+def _own_look(mountpoint: str) -> bool:
+    return any(mountpoint.startswith(str(hs.RUN / name) + "/") or mountpoint == str(hs.RUN / name)
+               for name in OWN_LOOKS)
+
+
+def _skip_disk(d: dict) -> bool:
+    """Non sono dischi su cui si installa: loop, CD, memorie del sistema, le parti di servizio di una eMMC
+    (mmcblk0boot0, mmcblk0rpmb), i lettori di schede senza scheda (misura 0)."""
+    name = d.get("name") or ""
+    return d.get("type") != "disk" or name.startswith(("loop", "ram", "zram", "sr", "fd", "nbd")) \
+        or bool(re.match(r"^mmcblk\d+(boot\d+|rpmb)$", name)) or not int(d.get("size") or 0)
+
+
 def install_targets() -> list[dict]:
-    """Dischi su cui installare macOS 27 (il disco costruito più il caricatore di Anathema): chiavette e dischi USB,
-    ma anche SSD e dischi interni, vuoti o con partizioni (si cancellano). Mai quello da cui gira la live né quello
-    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'boots', 'unknown', 'ok', 'why'}]
+    """Tutti i dischi del computer, per scegliere dove installare macOS 27 (il disco costruito più il caricatore di
+    Anathema): chiavette e dischi USB, ma anche SSD e dischi interni, vuoti, appena formattati o con partizioni (si
+    cancellano), anche con Windows o macOS. Ogni disco c'è sempre: quelli che non si possono usare hanno 'ok' falso e il
+    motivo in 'why' (il disco da cui gira la live, quello con l'area di lavoro, uno troppo piccolo, un pezzo di RAID).
+    [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'macos', 'empty', 'boots', 'unknown',
+      'open', 'ok', 'why', 'side_only'}]
+    'side_only': non si può cancellare (c'è l'area di lavoro), ma macOS 27 può andare accanto (install_places);
+    'kind': "usb", "nvme", "mmc" (scheda SD o eMMC) o "sata" (gli altri dischi interni);
     'boots': che cosa si avvia da quel disco (esp_boots: OpenCore, Windows... e macOS se c'è un volume APFS o HFS+);
-    'unknown': c'è una partizione EFI che non si è riusciti a guardare. Non si scrive niente."""
+    'unknown': c'è una partizione EFI che non si è riusciti a guardare; 'empty': nessuna partizione e nessun file system;
+    'open': le partizioni aperte (punti di montaggio, «[SWAP]») che vanno chiuse prima di scrivere: la guida chiede e le
+    chiude con release_disk(), non sono un motivo per non mostrare il disco. Non si scrive niente."""
     release_copy()
+    with _ESP_LOCK:     # cpu_disks() e cpu_damaged() montano le EFI un momento: non si scambiano per partizioni aperte
+        return _install_targets()
+
+
+def _install_targets() -> list[dict]:
     boot = hs.boot_disk()
     area_dev = load_state().get("dev", "")
     flat = _lsblk()
     out = []
     for d in flat:
         name = d.get("name") or ""
-        if d.get("type") != "disk" or name == boot or name.startswith(("loop", "ram", "zram", "sr", "fd")):
+        if _skip_disk(d):
             continue
-        parts = [p for p in flat if p.get("type") == "part" and p.get("_disk") is d]
+        below = [p for p in flat if p.get("_disk") is d and p is not d]     # partizioni, e quello che c'è dentro
+        parts = [p for p in below if p.get("type") == "part"]
         tran = (d.get("tran") or "").lower()
-        kind = "usb" if tran == "usb" else ("nvme" if tran == "nvme" or name.startswith("nvme") else "sata")
+        kind = "usb" if tran == "usb" else "nvme" if tran == "nvme" or name.startswith("nvme") else \
+            "mmc" if tran == "mmc" or name.startswith("mmcblk") else "sata"
         size = int(d.get("size") or 0)
-        items, windows, mounted, boots, unknown = [], False, "", [], False
+        disk_fs = (d.get("fstype") or "").lower()
+        items, windows, macos, boots, unknown, opened = [], False, False, [], False, []
+        if disk_fs and not parts and disk_fs not in RAID_MEMBERS:
+            # file system sul disco intero, senza tabella delle partizioni (come lo lasciano certi programmi)
+            items.append(" ".join(x for x in (fs_name(disk_fs), d.get("label") or "", hs.human_size(size),
+                                              L("(senza partizioni)", "(no partitions)")) if x))
+        for p in [d, *below]:
+            mp = p.get("mountpoint") or ""
+            if mp and _own_look(mp):
+                hs.run(["umount", mp], timeout=30)     # nostro, in sola lettura, rimasto aperto: si chiude e basta
+            elif mp:
+                opened.append(mp)
         for p in parts:
             fs = (p.get("fstype") or "").lower()
             windows = windows or fs in ("ntfs", "bitlocker")   # un disco dati cifrato è comunque di Windows
-            mounted = mounted or (p.get("mountpoint") or "")
-            what = FS_NAMES.get(fs, fs.upper() if fs else L("senza file system", "no file system"))
+            macos = macos or fs in ("apfs", "hfsplus") or (p.get("parttype") or "").lower() == GPT_APFS
             inside = []
             if fs == "vfat" and not p.get("mountpoint"):
                 seen = esp_boots(p.get("path") or f"/dev/{p.get('name')}")
                 unknown = unknown or seen is None
                 inside = seen or []
-            elif fs in ("apfs", "hfsplus"):
+            elif fs in ("apfs", "hfsplus") or (not fs and (p.get("parttype") or "").lower() == GPT_APFS):
                 inside = ["macOS"]
             boots += [b for b in inside if b not in boots]
-            items.append(" ".join(x for x in (what, p.get("label") or "", hs.human_size(int(p.get("size") or 0)),
+            items.append(" ".join(x for x in (fs_name(fs) if fs or (p.get("parttype") or "").lower() != GPT_APFS
+                                              else OTHER_FS["apfs"], p.get("label") or "",
+                                              hs.human_size(int(p.get("size") or 0)),
                                               "(" + ", ".join(inside) + ")" if inside and fs == "vfat" else "") if x))
+        empty = not parts and not disk_fs
+        raid = RAID_MEMBERS.get(disk_fs) or next((RAID_MEMBERS[f] for f in ((p.get("fstype") or "").lower()
+                                                                            for p in parts) if f in RAID_MEMBERS), "")
+        if raid:
+            items.insert(0, L(f"pezzo di un RAID ({raid})", f"part of a RAID ({raid})"))
         why = ""
-        if area_dev and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in parts):
+        if name == boot:
+            why = L("è la chiavetta di HackMate-Live, da cui è partito il computer",
+                    "it is the HackMate-Live stick the computer started from")
+        elif area_dev and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in [d, *below]):
             why = L("qui c'è l'area di lavoro, da cui si copia macOS 27: per installare su questo disco metti l'area su "
                     "un altro disco (per esempio uno USB)",
                     "the work area is here, macOS 27 is copied from it: to install on this disk put the area on "
                     "another disk (a USB one, for example)")
         elif size < TARGET_BYTES:
-            why = L(f"troppo piccolo (servono {hs.human_size(TARGET_BYTES)})",
-                    f"too small ({hs.human_size(TARGET_BYTES)} needed)")
-        elif mounted:
-            why = L(f"ha una partizione aperta ({mounted}): chiudila e riprova",
-                    f"a partition is open ({mounted}): close it and try again")
+            why = L(f"troppo piccolo: {hs.human_size(size)}, ne servono almeno {hs.human_size(TARGET_BYTES)}",
+                    f"too small: {hs.human_size(size)}, at least {hs.human_size(TARGET_BYTES)} needed")
+        elif raid:
+            why = L(f"fa parte di un RAID ({raid}): cancellandolo si rompe tutto il RAID, anche sugli altri dischi. Se "
+                    "il RAID non ti serve più, toglilo dal BIOS (Intel RST) o da Windows, poi riprova; se il computer "
+                    "ha il disco in modalità RAID, nel BIOS metti SATA/NVMe in modalità AHCI",
+                    f"it is part of a RAID ({raid}): erasing it breaks the whole RAID, on the other disks too. If you "
+                    "no longer need the RAID, remove it in the BIOS (Intel RST) or in Windows and try again; if the "
+                    "computer has the disks in RAID mode, set SATA/NVMe to AHCI mode in the BIOS")
+        # con l'area di lavoro il disco non si cancella, ma macOS 27 può andare accanto, nello spazio libero o in un'altra
+        # partizione (install_places non offre mai quella dell'area né quelle aperte)
+        has_area = bool(area_dev) and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in [d, *below])
+        side_only = bool(why) and size >= TARGET_BYTES and has_area and name != boot     # mai la chiavetta della live
         out.append({"dev": d.get("path") or f"/dev/{name}", "name": name,
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
-                    "kind": kind, "contents": items, "windows": windows or "Windows" in boots, "boots": boots,
-                    "unknown": unknown, "ok": not why, "why": why})
+                    "kind": kind, "contents": items, "windows": windows or "Windows" in boots, "macos": macos,
+                    "empty": empty, "boots": boots, "unknown": unknown, "open": opened, "ok": not why, "why": why,
+                    "side_only": side_only})
+    # prima quelli che si possono usare, poi gli altri; nell'ordine di lsblk
+    return [d for d in out if d["ok"]] + [d for d in out if not d["ok"]]
+
+
+def release_disk(disk: dict) -> tuple[bool, str]:
+    """Chiude le partizioni aperte di un disco scelto per installarci macOS 27 (dopo una conferma nella guida): smonta
+    ogni punto di montaggio e spegne la swap. Non scrive niente sul disco. (True, "") se alla fine non resta niente di
+    aperto, altrimenti (False, che cosa non si chiude)."""
+    with _ESP_LOCK:
+        flat = _lsblk()
+        top = next((d for d in flat if d.get("type") == "disk" and d.get("name") == disk.get("name")), None)
+        if top is None:
+            return False, L(f"{disk.get('dev')} non c'è più.", f"{disk.get('dev')} is gone.")
+        if top.get("name") == hs.boot_disk():
+            return False, L("È la chiavetta di HackMate-Live.", "It is the HackMate-Live stick.")
+        area = load_state().get("dev", "")
+        below = [p for p in flat if p.get("_disk") is top]
+        # prima quelli più in fondo (un volume dentro una partizione), poi le partizioni
+        for p in sorted(below, key=lambda p: (p.get("type") == "part", p.get("type") == "disk")):
+            mp = p.get("mountpoint") or ""
+            dev = p.get("path") or f"/dev/{p.get('name')}"
+            if not mp:
+                continue
+            if dev == area:
+                return False, L("Su questo disco c'è l'area di lavoro.", "The work area is on this disk.")
+            if mp == "[SWAP]":
+                rc, outp = hs.run(["swapoff", dev], timeout=60)
+            else:
+                rc, outp = hs.run(["umount", mp], timeout=60)
+            if rc != 0:
+                hs.log(f"anathema chiudi {dev} ({mp}): {outp.strip()}")
+        left = [p.get("mountpoint") for p in _lsblk() if p.get("mountpoint")
+                and (p.get("_disk") or {}).get("name") == top.get("name")]
+    if left:
+        return False, L(f"Non riesco a chiudere {', '.join(left)}: qualche programma la sta usando. Chiudilo (o riavvia "
+                        "la live) e riprova.",
+                        f"I cannot close {', '.join(left)}: some program is using it. Close it (or restart the live) "
+                        "and try again.")
+    return True, ""
+
+
+# --------------------------------------------------------------------------
+# macOS 27 accanto agli altri sistemi: nello spazio libero di un disco GPT o in una sua partizione (anathema/accanto.py)
+def _accanto():
+    """Il modulo anathema/accanto.py, lo stesso che usa lo script nella fase «scrivi»."""
+    import importlib.util
+    mod = sys.modules.get("hml_accanto")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("hml_accanto", Path(__file__).resolve().parent / "anathema/accanto.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["hml_accanto"] = mod
+    return mod
+
+
+CONTAINER_BYTES = 8_861_686 * 4096   # il contenitore APFS del disco costruito (passo 82 di Anathema: 8861686 blocchi)
+ESP_NEED = 208 * 2**20               # libero in una EFI che c'è già per il caricatore (la sua EFI è di 200 MiB)
+ESP_NEW = 300 * 2**20                # una EFI nuova (accanto.ESP_NUOVA_MIB)
+ROOMY = 60 * 10**9                   # sotto questa misura macOS parte, ma resta poco posto per i programmi
+
+
+def _part_number(name: str) -> int:
+    try:
+        return int((hs.SYS / "class/block" / name / "partition").read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _esp_room(part: str) -> tuple[int | None, str | None]:
+    """(byte liberi, boot-uuid del caricatore di Anathema che c'è già o None) di una partizione EFI, guardandola in sola
+    lettura. (None, None) se non si riesce a guardare."""
+    mnt = hs.RUN / "anathema-guarda" / Path(part).name
+    try:
+        mnt.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None, None
+    if _mounted(mnt):
+        hs.run(["umount", str(mnt)], timeout=30)
+    rc, _out = hs.run(["mount", "-t", "vfat", "-o", "ro", part, str(mnt)], timeout=30)
+    if rc != 0:
+        return None, None
+    try:
+        free = _free_bytes(mnt)
+        folder = next((p for p in mnt.iterdir() if p.name.lower() == "anathema" and p.is_dir()), None)
+        if folder is None:
+            return free, None
+        args = next((p for p in folder.iterdir() if p.name.lower() == "xargs.txt"), None)
+        m = re.search(r"boot-uuid=([0-9A-Fa-f-]{36})", args.read_text(errors="replace")) if args else None
+        return free, (m.group(1).lower() if m else "")
+    except OSError:
+        return None, None
+    finally:
+        hs.run(["umount", str(mnt)], timeout=30)
+
+
+def install_places(d: dict) -> dict:
+    """Dove si può mettere macOS 27 sul disco d (uno di install_targets): oltre a «tutto il disco», lo spazio libero e le
+    partizioni che si possono cancellare, lasciando le altre come sono. Sola lettura.
+    {'gpt': bool, 'why': perché solo tutto il disco, 'table': impronta della tabella (la ricontrolla lo script),
+     'esp': {'n', 'dev', 'free'} (la EFI che c'è già e basta per il caricatore) o None, 'esp_why',
+     'free': [{'start', 'end', 'size', 'ok', 'why'}], 'parts': [{'n', 'dev', 'size', 'what', 'label', 'ok', 'why'}],
+     'need_free': byte minimi di spazio libero, 'need_part': di una partizione, 'keep': [testi delle partizioni che restano],
+     'bitlocker': bool, 'raid': bool}"""
+    acc = _accanto()
+    out = {"gpt": False, "why": "", "table": "", "esp": None, "esp_why": "", "free": [], "parts": [], "need_free": 0,
+           "need_part": 0, "keep": [], "bitlocker": False, "raid": False}
+    try:
+        tab = acc.leggi_tabella(d["dev"], _sector(d))
+    except OSError as exc:
+        hs.log(f"anathema accanto {d['dev']}: {exc}")
+        out["why"] = L("non riesco a leggere la tabella delle partizioni", "the partition table cannot be read")
+        return out
+    if tab["tipo"] == "mbr":
+        out["why"] = L("il disco ha una tabella MBR (avvio BIOS «Legacy»): macOS 27 parte solo da un disco GPT. Si può "
+                       "solo cancellare tutto il disco, oppure convertirlo a GPT da Windows (mbr2gpt) e poi riprovare",
+                       "the disk has an MBR table (BIOS «Legacy» boot): macOS 27 starts only from a GPT disk. The whole "
+                       "disk can only be erased, or converted to GPT from Windows (mbr2gpt) before trying again")
+        return out
+    if tab["tipo"] != "gpt" or not tab["parti"]:
+        out["why"] = L("il disco è vuoto: macOS 27 prende tutto il disco", "the disk is empty: macOS 27 takes the whole disk")
+        return out
+    out["gpt"], out["table"] = True, acc.impronta(tab)
+    sector = tab["settore"]
+    names = {}
+    for p in _lsblk():
+        if p.get("type") == "part" and p.get("_disk", {}).get("name") == d["name"]:
+            names[_part_number(p.get("name") or "")] = p
+    area_dev, boot = load_state().get("dev", ""), hs.boot_disk()
+    target_uuid = hs.read(str(work_dir() / "m27/target_uuid")).strip().lower()
+    reasons = []
+    for p in tab["parti"]:
+        if p["tipo"] != acc.GPT_EFI:
+            continue
+        info = names.get(p["n"], {})
+        dev = info.get("path") or (f"/dev/{info['name']}" if info.get("name") else "")
+        free, other = _esp_room(dev) if dev and not info.get("mountpoint") else (None, None)
+        if free is None:
+            reasons.append(L(f"la partizione EFI {p['n']} non si riesce a guardare", f"EFI partition {p['n']} cannot be read"))
+        elif other is not None and (not other or other != target_uuid):
+            reasons.append(L(f"nella partizione EFI {p['n']} c'è già il caricatore di un altro macOS 27",
+                             f"EFI partition {p['n']} already holds another macOS 27's loader"))
+        elif other is None and free < ESP_NEED:
+            reasons.append(L(f"la partizione EFI {p['n']} ha solo {hs.human_size(free)} liberi (ne servono "
+                             f"{hs.human_size(ESP_NEED)})", f"EFI partition {p['n']} has only {hs.human_size(free)} free "
+                             f"({hs.human_size(ESP_NEED)} needed)"))
+        else:
+            out["esp"] = {"n": p["n"], "dev": dev, "free": free}
+            break
+    if out["esp"]:
+        out["esp_why"] = L(f"il caricatore di Anathema va nella partizione EFI che c'è già ({out['esp']['dev']}), in una "
+                           "cartella sua (\\anathema\\): quello che c'è, per esempio \\EFI\\Microsoft, non si tocca",
+                           f"Anathema's loader goes into the existing EFI partition ({out['esp']['dev']}), in its own "
+                           "folder (\\anathema\\): what is there, for example \\EFI\\Microsoft, is not touched")
+    else:
+        out["esp_why"] = ("; ".join(reasons) or L("sul disco non c'è una partizione EFI", "the disk has no EFI partition")) + \
+            L(f": se ne crea una nuova da {hs.human_size(ESP_NEW)} nello spazio scelto",
+              f": a new {hs.human_size(ESP_NEW)} one is made in the chosen space")
+    need = CONTAINER_BYTES + (0 if out["esp"] else ESP_NEW) + 2 * 2**20
+    out["need_free"] = out["need_part"] = need
+    for a, b in acc.spazi_liberi(tab):
+        size = (b - a + 1) * sector
+        if size < 2**30:
+            continue                         # i buchi di pochi MiB fra una partizione e l'altra non si mostrano
+        why = "" if size >= need else L(f"troppo piccolo (servono {hs.human_size(need)})",
+                                          f"too small ({hs.human_size(need)} needed)")
+        out["free"].append({"start": a, "end": b, "size": size, "ok": not why, "why": why})
+    for p in tab["parti"]:
+        info = names.get(p["n"], {})
+        dev = info.get("path") or (f"/dev/{info['name']}" if info.get("name") else f"{d['dev']} n.{p['n']}")
+        fs = (info.get("fstype") or "").lower()
+        out["bitlocker"] = out["bitlocker"] or fs == "bitlocker"
+        out["raid"] = out["raid"] or fs.endswith("_raid_member") or p["tipo"] == "a19d880f-05fc-4d3b-a006-743f0f84911e"
+        size = (p["fine"] - p["inizio"] + 1) * sector
+        what = FS_NAMES.get(fs) or acc.TIPI.get(p["tipo"]) or (fs.upper() if fs else L("sconosciuta", "unknown"))
+        label = info.get("label") or p["nome"] or ""
+        why = ""
+        if p["tipo"] == acc.GPT_EFI:
+            why = L("è la partizione di avvio (EFI): serve agli altri sistemi", "it is the boot (EFI) partition: other systems need it")
+        elif d["name"] == boot:
+            why = L("è il disco di HackMate-Live", "it is HackMate-Live's disk")
+        elif area_dev and dev == area_dev:
+            why = L("c'è l'area di lavoro, da cui si copia macOS 27", "the work area is there, macOS 27 is copied from it")
+        elif info.get("mountpoint"):
+            why = L(f"è aperta ({info['mountpoint']})", f"it is open ({info['mountpoint']})")
+        elif fs.endswith("_raid_member") or fs in ("lvm2_member", "zfs_member"):
+            why = L("fa parte di un RAID o di un volume di più dischi", "it is part of a RAID or multi-disk volume")
+        elif size < need:
+            why = L(f"troppo piccola (servono {hs.human_size(need)})", f"too small ({hs.human_size(need)} needed)")
+        out["parts"].append({"n": p["n"], "dev": dev, "size": size, "what": what, "label": label, "ok": not why, "why": why,
+                             "start": p["inizio"], "end": p["fine"]})
+    # le partizioni che restano con lo spazio libero (con «una partizione» la pagina toglie quella scelta): prima non si
+    # riempiva mai e le pagine dicevano «Resta com'è: niente» accanto a Windows
+    out["keep"] = [place_text(x) for x in out["parts"]]
     return out
+
+
+def _sector(d: dict) -> int:
+    try:
+        return int((hs.SYS / "block" / d["name"] / "queue/logical_block_size").read_text().strip())
+    except (OSError, ValueError, KeyError):
+        return 512
+
+
+def place_text(part: dict) -> str:
+    """Una partizione in una riga: «/dev/sda3  NTFS (Windows) «Windows» 200 GB»."""
+    return "  ".join(x for x in (part["dev"], part["what"], f"«{part['label']}»" if part["label"] else "",
+                                 hs.human_size(part["size"])) if x)
+
+
+def place_extra(d: dict, places: dict, choice: dict) -> dict:
+    """Le variabili per lo script (fase «scrivi») per una scelta della guida: {'kind': 'libero', 'start', 'end'} o
+    {'kind': 'partizione', 'n'}. Con l'impronta della tabella: lo script non scrive niente se nel frattempo è cambiata."""
+    extra = dict(disk_identity(d), HML_DOVE=choice["kind"], HML_DOVE_TABELLA=places["table"])
+    if choice["kind"] == "libero":
+        extra.update(HML_DOVE_INIZIO=str(choice["start"]), HML_DOVE_FINE=str(choice["end"]))
+    else:
+        extra["HML_DOVE_PARTE"] = str(choice["n"])
+    if choice.get("first"):
+        extra["HML_AVVIO_PRIMO"] = "1"
+    return extra
+
+
+def side_written() -> dict:
+    """Dopo «scrivi» accanto agli altri sistemi: le righe di m27/accanto.txt (dove, tabella, apfs, esp...), {} se il disco
+    è stato scritto tutto."""
+    if load_state().get("phase") != "scrivi":
+        return {}
+    return _pairs(work_dir() / "m27/accanto.txt")
 
 
 # --------------------------------------------------------------------------
@@ -997,9 +1365,10 @@ def intel_plan() -> dict:
 
 
 # Le famiglie (prime due cifre dell'ID PCI) in cui i driver Intel dei caricatori con rete e audio conoscono almeno una
-# scheda: AppleIntelKBLGraphics Kaby Lake (59xx), Coffee e Comet Lake (3e92, 9bc8...) e 87C0, HMLGraficaIntel alcune
+# scheda: AppleIntelKBLGraphics Kaby Lake (59xx), Coffee e Comet Lake (3e9b, 9bc8...) e 87C0, HMLGraficaIntel alcune
 # Skylake (19xx). tools/ricerca-igpu/RISULTATI.md, «La UHD 620 dei NUC8». Per prudenza si esclude tutta la famiglia: non
 # ogni ID è nelle loro liste, e che cosa succede con quelli senza una variante in tahoe_driver() non è mai stato provato.
+# Le UHD 630 dei PC fissi (3e92, 3e98, 3e91) hanno la loro variante dal F30 e qui non arrivano.
 TAHOE_FAMILIES = ("19", "59", "3e", "87", "9b")
 
 
@@ -1365,8 +1734,9 @@ def disk_identity(d: dict) -> dict:
 
 
 def usb_targets() -> list[dict]:
-    """Dischi USB abbastanza grandi per il disco costruito (mai quello della live)."""
-    return [d for d in hs.usb_disks() if not d.get("boot") and int(d.get("size") or 0) >= TARGET_BYTES]
+    """Dischi USB abbastanza grandi per il disco costruito (mai quello della live, né una scheda SD)."""
+    return [d for d in hs.usb_disks() if not d.get("boot") and not d.get("live") and d.get("kind", "usb") == "usb"
+            and int(d.get("size") or 0) >= TARGET_BYTES]
 
 
 

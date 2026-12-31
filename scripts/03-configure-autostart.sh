@@ -45,6 +45,18 @@ gcc -shared -fPIC -nostdlib -O2 -Wall -Werror \
 	|| die "compilazione di config/glibc-shim.c non riuscita"
 chmod 644 "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so"
 
+# fuori dalle righe dei driver Intel qui sopra, che le prove copiano da sole (prova-metal-live, chiavetta-completa...)
+log "Aggiungo la pagina dell'installatore grafico (tools/installatore-grafico/web)"
+W="$T/usr/local/lib/hackmate-live/installatore-grafico"
+rm -rf "$W"
+if [ -f "$SRC/tools/installatore-grafico/web/index.html" ]; then
+	cp -R "$SRC/tools/installatore-grafico/web" "$W"
+	find "$W" -name '.*' -exec rm -rf {} + 2>/dev/null || true
+else
+	warn "tools/installatore-grafico/web/index.html non c'è: la live non avrà l'installatore grafico"
+	rm -f "$T/usr/local/bin/hml-installatore-grafico"
+fi
+
 log "Installo servizio, launcher e configurazioni"
 install -m 755 "$SRC/config/hackmate.initd" "$T/etc/init.d/hackmate"
 install -m 755 "$SRC/config/hackmate-launcher.sh" "$T/usr/local/bin/hackmate-launcher"

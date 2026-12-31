@@ -15,6 +15,7 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import socket
 import ssl
 import subprocess
@@ -144,8 +145,16 @@ def live_mode() -> str:
 
 
 def boot_disk() -> str:
-    """Nome del disco da cui è partito il sistema (es. 'sdb'), o ''."""
-    return read(RUN / "bootdisk")
+    """Nome del disco da cui è partito il sistema (es. 'sdb'), o ''. '' anche se quel disco non c'è più: con il
+    sistema in memoria la chiavetta si può togliere, e un disco collegato dopo può prendere lo stesso nome; lo si
+    riconosce dal numero di sequenza (diskseq) letto all'avvio, che per un disco nuovo è diverso."""
+    name = read(RUN / "bootdisk")
+    seq = read(RUN / "bootdiskseq")
+    if name and seq:
+        now = read(SYS / "class/block" / name / "diskseq")
+        if now != seq:      # tolta (nessun diskseq) o sostituita da un altro disco
+            return ""
+    return name
 
 
 def text_mode() -> bool:
@@ -527,6 +536,7 @@ def wifi_connect(iface: str, ssid: str, password: str, security: str) -> tuple[b
                         "Could not connect: the signal is too weak or the network is unavailable.")
     # dhcpcd è già in esecuzione e nota il collegamento; lo sollecito comunque.
     run(["dhcpcd", "-n", iface], timeout=10)
+    _remember_live_wifi(iface, ssid, password, security)
     for _ in range(25):
         if any(i["name"] == iface and i["ip"] for i in interfaces()):
             return True, L(f"Collegato a «{ssid}».", f'Connected to "{ssid}".')
@@ -535,24 +545,100 @@ def wifi_connect(iface: str, ssid: str, password: str, security: str) -> tuple[b
                     f'Connected to "{ssid}", but the router is not assigning an address. Try again shortly.')
 
 
+LIVE_WIFI = "wifi-live.json"          # in RUN
+
+
+def _remember_live_wifi(iface: str, ssid: str, password: str, security: str) -> None:
+    """La rete Wi-Fi a cui si è collegata la live, con la sua password, solo in memoria (/run, permessi 0600, mai nel
+    registro): serve a dare a macOS 27 la stessa rete senza riscriverla (live_wifi). Sparisce allo spegnimento."""
+    path = RUN / LIVE_WIFI
+    try:
+        path.unlink(missing_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump({"iface": iface, "ssid": ssid, "password": password, "security": security}, f)
+    except OSError as exc:
+        log(f"wifi della live: {type(exc).__name__}")
+
+
+def wifi_current(iface: str) -> str:
+    """Il nome della rete Wi-Fi a cui è collegata adesso la scheda ('' se nessuna), da wpa_cli status."""
+    rc, out = _wpa(iface, "status", timeout=4)
+    if rc != 0:
+        return ""
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    return _decode_ssid(fields.get("ssid", "")) if fields.get("wpa_state") == "COMPLETED" else ""
+
+
+def live_wifi() -> dict:
+    """La rete Wi-Fi della live, se la live è collegata adesso a quella che ha ricordato _remember_live_wifi:
+    {'iface', 'ssid', 'password', 'security'}; {} altrimenti (collegata a mano, con il cavo, o a un'altra rete)."""
+    try:
+        saved = json.loads((RUN / LIVE_WIFI).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict) or not saved.get("ssid") or not saved.get("iface"):
+        return {}
+    if wifi_current(str(saved["iface"])) != saved["ssid"]:
+        return {}
+    return {k: str(saved.get(k) or "") for k in ("iface", "ssid", "password", "security")}
+
+
 # --------------------------------------------------------------------------
 # Chiavette USB
 # --------------------------------------------------------------------------
 
 def _mounts() -> dict[str, str]:
+    return {name: mnt for name, (mnt, _opts) in _mount_info().items()}
+
+
+def _mount_info() -> dict[str, tuple[str, str]]:
+    """Dispositivi montati: nome (sdb1) -> (punto di montaggio, opzioni)."""
     out = {}
     for line in read("/proc/mounts").splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[0].startswith("/dev/"):
-            out[os.path.basename(parts[0])] = parts[1]
+        if len(parts) >= 4 and parts[0].startswith("/dev/"):
+            out[os.path.basename(parts[0])] = (parts[1].replace("\\040", " "), parts[3])
     return out
 
 
-def usb_disks() -> list[dict]:
-    """Dischi USB come li vedrà HackMate (lsblk, trasporto 'usb').
+# Etichetta della ISO di HackMate-Live; Rufus in modalità «ISO» la accorcia a 11 caratteri (FAT32).
+LIVE_LABELS = ("HACKMATE_LIVE", "HACKMATE_LI")
+# File system su cui si salva un rapporto (o HackMate Assistenza): nome che vede chi usa la live.
+SAVE_FS = {"vfat": "FAT32", "exfat": "exFAT", "ntfs": "NTFS"}
+MIN_SAVE_BYTES = 2_000_000
+# Sulla chiavetta della live la parte di avvio UEFI della ISO è una FAT di pochi MB: non è uno spazio per i dati.
+LIVE_DATA_MIN = 256_000_000
 
-    [{'name','dev','size','model','boot','mounted','parts':[{'name','label','fstype','size'}],
-      'target' (nome che HackMate mostrerà, es. /dev/sdb1)}]
+
+def _int(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _sysfs_usb(name: str) -> bool:
+    """Il disco sta dietro un controller USB (anche UAS, o un adattatore che lsblk non riconosce come «usb»)."""
+    try:
+        return "/usb" in os.path.realpath(SYS / "class/block" / name)
+    except OSError:
+        return False
+
+
+def _sd_card(name: str) -> bool:
+    """mmcblkN è una scheda SD nel lettore (sì) o la memoria eMMC saldata del computer (no)."""
+    return read(SYS / "class/block" / name / "device/type").upper() == "SD"
+
+
+def usb_disks() -> list[dict]:
+    """Chiavette, dischi USB e schede SD (lsblk). Ogni disco collegato compare: chi chiama decide se si può usare.
+
+    [{'name','dev','size','model','boot','live','usb','kind','mounted','fstype','label',
+      'parts':[{'name','label','fstype','size'}]}]
+    'usb': HackMate lo vede (trasporto «usb» per lsblk); 'kind': 'usb' o 'sd' (lettore di schede interno, che
+    HackMate non elenca); 'fstype'/'label': file system sul disco intero, senza tabella delle partizioni;
+    'boot': è la chiavetta da cui è partita la live; 'live': contiene HackMate-Live (la stessa o un'altra copia).
     """
     rc, out = run(["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,TRAN,VENDOR,MODEL,LABEL,FSTYPE"], timeout=10)
     if rc != 0:
@@ -564,33 +650,49 @@ def usb_disks() -> list[dict]:
     boot = boot_disk()
     mounts = _mounts()
     disks = []
-    for dev in data.get("blockdevices", []):
-        if dev.get("type") != "disk" or (dev.get("tran") or "") != "usb":
+    for dev in data.get("blockdevices") or []:
+        if dev.get("type") != "disk":
             continue
-        name = dev.get("name", "")
-        try:
-            size = int(dev.get("size") or 0)
-        except (TypeError, ValueError):
-            size = 0
+        name = dev.get("name") or ""
+        tran = (dev.get("tran") or "").lower()
+        if tran == "usb" or (tran in ("", "sata", "scsi", "ata") and name.startswith("sd") and _sysfs_usb(name)):
+            kind = "usb"
+        elif name.startswith("mmcblk") and "boot" not in name and "rpmb" not in name and _sd_card(name):
+            kind = "sd"
+        else:
+            continue
+        size = _int(dev.get("size"))
         if size == 0:
             continue  # lettore di schede vuoto
         vendor = (dev.get("vendor") or "").strip()
         model = (dev.get("model") or "").strip()
-        label = " ".join(x for x in (vendor, model) if x) or L("Chiavetta USB", "USB stick")
+        label = " ".join(x for x in (vendor, model) if x) or (
+            L("Scheda SD", "SD card") if kind == "sd" else L("Chiavetta USB", "USB stick"))
         parts = []
         for ch in dev.get("children") or []:
-            try:
-                psize = int(ch.get("size") or 0)
-            except (TypeError, ValueError):
-                psize = 0
             parts.append({"name": ch.get("name", ""), "label": ch.get("label") or "",
-                          "fstype": ch.get("fstype") or "", "size": psize})
+                          "fstype": ch.get("fstype") or "", "size": _int(ch.get("size"))})
         mounted = any(n == name or n.startswith(name) for n in mounts)
+        labels = [dev.get("label") or ""] + [p["label"] for p in parts]
         disks.append({
             "name": name, "dev": f"/dev/{name}", "size": size, "model": label,
             "boot": name == boot, "mounted": mounted, "parts": parts,
+            "fstype": dev.get("fstype") or "", "label": dev.get("label") or "",
+            "usb": tran == "usb", "kind": kind,
+            "live": name == boot or any(x.upper() in LIVE_LABELS for x in labels),
         })
     return disks
+
+
+FS_LABELS = {"vfat": "FAT32", "exfat": "exFAT", "ntfs": "NTFS (Windows)", "ext4": "Linux", "ext3": "Linux",
+             "ext2": "Linux", "xfs": "Linux", "btrfs": "Linux", "swap": "Linux (swap)",
+             "hfsplus": "Mac", "apfs": "Mac", "BitLocker": "BitLocker (Windows)"}
+
+
+def _fs_name(fstype: str) -> str:
+    if fstype == "iso9660":
+        return L("immagine ISO", "ISO image")
+    return FS_LABELS.get(fstype, fstype or L("non formattata", "not formatted"))
 
 
 def describe_contents(disk: dict) -> str:
@@ -598,14 +700,20 @@ def describe_contents(disk: dict) -> str:
     if disk.get("boot"):
         return L("contiene HackMate-Live (è la chiavetta da cui hai avviato)",
                  "contains HackMate-Live (it is the stick you booted from)")
-    names = {"vfat": "FAT32", "exfat": "exFAT", "ntfs": "NTFS (Windows)", "ext4": "Linux",
-             "iso9660": L("immagine ISO", "ISO image"), "hfsplus": "Mac", "apfs": "Mac"}
+    if disk.get("live"):
+        return L("contiene HackMate-Live (un'altra copia, non quella da cui hai avviato)",
+                 "contains HackMate-Live (another copy, not the one you booted from)")
     seen = []
     for p in disk.get("parts", []):
         if p["size"] < 50_000_000 and not p["label"]:
             continue
-        kind = names.get(p["fstype"], p["fstype"] or L("non formattata", "not formatted"))
+        kind = _fs_name(p["fstype"])
         seen.append(f"«{p['label']}» ({kind})" if p["label"] else kind)
+    if not seen and not disk.get("parts") and disk.get("fstype"):
+        kind = _fs_name(disk["fstype"])
+        what = f"«{disk['label']}» ({kind})" if disk.get("label") else kind
+        return L(f"contiene: {what}, su tutto il disco (senza partizioni)",
+                 f"contains: {what}, on the whole disk (no partitions)")
     if not seen:
         return L("vuota o non formattata", "empty or not formatted")
     return L("contiene: ", "contains: ") + ", ".join(seen[:3])
@@ -631,12 +739,12 @@ def find_partition_by_label(label: str) -> str:
     return out.strip().splitlines()[0] if rc == 0 and out.strip() else ""
 
 
-def copy_report_to_stick(report_dir: Path, part: str = "") -> tuple[bool, str]:
-    """Copia il rapporto hardware sulla chiavetta preparata: la partizione
-    indicata (strada Stambha) oppure quella con etichetta HACKINTOSH, che è
-    quella creata da HackMate."""
+def copy_report_to_stick(report_dir: Path, part: str = "", fstype: str = "vfat") -> tuple[bool, str]:
+    """Copia il rapporto hardware sulla chiavetta: la partizione indicata (strada Stambha, o quella scelta da
+    chi usa la live) oppure quella con etichetta HACKINTOSH, che è quella creata da HackMate."""
     if not part:
         part = find_partition_by_label("HACKINTOSH")
+        fstype = "vfat"
         if not part:
             return False, L("Non trovo la chiavetta preparata da HackMate (etichetta HACKINTOSH).",
                             "The stick prepared by HackMate (label HACKINTOSH) was not found.")
@@ -644,23 +752,20 @@ def copy_report_to_stick(report_dir: Path, part: str = "") -> tuple[bool, str]:
         return False, L("Il rapporto hardware non è disponibile: ripeti la rilevazione.",
                         "The hardware report is not available: run the detection again.")
     folder = L("HackMate-Live-Rapporto", "HackMate-Live-Report")
-    mnt = RUN / "mnt-report"
-    mnt.mkdir(parents=True, exist_ok=True)
-    rc, out = run(["mount", "-t", "vfat", "-o", "rw,utf8", part, str(mnt)], timeout=20)
-    if rc != 0:
-        log(f"mount {part}: {out.strip()}")
-        return False, L("Non riesco ad aprire la chiavetta per scriverci il rapporto.",
-                        "The stick could not be opened to write the report.")
+    where, ours, err = _open_for_write(part, fstype if fstype in SAVE_FS else "vfat", RUN / "mnt-report")
+    if err:
+        return False, L("Non riesco ad aprire la chiavetta per scriverci il rapporto. ",
+                        "The stick could not be opened to write the report. ") + err
     try:
-        rc, out = run(["cp", "-r", str(report_dir) + "/.", str(mnt / folder)], timeout=60)
-        if rc != 0:
-            dest = mnt / folder
+        dest = Path(where) / folder
+        try:
             dest.mkdir(exist_ok=True)
-            rc, out = run(["cp", "-r", str(report_dir) + "/.", str(dest)], timeout=60)
+        except OSError as exc:
+            log(f"report {part}: {exc}")
+        rc, out = run(["cp", "-r", str(report_dir) + "/.", str(dest)], timeout=60)
         ok = rc == 0
     finally:
-        run(["sync"], timeout=60)
-        run(["umount", str(mnt)], timeout=30)
+        _close(where, ours)
     if not ok:
         return False, L("Copia del rapporto non riuscita (spazio insufficiente?).",
                         "The report could not be copied (not enough space?).")
@@ -727,37 +832,149 @@ def anathema_report(online: bool = True) -> dict:
     return doc if isinstance(doc, dict) else {"error": L("Rapporto non valido.", "Invalid report.")}
 
 
-def save_targets() -> list[dict]:
-    """Partizioni FAT32 o exFAT delle chiavette USB su cui si può scrivere un
-    file: esclusa quella da cui è partito HackMate-Live.
-    [{'part': '/dev/sdb1', 'label', 'fstype', 'model', 'size'}]"""
-    out = []
+def save_candidates() -> list[dict]:
+    """Dove si può salvare un rapporto (o HackMate Assistenza): ogni chiavetta collegata compare.
+
+    Una voce per ogni partizione utilizzabile (FAT32, exFAT o NTFS, anche sul disco intero senza partizioni),
+    con 'ok': True; per una chiavetta senza niente di utilizzabile una sola voce con 'ok': False, il motivo
+    ('why') e cosa fare ('todo'). Della chiavetta di HackMate-Live si propone solo uno spazio dati vero (per
+    esempio la FAT32 di una chiavetta scritta con Rufus in modalità «ISO», quando il sistema è in memoria), mai la
+    piccola parte di avvio della ISO; non si formatta mai niente.
+    [{'part','disk','label','fstype','model','size','ok','why','todo','live'}]"""
+    mode = live_mode()
+    bootdev = read(RUN / "bootdev")
+    mounts = _mount_info()
+    good, bad = [], []
     for disk in usb_disks():
-        if disk.get("boot"):
+        live = bool(disk.get("live") or disk.get("boot"))
+        disk = dict(disk, live=live)
+        base = {"disk": disk.get("name", ""), "model": disk.get("model") or "", "live": live}
+        parts = disk.get("parts") or []
+        if not parts and disk.get("fstype"):        # file system sul disco intero
+            parts = [{"name": disk.get("name", ""), "label": disk.get("label") or "", "fstype": disk["fstype"],
+                      "size": disk.get("size") or 0}]
+        found, kinds, notes = [], [], []
+        for p in parts:
+            fs, size, pname = p.get("fstype") or "", p.get("size") or 0, p.get("name") or ""
+            if not pname:
+                continue
+            if fs not in SAVE_FS:
+                if fs and (size >= 50_000_000 or p.get("label")):
+                    kinds.append(fs)
+                continue
+            if size < MIN_SAVE_BYTES or (disk.get("live") and size < LIVE_DATA_MIN):
+                continue
+            if disk.get("live") and f"/dev/{pname}" == bootdev and mode != "ram":
+                notes.append("live-busy")
+                continue
+            info = mounts.get(pname)
+            if info and "ro" in info[1].split(","):
+                notes.append("ro")
+                continue
+            found.append(dict(base, part=f"/dev/{pname}", label=p.get("label") or "", fstype=fs, size=size,
+                              ok=True, why="", todo=""))
+        if found:
+            good.extend(found)
             continue
-        for p in disk.get("parts") or []:
-            if p.get("fstype") in ("vfat", "exfat") and (p.get("size") or 0) >= 1_000_000 and p.get("name"):
-                out.append({"part": f"/dev/{p['name']}", "label": p.get("label") or "", "fstype": p["fstype"],
-                            "model": disk.get("model") or "", "size": p.get("size") or 0})
-    return out
+        why, todo = _save_problem(disk, parts, kinds, notes)
+        bad.append(dict(base, part="", label=disk.get("label") or "", fstype=disk.get("fstype") or "",
+                        size=disk.get("size") or 0, ok=False, why=why, todo=todo))
+    good.sort(key=lambda t: (t["live"], t["part"]))
+    return good + bad
+
+
+def _save_problem(disk: dict, parts: list, kinds: list, notes: list) -> tuple[str, str]:
+    other = L("usa un'altra chiavetta formattata FAT32, exFAT o NTFS",
+              "use another stick formatted FAT32, exFAT or NTFS")
+    fmt = L("Formattarla qui la cancellerebbe tutta: non lo faccio io. Da Windows: Esplora file, tasto destro sulla "
+            "chiavetta, «Formatta», exFAT; dal Mac: Utility Disco, «Inizializza», ExFAT.",
+            "Formatting it here would erase all of it: I do not do that. From Windows: File Explorer, right-click the "
+            "stick, \"Format\", exFAT; from a Mac: Disk Utility, \"Erase\", ExFAT.")
+    if disk.get("live"):
+        if "live-busy" in notes:
+            return (L("è la chiavetta di HackMate-Live e il sistema la sta leggendo (non è caricato in memoria)",
+                      "it is the HackMate-Live stick and the system is reading from it (it is not loaded in memory)"),
+                    other[0].upper() + other[1:] + ".")
+        return (L("è la chiavetta di HackMate-Live e non ha uno spazio per i dati: la sua parte di avvio non si tocca",
+                  "it is the HackMate-Live stick and it has no data space: its boot part is not touched"),
+                other[0].upper() + other[1:] + ".")
+    if "ro" in notes:
+        return (L("è aperta in sola lettura (forse è protetta da scrittura: alcune schede SD hanno una levetta)",
+                  "it is open read-only (maybe it is write-protected: some SD cards have a small switch)"),
+                L("Controlla la levetta, poi toglila e rimettila.", "Check the switch, then unplug it and plug it back."))
+    if not parts:
+        return (L("è vuota: non ha partizioni né un file system", "it is empty: no partitions and no file system"),
+                fmt + " " + L("Oppure ", "Or ") + other + ".")
+    if "BitLocker" in kinds:
+        return (L("è cifrata con BitLocker", "it is encrypted with BitLocker"),
+                L("Salva su un'altra chiavetta, oppure aprila in Windows e copiaci il file da lì.",
+                  "Save to another stick, or open it in Windows and copy the file there."))
+    if kinds:
+        names = ", ".join(dict.fromkeys(_fs_name(k) for k in kinds))
+        return (L(f"contiene solo {names}, su cui da qui non scrivo", f"it only holds {names}, which I do not write to here"),
+                other[0].upper() + other[1:] + ". " + fmt)
+    return (L("non ha partizioni formattate abbastanza grandi", "it has no formatted partition large enough"),
+            fmt + " " + L("Oppure ", "Or ") + other + ".")
+
+
+def save_targets() -> list[dict]:
+    """Solo le destinazioni utilizzabili di save_candidates()."""
+    return [t for t in save_candidates() if t.get("ok")]
+
+
+def _open_for_write(part: str, fstype: str, mnt: Path) -> tuple[str, bool, str]:
+    """Apre in scrittura una partizione FAT32/exFAT/NTFS: (cartella, montata da noi, errore).
+    Se è già aperta in scrittura (montata a mano, o rimasta aperta) si usa lì; in sola lettura no."""
+    info = _mount_info().get(os.path.basename(part))
+    if info:
+        if "ro" in info[1].split(","):
+            return "", False, L("La chiavetta è aperta in sola lettura: toglila e rimettila.",
+                                "The stick is open read-only: unplug it and plug it back.")
+        return info[0], False, ""
+    mnt.mkdir(parents=True, exist_ok=True)
+    if fstype == "ntfs":
+        # ntfs3 è nel kernel; ntfs-3g (FUSE) si prova solo se c'è.
+        tries = [["mount", "-t", "ntfs3", "-o", "rw", part, str(mnt)]]
+        if shutil.which("ntfs-3g"):
+            tries.append(["mount", "-t", "ntfs-3g", "-o", "rw", part, str(mnt)])
+    elif fstype == "vfat":
+        tries = [["mount", "-t", "vfat", "-o", "rw,utf8", part, str(mnt)]]
+    else:
+        tries = [["mount", "-t", fstype, "-o", "rw", part, str(mnt)]]
+    for cmd in tries:
+        rc, out = run(cmd, timeout=20)
+        if rc == 0:
+            return str(mnt), True, ""
+        log(f"mount {part} ({cmd[2]}): {out.strip()}")
+    if fstype == "ntfs":
+        return "", False, L("La chiavetta NTFS non si apre in scrittura: di solito Windows non l'ha chiusa del tutto "
+                            "(avvio rapido o ibernazione). Collegala a Windows, usa «Rimozione sicura» e riprova, "
+                            "oppure usa una chiavetta FAT32 o exFAT.",
+                            "The NTFS stick cannot be opened for writing: usually Windows did not close it fully "
+                            "(fast startup or hibernation). Plug it into Windows, use \"Safely remove\" and try "
+                            "again, or use a FAT32 or exFAT stick.")
+    return "", False, L("Non riesco ad aprire la chiavetta: se è aperta altrove, toglila e rimettila.",
+                        "The stick could not be opened: if it is in use elsewhere, unplug it and plug it back.")
+
+
+def _close(mnt: str, ours: bool) -> None:
+    run(["sync"], timeout=60)
+    if ours:
+        run(["umount", mnt], timeout=30)
 
 
 def copy_files_to_partition(part: str, files: list[str], folder: str, fstype: str = "vfat") -> tuple[bool, str]:
-    """Copia dei file in una cartella di una partizione FAT32/exFAT, poi la
-    smonta. Non formatta e non cancella nulla di ciò che c'era. Il tipo va
-    indicato: il modulo exfat del kernel si carica solo se richiesto per nome."""
-    if not part.startswith("/dev/") or "/" in folder or not folder or fstype not in ("vfat", "exfat"):
+    """Copia dei file in una cartella di una partizione FAT32/exFAT/NTFS (anche un disco intero senza
+    partizioni), poi la smonta. Non formatta e non cancella nulla di ciò che c'era. Il tipo va indicato: il
+    modulo exfat del kernel si carica solo se richiesto per nome."""
+    if not part.startswith("/dev/") or "/" in folder or not folder or fstype not in SAVE_FS:
         return False, L("Destinazione non valida.", "Invalid destination.")
-    mnt = RUN / "mnt-save"
-    mnt.mkdir(parents=True, exist_ok=True)
-    rc, out = run(["mount", "-t", fstype, "-o", "rw", part, str(mnt)], timeout=20)
-    if rc != 0:
-        log(f"mount {part}: {out.strip()}")
-        return False, L("Non riesco ad aprire la chiavetta: se è aperta altrove, toglila e rimettila.",
-                        "The stick could not be opened: if it is in use elsewhere, unplug it and plug it back.")
+    where, ours, err = _open_for_write(part, fstype, RUN / "mnt-save")
+    if err:
+        return False, err
     ok = True
     try:
-        dest = mnt / folder
+        dest = Path(where) / folder
         dest.mkdir(exist_ok=True)
         for f in files:
             rc, out = run(["cp", "-r", str(f), str(dest)], timeout=60)
@@ -766,8 +983,7 @@ def copy_files_to_partition(part: str, files: list[str], folder: str, fstype: st
         log(f"save {part}: {exc}")
         ok = False
     finally:
-        run(["sync"], timeout=60)
-        run(["umount", str(mnt)], timeout=30)
+        _close(where, ours)
     if not ok:
         return False, L("Copia non riuscita (chiavetta piena o protetta da scrittura?).",
                         "The copy failed (stick full or write-protected?).")

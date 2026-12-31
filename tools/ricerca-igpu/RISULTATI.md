@@ -133,6 +133,26 @@ riconosce 3E91 3E92 3E98 3E9B 3EA5 3EA6 9BC4 9BC5 9BC8, AppleIntelKBLGraphics an
 - `52192686715`, `metal=live` (gli script della live): fix40 tolta; pipeline 56/0; 22.958 command buffer a 1.870 s,
   0 errori; un solo WindowServer; nessun panic.
 
+## La UHD 630 dei PC fissi Coffee Lake (8086:3E92, 3E98, 3E91, F30, 29/12)
+
+Nei driver di Tahoe 25G342 (contati nella prova, solo numeri) 3E92, 3E98 e 3E91 ci sono: nelle personality del driver
+dello schermo CFL e dell'acceleratore, e 4 volte ciascuna nel programma dell'acceleratore e nel driver Metal ricostruito,
+come 3E9B e 3EA5. Quindi nessuna identità finta: HMLGraficaIntel (voce `UHD630-fisso`) aggiunge solo «built-in» e
+«AAPL,slot-name». Piattaforma da fisso 0x3E9B0007 (Dortania e WhateverGreen per la UHD 630 da fisso che accende lo
+schermo), impostata con la patch a getPlatformID come per i NUC8: c'è nella tabella del driver CFL di Tahoe (cinque volte
+l'identificativo; nella tabella, dopo 0x3E9B0006, «3e9b0007 03030300 00801302», tre uscite e i flag di WhateverGreen).
+Scartata 0x3E910003 (senza uscite, per chi usa un'altra scheda per lo schermo); 0x3E920000 non è stata provata. Il driver CFL di Tahoe non accende le HDMI native: le prese solo HDMI non si dichiarano.
+Prove `prova-igpu-macos` con `modello=cfl-desktop` (3E92 GT2, niente LSPCON, monitor DisplayPort sull'uscita B) e la
+copia di d7a1104 (`51586887077`), 40 min:
+- `52543474275`, `metal=si-iop` con l'adattatore inserito: «PlatformID found: 3e9b0007», immagine sulla DisplayPort,
+  nessun panic; l'adattatore non arriva in WindowServer con questa versione di Anathema (serve `adattatore=driver`).
+- `52561030674` (`si-iop`, adattatore dal driver) e `52561165238` (`live`): CompositorMetal, pipeline 10/0, ma
+  WindowServer si ferma a 16 command buffer (0 errori): con l'EDID da monitor HDMI del simulatore (estensione CEA con
+  YCbCr) il driver sceglie YCbCr 4:4:4 e lo rifiuta su DisplayPort («color mode = 0x100 is not RGB for DP»).
+- Con l'EDID da monitor DisplayPort (solo RGB): `52576468624` (`si-iop`, adattatore dal driver): CompositorMetal,
+  pipeline 56/0, 24.362 command buffer a 1.900 s, 0 errori; `52589770433` (`live`): fix40 tolta, pipeline 56/0, 23.111
+  command buffer a 1.850 s, 0 errori. Un solo WindowServer, nessun panic, nessun programma caduto.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza

@@ -45,6 +45,21 @@ printf '%s\n' "$ANATHEMA_REV" >"$M/copia-rev"
 truncate -s 64M "$M/stick/stick.img"; mformat -i "$M/stick/stick.img" -F ::
 mmd -i "$M/stick/stick.img" ::/EFI ::/EFI/BOOT ::/anathema
 echo caricatore >"$W/c"; mcopy -i "$M/stick/stick.img" "$W/c" ::/EFI/BOOT/BOOTX64.EFI; mcopy -i "$M/stick/stick.img" "$W/c" ::/anathema/x
+# una collezione finta come la scrive kcbuild.py, con l'attesa di 10 s di IOAcceleratorFamily2 ancora di Apple: la live la
+# accorcia (attesa_grafica.py, dalla 1.13) quando scrive il disco e quando fa il corredo
+python3 -I - "$W/xkc-copia.bin" <<'PY'
+import importlib.util, plistlib, struct, sys
+s = importlib.util.spec_from_file_location("ag", "/hml/attesa_grafica.py"); ag = importlib.util.module_from_spec(s); s.loader.exec_module(ag)
+base = 0xFFFFFF8002000000
+accel = (b"\x90" * 40 + ag._istruzioni(ag.APPLE) + b"\x01\x02\x03\x04").ljust(256, b"\0")
+info = [{"CFBundleIdentifier": ag.KEXT, "_PrelinkExecutableLoadAddr": base, "_PrelinkExecutableSize": 256}]
+elenco = plistlib.dumps({"_PrelinkInfoDictionary": info}) + b"\0"
+blob = accel + elenco + bytes(64)
+xkc = struct.pack("<8Q", ag.MAGIC, base, 256, 256, len(elenco), 0, 0, len(blob)) + blob
+assert ag.stato(xkc) == "originale"
+open(sys.argv[1], "wb").write(xkc)
+PY
+mcopy -i "$M/stick/stick.img" "$W/xkc-copia.bin" ::/anathema/xkc.bin
 cp "$W/metal/solo-strumenti/HMLMetalAdattatore.dylib" "$W/metal/radice/usr/lib/"
 mkdir -p "$W/metal/radice/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS"
 echo finto >"$W/metal/radice/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver"
@@ -71,6 +86,7 @@ PY
 	fi
 }
 esito() { echo "ok: $*"; }
+caricatore_letto() { MTOOLS_SKIP_CHECK=1 mcopy -n -i "$M/stick/stick.img" ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-16; }
 errore() { echo "MALE: $*"; tail -40 "$W/scrivi.txt"; tail -20 "$W/logs/usb-metal.log" 2>/dev/null; exit 1; }
 
 echo "=== senza Metal"
@@ -98,10 +114,22 @@ FINE
 echo 'echo "== finti"' >"$H/intel/metal-pezzi.sh"
 echo UUID >"$M/target_uuid"; rm "$M/intel.txt"; prima=$(sha256sum <"$M/stick/stick.img")
 LICENZE_APPLE=AGREE bash "$H/costruisci-in-alpine.sh" corredo >"$W/scrivi.txt" 2>&1 || errore corredo
-[ "$prima" = "$(sha256sum <"$M/stick/stick.img")" ] && [ "$(ls "$M/corredo" | grep -c zst)" = 24 ] || errore "corredo incompleto"
+# 12 varianti (cfl, cfl della UHD 630 da fisso, Latitude con e senza i 32 MB, 8 HD 530 con HDMI), rete 0 e 1, Wi-Fi solo
+# per i portatili: 26 caricatori (corredo_varianti in costruisci-in-alpine.sh)
+attesi=$(bash -c '. <(sed -n "/^corredo_varianti() {/,/^}/p" "$1"); corredo_varianti' _ "$H/costruisci-in-alpine.sh" |
+	awk -F'|' '{n += ($2 == "59160000") ? 3 : 2} END {print n}')
+[ "$attesi" = 26 ] || errore "varianti del corredo: $attesi caricatori attesi invece di 26"
+# la copia resta senza driver (niente «scheda» dei caricatori finti); il suo caricatore può cambiare: se le nostre patch
+# toccano il caricatore (dalla 1.13, porte USB) il corredo lo ricompila e lo mette anche nella copia (corredo-uguali)
+[ "$(ls "$M/corredo" | grep -c zst)" = "$attesi" ] || errore "corredo incompleto"
+! MTOOLS_SKIP_CHECK=1 mcopy -n -i "$M/stick/stick.img" ::/anathema/scheda - >/dev/null 2>&1 || errore "la copia ha preso un driver"
+[ "$prima" = "$(sha256sum <"$M/stick/stick.img")" ] || echo "copia cambiata dal corredo: caricatore $(caricatore_letto)"
+prima=$(sha256sum <"$M/stick/stick.img")
+[ "$(python3 -I /hml/attesa_grafica.py immagine stato "$M/stick/stick.img")" = corretta ] || errore "attesa della grafica nella copia"
 esito "$(tail -1 "$W/scrivi.txt")"
 intel() { env -u LICENZE_APPLE HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 \
-	unshare -n bash /hml/costruisci-in-alpine.sh intel >"$W/scrivi.txt" 2>&1; }
+	unshare -n bash "$H/costruisci-in-alpine.sh" intel >"$W/scrivi.txt" 2>&1; }      # la stessa cartella del corredo: il
+# corredo vale solo con lo stesso chiavetta-intel.sh (patch_impronta), e qui quello è finto
 intel || errore "fase intel senza rete"
 [ "$(mcopy -n -i "$M/stick/stick.img" ::/anathema/scheda -)" = "skl 59160000 no 19,9 1" ] || errore "caricatore sbagliato"
 [ "$prima" = "$(sha256sum <"$M/stick/stick.img.originale")" ] && grep -qx metal=1 "$M/intel.txt" || errore "stato dei driver"

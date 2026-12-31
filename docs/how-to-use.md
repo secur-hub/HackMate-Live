@@ -564,7 +564,7 @@ How it goes:
    internal disk the guide first shows what it holds and warns if Windows is
    there; then you retype the disk name to confirm. The live system writes
    macOS 27, already installed, and Anathema's loader to it and, on an internal
-   disk, adds a **"macOS 27 (Anathema)"** entry to the PC's boot menu. Restart
+   disk, adds a **"macOS 27 Golden Gate"** entry to the PC's boot menu. Restart
    (Secure Boot off) and pick that entry, or the USB disk's UEFI entry; note how
    far it gets and send the report (F9 → "Hardware report for Anathema"). For
    now the whole disk is used: installing next to Windows on the same disk will
@@ -635,6 +635,7 @@ the loader. Do it **before** "Install on a disk".
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
 | UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | one real PC (desktop, Metal, wired network, sound) and the simulator |
+| UHD 630 (`3E92`, `3E98`, `3E91`) | Coffee Lake desktop PCs (8th and 9th generation), not laptops | only in a simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
@@ -659,6 +660,15 @@ power adapter, lid) and the Realtek ALC225 sound with the fixed IOAudioHDA. If
 the laptop has no supported network socket the guide offers the "Wi-Fi" network
 (itlwm and USB adapters, see below). All tried only in the simulator, never on a
 real laptop.
+
+**UHD 630 of Coffee Lake desktop PCs (trial).** With the UHD 630 (for example
+office mini PCs with an i5-8500T or i7-8700T) the live system uses the Coffee
+Lake display drivers with the desktop platform `3E9B0007`, three DisplayPort
+outputs, and needs at least 64 MB of graphics memory reserved by the BIOS. These
+drivers do not turn on the motherboard's native HDMI sockets: connect the monitor
+to a **DisplayPort** (an HDMI monitor through a DisplayPort to HDMI adapter is at
+risk: [the limits](limitations.md)). The guide reminds you when the BIOS says
+there is an HDMI socket.
 
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
@@ -692,9 +702,10 @@ an HD 530, where macOS 27 reports "Metal 3"; whether the desktop there is really
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
 | NUC8 UHD 620 (`3EA9`) | macOS uses it for the desktop, 40 minutes without errors |
+| desktop PC UHD 630 (`3E92`) | macOS uses it for the desktop, 40 minutes without errors (DisplayPort monitor) |
 | HD 530 (`1912`) | macOS uses it for the desktop, 40 minutes without errors |
 | HD 620 (`5916`) | macOS uses it for the desktop, even with 32 MB reserved |
-| all the others in the table (UHD 630 too) | never tested |
+| all the others in the table (UHD 630 `3E98` and `3E91` too) | never tested |
 
 The simulator counts the card's jobs but does not show the picture: only a real
 computer can tell whether the desktop looks right.
