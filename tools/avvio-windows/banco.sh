@@ -4,7 +4,7 @@
 #     IMMAGINE  il .dmg dell'app (con dentro il motore);  ATTREZZI  ciao.exe fatto sul computer Linux
 #     ELENCO    programmi.tsv;  id  solo questi programmi (vuoto = tutti)
 # Variabili (tutte facoltative, i valori sono quelli di base):
-#   RIPETIZIONI=3  SCENARI="a b c d"  MODI="diretto app"  LIMITE=240 (secondi per avvio)  DOPO=30 (secondi dopo la finestra)
+#   RIPETIZIONI=3  SCENARI="a b c d"  MODI="diretto app"  LIMITE=240 (secondi per avvio)  DOPO=45 (secondi dopo la finestra)
 #   VARIABILI=""     variabili in più per Wine, «A=1 B=2» (nel modo «diretto»; l'app passa a Wine solo quelle che non
 #                    cominciano con WINE, DYLD_, DXMT, ARRACK, HML_)
 #   RISPOSTE=""      righe in più per le risposte di prova dell'app, separate da «;»
@@ -20,7 +20,7 @@
 set -uo pipefail
 DMG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); ATT=$(cd "$2" && pwd); L=$(cd "$(dirname "$3")" && pwd)/$(basename "$3"); shift 3; SOLO=" $* "
 Q=$(cd "$(dirname "$0")" && pwd)
-RIPETIZIONI=${RIPETIZIONI:-3} SCENARI=${SCENARI:-a b c d} MODI=${MODI:-diretto app} LIMITE=${LIMITE:-240} DOPO=${DOPO:-30}
+RIPETIZIONI=${RIPETIZIONI:-3} SCENARI=${SCENARI:-a b c d} MODI=${MODI:-diretto app} LIMITE=${LIMITE:-240} DOPO=${DOPO:-45}
 VARIABILI=${VARIABILI:-} RISPOSTE=${RISPOSTE:-} PRIMA=${PRIMA:-} PREPARAZIONE=${PREPARAZIONE:-} ANALISI=${ANALISI:-si}
 G=senza; [ "${HML_LICENZE_MICROSOFT:-}" = AGREE ] && G=con
 R=$PWD/risultati; mkdir -p "$R/registri"; M=$R/misure.jsonl S=$R/scomposizione.jsonl; : > "$M"; : > "$S"
@@ -44,8 +44,19 @@ scrivi() { "${AN[@]}" unisci "$@"; }    # FILE JSON chiave=valore...
 vino() { local p=$1; shift; # shellcheck disable=SC2086
   env WINEPREFIX="$p" WINEMSYNC=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG="${DEBUG:-fixme-all}" DOTNET_DISABLE_GUI_ERRORS=1 HML_AMBIENTE=Programmi \
       WINEDLLPATH_FIRST="$MO/lib/wine-wined3d" $VARIABILI "$@"; }
-spegni() { local p=${1:-$PFX}; [ ! -d "$p" ] || { WINEPREFIX="$p" "$WS" -k 2>/dev/null; WINEPREFIX="$p" "$WS" -w 2>/dev/null; }
-  "$OROLOGIO" chiudi "$p" tutti > /dev/null; pkill -f 'Contents/MacOS/avvia' 2>/dev/null; aspetta 15 bash -c "! pgrep -f 'Contents/MacOS/avvia'"; sleep 1; }
+# tutto spento: anche l'app, che dopo un .exe aperto da lei fa partire strumento.exe (e quindi il server) per vedere che cosa è cambiato
+spegni() { local p=${1:-$PFX} i
+  pkill -f 'MacOS/Programmi Windows' 2>/dev/null; pkill -f 'Contents/MacOS/avvia' 2>/dev/null
+  for i in 1 2 3; do
+    [ ! -d "$p" ] || { WINEPREFIX="$p" "$WS" -k 2>/dev/null; WINEPREFIX="$p" "$WS" -w 2>/dev/null; }
+    "$OROLOGIO" chiudi "$p" tutti > /dev/null; sleep 1
+    [ -n "$("$OROLOGIO" processi "$p")" ] || break
+  done
+  aspetta 15 bash -c "! pgrep -f 'Contents/MacOS/avvia|MacOS/Programmi Windows'"; sleep 1; }
+# dopo un giro di b: si aspetta che l'app abbia finito i suoi conti (strumento.exe) e si scrive chi usa ancora il processore
+dopo_b() { local p=$1 id=$2 sc=$3 g=$4
+  chiudi_programma "$p"; aspetta 60 bash -c "! '$OROLOGIO' processi '$p' | grep -qi strumento"; sleep 2
+  "$OROLOGIO" processi "$p" > "$R/registri/$id/processi-$sc-$g.txt"; sort -k2 -rn "$R/registri/$id/processi-$sc-$g.txt" | head -3 | sed 's/^/    acceso: /'; }
 server_vivo() { grep -q wineserver <<< "$("$OROLOGIO" processi "${1:-$PFX}")"; }
 persistente() { spegni "$1"; WINEPREFIX="$1" "$WS" -p; aspetta 10 server_vivo "$1"; }
 if [ $G = senza ]; then BASE=("licenza=Non ora" "avviatore=Chiudi" "guaio=OK"); else BASE=("licenza=Accetto" "licenza.casella=1" "avviatore=Chiudi" "guaio=OK"); fi
@@ -84,7 +95,7 @@ if [ -n "$PRIMA" ]; then echo "== prima: $PRIMA"; bash -c "$PRIMA" 2>&1 | tee "$
 # ---------------------------------------------------------------- una misura
 # misura ID SCENARIO MODO GIRO PREFISSO  (usa EXE, EXEW, ICONA, TESTI, CARTELLA)
 misura() {
-  local id=$1 sc=$2 mo=$3 g=$4 p=$5 acc=false out log c=() extra=()
+  local id=$1 sc=$2 mo=$3 g=$4 p=$5 acc=false out log; local -a c extra; c=(); extra=()
   server_vivo "$p" && acc=true
   mkdir -p "$R/registri/$id"; log=$R/registri/$id/$sc-$mo-$g.log
   if [ "$mo" = diretto ]; then
@@ -95,12 +106,17 @@ misura() {
   else
     rispondi; if [ -n "$ICONA" ]; then c=(open "$ICONA"); else c=(open "$EXE"); fi
   fi
-  out=$(cd "$CARTELLA" && "$OROLOGIO" misura "$p" "$LIMITE" "$TESTI" "$DOPO" "$log" -- "${c[@]}")
+  out=$(cd "$CARTELLA" && "$OROLOGIO" misura "$p" "$LIMITE" "$TESTI" "$DOPO" "$log" -- "${c[@]}" 2> "$log.orologio.txt")
+  [ -s "$log.orologio.txt" ] && head -40 "$log.orologio.txt" | sed 's/^/    /' || rm -f "$log.orologio.txt"
   [ -n "$out" ] || out='{"esito":"orologio senza risposta"}'
   [ ! -s "$log.ciao.txt" ] || extra=(ciao=@"$log.ciao.txt")
-  scrivi "$M" "$out" programma="$id" scenario="$sc" modo="$mo" giro="$g" server_acceso_prima="$acc" "${extra[@]}"
+  scrivi "$M" "$out" programma="$id" scenario="$sc" modo="$mo" giro="$g" server_acceso_prima="$acc" ${extra[@]+"${extra[@]}"}
   echo "  $id $sc $mo $g: $(tail -1 "$M" | "${AN[@]}" breve)"
 }
+# dopo 3 secondi, per 8 secondi, sample del processo del prefisso che ha usato più processore (wineserver escluso)
+campiona() { local p=$1 f=$2 pid; sleep 3
+  pid=$("$OROLOGIO" processi "$p" | grep -v wineserver | sort -k2 -rn | awk 'NR==1 {print $1}'); [ -n "$pid" ] || return 0
+  { echo "processo: $("$OROLOGIO" processi "$p" | awk -v p="$pid" '$1 == p')"; sudo sample "$pid" 8 -mayDie 2>&1; } > "$f"; }
 chiudi_programma() { "$OROLOGIO" chiudi "$1" > /dev/null; aspetta 15 bash -c "! pgrep -f 'Contents/MacOS/avvia'"; sleep 1; }
 
 # gli scenari b, c, d (e a con un modello del prefisso) per un programma già pronto
@@ -108,15 +124,15 @@ scenari() { # ID PREFISSO MODELLO(vuoto = niente scenario a)
   local id=$1 p=$2 m=$3 sc mo g
   for sc in $SCENARI; do for mo in $MODI; do
     [ "$sc" != a ] || [ -n "$m" ] || continue
-    if [ "$sc" = b ]; then persistente "$p"; misura "$id" b "$mo" 0 "$p"; chiudi_programma "$p"; fi   # giro 0: l'innesco, non conta
+    if [ "$sc" = b ]; then persistente "$p"; misura "$id" b "$mo" 0 "$p"; dopo_b "$p" "$id" "$mo" 0; fi   # giro 0: l'innesco, non conta
     for g in $(seq 1 "$RIPETIZIONI"); do
       case $sc in
-        a) spegni "$p"; rm -rf "$p"; ditto "$m" "$p" ;;
+        a) spegni "$p"; rm -rf "$p" || { sleep 5; spegni "$p"; rm -rf "$p"; }; ditto "$m" "$p" ;;
         c) spegni "$p" ;;
         d) spegni "$p"; sync; sudo purge ;;
       esac
       misura "$id" "$sc" "$mo" "$g" "$p"
-      if [ "$sc" = b ]; then chiudi_programma "$p"; else spegni "$p"; fi
+      if [ "$sc" = b ]; then dopo_b "$p" "$id" "$mo" "$g"; else spegni "$p"; fi
     done
     spegni "$p"
   done; done
@@ -124,19 +140,22 @@ scenari() { # ID PREFISSO MODELLO(vuoto = niente scenario a)
 
 # la scomposizione per un programma: registro, server a freddo e a caldo, DLL caricate con i tempi
 scomponi() { # ID PREFISSO
-  local id=$1 p=$2 f c1=() c2=() k
+  local id=$1 p=$2 f k; local -a c1 c2; c1=(); c2=()
   [ "$ANALISI" = si ] || return 0
   for k in 1 2 3; do spegni "$p"; c1+=("$(cronometra vino "$p" "$WINE" cmd /c exit 0)"); done
   persistente "$p"; for k in 1 2 3; do c2+=("$(cronometra vino "$p" "$WINE" cmd /c exit 0)"); done; spegni "$p"
   f=$R/registri/$id/loaddll.log; spegni "$p"
   if [ "$id" = ciao ] || [ -n "$EXEW" ]; then
-    DEBUG="+timestamp,+loaddll,+process,err+all" misura "$id" analisi diretto 1 "$p" > /dev/null; mv "$R/registri/$id/analisi-diretto-1.log" "$f"; spegni "$p"
+    campiona "$p" "$R/registri/$id/campione.txt" &
+    DEBUG="+timestamp,+pid,+loaddll,+process,err+all" misura "$id" analisi diretto 1 "$p" > /dev/null; mv "$R/registri/$id/analisi-diretto-1.log" "$f"; wait; spegni "$p"
     "${AN[@]}" loaddll "$f" > "$T/loaddll.json" || echo '{}' > "$T/loaddll.json"
+    echo "  registro con i tempi: $(wc -l < "$f" | tr -d ' ') righe, $(grep -c ':loaddll:' "$f") di loaddll"; grep -m3 ':loaddll:' "$f" | cut -c1-160 | sed 's/^/    /' 
   else echo '{}' > "$T/loaddll.json"; fi
-  scrivi "$S" "$(cat "$T/loaddll.json")" tipo=programma programma="$id" system_reg_kb="$(( $(stat -f%z "$p/system.reg" 2>/dev/null || echo 0) / 1024 ))" \
+  [ -s "$R/registri/$id/campione.txt" ] && { echo "  dove lavora il processo più impegnato (sample, in cima alla pila):"; "${AN[@]}" campione "$R/registri/$id/campione.txt" | head -12 | sed 's/^/    /'; }
+  scrivi "$S" "$(cat "$T/loaddll.json")" tipo=programma campione=@@"$R/registri/$id/campione.txt" programma="$id" system_reg_kb="$(( $(stat -f%z "$p/system.reg" 2>/dev/null || echo 0) / 1024 ))" \
     user_reg_kb="$(( $(stat -f%z "$p/user.reg" 2>/dev/null || echo 0) / 1024 ))" prefisso_mb="$(du -sm "$p" | cut -f1)" \
     cmd_freddo_ms="$(printf '%s\n' "${c1[@]}" | sort -n | sed -n 2p)" cmd_caldo_ms="$(printf '%s\n' "${c2[@]}" | sort -n | sed -n 2p)"
-  tail -1 "$S" | cut -c1-400
+  "${AN[@]}" racconta "$S"
 }
 
 # ---------------------------------------------------------------- ciao finestra: prefisso nuovo, ambiente dell'app, scenari
@@ -156,12 +175,12 @@ if [ "$ANALISI" = si ]; then
 fi
 if [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]]; then
   echo "== ciao: primissimo avvio con un prefisso che non c'è (wine lo crea da solo)"
-  for g in $(seq 1 "$RIPETIZIONI"); do x=$T/pfx-nuovo; spegni "$x"; rm -rf "$x"; LIMITE=600 misura ciao a diretto "$g" "$x"; spegni "$x"; done; rm -rf "$x"
+  for g in $(seq 1 "$RIPETIZIONI"); do x=$T/pfx-nuovo; spegni "$x"; rm -rf "$x"; LIMITE=300 misura ciao a diretto "$g" "$x"; spegni "$x"; done; rm -rf "$x"
 fi
 echo "== ciao: l'app crea l'ambiente Programmi e apre il programma"
 for g in $(seq 1 "$RIPETIZIONI"); do
   spegni; rm -rf "$PFX" "$B/.Programmi.acceso.json" "$B/Copie del registro/Programmi"
-  if [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]] && [[ " $MODI " = *" app "* ]]; then LIMITE=600 misura ciao a app "$g" "$PFX"
+  if [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]] && [[ " $MODI " = *" app "* ]]; then LIMITE=300 misura ciao a app "$g" "$PFX"
   else rispondi; segna; open "$EXE"; aspetta 600 test -f "$PFX/system.reg"; aspetta 120 server_vivo; sleep 5; fi
   spegni; [ $FARE_CIAO = si ] && [[ " $SCENARI " = *" a "* ]] && [[ " $MODI " = *" app "* ]] || break
 done

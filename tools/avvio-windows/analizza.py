@@ -6,6 +6,7 @@
   analizza.py breve                               da una riga di misure.jsonl (sull'entrata) una riga corta da leggere
   analizza.py meta FILE chiave=valore...          scrive meta.json
   analizza.py loaddll REGISTRO                    tempi delle DLL caricate (WINEDEBUG=+timestamp,+loaddll,+process)
+  analizza.py campione FILE                       le funzioni in cima alla pila in un'uscita di sample
   analizza.py riassunto CARTELLA                  da misure.jsonl, scomposizione.jsonl e meta.json: risultati.json e riassunto.md
   analizza.py confronta PRIMA.json DOPO.json      tabella Markdown delle mediane, prima e dopo
 """
@@ -43,6 +44,28 @@ def leggi_ciao(f):
     return d
 
 
+ATTESE = re.compile(r"^(__ulock_wait2?|mach_msg2?_trap|__workq_kernreturn|__psynch_cvwait|__psynch_mutexwait|__semwait_signal|kevent\w*|__select|poll|read|__recvfrom|__recvmsg|__sigsuspend|semaphore_\w*_trap|__wait4\w*) ")
+
+
+def campione(f, n=15):
+    """Da un'uscita di sample: le funzioni in cima alla pila con più campioni («Sort by top of stack»)."""
+    r, dentro = [], False
+    for x in Path(f).read_text(errors="replace").splitlines():
+        if x.startswith("Sort by top of stack"):
+            dentro = True
+            continue
+        if dentro:
+            m = re.match(r"^\s+(.+?)\s+(\d+)\s*$", x)
+            if not m:
+                if r:
+                    break
+                continue
+            f = re.sub(r"\s+", " ", m.group(1))
+            if not ATTESE.search(f):   # i fili fermi ad aspettare non dicono dove va il processore
+                r.append([int(m.group(2)), f])
+    return r[:n]
+
+
 def unisci(argv):
     f, j = argv[0], argv[1]
     try:
@@ -51,7 +74,12 @@ def unisci(argv):
         d = {"esito": "riga non leggibile", "grezzo": j[:300]}
     for kv in argv[2:]:
         k, _, v = kv.partition("=")
-        d[k] = leggi_ciao(v[1:]) if v.startswith("@") else valore(v)
+        if v.startswith("@@"):
+            d[k] = campione(v[2:]) if Path(v[2:]).exists() else None
+        elif v.startswith("@"):
+            d[k] = leggi_ciao(v[1:])
+        else:
+            d[k] = valore(v)
     with open(f, "a") as o:
         o.write(json.dumps(d, sort_keys=True, ensure_ascii=False) + "\n")
 
@@ -80,7 +108,8 @@ def meta(argv):
     Path(argv[0]).write_text(json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
 
 
-RIGA = re.compile(r"^\s*(\d+)\.(\d+):([0-9a-f]+):([0-9a-f]+):(\w+):(\w+):(\S+)\s?(.*)$")
+# Wine: «secondi.millesimi:» con +timestamp, «pid:» solo con +pid, poi «tid:classe:canale:funzione messaggio»
+RIGA = re.compile(r"^\s*(\d+)\.(\d+):(?:([0-9a-f]{4,8}):)?([0-9a-f]{4,8}):(\w+):(\w+):(\S+)\s?(.*)$")
 
 
 def loaddll(f):
@@ -91,7 +120,7 @@ def loaddll(f):
             continue
         righe += 1
         t = int(m.group(1)) * 1000 + int(m.group(2))
-        pid = m.group(3)
+        pid = m.group(3) or m.group(4)
         if prime is None:
             prime = t
         processi.setdefault(pid, {"pid": pid, "inizio_ms": t - prime, "dll": 0, "nome": None})
@@ -254,6 +283,19 @@ if __name__ == "__main__":
         meta(a)
     elif c == "loaddll":
         print(json.dumps(loaddll(a[0]), sort_keys=True))
+    elif c == "racconta":   # l'ultima riga di scomposizione.jsonl, da leggere nel registro della run
+        d = json.loads(Path(a[0]).read_text().splitlines()[-1])
+        print(f"  registro {d.get('system_reg_kb')}/{d.get('user_reg_kb')} KB, prefisso {d.get('prefisso_mb')} MB, cmd /c exit freddo {d.get('cmd_freddo_ms')} ms, caldo {d.get('cmd_caldo_ms')} ms")
+        print(f"  DLL {d.get('dll')} {d.get('dll_per_tipo')}, principale {d.get('principale')}")
+        print("  processi: " + ", ".join(f"{p['nome'] or p['pid']} a {p['inizio_ms']} ms ({p['dll']} DLL)" for p in d.get("processi", [])))
+        print("  DLL importanti (ms): " + ", ".join(f"{k} {v}" for k, v in sorted((d.get("dll_note_ms") or {}).items(), key=lambda x: x[1])))
+        for b in (d.get("buchi_piu_lunghi") or [])[:6]:
+            print(f"  buco di {b['ms']} ms a {b['t_ms']} ms (processo {b['pid']}): dopo {b['dopo']}, prima di {b['prima_di']}")
+        for n, f in (d.get("campione") or [])[:10]:
+            print(f"  sample {n:6} {f}")
+    elif c == "campione":
+        for n, f in campione(a[0], 25):
+            print(f"{n:6} {f}")
     elif c == "riassunto":
         riassunto(a[0])
     elif c == "confronta":
