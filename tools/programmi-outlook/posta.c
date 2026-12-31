@@ -3,6 +3,7 @@
 //   posta fidato PORTA       un programma di Windows si fida del nostro server? (WinHTTP; non è un sito, conta solo l'errore sul certificato)
 //   posta scrivi FILE        batte quello che c'è scritto nel file, per esempio la password, che così non passa dai registri
 //   posta tasto NOME         invio | tab | alt+s | f9 | esc
+//   posta fuoco              il campo che riceve i tasti: tipo e quante lettere ci sono, mai quali
 //   posta figli              la finestra davanti e i suoi pezzi: tipo e testo, mai il contenuto dei campi dove si scrive
 #ifndef UNICODE
 #define UNICODE
@@ -36,6 +37,10 @@ int wmain(int n, WCHAR **v) {
         batti(t, 0, FALSE); batti(t, 0, TRUE);
         if (alt) batti(VK_MENU, 0, TRUE);
         return 0;
+    }
+    if (n == 2 && !wcscmp(v[1], L"fuoco")) {
+        GUITHREADINFO g = { .cbSize = sizeof g }; WCHAR c[80] = L""; DWORD_PTR q = 0; GetGUIThreadInfo(0, &g); if (g.hwndFocus) { GetClassNameW(g.hwndFocus, c, 80); SendMessageTimeoutW(g.hwndFocus, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 800, &q); }
+        printf("fuoco: %ls, id %d, lettere %d\n", c[0] ? c : L"nessuno", g.hwndFocus ? GetDlgCtrlID(g.hwndFocus) : 0, (int)q); return 0;
     }
     if (n == 2 && !wcscmp(v[1], L"figli")) { HWND h = GetForegroundWindow(); if (!h) { puts("nessuna finestra davanti"); return 0; } pezzo(h, 0); EnumChildWindows(h, pezzo, 0); return 0; }
     return 2;
