@@ -82,6 +82,11 @@ static void tx_syslog(const char *t)
 /* lo stderr del processo in una pipe: Metal ci scrive «failed assertion ...» subito prima di abort(), e il gestore di
    SIGABRT lo rilegge e lo passa al registro di sistema prima di lasciar cadere il processo */
 static int tx_pipe_r = -1;
+/* il testo arriva anche nel rapporto d'arresto (.ips, «asi»): ReportCrash legge la sezione __DATA,__crash_info di ogni
+   immagine caricata (crashreporter_annotations_t, versione 5: message, message2) */
+static struct { uint64_t version, message, signature, backtrace, message2, thread, dialog_mode, abort_cause; } tx_crash
+	__attribute__((section("__DATA,__crash_info"), used)) = {5, 0, 0, 0, 0, 0, 0, 0};
+static char tx_ultima_pipeline[1400];
 static void tx_abort(int sig)
 {
 	/* si legge tutta la pipe e si tengono gli ultimi 3000 byte: il messaggio di Metal è in fondo */
@@ -95,6 +100,9 @@ static void tx_abort(int sig)
 	}
 	if (n > 0) {
 		b[n] = 0;
+		static char copia[3001];
+		memcpy(copia, b, (size_t)n + 1);
+		tx_crash.message = (uint64_t)(uintptr_t_)copia;
 		char *r = b;
 		for (char *c = b; ; c++) {
 			if (*c == '\n' || !*c) {
@@ -106,6 +114,7 @@ static void tx_abort(int sig)
 			}
 		}
 	}
+	if (tx_ultima_pipeline[0]) tx_crash.message2 = (uint64_t)(uintptr_t_)tx_ultima_pipeline;
 	signal(sig, (void (*)(int))0); /* SIG_DFL */
 	raise(sig);
 }
@@ -536,6 +545,7 @@ static void tx_pvalida_scrivi(id self)
 		cstr CFStringGetCString = (cstr)dlsym(RTLD_DEFAULT, "CFStringGetCString");
 		if (d && CFStringGetCString && CFStringGetCString(d, b, sizeof b, 0x08000100)) {
 			for (char *c = b; *c; c++) if (*c == '\n' || *c == '\t') *c = ' ';
+			memcpy(tx_ultima_pipeline, b, sizeof tx_ultima_pipeline - 1);
 			struct tx_buf t = {{0}, 0};
 			tx_s(&t, "texture: pipeline da validare: ");
 			unsigned i = 0, n = (unsigned)strlen(b);
