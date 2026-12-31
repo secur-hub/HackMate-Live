@@ -113,13 +113,15 @@ static void tx_leggi(void)
 	/* «registro» in un programma senza console (le app in sandbox, come Meteo): le righe nella cartella temporanea
 	   del programma ($TMPDIR/HMLMetal.log, dentro il suo contenitore), dove la prova le va a leggere */
 	if (tx_reg && fd_console < 0 && !getenv("HML_METAL_REGISTRO") && !nome_uguale(getprogname(), "WindowServer")) {
-		const char *td = getenv("TMPDIR");
-		char per[600];
-		unsigned k = 0;
-		for (const char *q = td; q && *q && k < 560; q++) per[k++] = *q;
-		if (k) {
-			const char *nf = "/HMLMetal.log";
-			for (const char *q = nf; *q; q++) per[k++] = *q;
+		/* TMPDIR, altrimenti la cartella di casa (nelle app in sandbox è quella del contenitore) e la sua tmp */
+		const char *basi[3] = {getenv("TMPDIR"), getenv("HOME"), getenv("HOME")};
+		const char *code[3] = {"/HMLMetal.log", "/tmp/HMLMetal.log", "/HMLMetal.log"};
+		for (int b = 0; b < 3 && fd_console < 0; b++) {
+			char per[600];
+			unsigned k = 0;
+			for (const char *q = basi[b]; q && *q && k < 560; q++) per[k++] = *q;
+			if (!k) continue;
+			for (const char *q = code[b]; *q; q++) per[k++] = *q;
 			per[k] = 0;
 			int fd = open(per, 1 | 8 | 0x200, 0644); /* O_WRONLY | O_APPEND | O_CREAT */
 			if (fd >= 0) { fd_console = fd; su_file = 1; }
@@ -483,12 +485,22 @@ static u64_ tx_pvalida(id self, SEL s, id dev, void *err)
 			}
 		}
 	}
+	/* «validazione» anche per le pipeline di disegno: sul dispositivo Intel Metal 27 non le controlla più (chiudeva Meteo,
+	   prova 163675749951); se il driver non sa fare la pipeline, la creazione restituisce nil con l'errore */
+	if (tx_val && dev) {
+		const char *cn = class_getName(object_getClass(dev));
+		if (cn && strstr(cn, "MTLIG")) {
+			static unsigned dette;
+			if (dette++ == 0) scrivi("texture: ripiego validazione: pipeline di disegno sul dispositivo Intel non controllata da Metal (scritto solo la prima volta)", "", "");
+			return 1;
+		}
+	}
 	return ((u64_ (*)(id, SEL, id, void *))tx_pval_orig)(self, s, dev, err);
 }
 /* validateWithDevice: presa una volta (validazione o buffer); Metal c'è già quando arriva il driver */
 static void tx_val_installa(void)
 {
-	if (tx_reg && !tx_pval_orig) {
+	if ((tx_reg || tx_val) && !tx_pval_orig) {
 		Class pd = objc_getClass("MTLRenderPipelineDescriptorInternal");
 		void *pm = pd ? class_getInstanceMethod(pd, sel_registerName("validateWithDevice:error:")) : 0;
 		if (pm) { tx_pval_orig = method_getImplementation(pm); method_setImplementation(pm, (IMP)tx_pvalida); }
