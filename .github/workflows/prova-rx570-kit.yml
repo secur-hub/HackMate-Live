@@ -124,6 +124,7 @@ jobs:
           mkdir -p kit; python3 -I "$K/kc-patch.py" calcola xkc-amd.bin senza-acc kit/correzione-v1.txt
           python3 -I "$K/kc-patch.py" applica xkc-amd.bin kit/correzione-v1.txt v1.bin && rm -f v1.bin
           sh "$K/fai-kit.sh" kit/correzione-v1.txt kit
+          echo "=== correzione-v1.txt (posizioni e impronte, nessun byte di Apple)"; cat kit/correzione-v1.txt; echo "=== fine"
           cp analisi.txt kit/; rm -f xkc-amd.bin; ls -l kit
 
       - uses: actions/upload-artifact@v4
