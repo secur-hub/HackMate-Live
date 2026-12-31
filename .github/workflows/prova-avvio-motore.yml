@@ -51,11 +51,12 @@ jobs:
           git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components)
           mkdir -p o mingw motori; tar xf arrack/downloads/wine-devel-*.tar.xz -C o; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1
           . tools/wine-unito/avvio/giro.env
-          for m in $MOTORI; do n=${m%%=*}; g=${m#*=}
+          # nome=GIRO oppure nome=GIRO:file1,file2 (quei file del motore non si mettono: resta quello di Gcenx)
+          for m in $MOTORI; do n=${m%%=*}; g=${m#*=}; fuori=""; case $g in *:*) fuori=",${g#*:},"; g=${g%%:*};; esac
             bash tools/wine-unito/scarica.sh "$g" wine-unito "pezzi-$n"
             # -p tiene le date: se wine.inf sembra nuovo, Wine rifà la cartella Windows a ogni avvio
             cp -cRp "o/Wine Devel.app/Contents/Resources/wine" "motori/$n"
-            (cd "pezzi-$n/motore" && find . -type f) | while read -r f; do mkdir -p "motori/$n/$(dirname "$f")"; cp "pezzi-$n/motore/$f" "motori/$n/$f.nuovo"; chmod +x "motori/$n/$f.nuovo"; mv -f "motori/$n/$f.nuovo" "motori/$n/$f"; done
+            (cd "pezzi-$n/motore" && find . -type f) | while read -r f; do case "$fuori" in *",$(basename "$f"),"*) echo "$n: $f resta quello di Gcenx"; continue;; esac; mkdir -p "motori/$n/$(dirname "$f")"; cp "pezzi-$n/motore/$f" "motori/$n/$f.nuovo"; chmod +x "motori/$n/$f.nuovo"; mv -f "motori/$n/$f.nuovo" "motori/$n/$f"; done
             echo "giro $g" > "motori/$n/versione.txt"; cp "pezzi-$n/office.reg" "office-$n.reg" 2>/dev/null || true
           done; ls motori
       - name: Attrezzi di misura
