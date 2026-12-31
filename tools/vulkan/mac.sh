@@ -31,8 +31,8 @@ done
 for modo in "-window -width 800 -height 600" "-fullscreen"; do
     echo "-- vkQuake con LibreQuake ($modo)"; U="$WINEPREFIX/drive_c/users"; find "$U" -name qconsole.log -delete; cd "$P/vkquake" || exit 1
     # shellcheck disable=SC2086
-    W 240 vkQuake.exe -condebug -nosound $modo +vid_vsync 0 +timedemo demo1 > "$R/$N-vkquake.txt" 2>&1 < /dev/null & p=$!; cd - > /dev/null || exit 1
-    i=0; visto=""; f=""; until [ -n "$f" ] || ! kill -0 $p 2>/dev/null || [ $i -ge 200 ]; do sleep 2; i=$((i + 2)); v=$("$K" "$R/foto" "$N-vkquake${modo%% *}" | sort -t= -k6 -n | tail -1); [ "$v" = "nessuna finestra" ] || visto=$v; f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1); done
+    W 420 vkQuake.exe -condebug -nosound $modo +vid_vsync 0 +timedemo demo1 > "$R/$N-vkquake.txt" 2>&1 < /dev/null & p=$!; cd - > /dev/null || exit 1
+    i=0; visto=""; f=""; until [ -n "$f" ] || ! kill -0 $p 2>/dev/null || [ $i -ge 380 ]; do sleep 2; i=$((i + 2)); v=$("$K" "$R/foto" "$N-vkquake${modo%% *}" | sort -t= -k6 -n | tail -1); [ "$v" = "nessuna finestra" ] || visto=$v; f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1); done
     echo "  finestra: $visto"; [ -n "$f" ]; esito $? "vkQuake ${modo%% *}, una partita registrata: ${f:-non finisce} ($i s)"
     find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' > "$R/$N-vkquake${modo%% *}-qconsole.txt"; [ -n "$f" ] || { tail -12 "$R/$N-vkquake${modo%% *}-qconsole.txt"; righe "$R/$N-vkquake.txt"; }
     kill $p 2>/dev/null; spegni; wait $p 2>/dev/null

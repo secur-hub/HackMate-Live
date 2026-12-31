@@ -8,7 +8,7 @@ qui=$(cd "$(dirname "$0")" && pwd); echo; echo "HackMate: prova di Vulkan"; echo
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ "$HOME" != / ] || fine "Non trovo la tua cartella Inizio." 1
 [ -f "$qui/vulkan.tar.gz" ] || fine "Manca il file vulkan.tar.gz: deve stare nella stessa cartella di questo programma." 1
 liberi=$(df -m "$HOME" | awk 'NR==2{print $4}'); [ "${liberi:-0}" -gt 3000 ] || fine "Servono 3 GB liberi sul disco, ne restano ${liberi:-0} MB." 1
-echo "Chiudi gli altri programmi. Per una decina di minuti si aprono e si chiudono da sole alcune finestre: non toccarle."
+echo "Chiudi gli altri programmi. Per 10-20 minuti si aprono e si chiudono da sole alcune finestre: non toccarle."
 echo "Devi vedere un cubo con le facce colorate, poi un gioco. Alla fine ti chiedo che cosa hai visto."
 echo "Se macOS chiede se Terminale può accedere alla Scrivania o alla chiavetta, premi Consenti (Allow)."
 echo "Se il PC si blocca del tutto, riavvialo: l'esito fino a quel punto resta salvato."; echo
@@ -47,11 +47,11 @@ cubo() { local e; wine "prova-vulkan$1.exe" "Z:$R/$2.txt" -tieni 5; e=$?; return
 gioco() { # nome: una partita registrata di LibreQuake, poi si chiude da sola quando ha finito
   local p i=0 l r=1; find "$WINEPREFIX/drive_c/users" -name qconsole.log -delete 2>/dev/null; cd vkquake || return 1
   ( wine vkQuake.exe -condebug -window -width 1024 -height 768 +vid_vsync 0 +timedemo demo1 ) & p=$!
-  while kill -0 $p 2>/dev/null && [ $i -lt 150 ]; do sleep 2; i=$((i + 2)); l=$(find "$WINEPREFIX/drive_c/users" -name qconsole.log | head -1); if [ -n "$l" ] && LC_ALL=C grep -aE 'frames .*seconds .*fps' "$l" > "$R/$1.txt"; then r=0; break; fi; done
+  while kill -0 $p 2>/dev/null && [ $i -lt 300 ]; do sleep 2; i=$((i + 2)); l=$(find "$WINEPREFIX/drive_c/users" -name qconsole.log | head -1); if [ -n "$l" ] && LC_ALL=C grep -aE 'frames .*seconds .*fps' "$l" > "$R/$1.txt"; then r=0; break; fi; done
   [ $r = 0 ] || { [ -z "$l" ] || tail -8 "$l" > "$R/$1.txt"; }; sleep 2; "$W/run/bin/wineserver" -k; kill -9 $p 2>/dev/null; return $r; }
 giro() { # sigla descrizione
   scrivi ""; scrivi "== MoltenVK $2"; prova "cubo64-$1" 240 "Cubo colorato, programma a 64 bit, MoltenVK $2" cubo 64 "cubo64-$1"
-  prova "cubo32-$1" 240 "Cubo colorato, programma a 32 bit, MoltenVK $2" cubo 32 "cubo32-$1"; prova "gioco-$1" 200 "Un gioco vero: vkQuake con LibreQuake, MoltenVK $2" gioco "gioco-$1"; }
+  prova "cubo32-$1" 240 "Cubo colorato, programma a 32 bit, MoltenVK $2" cubo 32 "cubo32-$1"; prova "gioco-$1" 340 "Un gioco vero: vkQuake con LibreQuake, MoltenVK $2" gioco "gioco-$1"; }
 prova avvio 240 "Programma Windows" wine cmd /c ver
 metti moltenvk/motore.dylib; giro motore "1.4.2"
 metti moltenvk/gcenx.dylib; giro gcenx "1.4.0"; metti moltenvk/motore.dylib

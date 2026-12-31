@@ -9,7 +9,7 @@ Come si fa
   1. Copia «Prova Vulkan.command» e «vulkan.tar.gz» nella cartella «Prova giochi HackMate», su una chiavetta o sul disco.
   2. Nel PC avviato dalla chiavetta di HackMate apri Terminale: tasto Windows e Spazio, scrivi   terminal   e premi Invio.
   3. Scrivi   bash   e uno spazio, trascina nella finestra il file «Prova Vulkan.command» e premi Invio.
-  4. Aspetta una decina di minuti senza usare il PC. Alla fine rispondi a due domande.
+  4. Aspetta 10-20 minuti senza usare il PC. Alla fine rispondi a due domande.
   5. Manda il file «Esito-prova-vulkan.txt»: è sulla Scrivania e accanto al programma.
 
 Se il PC si blocca
