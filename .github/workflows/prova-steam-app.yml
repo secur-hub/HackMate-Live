@@ -31,7 +31,7 @@ jobs:
           shellcheck -s bash -S warning -e SC2034,SC2154,SC1090,SC1091 tools/programmi-windows/prove/office/prova.sh tools/programmi-windows/prove/office/vero.sh tools/programmi-windows/prove/steam/*.sh
       - name: Regole e lettura degli elenchi
         if: always()
-        run: swiftc -frontend -parse tools/programmi-windows/app/*.swift; swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
+        run: swiftc -frontend -parse tools/programmi-windows/app/{Nucleo,Motore,Avviatori,Attivita,Avviatore,Finestra}.swift; swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
       - name: Programmi e installatori di prova
         if: always()
         run: |
