@@ -26,11 +26,18 @@ File di comandi (.bat e .cmd)
 Avvio veloce
   - Quando chiudi l'ultimo programma, Windows resta acceso ancora 10 minuti senza finestre: se in quel tempo riapri un
     programma, o ne apri un altro, non rifà l'avvio di Windows e la finestra arriva 2-3 secondi prima. Usa un po' di memoria finché
-    è acceso. In Programmi Windows › Impostazioni… si sceglie per quanto (2, 10 o 30 minuti) o «No, spegni subito».
-  - «Chiudi tutto» lo spegne subito. Un aggiornamento dell'app lo spegne da solo se non c'è nessun programma aperto.
+    è acceso, e si spegne da solo allo scadere del tempo anche se Programmi Windows è chiuso. In Programmi Windows ›
+    Impostazioni… › Avvio dei programmi si sceglie per quanto (1, 5, 10, 15 o 30 minuti) o «Spento».
+  - «Chiudi tutto» lo spegne subito. Un aggiornamento dell'app o l'installazione di un componente di Microsoft lo spengono da
+    soli se non c'è nessun programma aperto.
+  - Quando apri Programmi Windows, Windows si prepara da solo negli ambienti che ci sono già: il primo programma lo trova pronto.
+  - Un ambiente nuovo è una copia istantanea (APFS) di uno appena creato con lo stesso motore: Giochi, dopo Programmi, si crea
+    in pochi secondi e non occupa spazio in più finché i due ambienti non cambiano.
+  - Nell'ambiente Programmi i controller dei giochi non passano da SDL: Wine fermo non usa il processore. Nei Giochi SDL resta.
   - I caratteri (quelli del Mac, di Wine e di C:\Windows\Fonts) si leggono una volta e poi si ricordano in
     C:\Windows\fontfiles.dat; se un carattere cambia si rilegge. Il file si può cancellare: si rifà da solo.
   - Anche i certificati del Mac si confrontano con quelli di Windows solo quando cambiano, non a ogni programma.
+  - All'avvio di Windows i servizi che non servono subito partono mentre il programma si apre, non prima.
 
 I comandi di ogni ambiente
   Apri la cartella   i file dell'ambiente (è il disco C: di Windows)

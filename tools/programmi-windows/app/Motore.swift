@@ -15,6 +15,8 @@ enum Posti {
     static func ambiente(_ a: Ambiente) -> URL { base.appendingPathComponent(a.rawValue) }
     static func dischi(_ a: Ambiente) -> URL { ambiente(a).appendingPathComponent("drive_c") }
     static func copie(_ a: Ambiente) -> URL { base.appendingPathComponent("Copie del registro/\(a.rawValue)") }
+    /// un ambiente appena creato da wineboot, da cui si copiano (copia istantanea di APFS) quelli nuovi con lo stesso motore
+    static let modello = base.appendingPathComponent("Modello")
 }
 
 /// La cartella Contents dell'app che contiene questa libreria: vale anche quando la usa un avviatore.
@@ -87,6 +89,9 @@ final class Motore {
         // e quella dei certificati radice (cache-certificati.patch): il confronto con i certificati del Mac si rifà solo se sono cambiati.
         // Aprire l'archivio ROOT: 0,4-0,9 s senza, 0,1 s con; Notepad++ e Paint.NET circa 0,4-0,7 s prima (giro 52907596482)
         v["WINE_CACHE_CERTIFICATI"] = "1"
+        // services.exe (servizi-dopo.patch): i driver partono subito come prima, gli altri servizi in un filo a parte mentre il programma
+        // si apre. A freddo la prima finestra arriva prima (x0,82-0,94, giro 52878858613)
+        v["WINE_SERVIZI_DOPO"] = "1"
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"
@@ -97,14 +102,15 @@ final class Motore {
 
     /// Avvia Wine e torna subito. extra: variabili in più (o al posto di quelle di base); uscite: dove va quello che scrive, se non nel registro.
     func avvia(_ argomenti: [String], in cartella: URL? = nil, segno: String? = nil, registro: URL, extra: [String: String] = [:], uscite: (Pipe, Pipe)? = nil) throws -> Process {
-        if argomenti.first != "wineboot" { tieniPronto() }
         let p = Process(); p.executableURL = Self.wine; p.arguments = argomenti; p.environment = variabili(segno).merging(extra) { $1 }
         if let cartella, fm.fileExists(atPath: cartella.path) { p.currentDirectoryURL = cartella } else { p.currentDirectoryURL = Posti.dischi(ambiente).deletingLastPathComponent().path == prefisso.path && fm.fileExists(atPath: prefisso.path) ? prefisso : fm.homeDirectoryForCurrentUser }
         let f = open(registro.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
         let h = f >= 0 ? FileHandle(fileDescriptor: f, closeOnDealloc: true) : FileHandle.nullDevice
         if let uscite { p.standardOutput = uscite.0; p.standardError = uscite.1 } else { p.standardOutput = h; p.standardError = h }; p.standardInput = FileHandle.nullDevice
         diario("wine \(ambiente.rawValue) \(argomenti.joined(separator: " "))")
+        let appenaAcceso = tieniPronto()
         do { try p.run() } catch {
+            if appenaAcceso { server("-k") }   // il server acceso adesso, senza nessuno che lo usi, non deve restare
             throw Guaio(titolo: "Il motore di Programmi Windows non parte", consiglio: "Copia di nuovo l'app nella cartella Applicazioni e riprova. Se macOS l'ha bloccata, apri Impostazioni di Sistema › Privacy e sicurezza e premi «Apri comunque».", registro: registro)
         }
         return p
@@ -128,20 +134,54 @@ final class Motore {
         return p.terminationStatus
     }
     var acceso: Bool { fm.fileExists(atPath: prefisso.path) && server("-k0") == 0 }
-    /// Acceso, ma senza nessun programma dell'utente: solo il server e i processi che Wine accende per sé.
-    var soloWine: Bool { tuttiProcessi().allSatisfy { primoArgomento($0).map(èDiWine) ?? false } }
-    static let impostazioniAvvio = Archivio<ImpostazioniAvvio>(file: Posti.base.appendingPathComponent("impostazioni-avvio.json"), vuoto: ImpostazioniAvvio())
-    /// Wine resta pronto qualche minuto dopo l'ultimo programma (wineserver -p): chi riapre un programma, o ne apre un altro, trova già
-    /// accesi server, servizi, desktop e caratteri, e non rifà l'avvio di Windows. Vale per tutti i programmi dell'ambiente.
-    func tieniPronto() {
-        let m = Self.impostazioniAvvio.leggi().minuti
-        guard m > 0, prefisso.standardizedFileURL.path == Posti.ambiente(ambiente).standardizedFileURL.path,
-              fm.fileExists(atPath: prefisso.appendingPathComponent("system.reg").path), !acceso else { return }
-        let r = server("-p\(m * 60)")
-        diario("Wine resta pronto \(m) minuti dopo l'ultimo programma in \(ambiente.rawValue) (\(r))")
+
+    // MARK: Wine pronto (F40b): il server resta acceso qualche minuto dopo l'ultimo programma, con registro, servizi e scrivania già caricati
+    static let archivioAvvio = Archivio<ImpostazioniAvvio>(file: Posti.base.appendingPathComponent("impostazioni-avvio.json"), vuoto: ImpostazioniAvvio())
+    static var avvio: ImpostazioniAvvio { archivioAvvio.leggi() }
+    /// Solo nell'ambiente vero, intero e già allineato a questo motore: creazione, aggiornamento e riparazione restano come prima.
+    private var daTenerePronto: Bool { prefisso == Posti.ambiente(ambiente) && sano && archivioStato.leggi().motore == Self.versione }
+    /// Accende il server di Wine con «-p»: dopo l'ultimo programma resta acceso per i secondi scelti, poi si spegne da solo con i servizi.
+    /// Se c'è già (anche acceso da Wine senza «-p») non cambia niente. Vero se l'ha acceso adesso.
+    @discardableResult func tieniPronto() -> Bool {
+        let s = Self.avvio.serverAcceso
+        guard s > 0, daTenerePronto else { return false }
+        let t = Date(), c = server("-p\(s)", entro: 20)
+        if c == 0 { diario("server pronto in \(ambiente.rawValue) per \(s) s, acceso in \(Int(Date().timeIntervalSince(t) * 1000)) ms") }
+        return c == 0
     }
-    /// Prima di un cambio di motore: se Wine è acceso solo per sé, si spegne; se ci sono programmi aperti resta com'è.
-    private func spegniSeVuoto() { if acceso, soloWine { diario("spengo Wine pronto senza programmi in \(ambiente.rawValue)"); server("-k"); server("-w") } }
+    /// I programmi dell'utente aperti in questo ambiente, senza i processi che Wine tiene accesi da sé.
+    func programmiAperti() -> Set<pid_t> { tuttiProcessi().filter { !processoDiWine(argomentiDi($0) ?? []) } }
+    /// Il server acceso e nient'altro, nemmeno i servizi di Wine: succede solo se chi l'ha acceso non è mai partito.
+    func soloIlServer() -> Bool {
+        let t = tuttiProcessi()
+        return !t.isEmpty && t.allSatisfy { p in (argomentiDi(p) ?? []).first.map { $0 == "wineserver" || $0.hasSuffix("/wineserver") } == true }
+    }
+    /// Acceso, ma senza programmi dell'utente: si può spegnere senza che nessuno se ne accorga.
+    func spegniSeLibero() -> Bool {
+        guard acceso, programmiAperti().isEmpty else { return false }
+        server("-k"); server("-w"); diario("server di \(ambiente.rawValue) spento: nessun programma aperto"); return true
+    }
+    /// Solo in Programmi: i controller dei giochi senza SDL. Con SDL il driver dei controller (winebus in winedevice.exe) si sveglia
+    /// cento volte al secondo e usa il processore anche quando non succede niente, tanto più con Wine tenuto pronto. I controller
+    /// restano visti da IOHID di macOS; nei Giochi SDL resta (serve ai controller). Vale dalla prossima accensione di Wine.
+    private var segnoSDL: URL { prefisso.appendingPathComponent("hackmate-senza-sdl") }
+    @discardableResult func senzaSDL(registro r: URL) throws -> Bool {
+        guard ambiente == .programmi, !fm.fileExists(atPath: segnoSDL.path) else { return false }
+        guard try esegui(["reg", "add", "HKLM\\System\\CurrentControlSet\\Services\\winebus", "/v", "Enable SDL", "/t", "REG_DWORD", "/d", "0", "/f"], entro: 120, registro: r) == 0 else { return false }
+        fm.createFile(atPath: segnoSDL.path, contents: Data()); diario("SDL spento in \(ambiente.rawValue)"); return true
+    }
+    /// All'apertura dell'app: Wine si prepara nell'ambiente, così il primo programma trova server, servizi e scrivania già pronti.
+    /// strumento.exe pronto non mostra niente: chiede la scrivania e carica le librerie più usate. Solo se nessuno ci sta lavorando.
+    func preavvia() {
+        let a = Self.avvio
+        guard a.preavvio, a.serverAcceso > 0, esiste, daTenerePronto, let s = Serratura(ambiente, esclusiva: false) else { return }
+        defer { withExtendedLifetime(s) {} }
+        let t = Date(), r = nuovoRegistro("Preparazione di \(ambiente.nome)")
+        if (try? senzaSDL(registro: r)) == true { _ = spegniSeLibero() }   // gli ambienti di prima, una volta sola; vale dalla prossima accensione
+        guard !acceso else { tieniPronto(); return }   // già acceso: basta che resti
+        let c = try? esegui([Self.strumento.path, "pronto"], entro: 120, registro: r)
+        diario("preavvio \(ambiente.rawValue): codice \(c.map(String.init) ?? "-") in \(Int(Date().timeIntervalSince(t) * 1000)) ms")
+    }
 
     // MARK: stato dell'ambiente
     struct Stato: Codable { var motore = "", creato = Date() }
@@ -168,8 +208,8 @@ final class Motore {
         } else if !sano {
             throw Guaio(titolo: "«\(ambiente.nome)» va riparato", consiglio: "Qualche file di Windows è rovinato, forse per uno spegnimento improvviso. Premi «Ripara»: programmi e documenti restano.", riparabile: true)
         } else if archivioStato.leggi().motore != Self.versione {
-            try stessoMotore(); spegniSeVuoto()
-            for _ in 0..<40 where acceso { usleep(200_000) }   // dopo l'ultimo programma Wine resta acceso ancora qualche secondo
+            try stessoMotore()
+            for _ in 0..<40 where acceso && !spegniSeLibero() { usleep(200_000) }   // dopo l'ultimo programma Wine resta acceso ancora qualche secondo
             if acceso { throw Guaio(titolo: "Chiudi prima i programmi di «\(ambiente.nome)»", consiglio: "Programmi Windows è stato aggiornato: chiudi i programmi aperti in «\(ambiente.nome)» e riprova.") }
             try aggiorna(passo: passo)
         }
@@ -178,8 +218,7 @@ final class Motore {
     /// Due motori diversi non possono usare lo stesso ambiente nello stesso momento.
     private func stessoMotore() throws {
         let v = archivioAcceso.leggi()
-        if !v.isEmpty, v != Self.versione { spegniSeVuoto() }
-        if !v.isEmpty, v != Self.versione, acceso {
+        if !v.isEmpty, v != Self.versione, acceso, !spegniSeLibero() {   // il server tenuto pronto dal motore di prima si spegne, i programmi no
             throw Guaio(titolo: "Chiudi prima i programmi di «\(ambiente.nome)»", consiglio: "Programmi Windows è stato aggiornato mentre erano aperti. In Programmi Windows premi «Chiudi tutto» accanto a «\(ambiente.nome)», poi riprova.")
         }
     }
@@ -193,13 +232,21 @@ final class Motore {
             for v in (try? fm.contentsOfDirectory(at: Posti.preparazione, includingPropertiesForKeys: nil)) ?? [] where v.lastPathComponent.hasPrefix(ambiente.rawValue + "-") {
                 Motore(ambiente, prefisso: v).server("-k"); try? fm.removeItem(at: v)   // resto di una creazione interrotta: solo file di Wine
             }
-            try fm.createDirectory(at: qui, withIntermediateDirectories: true)
+            try fm.createDirectory(at: Posti.preparazione, withIntermediateDirectories: true)
         } catch { throw Guaio(titolo: "Non riesco a scrivere sul disco", consiglio: "Controlla lo spazio libero e riprova. (\(error.localizedDescription))") }
-        let m = Motore(ambiente, prefisso: qui)
+        let m = Motore(ambiente, prefisso: qui), t0 = Date(), usaModello = Self.avvio.modello
         do {
-            passo("Creo l'ambiente «\(ambiente.nome)»: un minuto o due, solo la prima volta (1 di 3)")
-            try m.esegui(["wineboot", "--init"], entro: 900, registro: r, fermati: fermati)
-            guard fm.fileExists(atPath: qui.appendingPathComponent("drive_c/windows/syswow64").path) else { throw Guaio(titolo: "La creazione di «\(ambiente.nome)» non è riuscita", consiglio: "Riavvia il Mac e riprova.", registro: r) }
+            if usaModello, Self.modelloPronto(), clonefile(Posti.modello.path, qui.path, 0) == 0 {
+                passo("Creo l'ambiente «\(ambiente.nome)» da quello già pronto (1 di 3)"); try? fm.removeItem(at: qui.appendingPathComponent("hackmate.json"))
+                diario("ambiente \(ambiente.rawValue) copiato dal modello in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            } else {
+                do { try fm.createDirectory(at: qui, withIntermediateDirectories: true) } catch { throw Guaio(titolo: "Non riesco a scrivere sul disco", consiglio: "Controlla lo spazio libero e riprova. (\(error.localizedDescription))") }
+                passo("Creo l'ambiente «\(ambiente.nome)»: un minuto o due, solo la prima volta (1 di 3)")
+                try m.esegui(["wineboot", "--init"], entro: 900, registro: r, fermati: fermati)
+                guard fm.fileExists(atPath: qui.appendingPathComponent("drive_c/windows/syswow64").path) else { throw Guaio(titolo: "La creazione di «\(ambiente.nome)» non è riuscita", consiglio: "Riavvia il Mac e riprova.", registro: r) }
+                diario("wineboot --init di \(ambiente.rawValue) in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                if usaModello { m.server("-k"); m.server("-w"); m.salvaModello() }
+            }
             passo("Metto le impostazioni in «\(ambiente.nome)» (2 di 3)"); try m.impostazioni(registro: r)
             passo("Controllo e salvo (3 di 3)"); m.server("-k"); m.server("-w")
             try m.archivioStato.scrivi(Stato(motore: Self.versione, creato: Date()))
@@ -214,9 +261,28 @@ final class Motore {
         }
         diario("creato \(ambiente.rawValue)")
     }
+    // MARK: il modello degli ambienti nuovi: quello che lascia wineboot --init, prima delle impostazioni di Programmi, per questo motore
+    static func modelloPronto() -> Bool {
+        let m = Motore(.programmi, prefisso: Posti.modello)
+        guard m.esiste else { return false }
+        if m.sano, m.archivioStato.leggi().motore == versione { return true }
+        try? fm.removeItem(at: Posti.modello); diario("modello di un altro motore tolto"); return false
+    }
+    /// Copia istantanea (APFS: i file si condividono finché non cambiano). Se il disco non lo permette non si fa niente.
+    private func salvaModello() {
+        let parte = Posti.base.appendingPathComponent(".modello-\(UUID().uuidString)")
+        for v in (try? fm.contentsOfDirectory(at: Posti.base, includingPropertiesForKeys: nil)) ?? [] where v.lastPathComponent.hasPrefix(".modello-") { try? fm.removeItem(at: v) }
+        guard clonefile(prefisso.path, parte.path, 0) == 0 else { diario("modello non salvato: copia istantanea non possibile (\(errno))"); return }
+        do {
+            try Motore(ambiente, prefisso: parte).archivioStato.scrivi(Stato(motore: Self.versione, creato: Date()))
+            try? fm.removeItem(at: Posti.modello); try fm.moveItem(at: parte, to: Posti.modello); diario("modello salvato da \(ambiente.rawValue)")
+        } catch { try? fm.removeItem(at: parte); diario("modello non salvato: \(error.localizedDescription)") }
+    }
+
     /// Le impostazioni che Office vuole, solo in Programmi. Niente che riguardi licenza, privacy o accesso: quelle pagine le vede l'utente.
     private func impostazioni(registro r: URL) throws {
         guard ambiente == .programmi else { return }
+        try senzaSDL(registro: r)
         try esegui(["winecfg", "-v", "win11"], entro: 180, registro: r)
         try esegui(["regedit", "/S", percorsoWindows(risorse.appendingPathComponent("office.reg").path) ?? risorse.appendingPathComponent("office.reg").path], entro: 180, registro: r)
     }
@@ -342,19 +408,20 @@ func processi(_ giusto: ([String: String]) -> Bool) -> Set<pid_t> {
     for p in l.prefix(max(0, n)) where p > 1 && p != getpid() { if let v = variabiliDi(p), giusto(v) { e.insert(p) } }
     return e
 }
-/// I processi di un'attività. Quelli che Wine accende per sé (servizi, desktop) prendono le variabili del primo programma che li
-/// ha fatti partire, ma non sono suoi: con Wine che resta pronto vivono più a lungo del programma, e non si contano.
-func processi(segno: String) -> Set<pid_t> { processi { $0["HML_ATTIVITA"] == segno }.filter { !(primoArgomento($0).map(èDiWine) ?? false) } }
-/// Il primo argomento con cui è partito un processo; per quelli di Wine è il programma di Windows.
-func primoArgomento(_ pid: pid_t) -> String? {
+/// I processi di un programma avviato dall'app. Senza quelli che Wine accende da sé: li possono aver avviati per primi
+/// con le variabili del programma, ma restano accesi per tutto l'ambiente (e con Wine tenuto pronto, anche dopo).
+func processi(segno: String) -> Set<pid_t> { processi { $0["HML_ATTIVITA"] == segno }.filter { !processoDiWine(argomentiDi($0) ?? []) } }
+/// Gli argomenti con cui è partito un processo dell'utente (il primo è il programma).
+func argomentiDi(_ pid: pid_t) -> [String]? {
     var m = [CTL_KERN, KERN_PROCARGS2, pid], n = 0
     guard sysctl(&m, 3, nil, &n, nil, 0) == 0, n > 8 else { return nil }
     var b = [UInt8](repeating: 0, count: n)
     guard sysctl(&m, 3, &b, &n, nil, 0) == 0, n > 8 else { return nil }
-    var i = 4; while i < n, b[i] != 0 { i += 1 }   // il percorso del file eseguito
-    while i < n, b[i] == 0 { i += 1 }
-    var j = i; while j < n, b[j] != 0 { j += 1 }
-    return i < j ? String(decoding: b[i..<j], as: UTF8.self) : nil
+    let quanti = Int(b[0]) | Int(b[1]) << 8 | Int(b[2]) << 16 | Int(b[3]) << 24
+    var i = 4; while i < n, b[i] != 0 { i += 1 }; while i < n, b[i] == 0 { i += 1 }   // il percorso del programma, poi gli zeri
+    var a: [String] = []
+    while a.count < quanti, i < n { var j = i; while j < n, b[j] != 0 { j += 1 }; a.append(String(decoding: b[i..<j], as: UTF8.self)); i = j + 1 }
+    return a
 }
 
 /// Le finestre sullo schermo di quei processi. macOS le conta senza chiedere permessi.

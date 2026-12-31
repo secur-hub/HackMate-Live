@@ -13,7 +13,7 @@ name: prova-cache-avvio
 #   «motore XXXX»     usa il motore wine-unito del giro XXXX invece di MOTORE_DA
 on:
   push:
-    branches: [prova/f40c]
+    branches: [prova/f40c, prova/f40e]
     paths: [".github/workflows/prova-cache-avvio.yml", "tools/cache-avvio/**"]
 
 permissions:

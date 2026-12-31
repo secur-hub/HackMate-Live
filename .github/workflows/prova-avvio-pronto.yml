@@ -1,0 +1,87 @@
+name: prova-avvio-pronto
+
+# F40b: quanto ci mette un programma di Windows ad aprirsi con l'app di prima e con quella nuova (Wine tenuto pronto,
+# preparazione all'apertura dell'app, ambienti nuovi copiati da un modello). Stesso Mac, stesso ambiente, stessi programmi.
+# Programmi: Prova Programma (nostro), 7-Zip, Notepad++, LibreOffice, scaricati dal sito ufficiale con l'impronta fissata in
+# tools/programmi-windows/prove/freeware/elenco.tsv, solo dentro la prova. Nessun componente di Microsoft, nessun file di Apple.
+# A ogni push del file su prova/f40b parte solo il lavoro su Linux (così GitHub conosce il workflow); le misure partono a mano
+# oppure con «[misura]» (Intel) o «[misura arm]» (Apple Silicon) nel messaggio del commit.
+on:
+  push:
+    branches: [prova/f40b, prova/f40e]
+    paths: [".github/workflows/prova-avvio-pronto.yml", "tools/programmi-windows/prove/pronto/**"]
+  workflow_dispatch:
+    inputs:
+      app_dopo:
+        description: "id del giro di prova-programmi-windows con l'app nuova (vuoto = l'app si costruisce qui, sul Mac della misura)"
+        required: false
+        default: ""
+      app_prima:
+        description: "id del giro con l'app di prima (di base F39, 52757840043)"
+        required: false
+        default: "52757840043"
+      macchina:
+        description: "macos-15-intel oppure macos-15 (Apple Silicon, l'app gira con Rosetta)"
+        required: false
+        default: "macos-15-intel"
+      ripetizioni:
+        description: "quante volte ogni misura"
+        required: false
+        default: "3"
+      programmi:
+        description: "fra prova 7zip notepadpp libreoffice (vuoto = tutti)"
+        required: false
+        default: ""
+      modo:
+        description: "vuoto = tutte le misure; riposo = solo il processore di Wine tenuto pronto, con SDL spento e acceso"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  VERSIONE: "1.0"
+  UNITO_DA: "52749995713"         # come prova-programmi-windows
+  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+
+jobs:
+  nostri:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Programmi di prova e strumento.exe
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl > /dev/null
+          bash tools/programmi-windows/prove/compila.sh nostri
+          shellcheck -S warning -e SC2034 tools/programmi-windows/prove/pronto/misura.sh; python3 -m py_compile tools/programmi-windows/prove/pronto/riassunto.py
+      - uses: actions/upload-artifact@v4
+        with: { name: pronto-nostri, path: nostri, retention-days: 7 }
+
+  misura:
+    needs: nostri
+    if: "github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[misura')"
+    runs-on: ${{ inputs.macchina || (contains(github.event.head_commit.message, '[misura arm]') && 'macos-15' || 'macos-15-intel') }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: pronto-nostri, path: nostri }
+      - name: Le due app
+        run: |
+          for i in 1 2 3 4; do gh run download "${{ inputs.app_prima || '52757840043' }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
+          if [ -n "${{ inputs.app_dopo }}" ]; then for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
+          else   # l'app di questo ramo, costruita qui con lo stesso motore (anche su Apple Silicon si costruisce per Intel)
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+            for i in 1 2 3 4; do gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done
+            bash tools/programmi-windows/costruisci.sh unito nostri/strumento.exe "$VERSIONE" dopo > costruzione.txt 2>&1 || { tail -40 costruzione.txt; exit 1; }; tail -5 costruzione.txt
+          fi
+          ls -l prima dopo nostri
+      - name: Misure
+        run: bash tools/programmi-windows/prove/pronto/misura.sh prima/*.dmg dopo/*.dmg nostri tools/programmi-windows/prove/freeware/elenco.tsv "${{ inputs.ripetizioni || '3' }}" "${{ inputs.programmi }}" "${{ inputs.modo }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "tempi-avvio-${{ runner.arch }}", path: registri, retention-days: 30, if-no-files-found: ignore }
