@@ -571,7 +571,7 @@ jobs:
             [ -z "${REGISTRA:-}" ] || disco=(-blockdev driver=file,node-name=dati,filename=mac.raw -blockdev "driver=file,node-name=reg,filename=$REGISTRA" -blockdev driver=blklogwrites,node-name=d2,file=dati,log=reg)
             # porte-corrente: il firmware tiene le sue variabili nella flash finta, come un PC vero (con «secure» il nostro OVMF non ci riesce
             # e le scrive in un file NvVars sulla EFI, prima del caricatore); e il riavvio che chiede il caricatore si fa davvero
-            local flash=on fermo=-no-reboot; case $PARTE in porte-corrente*) flash=off fermo= ;; *-mac*) fermo= ;; esac      # -mac: i riavvii di macOS si fanno davvero
+            local flash=on fermo=-no-reboot; case $PARTE in porte-corrente*) flash=off fermo= ;; esac
             local xhci=qemu-xhci,id=xhci,p2=6,p3=6 presa=1
             case $PARTE in porte*) xhci=qemu-xhci,id=xhci,p2=15,p3=11,usb2-first=on presa=12 ;; esac
             local qmp=() punta=usb-mouse; case $PARTE in cestino*) qmp=(-qmp unix:/work/qmp.sock,server,nowait) punta=usb-tablet ;; esac
@@ -707,7 +707,12 @@ jobs:
           suono*)
             rustup target add x86_64-unknown-uefi >/dev/null; (cd sim/tools/simulatore-igpu/gop && cargo build -q --release)
             python3 -I sim/tools/simulatore-igpu/crea-rom.py sim/tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi hml-gop.rom 8086 "$([[ $PARTE = suono-skl* ]] && echo 1912 || echo 3EA9)"
-            avvia suono 90 4 || male=1
+            if [[ $PARTE = *-mac* ]]; then      # F41d -mac: macOS si spegne dopo ogni fase e qui si riaccende da freddo (un QEMU nuovo)
+              for i in 1 2 3 4 5; do r=0; avvia suono 40 4 || r=1
+                if grep -aq 'HMLBN RIACCENDIMI' serial-suono.log && ! grep -aq 'HMLBN CHIUSO' serial-suono.log; then mv serial-suono.log serial-suono-$i.log; continue; fi
+                [ $r = 0 ] || male=1; break; done
+              cat serial-suono-*.log serial-suono.log > serial-tutto.log 2>/dev/null; mv serial-tutto.log serial-suono.log; rm -f serial-suono-*.log
+            else avvia suono 90 4 || male=1; fi
             echo "== il simulatore: schermo e audio"; grep -aE 'pronta|IMMAGINE|NESSUN SEGNALE|LSPCON|hml-igd: audio|hml-hda' qemu-suono.log | awk '!s[$0]++' | cut -c1-260 | head -80 || true
             ls -l hdmi.wav realtek.wav 2>/dev/null || true
             am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null 2>&1 || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true

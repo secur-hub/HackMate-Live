@@ -6,14 +6,16 @@
 echo "HMLBN texture: in WindowServer «$(cat /usr/local/hackmate/metal-texture 2>/dev/null || echo spento)»"
 
 # parti -mac: ripara-meteo-mac.sh dentro macOS come lo lancia la persona (root, come con sudo), con i riavvii:
-# fase 1 applica e riavvia; 2 controlla che WindowServer usi l'adattatore nuovo, ripristina e riavvia; 3 controlla che sia
+# fase 1 applica e si spegne (la prova riaccende); 2 controlla che WindowServer usi l'adattatore nuovo, ripristina e riavvia; 3 controlla che sia
 # tornato l'originale, applica e riavvia; 4 controlla di nuovo e va avanti con pannelli e Meteo (con la correzione).
 # L'adattatore nuovo in WindowServer si riconosce dalle righe «texture:» nel suo registro (quello di prima non le scrive).
 if [ -f $Q/ripara-meteo-mac.sh ]; then
   L=/private/var/tmp/HMLMetal.log; f=$(cat $Q/fase-mac 2>/dev/null || echo 1)
   nuovo_in_ws() { tail -c +$(($(cat $Q/segno-mac 2>/dev/null || echo 0) + 1)) $L 2>/dev/null | grep -aq 'HMLMetal\[WindowServer\]: texture:'; }
   prog() { fermo 600 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/env HML_METAL_REGISTRO=/dev/stderr $Q/HMLProvaTexture 2>&1 | grep -aE 'riassunto|texture: (ripiego acceso|validateWith)' | awk '!v[$0]++' | p "mac-$1"; }
-  segna() { wc -c < $L 2>/dev/null | tr -d ' ' > $Q/segno-mac; echo "$1" > $Q/fase-mac; /bin/sync; echo "HMLBN riavvio (fase $1) a $(dall) s"; /sbin/shutdown -r now; sleep 900; }
+  # dopo ogni fase macOS si spegne e la prova lo riaccende da freddo (un riavvio a caldo nel simulatore a volte si ferma
+  # nel kernel, prova 163691852777, prima ancora che l'adattatore conti)
+  segna() { wc -c < $L 2>/dev/null | tr -d ' ' > $Q/segno-mac; echo "$1" > $Q/fase-mac; /bin/sync; echo "HMLBN RIACCENDIMI (fase $1) a $(dall) s"; /sbin/shutdown -h now; sleep 900; }
   echo "HMLBN mac fase $f, $(/usr/bin/csrutil status 2>&1 | head -1)"
   case $f in
   1) /sbin/mount -uw / 2>&1 | p mac-mount; touch /usr/lib/.hml-prova-scrittura 2>&1 | p mac-scrittura
