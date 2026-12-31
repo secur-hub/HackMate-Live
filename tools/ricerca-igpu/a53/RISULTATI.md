@@ -90,4 +90,20 @@ contatori di copertura (`inc qword [rip+…]` dappertutto, segmento `__LLVM_COV`
 
 ## Le varianti (tools/ricerca-igpu/a53/fb-nuc.py), spente di base
 
-DA COMPLETARE CON I RISULTATI DELLE PROVE
+Nessuna cambia la chiavetta, la live o il corredo: sono byte da cambiare nella collezione già scritta sul disco
+(`\anathema\xkc.bin` della partizione EFI di macOS), come la correzione dell'attesa. «metti» parte sempre dai byte di Apple;
+«togli» (= `metti nessuna`) li rimette tutti, uguali a prima (controllato nella prova e nei test).
+
+- **`online`** (= force-online): in `getDisplayStatus` l'ultima istruzione prima del ritorno, `mov eax, r15d` (44 89 f8), diventa
+  `push 1; pop rax` (6a 01 58). Tre byte, a +0x1ab dall'inizio della funzione. Il driver fa tutto come prima (compresa la riga
+  del suo registro con il valore vero) e risponde «acceso». Come WhateverGreen senza `force-online-framebuffers`: vale per tutte e
+  tre le uscite (la 0 è l'LVDS, che il driver tiene già sempre accesa; la 2 è quella USB-C).
+- **`p3ea50004`**, **`p3ea50009`**: la piattaforma predefinita di `getPlatformID` (gli stessi byte di `HML_IGPU` in
+  chiavetta-intel.sh), cioè le piattaforme di mackonsti/zearp e di Lorys89. Uscite uguali, cambiano i flag (vedi sopra).
+- Si possono unire: `online,p3ea50009` è l'equivalente sotto Anathema della configurazione di Lorys89 (AGDC già spento da sé).
+- Nel workflow: le parti `suono…-xVARIANTI` di `prova-base-nuova.yml` (per esempio `suono-tex-predefinito-1600-modo-xonline.p3ea50009`)
+  mettono le varianti nel disco scritto, dopo la correzione dell'attesa, e controllano con `fb-nuc.py immagine stato`.
+- `tests/test_a53_fb_nuc.py`: collezione finta, andata e ritorno, rifiuti (firma doppia, fine diversa, variante sconosciuta),
+  scrittura sul posto. Fuori dal repository ho anche eseguito il codice cambiato con un emulatore x86: con `online` la funzione
+  finta risponde 1 per 0, 1 e 2, con la pila a posto.
+

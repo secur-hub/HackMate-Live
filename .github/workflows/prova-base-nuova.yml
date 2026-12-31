@@ -463,7 +463,13 @@ jobs:
             echo "ESITO attesa sul disco: $(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true)" | tee -a /work/prova.txt
             if [[ $PARTE = *-x* ]]; then      # A53: varianti del driver dello schermo CFL nella collezione (-xonline, -xp3ea50009, -xonline.p3ea50004 ...)
               v=${PARTE##*-x}; v=${v%-vecchio}; v=${v//./,}
-              sudo python3 -I tools/ricerca-igpu/a53/fb-nuc.py immagine metti "$v" "$D@@20480" | sed 's/^/A53 varianti: /' | tee -a /work/prova.txt
+              if [ "$v" = kit ]; then      # -xkit: prova-nuc.sh come lo lancia la persona dalla live (root), sulla partizione EFI vera del disco
+                v=online; E=$(sudo losetup --find --show -o 20480 /work/mac.raw); sudo udevadm settle || true; lsblk -lnpo NAME,FSTYPE "$E"
+                for c in stato online,p3ea50009 stato togli stato online stato; do echo "== sh prova-nuc.sh $c"; sudo sh tools/ricerca-igpu/a53/prova-nuc.sh $c 2>&1 | tail -4; done | tee /work/kit-nuc.txt
+                sync; sudo blockdev --flushbufs "$E"; sudo losetup -d "$E"; sudo blockdev --flushbufs "$D"
+                [ "$(grep -c '^Fatto' /work/kit-nuc.txt)" = 3 ] && [ "$(grep '^Adesso' /work/kit-nuc.txt | tr '\n' ' ')" = "Adesso: nessuna Adesso: online,p3ea50009 Adesso: nessuna Adesso: online " ] \
+                  && echo "ESITO kit del NUC dalla live: online+0009, togli, online SI" | tee -a /work/prova.txt || { echo "::error::kit del NUC"; exit 1; }
+              else sudo python3 -I tools/ricerca-igpu/a53/fb-nuc.py immagine metti "$v" "$D@@20480" | sed 's/^/A53 varianti: /' | tee -a /work/prova.txt; fi
               echo "ESITO varianti del driver nella collezione: $(sudo python3 -I tools/ricerca-igpu/a53/fb-nuc.py immagine stato "$D@@20480")" | tee -a /work/prova.txt
               sudo python3 -I tools/ricerca-igpu/a53/fb-nuc.py immagine stato "$D@@20480" | grep -qx "$v"
             fi
