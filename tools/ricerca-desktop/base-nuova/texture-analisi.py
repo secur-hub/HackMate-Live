@@ -538,6 +538,17 @@ def main(argv):
         i += 1
         if sp is None:
             continue
+        if a.startswith("+0x"):  # un indirizzo di ritorno come scostamento nell'immagine (rapporti d'arresto): la funzione e le istruzioni attorno
+            base = next((seg[1] for seg in getattr(sp, "segmenti", []) if seg[0] == "__TEXT"), None)
+            if base is None:
+                base = next((sg.vmaddr for sg in sp.img.segments if sg.name == "__TEXT"), 0)
+            rit = base + int(a[1:], 16)
+            tab = sp.funzioni()
+            k = max(0, bisect.bisect_right([t[0] for t in tab], rit) - 1)
+            ini = tab[k][0] if tab and tab[k][0] <= rit and rit - tab[k][0] < 0x8000 else rit - 0x400
+            print(f"\n== ritorno {a}: {sp.nome(rit) or '?'}")
+            analizza(sp, md, a, ini, rit + 64, rit - ini, False)
+            continue
         m = re.fullmatch(r"(.+?)(?:@(\d+))?(=nomi|=elenco)?", a)
         pat, centro, modo = m.group(1), m.group(2), m.group(3)
         tab = sp.funzioni()

@@ -809,7 +809,7 @@ jobs:
           /tmp/v/bin/python -I $GITHUB_WORKSPACE/$B/texture-analisi.py /tmp/dsc.py /work/dsc x86_64 \
             --immagine $F/CoreDisplay.framework/Versions/A/CoreDisplay GetMTLTexture@1605 SurfaceColorFill=nomi DisplaySurface=elenco \
             --immagine $F/Metal.framework/Versions/A/Metal "MTLTextureDescriptorInternal validateWithDevice:]=nomi" "validateWithDevice:]=elenco" "MTLTextureDescriptorInternal=elenco" \
-            --file /work/drv/$D validateTextureDescriptor@81 Texture=elenco 2>&1 | c++filt -_ | tee /work/rapporto/texture-analisi.txt || true
+            --file /work/drv/$D validateTextureDescriptor@81 Texture=elenco +0x33126 +0x30619 Pipeline=elenco 2>&1 | c++filt -_ | tee /work/rapporto/texture-analisi.txt || true
           sudo rm -rf /work/dsc /work/drv
       - name: Registri (solo testo)
         if: always()
