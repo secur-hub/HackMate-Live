@@ -181,12 +181,12 @@ suono)
   # Meteo (sul NUC vero cade con MTLReportFailure nel driver KBL): anche lui come l'utente
   riapri; u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
   if [ "$u" != root ] && [ -n "$n" ]; then c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer)
-    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Weather 2>&1 | p Meteo; sleep 90
+    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Weather 2>&1 | p Meteo; sleep $([ -x $Q/HMLProvaTexture ] && echo 300 || echo 90)      # F41d: 5 minuti
     echo "HMLBN ESITO Meteo: WindowServer caduto $([ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ] && echo SI || echo NO), Meteo $(vivo Weather && echo acceso || echo spento)"
     /usr/bin/pkill -x Weather
     # F41d: le righe dell'adattatore di Meteo (registro nella sua cartella temporanea) e i messaggi di Metal nel registro
     for f in /Users/*/Library/Containers/*/Data/tmp/HMLMetal.log /Users/*/Library/Containers/*/Data/HMLMetal.log; do [ -f "$f" ] || continue; echo "HMLBN registro dell'adattatore in ${f#/Users/*/Library/Containers/}"; tail -60 "$f" | p meteo-adattatore; done
-    fermo 120 /usr/bin/log show --last 15m --style compact --predicate 'process BEGINSWITH "Weather" AND (eventMessage CONTAINS[c] "assert" OR eventMessage CONTAINS "Validation" OR eventMessage CONTAINS "MTL")' 2>/dev/null | cut -c25- | tail -40 | p meteo-registro; fi
+    fermo 120 /usr/bin/log show --last 15m --style compact --predicate 'process BEGINSWITH "Weather" AND (eventMessage CONTAINS[c] "assert" OR eventMessage CONTAINS "Validation" OR eventMessage CONTAINS "MTL" OR eventMessage CONTAINS "HMLMetal")' 2>/dev/null | cut -c25- | grep -av 'BackgroundTask\|RBAssertion\|runningboard\|xpc:connection\|Geocode' | tail -60 | p meteo-registro; fi
   riapri; sleep 20
   for f in /Library/Logs/DiagnosticReports/WindowServer*.ips; do [ -f "$f" ] || continue
     echo "HMLBN rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'

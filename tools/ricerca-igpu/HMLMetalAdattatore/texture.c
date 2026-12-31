@@ -67,6 +67,53 @@ static void tx_cc(struct tx_buf *t, uint32_t f)
 	tx_s(t, c);
 }
 
+/* ---------- registro di sistema (anche dalle app in sandbox, come Meteo) ---------- */
+extern void syslog(int, const char *, ...);
+extern int fcntl(int, int, ...);
+extern int pipe(int *);
+extern int dup2(int, int);
+extern void *signal(int, void (*)(int));
+extern int raise(int);
+static int tx_sys; /* «registro» in un processo senza console né file: le righe vanno anche nel registro di sistema */
+static void tx_syslog(const char *t)
+{
+	if (tx_sys) syslog(3, "HMLMetal %s", t); /* LOG_ERR */
+}
+/* lo stderr del processo in una pipe: Metal ci scrive «failed assertion ...» subito prima di abort(), e il gestore di
+   SIGABRT lo rilegge e lo passa al registro di sistema prima di lasciar cadere il processo */
+static int tx_pipe_r = -1;
+static void tx_abort(int sig)
+{
+	char b[3000];
+	long n = tx_pipe_r >= 0 ? read(tx_pipe_r, b, sizeof b - 1) : -1;
+	if (n > 0) {
+		b[n] = 0;
+		char *r = b;
+		for (char *c = b; ; c++) {
+			if (*c == '\n' || !*c) {
+				int fine = !*c;
+				*c = 0;
+				if (*r) syslog(3, "HMLMetal stderr: %s", r);
+				if (fine) break;
+				r = c + 1;
+			}
+		}
+	}
+	signal(sig, (void (*)(int))0); /* SIG_DFL */
+	raise(sig);
+}
+static void tx_stderr_al_registro(void)
+{
+	int p[2];
+	if (tx_pipe_r >= 0 || pipe(p)) return;
+	fcntl(p[0], 4, 4); /* F_SETFL, O_NONBLOCK */
+	fcntl(p[1], 4, 4);
+	dup2(p[1], 2);
+	tx_pipe_r = p[0];
+	signal(6, tx_abort); /* SIGABRT */
+	syslog(3, "HMLMetal %s: registro di sistema acceso (stderr e pipeline)", getprogname());
+}
+
 /* ---------- accensione ---------- */
 static int tx_uguali(const char *a, const char *b, unsigned n)
 {
@@ -126,6 +173,8 @@ static void tx_leggi(void)
 			int fd = open(per, 1 | 8 | 0x200, 0644); /* O_WRONLY | O_APPEND | O_CREAT */
 			if (fd >= 0) { fd_console = fd; su_file = 1; }
 		}
+		tx_sys = 1;
+		tx_stderr_al_registro();
 	}
 	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf)
 		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf) ? "ripiego acceso" : "ripiego spento");
@@ -212,6 +261,7 @@ static void tx_detta(int bit, const char *cosa, unsigned long prima, unsigned lo
 	tx_u(&t, dopo);
 	tx_s(&t, " (scritto solo la prima volta)");
 	scrivi(t.b, "", "");
+	tx_syslog(t.b);
 }
 /* formati che solo le GPU Apple hanno, e uno con gli stessi byte per punto che il driver Intel conosce */
 static unsigned long tx_formato_intel(unsigned long f)
@@ -480,7 +530,7 @@ static u64_ tx_pvalida(id self, SEL s, id dev, void *err)
 			while (i < n) {
 				while (i < n && t.n < sizeof t.b - 2) t.b[t.n++] = b[i++];
 				t.b[t.n] = 0;
-				if (tx_nuovo(t.b)) scrivi(t.b, "", "");
+				if (tx_nuovo(t.b)) { scrivi(t.b, "", ""); tx_syslog(t.b); }
 				t.n = 0; tx_s(&t, "texture:   ... ");
 			}
 		}
@@ -568,7 +618,10 @@ static unsigned tx_pdette;
 static u64_ tx_pval_driver(id dev, const void *desc)
 {
 	(void)dev; (void)desc;
-	if (tx_pdette++ == 0) scrivi("texture: ripiego validazione: validateWithDevice(pipeline) chiamata dal driver Intel, nessun errore (scritto solo la prima volta)", "", "");
+	if (tx_pdette++ == 0) {
+		scrivi("texture: ripiego validazione: validateWithDevice(pipeline) chiamata dal driver Intel, nessun errore (scritto solo la prima volta)", "", "");
+		tx_syslog("texture: ripiego validazione: validateWithDevice(pipeline) chiamata dal driver Intel, nessun errore");
+	}
 	return 0;
 }
 static void tx_pval_rattoppa(const void *mh)
