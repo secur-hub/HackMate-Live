@@ -113,6 +113,23 @@ static void tx_leggi(void)
 	tx_fmt = tx_fmt16 || tutto || tx_parola(e, "formato");
 	tx_val = tutto || tx_parola(e, "validazione");
 	tx_buf = tutto || tx_parola(e, "buffer");
+	/* «registro» in un programma senza console (le app in sandbox, come Meteo): le righe nella cartella temporanea
+	   del programma ($TMPDIR/HMLMetal.log, dentro il suo contenitore), dove la prova le va a leggere */
+	if (tx_reg && fd_console < 0 && !getenv("HML_METAL_REGISTRO") && !nome_uguale(getprogname(), "WindowServer")) {
+		/* TMPDIR, altrimenti la cartella di casa (nelle app in sandbox è quella del contenitore) e la sua tmp */
+		const char *basi[3] = {getenv("TMPDIR"), getenv("HOME"), getenv("HOME")};
+		const char *code[3] = {"/HMLMetal.log", "/tmp/HMLMetal.log", "/HMLMetal.log"};
+		for (int b = 0; b < 3 && fd_console < 0; b++) {
+			char per[600];
+			unsigned k = 0;
+			for (const char *q = basi[b]; q && *q && k < 560; q++) per[k++] = *q;
+			if (!k) continue;
+			for (const char *q = code[b]; *q; q++) per[k++] = *q;
+			per[k] = 0;
+			int fd = open(per, 1 | 8 | 0x200, 0644); /* O_WRONLY | O_APPEND | O_CREAT */
+			if (fd >= 0) { fd_console = fd; su_file = 1; }
+		}
+	}
 	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf)
 		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf) ? "ripiego acceso" : "ripiego spento");
 }
@@ -448,9 +465,49 @@ static void *my_IOSurfaceCreate(void *props)
 }
 INTERPONI(my_IOSurfaceCreate, IOSurfaceCreate)
 
+/* -[MTLRenderPipelineDescriptorInternal validateWithDevice:error:]: con «registro» prima della validazione si scrive il
+   descrittore (la sua description, a pezzi): se Metal poi chiude il programma, l'ultima riga dice che cosa aveva chiesto */
+static IMP tx_pval_orig;
+static u64_ tx_pvalida(id self, SEL s, id dev, void *err)
+{
+	if (tx_reg) {
+		char b[1600];
+		id d = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("description"));
+		typedef int (*cstr)(void *, char *, long, unsigned int);
+		cstr CFStringGetCString = (cstr)dlsym(RTLD_DEFAULT, "CFStringGetCString");
+		if (d && CFStringGetCString && CFStringGetCString(d, b, sizeof b, 0x08000100)) {
+			for (char *c = b; *c; c++) if (*c == '\n' || *c == '\t') *c = ' ';
+			struct tx_buf t = {{0}, 0};
+			tx_s(&t, "texture: pipeline da validare: ");
+			unsigned i = 0, n = (unsigned)strlen(b);
+			while (i < n) {
+				while (i < n && t.n < sizeof t.b - 2) t.b[t.n++] = b[i++];
+				t.b[t.n] = 0;
+				if (tx_nuovo(t.b)) scrivi(t.b, "", "");
+				t.n = 0; tx_s(&t, "texture:   ... ");
+			}
+		}
+	}
+	/* «validazione» anche per le pipeline di disegno: sul dispositivo Intel Metal 27 non le controlla più (chiudeva Meteo,
+	   prova 163675749951); se il driver non sa fare la pipeline, la creazione restituisce nil con l'errore */
+	if (tx_val && dev) {
+		const char *cn = class_getName(object_getClass(dev));
+		if (cn && strstr(cn, "MTLIG")) {
+			static unsigned dette;
+			if (dette++ == 0) scrivi("texture: ripiego validazione: pipeline di disegno sul dispositivo Intel non controllata da Metal (scritto solo la prima volta)", "", "");
+			return 1;
+		}
+	}
+	return ((u64_ (*)(id, SEL, id, void *))tx_pval_orig)(self, s, dev, err);
+}
 /* validateWithDevice: presa una volta (validazione o buffer); Metal c'è già quando arriva il driver */
 static void tx_val_installa(void)
 {
+	if ((tx_reg || tx_val) && !tx_pval_orig) {
+		Class pd = objc_getClass("MTLRenderPipelineDescriptorInternal");
+		void *pm = pd ? class_getInstanceMethod(pd, sel_registerName("validateWithDevice:error:")) : 0;
+		if (pm) { tx_pval_orig = method_getImplementation(pm); method_setImplementation(pm, (IMP)tx_pvalida); }
+	}
 	if (tx_val_orig || !(tx_val || tx_buf)) return;
 	Class vd = objc_getClass("MTLTextureDescriptorInternal");
 	void *vm = vd ? class_getInstanceMethod(vd, sel_registerName("validateWithDevice:")) : 0;
