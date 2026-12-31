@@ -312,5 +312,5 @@ func processoDiWine(_ argomenti: [String]) -> Bool {
     guard let i = argomenti.firstIndex(where: { $0.lowercased().hasSuffix(".exe") }) else { return false }
     let n = nome(argomenti[i])
     if n == "explorer.exe" { return argomenti[(i + 1)...].contains { $0.lowercased().hasPrefix("/desktop") } }
-    return ["services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "wineboot.exe", "winemenubuilder.exe"].contains(n)
+    return ["services.exe", "lsass.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "wineboot.exe", "winemenubuilder.exe"].contains(n)
 }

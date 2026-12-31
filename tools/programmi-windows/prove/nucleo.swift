@@ -54,7 +54,7 @@ func ok(_ n: String, _ b: Bool, _ d: Any = "") { print(b ? "ok   \(n)" : "NO   \
     try Data("{\"serverAcceso\": 99999, \"modello\": false}".utf8).write(to: av.file); ok("avvio: valori fuori misura", av.leggi() == ImpostazioniAvvio(serverAcceso: 3600, modello: false))
     try av.scrivi(ImpostazioniAvvio(serverAcceso: 60, preavvio: false)); ok("avvio: ricordate", av.leggi() == ImpostazioniAvvio(serverAcceso: 60, preavvio: false))
     ok("processi di Wine", processoDiWine(["/Applications/Programmi Windows.app/Contents/Resources/motore/bin/wineserver", "-p300"]) && processoDiWine(["C:\\windows\\system32\\services.exe"])
-        && processoDiWine(["/x/bin/wine", "C:\\windows\\system32\\explorer.exe", "/desktop"]) && processoDiWine(["C:\\windows\\system32\\winedevice.exe"]) && processoDiWine(["c:\\windows\\system32\\SVCHOST.EXE", "-k", "x"]))
+        && processoDiWine(["/x/bin/wine", "C:\\windows\\system32\\explorer.exe", "/desktop"]) && processoDiWine(["C:\\windows\\system32\\winedevice.exe"]) && processoDiWine(["C:\\windows\\system32\\lsass.exe"]) && processoDiWine(["c:\\windows\\system32\\SVCHOST.EXE", "-k", "x"]))
     ok("programmi dell'utente", !processoDiWine(["C:\\Program Files\\Prova Programma\\programma.exe", "/avviato da qui"]) && !processoDiWine(["C:\\windows\\explorer.exe", "C:\\"])
         && !processoDiWine(["/x/bin/wine", "Z:\\Users\\io\\Downloads\\wineserver.exe"]) && !processoDiWine(["C:\\windows\\system32\\msiexec.exe", "/i", "x.msi"]) && !processoDiWine([]))
     print(male == 0 ? "NUCLEO: tutte riuscite" : "NUCLEO: \(male) non riuscite"); exit(male == 0 ? 0 : 1)
