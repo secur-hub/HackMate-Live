@@ -7,7 +7,7 @@ name: pubblica-wine
 #   Programmi-Windows-VERSIONE-sorgente-terze-parti.tar   il sorgente di Wine Mono e Wine Gecko, presi già pronti
 #   Programmi-Windows-VERSIONE-LEGGIMI.txt e Programmi-Windows-VERSIONE.sha256
 # Come parte:
-#   - con un push sul ramo prova/a52-wine-release che tocca questo file o tools/pubblica-wine: la release a cui allegare i file è
+#   - con un push sul ramo prova/a52-wine-release che tocca questo file, tools/pubblica-wine, l'app o il motore: la release a cui allegare i file è
 #     scritta in tools/pubblica-wine/release.txt (vuoto = solo l'artifact «pubblica-wine» da scaricare);
 #   - a mano (Actions › pubblica-wine › Run workflow), solo quando questo file sta anche nel ramo principale: si sceglie il ramo con
 #     la versione da pubblicare e si scrive la release.
@@ -17,7 +17,7 @@ name: pubblica-wine
 on:
   push:
     branches: [prova/a52-wine-release]
-    paths: [".github/workflows/pubblica-wine.yml", "tools/pubblica-wine/**"]
+    paths: [".github/workflows/pubblica-wine.yml", "tools/pubblica-wine/**", "tools/programmi-windows/**", "tools/wine-unito/**"]
   workflow_dispatch:
     inputs:
       release:
