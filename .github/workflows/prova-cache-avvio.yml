@@ -49,7 +49,8 @@ jobs:
       - name: Misure
         env:
           CACHE_CARATTERI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'separate' || (contains(github.event.head_commit.message, 'confronto cache') && 'confronto' || (contains(github.event.head_commit.message, 'cache caratteri') && 'si' || '')) }}"
-          PROGRAMMI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'paintnetp libreoffice 7zip' || 'notepad notepadpp 7zip sumatra libreoffice' }}"
+          PROGRAMMI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'paintnetp libreoffice notepadpp' || 'notepad notepadpp 7zip sumatra libreoffice' }}"
+          GIRI: "${{ contains(github.event.head_commit.message, 'cinque giri') && '5' || '3' }}"
           DIAGNOSI: "${{ contains(github.event.head_commit.message, 'senza diagnosi') && 'no' || 'si' }}"
           MODI: "${{ contains(github.event.head_commit.message, 'cache separate') && 'spento acceso' || (contains(github.event.head_commit.message, 'confronto cache') && 'spento purge acceso' || 'spento purge acceso anticipato') }}"
         run: bash tools/cache-avvio/misura.sh pieno "$L" risultati; { echo "### Avvio dei programmi, motore $MOTORE (Intel)"; echo '```'; cat risultati/sommario.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
