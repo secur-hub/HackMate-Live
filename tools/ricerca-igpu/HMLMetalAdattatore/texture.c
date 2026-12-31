@@ -513,6 +513,83 @@ static void tx_val_installa(void)
 	method_setImplementation(vm, (IMP)tx_valida);
 	scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal presa (", tx_val ? "validazione" : "buffer", ")");
 }
+/* La validazione delle pipeline di disegno che fa il driver stesso (driver +0x33126, prova 163715327972): il driver
+   chiama la funzione C++ di Metal validateWithDevice(id<MTLDevice>, MTLRenderPipelineDescriptorPrivate const&), che
+   con una pipeline che la GPU Intel non sa fare chiude il programma. Con «validazione» il puntatore che il driver ha
+   legato a quella funzione (__got) si cambia con una che restituisce 0 (nessun errore). Vale solo per il driver. */
+extern int mach_vm_protect(mach_port_t_, uint64_t, uint64_t, int, int);
+/* con vero = 0 si cerca per nome: il simbolo esportato a cui punta il puntatore contiene i due pezzi */
+static const char *tx_pezzo1, *tx_pezzo2;
+static int tx_nome_va(const void *p)
+{
+	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
+	return p && dladdr(p, &info) && info.sname && info.saddr == p && strstr(info.sname, tx_pezzo1) && strstr(info.sname, tx_pezzo2);
+}
+static int tx_rattoppa(const void *mh, const void *vero, const void *nuovo)
+{
+	const uint32_t *h = mh;
+	if (!mh || h[0] != 0xfeedfacf) return -1;
+	uint32_t ncmds = h[4];
+	const char *lc = (const char *)mh + 32;
+	uint64_t slide = 0;
+	int fatti = 0;
+	for (int giro = 0; giro < 2; giro++) {
+		const char *c = lc;
+		for (uint32_t k = 0; k < ncmds; k++) {
+			uint32_t cmd = ((const uint32_t *)c)[0], size = ((const uint32_t *)c)[1];
+			if (cmd == 0x19) {
+				const char *nome = c + 8;
+				uint64_t vm = *(const uint64_t *)(c + 24), fo = *(const uint64_t *)(c + 40);
+				uint32_t ns = *(const uint32_t *)(c + 64);
+				if (giro == 0 && fo == 0 && nome[0] == '_' && nome[2] == 'T') slide = (uint64_t)(uintptr_t_)mh - vm; /* __TEXT */
+				for (uint32_t j = 0; giro == 1 && j < ns; j++) {
+					const char *se = c + 72 + j * 80;
+					uint64_t a = *(const uint64_t *)(se + 32) + slide, n = *(const uint64_t *)(se + 40);
+					uint32_t tipo = *(const uint32_t *)(se + 64) & 0xff;
+					int got = se[0] == '_' && se[1] == '_' && ((se[2] == 'g' && se[3] == 'o') || (se[2] == 'l' && se[3] == 'a') || (se[2] == 'a' && se[3] == 'u'));
+					if (tipo != 6 && tipo != 7 && !got) continue; /* puntatori non pigri e pigri (__got, __la_symbol_ptr, __auth_got) */
+					for (uint64_t o = 0; o + 8 <= n; o += 8) {
+						const void **q = (const void **)(uintptr_t_)(a + o);
+						if (vero ? *q != vero : !tx_nome_va(*q)) continue;
+						uint64_t pag = (a + o) & ~0xfffull;
+						mach_vm_protect(mach_task_self_, pag, 0x1000, 0, 1 | 2 | 0x10); /* READ|WRITE|COPY */
+						*q = nuovo;
+						fatti++;
+					}
+				}
+			}
+			c += size;
+		}
+	}
+	return fatti;
+}
+
+static unsigned tx_pdette;
+static u64_ tx_pval_driver(id dev, const void *desc)
+{
+	(void)dev; (void)desc;
+	if (tx_pdette++ == 0) scrivi("texture: ripiego validazione: validateWithDevice(pipeline) chiamata dal driver Intel, nessun errore (scritto solo la prima volta)", "", "");
+	return 0;
+}
+static void tx_pval_rattoppa(const void *mh)
+{
+	static const char *const nomi[] = {
+		"_Z18validateWithDevicePU19objcproto9MTLDevice11objc_objectRK34MTLRenderPipelineDescriptorPrivate",
+		"_Z18validateWithDeviceP11objc_objectRK34MTLRenderPipelineDescriptorPrivate",
+	};
+	int n = 0;
+	char b1[12];
+	for (unsigned i = 0; i < sizeof nomi / sizeof *nomi && !n; i++) {
+		void *vero = dlsym(RTLD_DEFAULT, nomi[i]);
+		if (vero) n = tx_rattoppa(mh, vero, (const void *)tx_pval_driver);
+	}
+	if (!n) { /* il nome storpiato non torna: si cerca fra i puntatori del driver per nome */
+		tx_pezzo1 = "validateWithDevice";
+		tx_pezzo2 = "RenderPipelineDescriptorPrivate";
+		n = tx_rattoppa(mh, 0, (const void *)tx_pval_driver);
+	}
+	scrivi("texture: validazione: puntatori del driver a validateWithDevice(pipeline) cambiati: ", numero(n, b1), n ? "" : " (nessuno: il driver la chiamerà così com'è)");
+}
 /* chiamata da prova() per ogni immagine caricata: quando arriva il driver Intel (prima che qualcuno possa creare un
    dispositivo) si prende subito validateWithDevice:, senza aspettare le classi del driver */
 static void tx_immagine(const void *mh)
@@ -525,6 +602,7 @@ static void tx_immagine(const void *mh)
 	tx_drv_mh = mh;
 	tx_leggi();
 	tx_val_installa();
+	if (tx_val) tx_pval_rattoppa(mh);
 }
 static void *tx_attesa(void *x)
 {
