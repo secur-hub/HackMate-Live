@@ -33,6 +33,11 @@ else
 	TMP=$A/work/.kit-meteo; DENTRO=/work/.kit-meteo; rm -rf "$TMP"; mkdir -p "$TMP"
 fi
 trap 'rm -rf "$TMP"' EXIT
+# quale chiavetta: la versione di Anathema con cui è fatta (1.12 = d7a1104, 1.13 = 0.1.5, 070cf06)
+V=${A:-}/work/m27/corredo/anathema; [ -f "$V" ] || V=/work/m27/corredo/anathema
+rev=$(head -n1 "$V" 2>/dev/null | cut -c1-7)
+case $rev in d7a1104) qv="HackMate 1.12 (Anathema d7a1104)" ;; 070cf06) qv="HackMate 1.13 (Anathema 0.1.5, 070cf06)" ;; "") qv="sconosciuta (manca $V)" ;; *) qv="Anathema $rev" ;; esac
+echo "chiavetta: $qv"
 
 # il disco di macOS: la prima partizione con un volume M27 che apfs-edit può cambiare
 dove=
