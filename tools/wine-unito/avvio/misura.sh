@@ -30,6 +30,7 @@ campo() { awk -F'\t' -v id="$1" -v c="$2" '$1==id {print $c}' "$EL"; }
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize | tr '\n' ' '; uname -m; echo
 for n in "${NOMI[@]}"; do echo "variante $n: $(get DIR $n) $(cat "$(get DIR $n)/versione.txt" 2>/dev/null) $(get VAR $n)"; done
 
+for u in http://secure.globalsign.com/cacert/codesigningrootr45.crt http://secure.globalsign.com/cacert/gscodesigner2023.crt; do echo "intestazioni di $u:"; curl -sI --max-time 15 "$u" | grep -iE "^(HTTP|expires|cache-control|last-modified)" | sed "s/^/   /"; done
 echo "== prefisso come lo crea l'app, con la variante $B, e programmi installati"
 t=$(date +%s); vino $B wineboot --init > "$R/prefisso.txt" 2>&1; vino $B winecfg -v win11 >> "$R/prefisso.txt" 2>&1
 [ ! -f "${OFFICE_REG:-}" ] || vino $B regedit /S "$OFFICE_REG" >> "$R/prefisso.txt" 2>&1
@@ -55,6 +56,11 @@ for n in "${NOMI[@]:1}"; do cp -cRp "$L/pfx-$B" "$L/pfx-$n"; done
 for n in "${NOMI[@]}"; do d=$(get DIR $n)
     for c in x86_64:system32 i386:syswow64; do for f in "$d/lib/wine/${c%:*}-windows"/*; do g="$L/pfx-$n/drive_c/windows/${c#*:}/$(basename "$f")"; [ ! -f "$g" ] || cmp -s "$f" "$g" || cp "$f" "$g"; done; done
 done
+
+if [ "${RIPOSO:-0}" = 1 ]; then
+    echo "== Wine a riposo (variante $B)"; cp -cRp "$L/pfx-$B" "$L/pfx-riposo"
+    bash "$qui/riposo.sh" "$(get DIR $B)" "$L/pfx-riposo" "$R/riposo"; rm -rf "$L/pfx-riposo"
+fi
 
 # Un avvio: stampa i secondi fino alla prima finestra (o NIENTE) e lascia il programma acceso
 avvio() { # variante programma
