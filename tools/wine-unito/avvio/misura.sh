@@ -99,7 +99,9 @@ P
 [ "${PROFILO:-0}" = 1 ] || exit 0
 PV=${PROFILO_VARIANTI:-$B}; PM=${PROFILO_MODI:-caldo freddo}
 echo "== dove va il tempo: varianti $PV, modi $PM"
-for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(get EXE $p)"); e=$(esc "$b"); for n in $PV; do for m in $PM; do
+for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(get EXE $p)")
+    case $p in libreoffice) b=soffice.bin;; esac   # soffice.exe lancia soffice.bin, che fa il lavoro
+    e=$(esc "$b"); for n in $PV; do for m in $PM; do
     o="$R/profilo-$p-$n-$m"; mkdir -p "$o"; spegni $n; avvio $n $p > /dev/null; sleep 3; prepara_modo $n $m $p
     ( for i in $(seq 400); do q=$(ps -axo pid=,command= | grep -E "$e" | grep -vE 'conta-finestra|perl|grep|sample|env ' | awk 'END{print $1}'); [ -n "$q" ] && break; sleep 0.02; done
       [ -n "$q" ] && sudo -n sample "$q" "${SECONDI_PROFILO:-8}" 1 -mayDie -file "$o/programma.txt" > /dev/null 2>&1 ) &
@@ -113,7 +115,7 @@ for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(ge
     # chi parte, che cosa carica e chi aspetta chi: i silenzi più lunghi, con le righe prima e dopo
     case ",${SILENZI:-}," in *",$p,"*)
         spegni $n; avvio $n $p > /dev/null; sleep 3; prepara_modo $n $m $p; rm -f "$o/traccia.txt"
-        env $(amb "$n" | tr '\n' ' ') WINEDEBUG=+timestamp,+pid,+process,+loaddll,+server CONTA_USCITA="$o/traccia.txt" "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" | sed 's/^/   con la traccia: /'
+        env $(amb "$n" | tr '\n' ' ') WINEDEBUG=${TRACCIA:-+timestamp,+pid,+process,+loaddll,+server} CONTA_USCITA="$o/traccia.txt" "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" | sed 's/^/   con la traccia: /'
         sleep 2; python3 "$qui/silenzi.py" "$o/traccia.txt" 0.15 | head -150 ;;
     esac
 done; done; done
