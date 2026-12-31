@@ -72,6 +72,15 @@ jobs:
           for pt in "$GITHUB_WORKSPACE"/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/070cf06/*.patch; do git apply "$pt" || echo "(patch del sottomodulo: $(basename "$pt"))"; done
           bash "$GITHUB_WORKSPACE/tools/ricerca-nvidia/pc-1660/passo70-nvidia.sh" /work/src; git diff --stat
           if bash "$GITHUB_WORKSPACE/tools/ricerca-nvidia/pc-1660/passo70-nvidia.sh" /work/src; then echo "::error::due volte non si deve"; exit 1; fi
+      - name: Il segno del caricatore corretto e il codice del disco, come li fa disco.sh
+        run: |
+          D=tools/ricerca-nvidia/pc-1660/disco.sh; mkdir -p /work/m27; H=$PWD/rootfs-overlay/usr/local/lib/hackmate-live; export H
+          sed -n '/^alpine() /p; /^alpine .*bash -s /,/^FINE$/p' $D >/tmp/segno.sh; [ "$(wc -l </tmp/segno.sh)" = 5 ]; bash -euo pipefail /tmp/segno.sh
+          grep -qx 07-porte-usb-ricordate.patch /work/m27/caricatore; head -1 /work/m27/caricatore | grep -qE '^[0-9a-f]{16}$'
+          truncate -s 64M /work/d.img; sgdisk -n 1:40:0 /work/d.img >/dev/null; L=$(sudo losetup --find --show /work/d.img)
+          sudo env L="$L" bash -euo pipefail -c "$(grep '^sgdisk -U R' $D)"; sudo losetup -d "$L"; cat /work/gpt.txt
+          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py collezione $D "$ANATHEMA_REV" 11111111-2222-4333-8444-555555555555 >/work/c.json
+          python3 -I tools/ricerca-nvidia/pc-1660/manifesto.py finale /work/c.json "$(cat /work/gpt.txt)" README.md | grep '"gpt"'
 
   banco:
     runs-on: ubuntu-24.04

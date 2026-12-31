@@ -334,7 +334,8 @@ def _esamina(disco: dict, parti: list[dict], man: dict, interno: bool = False) -
             d["perche"] = "la sua collezione stabile non è quella con cui è stata preparata la prova"
     if interno and not d["perche"]:                         # un altro macOS aggiunto dopo nello stesso contenitore: non si tocca
         rc, out = am("apfs-edit", d["volume"])
-        if rc != 0 or re.findall(r'volume "([^"]*)" role system', out) != ["M27"]:
+        volumi = re.findall(r'^\s*volume "(.*)" role (\S+)', out, re.M)      # quello di Anathema può essere senza ruolo
+        if rc != 0 or [n for n, _ in volumi].count("M27") != 1 or any(r == "system" and n != "M27" for n, r in volumi):
             d["perche"] = "nel suo contenitore non c'è solo il macOS 27 della prova"
     return d
 

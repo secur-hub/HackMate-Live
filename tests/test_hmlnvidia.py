@@ -210,7 +210,7 @@ class Mondo(unittest.TestCase):
         if not r:
             stato = "  cleanly unmounted" if self.pulito else "  not editable: the container was not cleanly unmounted (block 0)"
             return 0, f'container: transaction 9, 100 blocks of 1 bytes, {self.libero} free\n{stato}\n  volume "Preboot" role preboot editable\n' \
-                      + "".join(f'  volume "{n}" role system editable\n' for n in self.sistemi).rstrip("\n")
+                      + "".join(f'  volume "{n}" role {"none" if n == "M27" else "system"} editable\n' for n in self.sistemi).rstrip("\n")
         self.assertEqual(r[:2], ["--volume", "M27"])
         r, nuovo = r[2:], dict(self.volume)
         while r:
@@ -710,6 +710,10 @@ class DiscoInterno(Mondo):
         self.sistemi = ["M27", "Macintosh HD"]
         with nv.protetti():
             self.rifiuta("non c'è solo il macOS 27", self.disco)
+            self.sistemi = ["Macintosh HD"]
+            self.rifiuta("non c'è solo il macOS 27", self.disco)
+            self.sistemi = ["M27"]
+            self.assertTrue(self.disco()["interno"])
 
     def test_the_same_disk_twice(self):
         self.altri = ["sdd"]
