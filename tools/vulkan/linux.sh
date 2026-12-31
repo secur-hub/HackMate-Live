@@ -10,7 +10,8 @@ wineboot -i > /dev/null 2>&1; wineserver -w
 done
 for b in 64 32; do entro 60 wine "$P/dodici$b.exe" 2> /dev/null; done
 echo "== vkQuake con LibreQuake"; cd "$P/vkquake" || exit 1; i=0; f=""; t=$(date +%s); U="$WINEPREFIX/drive_c/users"; openbox > /dev/null 2>&1 & ob=$!
-sleep 2; ( WINEDEBUG=err+all,fixme-all,+seh,+loaddll,+threadname entro 330 wine vkQuake.exe -condebug -nosound -window -width 640 -height 480 +vid_vsync 0 +timedemo demo1 > "$R/vkquake.txt" 2>&1; echo "vkQuake finisce con $? dopo $(($(date +%s) - t)) s" ) &
+sleep 2; # la scheda finta di Mesa cade da sola (puntatore nullo in un suo filo) con le luci calcolate dalla scheda
+( WINEDEBUG=err+all,fixme-all entro 330 wine vkQuake.exe -condebug -nosound -window -width 640 -height 480 +vid_vsync 0 +r_rtshadows 0 +r_gpulightmapupdate 0 +timedemo demo1 > "$R/vkquake.txt" 2>&1; echo "vkQuake finisce con $? dopo $(($(date +%s) - t)) s" ) &
 until [ -n "$f" ] || [ $i -ge 300 ] || { [ $i -ge 30 ] && ! pgrep -f 'vkQuake.exe -condebug' > /dev/null; }; do sleep 5; i=$((i + 5)); f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1)
     case $i in 20|60|120|200) xwd -root -silent | convert xwd:- "$R/vkquake-$i.png"; echo "$i s: colori diversi $(identify -format %k "$R/vkquake-$i.png"), processore $(ps -eo pcpu,args | grep '[v]kQuake.exe' | sort -rn | head -1 | cut -c1-6)"; xdotool search --name -- . getwindowname 2>/dev/null | sort | uniq -c | head -5; xdotool mousemove 400 300 click 1 ;; esac; done
 [ -n "$f" ] || { pid=$(pgrep -f 'vkQuake.exe' | tail -1); sudo timeout 60 gdb -batch -p "$pid" -ex 'thread apply all bt 12' > "$R/fili.txt" 2>&1; }
