@@ -7,6 +7,7 @@ name: prova-cache-avvio
 # Nessun componente di Microsoft (Paint.NET ha il suo .NET dentro). Nel messaggio del commit:
 #   «solo intel»      niente Mac con Apple Silicon;   «solo rosetta»  solo il Mac con Apple Silicon
 #   «cache caratteri» accende la cache dei caratteri del motore (WINE_CACHE_CARATTERI=1; serve un motore che la abbia)
+#   «niente misure»   nessun Mac (solo per un cambio degli script)
 #   «confronto cache» ogni misura senza e con la cache dei caratteri, una dopo l'altra;   «senza diagnosi» salta caratteri, file letti e registro
 #   «motore XXXX»     usa il motore wine-unito del giro XXXX invece di MOTORE_DA
 on:
@@ -30,7 +31,7 @@ env:
 
 jobs:
   intel:
-    if: "!contains(github.event.head_commit.message, 'solo rosetta')"
+    if: "!contains(github.event.head_commit.message, 'solo rosetta') && !contains(github.event.head_commit.message, 'niente misure')"
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
@@ -58,7 +59,7 @@ jobs:
         with: { name: cache-avvio-intel, path: risultati, retention-days: 14, if-no-files-found: ignore }
 
   rosetta:
-    if: "!contains(github.event.head_commit.message, 'solo intel')"
+    if: "!contains(github.event.head_commit.message, 'solo intel') && !contains(github.event.head_commit.message, 'niente misure')"
     runs-on: macos-15
     timeout-minutes: 120
     steps:

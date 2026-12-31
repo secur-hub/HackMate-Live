@@ -5,7 +5,7 @@
 #   USCITA   qui finiscono risultati.tsv, sommario.txt e i registri (solo testo)
 # Variabili: PROGRAMMI (id separati da spazi), GIRI (ripetizioni, 3), MODI (spento purge acceso anticipato), DOTNET (si/no),
 #            DIAGNOSI (si/no: caratteri, file letti, registro), CACHE_CARATTERI (si: accende la cache dei caratteri del motore
-#            per tutto; confronto: ogni misura senza e con la cache).
+#            per tutto; confronto: ogni misura senza e con le cache dei caratteri e dei certificati).
 # Modi: spento   = Wine spento prima di ogni avvio (come oggi quando non c'è niente aperto da più di 3 secondi)
 #       purge    = come spento, più la cache dei dischi di macOS svuotata (somiglia al primo avvio dopo l'accensione del Mac)
 #       acceso   = Wine resta acceso fra un avvio e l'altro (wineserver -p): servizi, explorer e caratteri già pronti
@@ -82,7 +82,7 @@ for p in $PROGRAMMI; do E=$(exe $p); [ -f "$E" ] || continue; spegni; x=$(avvio)
 say "== avvii, $GIRI giri per modo"
 # CACHE_CARATTERI=confronto: ogni misura due volte, senza e con la cache dei caratteri del motore, una dopo l'altra sullo stesso Mac
 for p in $PROGRAMMI; do for m in $MODI; do
-  misura $p $m base; [ "${CACHE_CARATTERI:-}" != confronto ] || misura $p $m cache WINE_CACHE_CARATTERI=1
+  misura $p $m base; [ "${CACHE_CARATTERI:-}" != confronto ] || misura $p $m cache WINE_CACHE_CARATTERI=1 WINE_CACHE_CERTIFICATI=1
 done; done
 [ "${CACHE_CARATTERI:-}" != confronto ] || say "cache dei caratteri: $(stat -f %z "$WINEPREFIX/drive_c/windows/fontfiles.dat" 2>/dev/null || echo 0) byte in C:\\windows\\fontfiles.dat"
 spegni
