@@ -27,7 +27,7 @@ FUORI="  "
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
          "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch \
          "$altri"/wine-finestre/riaggancio/riaggancio-{win32u,winemac}.patch "$altri/disegno-wined3d/wined3d-misura-prima-della-copia.patch" "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
-         "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch" "$qui/finally-una-volta.patch" \
+         "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch" "$qui/finally-una-volta.patch" "$qui/vulkan-portabilita.patch" \
          "$altri"/d2d1/office-patch/patches/58-d2d1-shader-condivisi.patch "$altri"/d2d1/office-installa/59-d2d1-curve-coincidenti.patch "$altri"/d2d1/office-patch/patches/60-d2d1-shader-piccoli.patch; do
     case "$FUORI" in *" $(basename "$p") "*) echo "lasciata fuori: $(basename "$p")"; continue;; esac
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
@@ -70,6 +70,9 @@ for f in ntdll win32u; do install_name_tool -add_rpath @loader_path/../../ "$u/$
 install_name_tool -add_rpath @loader_path/../lib "$m/bin/wineserver"
 install_name_tool -change "$(otool -L "$m/bin/wineserver" | awk '/libinotify/{print $1}')" @rpath/libinotify.0.dylib "$m/bin/wineserver"
 for f in "$u"/*.so "$m/bin/wineserver"; do strip -x "$f"; codesign -s - -f "$f" 2>/dev/null; done
+# Vulkan: il caricatore di Khronos (libvulkan) cerca la scheda di MoltenVK accanto al programma che gira, cioè qui, non in share/vulkan.
+# Il percorso scritto dentro si conta dalla cartella della scheda.
+mkdir -p "$u/vulkan/icd.d"; sed 's#"library_path": *"[^"]*"#"library_path": "../../../../libMoltenVK.dylib"#' "$O/share/vulkan/icd.d/MoltenVK_icd.json" > "$u/vulkan/icd.d/MoltenVK_icd.json"
 # Da qui in poi gli errori si contano e si dicono alla fine: il motore si carica lo stesso, per poterlo guardare.
 male=0; sbaglio() { echo "::error::$*"; male=1; }
 python3 - "$u" <<'P' || sbaglio "nel motore manca una delle correzioni"
@@ -93,6 +96,7 @@ for l in $LIB $OFFICE; do for c in $(arch $l); do
 done; done
 [ $male = 0 ] || sbaglio "qualche libreria offre meno funzioni dell'originale"
 
+grep -q '"\.\./\.\./\.\./\.\./libMoltenVK.dylib"' "$u/vulkan/icd.d/MoltenVK_icd.json" && [ -f "$O/lib/libMoltenVK.dylib" ] && [ -e "$O/lib/libvulkan.1.dylib" ] || sbaglio "Vulkan: scheda o libreria di MoltenVK fuori posto"
 echo "== DXMT 0.81 con la correzione, per i giochi"
 mkdir -p "$W/dxmt"; tar xf "$arrack"/downloads/dxmt-*.tar.gz -C "$W/dxmt" --strip-components=1
 for d in x86_64-windows i386-windows x86_64-unix; do cp "$W/dxmt/$d"/* "$m/lib/wine/$d/"; done

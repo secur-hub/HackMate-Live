@@ -1,0 +1,25 @@
+Titolo:  vulkan-portabilita
+Origine: https://gitlab.winehq.org/wine/wine/-/merge_requests/11538, commit 28dff4ad1874bca7d66af7264777a7be4e9476a3 del 30 luglio 2026, «win32u: Enable host Vulkan portability enumeration.», presa così com'è (cambia solo il numero di riga). Al 31 dicembre 2026 Wine non l'ha ancora accolta
+Autore:  Dean M Greer (Gcenx)
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Su macOS Vulkan passa da MoltenVK, che si dichiara «portability driver»: il caricatore di Khronos lo mostra solo a chi, creando
+  l'istanza, chiede VK_KHR_portability_enumeration. I programmi Windows non lo chiedono e vkCreateInstance rispondeva -9
+  (VK_ERROR_INCOMPATIBLE_DRIVER). Adesso lo chiede Wine per loro. Il Wine di Gcenx porta già questa modifica; il nostro win32u.so,
+  compilato dal Wine originale, no.
+  Da sola non basta: la scheda di MoltenVK (MoltenVK_icd.json) deve stare dove il caricatore la cerca, e ce la mette compila.sh.
+
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -450,3 +450,10 @@ static VkResult convert_instance_create_info( struct mempool *pool, VkInstanceCr
+         instance->obj.extensions.has_VK_KHR_get_physical_device_properties2 = 1;
++#ifdef __APPLE__
++    if (vulkan_funcs.host_extensions.has_VK_KHR_portability_enumeration)
++    {
++        instance->obj.extensions.has_VK_KHR_portability_enumeration = 1;
++        info->flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
++    }
++#endif
+     if (use_external_memory())
+         instance->obj.extensions.has_VK_KHR_external_memory_capabilities = 1;
