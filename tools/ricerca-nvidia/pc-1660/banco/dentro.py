@@ -339,10 +339,14 @@ def terminale():
 
     import hmlmacosdisco
     hmlmacosdisco.BASE = Path("/run/macos")                 # qui la radice è in sola lettura, nella live no
-    r = hmlmacosdisco.Disco().apri()
-    dico(r["messaggio"], *r["problemi"])
-    pretendi(r["ok"] and "/run/macos/" in Path("/proc/mounts").read_text(), "apfs-fuse non ha aperto il disco")
+    # il volume finto non ha un sistema, e apri() lo lascerebbe chiuso: lo stesso montaggio e lo stesso stato, senza cercarlo
+    d, dove, dev = hmlmacosdisco.Disco(), Path("/run/macos/prova/Sistema"), disco()[0]["apfs"]
+    subprocess.run(["modprobe", "fuse"], check=False)
+    ok, out = d._monta_uno({"dev": dev, "fs": "apfs"}, 0, dove)
+    pretendi(ok and "/run/macos/" in Path("/proc/mounts").read_text(), f"apfs-fuse non ha aperto il disco: {out}")
+    d._salva({"volumi": [{"dev": dev, "fs": "apfs", "indice": 0, "dove": str(dove)}], "scrittura": True})
     contiene(tastiera("1", "0"), "Ho chiuso il disco di macOS")
+    pretendi(d.stato() == {"volumi": [], "scrittura": False}, "la scrittura è rimasta permessa")
     pretendi("/run/macos/" not in Path("/proc/mounts").read_text(), "il disco di macOS è rimasto aperto")
     with open(hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8") as altra:
         fcntl.flock(altra, fcntl.LOCK_EX)
