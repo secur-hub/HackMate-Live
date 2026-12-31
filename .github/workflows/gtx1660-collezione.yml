@@ -60,7 +60,7 @@ jobs:
       - name: Collezione di prova
         run: |
           set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV -e LICENZE_APPLE=AGREE -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
             -v "$PWD/tools/ricerca-nvidia/pc-1660:/pc-1660:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /pc-1660/collezione-nvidia.sh' | tail -60
           { echo '```'; grep -E '^net\.summyt' /work/mappa-nvidia.txt; sudo grep -E '"(byte|sha256|build)"' /work/nvidia/collezione.json; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
