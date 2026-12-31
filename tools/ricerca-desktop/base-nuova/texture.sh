@@ -47,3 +47,38 @@ for f in /Library/Logs/DiagnosticReports/HMLProvaTexture*.ips /Users/*/Library/L
 # il registro di sistema del programma: i messaggi di Metal (failed assertion, Texture Descriptor Validation)
 fermo 120 /usr/bin/log show --last 20m --style compact --predicate 'process == "HMLProvaTexture" AND (messageType == error OR messageType == fault)' 2>/dev/null \
   | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g' | sort | uniq -c | sort -rn | head -30 | p tex-registro
+
+# F41f (parti -anteprime): sul PC con HD 530 qualcosa si chiude quando il Finder fa le anteprime delle immagini. Una
+# cartella con PNG, JPEG, HEIC (anche a 16 bit), un PDF e un video piccolo, aperta nel Finder a icone grandi e in Galleria,
+# poi qlmanage -t (miniature) e -p (anteprima). Si contano i rapporti d'arresto nuovi e si dice di chi sono; i rapporti in
+# testo li scrive prova.sh alla fine (quelli di Finder, Quick Look e miniature per intero).
+if [ -f $Q/anteprime ]; then
+  A=/Users/$u/Desktop/Anteprime; rm -rf "$A"; mkdir -p "$A"
+  s=$(ls /System/Library/Desktop\ Pictures/*.heic /Library/Desktop\ Pictures/*.heic /System/Library/Desktop\ Pictures/*.jpg 2>/dev/null | head -1)
+  [ -n "$s" ] || s=$(find /System/Library -name '*.png' -size +200k 2>/dev/null | head -1)
+  echo "HMLBN anteprime: immagine di partenza ${s##*/}"
+  sips -s format png "$s" --out "$A/prova.png" >/dev/null 2>&1
+  sips -s format jpeg "$A/prova.png" --out "$A/prova.jpg" >/dev/null 2>&1
+  sips -s format heic "$A/prova.png" --out "$A/prova.heic" >/dev/null 2>&1
+  sips -s format tiff -s bitsPerSample 16 "$A/prova.png" --out "$A/prova16.tiff" >/dev/null 2>&1
+  sips -s format heic "$A/prova16.tiff" --out "$A/prova16.heic" >/dev/null 2>&1
+  sips -s format pdf "$A/prova.png" --out "$A/prova.pdf" >/dev/null 2>&1
+  v=$(find /System/Library /Library -name '*.mov' -size -20M 2>/dev/null | head -1); [ -z "$v" ] || cp "$v" "$A/prova.mov"
+  chown -R "$u" "$A"
+  for f in "$A"/*; do echo "${f##*/} $(wc -c < "$f" | tr -d ' ') byte, $(sips -g bitsPerSample -g format "$f" 2>/dev/null | awk 'NR > 1 {printf "%s ", $2}')"; done | p anteprime
+  conta() { /bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '\.ips$'; }
+  nuovi() { /bin/ls -t /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep '\.ips$' | head -$(($(conta) - $1)) | sed -E 's/-[0-9]{4}-.*//' | sort | uniq -c | tr '\n' ' '; }
+  prova() { # prova NOME COMANDO...: lo lancia come l'utente, aspetta, e dice chi è caduto
+    c0=$(conta); w=$(/usr/bin/pgrep -x WindowServer); f0=$(/usr/bin/pgrep -x Finder)
+    nome=$1; shift; fermo 120 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" "$@" 2>&1 | tail -5 | p "ql-$nome"; sleep 25
+    c1=$(conta); echo "HMLBN ESITO anteprime $nome: rapporti nuovi $((c1 - c0)) $( [ $c1 -gt $c0 ] && nuovi $c0 ), WindowServer $([ "$(/usr/bin/pgrep -x WindowServer)" = "$w" ] && echo uguale || echo CAMBIATO), Finder $([ "$(/usr/bin/pgrep -x Finder)" = "$f0" ] && echo uguale || echo CAMBIATO)"; }
+  prova finder-apre /usr/bin/open "$A"
+  prova finder-icone /usr/bin/osascript -e "tell application \"Finder\" to set current view of front window to icon view" -e "tell application \"Finder\" to set icon size of icon view options of front window to 256"
+  prova finder-galleria /usr/bin/osascript -e "tell application \"Finder\" to set current view of front window to flow view"
+  prova qlmanage-t /usr/bin/qlmanage -t -s 512 -o /tmp "$A/prova.png" "$A/prova.jpg" "$A/prova.heic" "$A/prova16.heic" "$A/prova.pdf" "$A/prova.mov"
+  ( sleep 20; /usr/bin/pkill -x qlmanage ) & prova qlmanage-p /usr/bin/qlmanage -p "$A/prova.heic"
+  /bin/ps -axo comm 2>/dev/null | grep -iE 'quicklook|thumbnail|qlmanage' | sed 's|.*/||' | sort | uniq -c | tr '\n' ';' | p anteprime-processi; echo
+  fermo 120 /usr/bin/log show --last 10m --style compact --predicate '(process CONTAINS[c] "quicklook" OR process CONTAINS[c] "thumbnail" OR process == "Finder" OR process == "qlmanage") AND (messageType == error OR messageType == fault) AND (eventMessage CONTAINS "MTL" OR eventMessage CONTAINS[c] "metal" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "texture" OR eventMessage CONTAINS[c] "assert")' 2>/dev/null \
+    | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g' | sort | uniq -c | sort -rn | head -30 | p anteprime-registro
+  /usr/bin/pkill -x qlmanage; true
+fi
