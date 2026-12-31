@@ -257,9 +257,12 @@ struct HmlIgd {
     bool gt_debug;
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
+    QEMUTimer *hp_timer;       /* F41, hotplug=N: il monitor si stacca per 5 s ogni N s */
+    uint32_t hotplug_s, hotplug_inizio, hotplug_n;
     uint32_t gt_resets;
     /* audio dello schermo (audio=on): il buffer ELD di ogni transcoder e la sua posizione, chi ascolta i cambi */
     bool audio;
+    uint32_t edid_bpc;         /* F41, edid-bpc=10: il monitor dichiara 10 bit per colore (EDID 1.4 byte 20 e Deep Color HDMI); 0 = come prima */
     uint32_t eld[3][HML_ELD_BYTES / 4];
     int eld_addr[3];
     uint32_t audio_writes;     /* scritture nei registri audio già scritte nel registro */
@@ -329,6 +332,29 @@ static void raise_sde(HmlIgd *s, uint32_t bit)
         W(s, SDEIIR, R(s, SDEIIR) | bit);
         update_irq(s);
     }
+}
+
+/* F41, hotplug=N (spento di base): il monitor si stacca per 5 secondi ogni N secondi, a partire da hotplug-inizio secondi
+ * dall'accensione, come un HDMI dietro LSPCON che perde e ritrova il segnale. A ogni cambio: stato in SDEISR, stato «lungo»
+ * in SHOTPLUG_CTL e interruzione SDE della porta, come un impulso HPD vero */
+static void hotplug_tick(void *opaque)
+{
+    HmlIgd *s = opaque;
+    int port = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : (s->kbl ? PORT_A : PORT_B);
+    if (port < PORT_B || port > PORT_D) {
+        return;
+    }
+    Sink *k = &s->sink[port];
+    k->connected = !k->connected;
+    static const uint32_t lungo[NPORTS] = { 0, 2u << 0, 2u << 8, 2u << 16, 0 };
+    W(s, SHOTPLUG_CTL, R(s, SHOTPLUG_CTL) | lungo[port]);
+    raise_sde(s, sde_hpd_bit[port]);
+    if (!k->connected) {
+        s->hotplug_n++;
+    }
+    SAY("hotplug %u: monitor sull'uscita %c %s", s->hotplug_n, 'A' + port, k->connected ? "riattaccato" : "staccato");
+    timer_mod(s->hp_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+              (int64_t)(k->connected ? s->hotplug_s : 5) * NANOSECONDS_PER_SECOND);
 }
 
 /* --- il convertitore LSPCON e il monitor ------------------------------------------------------------- */
@@ -2695,6 +2721,13 @@ static void build_edid(HmlIgd *s)
         return;
     }
     qemu_edid_generate(s->edid, 128, &info);
+    if (s->edid_bpc) {                                   /* F41: byte 20 di EDID 1.4: digitale, profondità, interfaccia */
+        unsigned d = s->edid_bpc <= 6 ? 1 : s->edid_bpc <= 8 ? 2 : s->edid_bpc <= 10 ? 3 : 4;
+        unsigned porta = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : PORT_B;
+        bool hdmi = !s->kbl && (porta == PORT_B || s->skl);      /* NUC8: HDMI (LSPCON) sulla B, DisplayPort sulla C */
+        s->edid[20] = 0x80 | (d << 4) | (hdmi ? 0x2 : 0x5);
+        SAY("EDID: %u bit per colore, interfaccia %s (byte 20 = %#x)", s->edid_bpc, hdmi ? "HDMI-a" : "DisplayPort", s->edid[20]);
+    }
     /* un'estensione CEA-861 con il blocco HDMI: senza, il monitor sarebbe DVI */
     uint8_t *c = s->edid + 128;
     memset(c, 0, 128);
@@ -2711,6 +2744,9 @@ static void build_edid(HmlIgd *s)
         c[2] += sizeof(adb);
     }
     memcpy(c + at, vsdb, sizeof(vsdb));
+    if (s->edid_bpc >= 10) {
+        c[at + 6] |= 0x18;                               /* F41: HDMI Deep Color 30 bit e YCbCr 4:4:4 */
+    }
     uint8_t sum = 0;
     for (int i = 0; i < 127; i++) {
         sum += c[i];
@@ -2832,6 +2868,10 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->con = qemu_graphic_console_create(DEVICE(dev), 0, &gfx_ops, s);
     s->vblank = timer_new_ns(QEMU_CLOCK_VIRTUAL, vblank_tick, s);
     s->gt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt_tick, s);
+    s->hp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, hotplug_tick, s);
+    if (s->hotplug_s) {
+        timer_mod(s->hp_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)s->hotplug_inizio * NANOSECONDS_PER_SECOND);
+    }
     for (int e = 0; e < NENGINES; e++) {
         s->eng[e].csb_wp = CSB_ENTRIES - 1;
     }
@@ -2859,6 +2899,7 @@ static void hml_igd_exit(PCIDevice *dev)
     HmlIgd *s = HML_IGD(dev);
     timer_free(s->vblank);
     timer_free(s->gt_timer);
+    timer_free(s->hp_timer);
     msi_uninit(dev);
     g_free(s->regs);
     g_free(s->gtt);
@@ -2881,6 +2922,9 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
+    DEFINE_PROP_UINT32("edid-bpc", HmlIgd, edid_bpc, 0),
+    DEFINE_PROP_UINT32("hotplug", HmlIgd, hotplug_s, 0),                /* F41: secondi tra un distacco e l'altro; 0 = mai */
+    DEFINE_PROP_UINT32("hotplug-inizio", HmlIgd, hotplug_inizio, 300),              /* F41: 6, 8, 10, 12 bit per colore nell'EDID; 0 = quella di QEMU */
     DEFINE_PROP_BOOL("audio", HmlIgd, audio, false),                   /* registri audio e codec HDMI (hml-hda.c) */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
