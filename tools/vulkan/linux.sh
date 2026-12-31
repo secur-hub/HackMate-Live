@@ -10,9 +10,14 @@ wineboot -i > /dev/null 2>&1; wineserver -w
 done
 for b in 64 32; do entro 60 wine "$P/dodici$b.exe" 2> /dev/null; done
 echo "== vkQuake con LibreQuake"; cd "$P/vkquake" || exit 1; i=0; f=""; t=$(date +%s); U="$WINEPREFIX/drive_c/users"; openbox > /dev/null 2>&1 & ob=$!
-sleep 2; # la scheda finta di Mesa cade da sola (puntatore nullo in un suo filo) con le luci calcolate dalla scheda
-( WINEDEBUG=err+all,fixme-all entro 330 wine vkQuake.exe -condebug -nosound -window -width 640 -height 480 +vid_vsync 0 +r_rtshadows 0 +r_gpulightmapupdate 0 +timedemo demo1 > "$R/vkquake.txt" 2>&1; echo "vkQuake finisce con $? dopo $(($(date +%s) - t)) s" ) &
+sleep 2
+( WINEDEBUG=err+all,fixme-all entro 330 wine vkQuake.exe -condebug -nosound -window -width 640 -height 480 +vid_vsync 0 +timedemo demo1 > "$R/vkquake.txt" 2>&1; echo "vkQuake finisce con $? dopo $(($(date +%s) - t)) s" ) &
 until [ -n "$f" ] || [ $i -ge 300 ] || { [ $i -ge 30 ] && ! pgrep -f 'vkQuake.exe -condebug' > /dev/null; }; do sleep 5; i=$((i + 5)); f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1)
     case $i in 20|60|120|200) xwd -root -silent | convert xwd:- "$R/vkquake-$i.png"; echo "$i s: colori diversi $(identify -format %k "$R/vkquake-$i.png"), processore $(ps -eo pcpu,args | grep '[v]kQuake.exe' | sort -rn | head -1 | cut -c1-6)"; xdotool search --name -- . getwindowname 2>/dev/null | sort | uniq -c | head -5; xdotool mousemove 400 300 click 1 ;; esac; done
 [ -n "$f" ] || { pid=$(pgrep -f 'vkQuake.exe' | tail -1); sudo timeout 60 gdb -batch -p "$pid" -ex 'thread apply all bt 12' > "$R/fili.txt" 2>&1; }
-[ -n "$f" ]; r=$?; echo "vkQuake: ${f:-non finisce} ($(($(date +%s) - t)) s, uscita $r)"; [ $r = 0 ] || e=1; find "$U" -name qconsole.log -exec cat {} \; | sed -n '1,6p;45,120p'; wineserver -k; kill $ob; wait; grep -n 'code=c0000005\|code=80000003\|code=c0000[0-9a]*[1-9]' "$R/vkquake.txt" | head; echo ...; tail -40 "$R/vkquake.txt" | cut -c1-200; exit $e
+[ -n "$f" ]; r=$?; echo "vkQuake: ${f:-non finisce} ($(($(date +%s) - t)) s, uscita $r)"; [ $r = 0 ] || e=1; find "$U" -name qconsole.log -exec cat {} \; | sed -n '1,6p;45,120p'; wineserver -k; kill $ob; wait; grep -n 'code=c0000005\|code=80000003\|code=c0000[0-9a]*[1-9]' "$R/vkquake.txt" | head; echo ...; tail -40 "$R/vkquake.txt" | cut -c1-200
+# lo stesso gioco per Linux, senza Wine: se cade anche lui è la scheda finta di Mesa, non Wine
+curl -fsSL --retry 4 -o "$R/../vkq.AppImage" https://github.com/Novum/vkQuake/releases/download/1.38.0/vkQuake-1.38.0-x86_64.AppImage; echo "e034e35a4252773beddba048b85694b5029ec824338480aadc2bb54d57b9e8bd  $R/../vkq.AppImage" | sha256sum -c - || exit 1
+chmod +x "$R/../vkq.AppImage"; openbox > /dev/null 2>&1 & ob=$!; mkdir -p "$R/../casa"; HOME=$(cd "$R/../casa" && pwd) APPIMAGE_EXTRACT_AND_RUN=1 entro 200 "$R/../vkq.AppImage" -basedir "$P/vkquake" -nosound -window -width 640 -height 480 +vid_vsync 0 +timedemo demo1 +quit > "$R/vkquake-linux.txt" 2>&1 & p=$!
+sleep 40; xwd -root -silent | convert xwd:- "$R/vkquake-linux.png"; echo "senza Wine, 40 s: colori diversi $(identify -format %k "$R/vkquake-linux.png")"; wait $p; r=$?; echo "vkQuake per Linux, senza Wine: uscita $r"; tail -8 "$R/vkquake-linux.txt"; kill $ob
+exit $e
