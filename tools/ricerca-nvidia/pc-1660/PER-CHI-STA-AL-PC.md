@@ -63,7 +63,8 @@ Radeon»** e non prepara niente. Non è un guasto. In ordine:
    scrivi **ACCETTO**. Se non sei d'accordo premi Invio: macOS resta com'era e si può fare solo la fase 1.
 4. Scrivi **0**, spegni il computer dalla guida e togli la chiavetta.
 5. Parti dal **disco di macOS 27**: è quello normale. Scorrono molte scritte bianche: è giusto. La prima volta
-   possono volerci 15 minuti. Arrivato alla Scrivania, spegni dal **menu Apple**.
+   possono volerci 15 minuti. Poi una pagina grigia chiede la **password**: è nel file **LEGGIMI.txt** arrivato con le
+   immagini, scrivila su un foglio prima di cominciare. La chiede a ogni partenza. Arrivato alla Scrivania, spegni dal **menu Apple**.
    Dopo 20 minuti niente Scrivania? Foto, e fermati: la prova non si fa.
 
 ## 4. Ogni fase
@@ -80,7 +81,7 @@ Radeon»** e non prepara niente. Non è un guasto. In ordine:
 
 | Che cosa vedi | Che cosa vuol dire | Che cosa fai |
 |---|---|---|
-| La Scrivania (fasi 1 e 2: uguale al solito) | Va bene | Foto. Spegni dal menu Apple **entro 15 minuti** |
+| La pagina della password, poi la Scrivania (fasi 1 e 2: uguale al solito) | Va bene | Foto. Spegni dal menu Apple **entro 15 minuti** |
 | Fasi 3 e 4: nero per uno o due minuti, poi un'immagine | Il driver cambia lo schermo, oppure rinuncia e rimette quello di prima | Foto, poi come sopra |
 | Colori strani, righe, immagine a pezzi | Lo schermo parte ma disegna male | Due o tre foto, poi spegni dal menu Apple se ci arrivi |
 | Schermo nero che resta | Il driver non accende lo schermo | Foto della luce del monitor (fissa o lampeggiante), poi aspetta |
