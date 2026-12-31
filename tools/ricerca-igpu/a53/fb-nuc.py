@@ -9,7 +9,8 @@ l'attesa della grafica: niente da compilare, niente da scaricare sul PC, e si to
   fb-nuc.py analizza KEXT XKC        (solo nelle prove) il driver del KDK, con i simboli, messo accanto alla collezione:
                                      dove stanno le funzioni, chi le chiama, firme dei byte e spazio libero. Solo testo.
   fb-nuc.py stato XKC                quali varianti ci sono nella collezione
-  fb-nuc.py metti VARIANTI XKC       VARIANTI separate da virgole: online, agdc, p3ea50004, p3ea50009 (o «nessuna»)
+  fb-nuc.py metti VARIANTI XKC       VARIANTI separate da virgole: online, agdc, p3ea50004, p3ea50009 (o «nessuna»);
+                                     scrive solo i byte cambiati, al loro posto nel file
   fb-nuc.py immagine stato|metti VARIANTI|togli IMMAGINE    lo stesso dentro una chiavetta o una partizione EFI (mtools)
 
 Le varianti (ognuna vale da sola; «metti» parte sempre dai byte di Apple, quindi «metti online» toglie le altre):
@@ -41,14 +42,22 @@ PIATTAFORME = {"p3ea50004": 0x3EA50004, "p3ea50009": 0x3EA50009}
 # Firme lette con «analizza» nella prova (driver 25G342). Byte esadecimali, «..» = un byte qualsiasi (indirizzi relativi).
 # Vuote finché la prova non le ha scritte: in quel caso la variante dice «firma sconosciuta» e non scrive niente.
 FIRME = {
-    "getDisplayStatus": "",
-    "doAttribute": "",
+    # prova 52996118726 (parte nucfb): unica nel driver e in tutta la collezione; la funzione è lunga 590 byte, un solo ritorno
+    "getDisplayStatus": "55 48 89 e5 41 57 41 56 53 48 83 ec 18 48 ff 05 .. .. .. .. 49 89 f6 48 89 fb",
 }
+LUNGA = {"getDisplayStatus": 590}
+# la fine di getDisplayStatus se è quella attesa: mov eax, r15d; add rsp, 0x18; pop rbx; pop r14; pop r15; pop rbp; ret.
+# Con «online» il primo mov diventa push 1; pop rax (stessa lunghezza): la funzione fa tutto come prima e risponde 1.
+FINE_APPLE = bytes.fromhex("4489f84883c4185b415e415f5dc3")
+FINE_NOSTRA = bytes.fromhex("6a01584883c4185b415e415f5dc3")
 
 SIMBOLI = {
     "getDisplayStatus": "__ZN21AppleIntelFramebuffer16getDisplayStatusEP21AppleIntelDisplayPath",
     "doAttribute": "__ZN20IntelFBClientControl11doAttributeEjPmmS0_S0_P25IOExternalMethodArguments",
-    "RegisterAGDCCallback": "__ZN31AppleIntelFramebufferController20RegisterAGDCCallbackEPFiiPvjS0_mES0_m",
+    "RegisterAGDCCallback": "__ZN31AppleIntelFramebufferController20RegisterAGDCCallbackEP25AGDCRegisterLinkControl_t",
+    "getDisplayStatusFB": "__ZN21AppleIntelFramebuffer16getDisplayStatusEPS_",
+    "IsHPDLow": "__ZN31AppleIntelFramebufferController8IsHPDLowEP21AppleIntelFramebufferP21AppleIntelDisplayPath",
+    "processConnectChange": "__ZN21AppleIntelFramebuffer20processConnectChangeEPm",
     "GetDPCDInfo": "__ZN31AppleIntelFramebufferController11GetDPCDInfoEP21AppleIntelFramebufferP21AppleIntelDisplayPath",
 }
 CERCA = re.compile(r"DisplayStatus|Online|online|AGDC|Agdc|HPD|Hpd|[Hh]ot[Pp]lug|LSPCON|Lspcon|SinkCount|[Cc]onnectChange|"
@@ -103,7 +112,7 @@ def firma_cerca(xkc: bytes, firma: str, inizio: int, fine: int) -> list[int]:
 def _spazio(xkc: bytes, base: int, inizio: int, fine: int, serve: int):
     """posto libero (zeri) in fondo al segmento eseguibile del driver, dentro la sua grandezza in memoria"""
     segs, _ = segmenti(xkc, inizio)
-    va, vs, _, _ = segs["__TEXT_EXEC"]
+    va, vs, _, _ = segs["__TEXT_EXEC"] if "__TEXT_EXEC" in segs else segs["__TEXT"]      # 25G342: il codice sta in __TEXT
     f0, f1 = TESTA + va - base, TESTA + va - base + vs
     if not inizio <= f0 < f1 <= fine:
         raise ValueError("segmento eseguibile fuori dal driver")
@@ -133,6 +142,18 @@ def _online(xkc: bytearray, base: int, inizio: int, fine: int, firma: str, mette
     if len(posti) != 1:
         return f"firma di getDisplayStatus trovata {len(posti)} volte"
     f = posti[0]
+    zona = bytes(xkc[f:f + LUNGA["getDisplayStatus"]])
+    apple, nostra = zona.count(FINE_APPLE), zona.count(FINE_NOSTRA)
+    if nostra == 1 and apple == 0:                   # già corretta con la fine cambiata
+        if mettere:
+            return "già"
+        i = f + zona.find(FINE_NOSTRA)
+        xkc[i:i + len(FINE_APPLE)] = FINE_APPLE
+        return "tolta"
+    if mettere and apple == 1 and xkc[f] != 0xE9:    # la strada semplice: tre byte
+        i = f + zona.find(FINE_APPLE)
+        xkc[i:i + len(FINE_NOSTRA)] = FINE_NOSTRA
+        return f"messa (risposta 1 alla fine della funzione, a +{i - f:#x})"
     if xkc[f] == 0xE9:                               # già corretta: salto verso il pezzetto
         c = f + 5 + struct.unpack_from("<i", xkc, f + 1)[0]
         if xkc[c:c + 5] != TROVA_CAVE:
@@ -228,7 +249,8 @@ def stato(xkc: bytes) -> str:
     out = []
     if FIRME["getDisplayStatus"]:
         posti = _trova_online(xkc, FIRME["getDisplayStatus"], inizio, fine)
-        if len(posti) == 1 and xkc[posti[0]] == 0xE9:
+        if len(posti) == 1 and (xkc[posti[0]] == 0xE9 or
+                                xkc[posti[0]:posti[0] + LUNGA["getDisplayStatus"]].count(FINE_NOSTRA) == 1):
             out.append("online")
         elif len(posti) != 1:
             out.append(f"online?({len(posti)})")
@@ -347,8 +369,17 @@ def analizza(kext_path: str, xkc_path: str) -> int:
             if ins.mnemonic == "ret":
                 rets.append(ins.address - cv)
         print(f"   istruzioni {n_ins}, ritorni a +{[hex(r) for r in rets]}")
-        if chiave in ("getDisplayStatus", "doAttribute") or lung <= 200:
-            for ins in list(cs.disasm(cb, cv))[:70 if chiave == "getDisplayStatus" else 40]:
+        if chiave == "getDisplayStatus":
+            tutte = list(cs.disasm(cb, cv))
+            print("   fine della funzione:")
+            for ins in tutte[max(0, len(tutte) - 60):]:
+                extra = ""
+                if ins.mnemonic in ("call", "jmp") and ins.operands and ins.operands[0].type == X.X86_OP_IMM:
+                    extra = "  ; " + nome(ins.operands[0].imm - delta)
+                print(f"     +{ins.address - cv:04x} {ins.mnemonic} {ins.op_str}{extra}")
+            print(f"   fine attesa (mov eax, r15d ... ret) {cb.count(FINE_APPLE)} volte")
+        if chiave in ("doAttribute", "IsHPDLow") or lung <= 200:
+            for ins in list(cs.disasm(cb, cv))[:40]:
                 extra = ""
                 if ins.mnemonic in ("call", "jmp") and ins.operands and ins.operands[0].type == X.X86_OP_IMM:
                     extra = "  ; " + nome(ins.operands[0].imm - delta)
@@ -362,6 +393,9 @@ def analizza(kext_path: str, xkc_path: str) -> int:
         print(f"   {v + delta:#x} {n[:170]}")
     print("\n== getPlatformID (byte di chiavetta-intel.sh)")
     print(f"   nel driver della collezione: {len([m for m in re.finditer(re.escape(PIATTAFORMA), xkc[inizio:fine])])} volte")
+    print("\n== sezioni del driver nella collezione")
+    for sg, nm, a, n, o in csez:
+        print(f"   {sg},{nm}: {a:#x}+{n:#x} (fine {a + n:#x})")
     print("\n== spazio libero in fondo al segmento eseguibile")
     try:
         c, f1 = _spazio(xkc, base, inizio, fine, 0x40)
@@ -399,6 +433,32 @@ def analizza(kext_path: str, xkc_path: str) -> int:
     return 0
 
 
+def sul_posto(path: str, prima: bytes, dopo: bytes) -> None:
+    """scrive solo i pezzi cambiati, al loro posto (la partizione EFI può non avere spazio per una seconda copia)"""
+    if len(prima) != len(dopo):
+        raise ValueError("grandezza cambiata")
+    pezzi, i = [], 0
+    while i < len(prima):
+        if prima[i] != dopo[i]:
+            j = i
+            while j < len(prima) and prima[j] != dopo[j]:
+                j += 1
+            pezzi.append((i, j))
+            i = j
+        else:
+            i += 1
+    if not pezzi:
+        return
+    with open(path, "r+b") as fh:
+        for a, b in pezzi:
+            fh.seek(a)
+            fh.write(dopo[a:b])
+        fh.flush()
+        os.fsync(fh.fileno())
+    if open(path, "rb").read() != dopo:
+        raise OSError("xkc.bin riletta diversa da quella scritta")
+
+
 # --- immagine (mtools) ---------------------------------------------------------------------------------------------------
 def _leggi(img: str) -> bytes:
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
@@ -426,7 +486,7 @@ def main(argv: list[str]) -> int:
         if argv[:1] == ["metti"] and len(argv) == 3:
             d = open(argv[2], "rb").read()
             nuovo, note = applica(d, argv[1].split(","))
-            open(argv[2], "wb").write(nuovo)
+            sul_posto(argv[2], d, nuovo)
             print("; ".join(note) or "com'era", "->", stato(nuovo))
             return 0
         if argv[:2] == ["immagine", "stato"] and len(argv) == 3:
