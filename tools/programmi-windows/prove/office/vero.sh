@@ -110,8 +110,9 @@ vero_documenti() {
   impronte "$O" | grep -v 'avvii.txt' > "$T/office-prima.txt"
   office_uguale() { impronte "$O" | grep -v 'avvii.txt' | diff "$T/office-prima.txt" - | cut -c1-140 | head -5 | tee "$T/diverso.txt"; [ ! -s "$T/diverso.txt" ]; }
   : > "$D"; risp "avviatore=Chiudi"; segna; open "$AV/Word.app"; aspetta 90 dopo 'domanda avviatore|aggiornato Programmi'
-  if dopo 'domanda avviatore'; then nota "app aggiornata: aprendo Word chiede di chiudere i programmi di «Programmi», anche se resta acceso solo il servizio di Office"; app; risp "forza=Chiudi di forza"; segna; comando "chiudi Programmi"; prova "«Chiudi tutto» basta" aspetta 90 dopo 'chiusura di Programmi: tutto chiuso'; chiudi_app; : > "$D"; risp "avviatore=Chiudi"; else pkill -f 'Contents/MacOS/avvia'; chiudi_office; fi
+  if dopo 'domanda avviatore'; then nota "app aggiornata: aprendo Word chiede di chiudere i programmi di «Programmi», anche se resta acceso solo il servizio di Office"; app; risp "chiudi=Chiudi tutto" "forza=Chiudi di forza"; segna; comando "chiudi Programmi"; prova "«Chiudi tutto» basta" aspetta 90 dopo 'chiusura di Programmi: tutto chiuso'; chiudi_app; : > "$D"; risp "avviatore=Chiudi"; else pkill -f 'Contents/MacOS/avvia'; chiudi_office; fi
   apri_vero Word aggiornata; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"; prova "i file di Office sono quelli di prima" office_uguale; pagine Word 10 || return; chiudi_office
+  for a in Excel PowerPoint; do apri_vero $a aggiornata; pagine $a 10 || return; chiudi_office; done
   sessione "Ripara con Office installato"
   spegni; rm -f "$F/windows/system32/user32.dll"; : > "$B/Programmi/system.reg"; app; risp "ripara=Ripara" "forza=Chiudi di forza"; segna; t=$(ora_ms); comando "ripara Programmi"; aspetta 900 dopo 'elenco Programmi|guaio Programmi'
   if dopo 'riparato Programmi'; then ok "«Ripara» riesce" "$(passati "$t") s"; else no "«Ripara»"; fi; prova "il file che mancava è tornato" test -s "$F/windows/system32/user32.dll"; prova "Office è identico, file per file" office_uguale

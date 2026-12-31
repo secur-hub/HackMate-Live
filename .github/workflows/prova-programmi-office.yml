@@ -3,7 +3,7 @@ name: prova-programmi-office
 # Office di Microsoft installato e aperto dentro l'app «Programmi Windows», già costruita dal giro APP_DA. Sì del proprietario alla licenza d'uso il
 # 30/12/2026, solo per questa prova e su questi Mac, che poi si cancellano. Office arriva dai server di Microsoft e qui resta: escono solo esiti,
 # il diario dell'app e foto cifrate. Nessun account, nessuna attivazione.
-# Nel messaggio del commit: «programmi finti» prova le prove con il finto Office, senza scaricare niente da Microsoft.
+# Nel messaggio del commit: «programmi finti» prova le prove con il finto Office, senza scaricare niente da Microsoft; «solo documenti» fa quel lavoro soltanto.
 on:
   push:
     branches: [prova/programmi-windows]
@@ -19,11 +19,11 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "52957972090"
+  APP_DA: "52962806311"
 
 jobs:
   office:
-    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\"]' || '[\"avvii\",\"documenti\",\"rete\"]') }}" } }
+    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || '[\"avvii\",\"documenti\",\"rete\"]') }}" } }
     name: office ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 150
