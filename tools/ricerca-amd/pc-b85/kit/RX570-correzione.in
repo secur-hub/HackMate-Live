@@ -59,6 +59,7 @@ collezione() { # collezione VARIANTE: prepara in $K la collezione di quella vari
 	2) C=$Q/xkc-amd.bin ;;
 	1) C=$K/xkc-amd-v1.bin
 		[ -s "$C" ] && [ "$(impronta "$C")" = "$SHA_V1" ] && return 0
+		mkdir -p "$K" && chmod 755 "$K" || ferma "Non riesco a creare $K. Non ho cambiato niente."
 		rm -f "$C" "$C.tmp"; cp "$Q/xkc-amd.bin" "$C.tmp" || ferma "Non riesco a copiare la collezione. Non ho cambiato niente."
 		echo "$CORREZIONE_V1" | while read -r cosa pos vecchio nuovo resto; do
 			[ "$cosa" = cambia ] || continue
