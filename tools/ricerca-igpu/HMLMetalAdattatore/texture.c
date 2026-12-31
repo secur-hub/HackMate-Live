@@ -70,6 +70,69 @@ static void tx_cc(struct tx_buf *t, uint32_t f)
 	tx_s(t, c);
 }
 
+/* ---------- registro di sistema (anche dalle app in sandbox, come Meteo) ---------- */
+extern void syslog(int, const char *, ...);
+extern int fcntl(int, int, ...);
+extern int pipe(int *);
+extern int dup2(int, int);
+extern void *signal(int, void (*)(int));
+extern int raise(int);
+static int tx_sys; /* «registro» in un processo senza console né file: le righe vanno anche nel registro di sistema */
+static void tx_syslog(const char *t)
+{
+	if (tx_sys) syslog(3, "HMLMetal %s", t); /* LOG_ERR */
+}
+/* lo stderr del processo in una pipe: Metal ci scrive «failed assertion ...» subito prima di abort(), e il gestore di
+   SIGABRT lo rilegge e lo passa al registro di sistema prima di lasciar cadere il processo */
+static int tx_pipe_r = -1;
+/* il testo arriva anche nel rapporto d'arresto (.ips, «asi»): ReportCrash legge la sezione __DATA,__crash_info di ogni
+   immagine caricata (crashreporter_annotations_t, versione 5: message, message2) */
+static struct { uint64_t version, message, signature, backtrace, message2, thread, dialog_mode, abort_cause; } tx_crash
+	__attribute__((section("__DATA,__crash_info"), used)) = {5, 0, 0, 0, 0, 0, 0, 0};
+static char tx_ultima_pipeline[1400];
+static void tx_abort(int sig)
+{
+	/* si legge tutta la pipe e si tengono gli ultimi 3000 byte: il messaggio di Metal è in fondo */
+	static char b[3001], tmp[4096];
+	long n = 0, k;
+	while (tx_pipe_r >= 0 && (k = read(tx_pipe_r, tmp, sizeof tmp)) > 0) {
+		if (k >= 3000) { memcpy(b, tmp + k - 3000, 3000); n = 3000; continue; }
+		if (n + k > 3000) { long via = n + k - 3000; for (long i = via; i < n; i++) b[i - via] = b[i]; n -= via; }
+		memcpy(b + n, tmp, (size_t)k);
+		n += k;
+	}
+	if (n > 0) {
+		b[n] = 0;
+		static char copia[3001];
+		memcpy(copia, b, (size_t)n + 1);
+		tx_crash.message = (uint64_t)(uintptr_t_)copia;
+		char *r = b;
+		for (char *c = b; ; c++) {
+			if (*c == '\n' || !*c) {
+				int fine = !*c;
+				*c = 0;
+				if (*r) syslog(3, "HMLMetal stderr: %s", r);
+				if (fine) break;
+				r = c + 1;
+			}
+		}
+	}
+	if (tx_ultima_pipeline[0]) tx_crash.message2 = (uint64_t)(uintptr_t_)tx_ultima_pipeline;
+	signal(sig, (void (*)(int))0); /* SIG_DFL */
+	raise(sig);
+}
+static void tx_stderr_al_registro(void)
+{
+	int p[2];
+	if (tx_pipe_r >= 0 || pipe(p)) return;
+	fcntl(p[0], 4, 4); /* F_SETFL, O_NONBLOCK */
+	fcntl(p[1], 4, 4);
+	dup2(p[1], 2);
+	tx_pipe_r = p[0];
+	signal(6, tx_abort); /* SIGABRT */
+	syslog(3, "HMLMetal %s: registro di sistema acceso (stderr e pipeline)", getprogname());
+}
+
 /* ---------- accensione ---------- */
 static int tx_uguali(const char *a, const char *b, unsigned n)
 {
@@ -115,7 +178,9 @@ static void tx_leggi(void)
 	tx_buf = tutto || tx_parola(e, "buffer");
 	/* «registro» in un programma senza console (le app in sandbox, come Meteo): le righe nella cartella temporanea
 	   del programma ($TMPDIR/HMLMetal.log, dentro il suo contenitore), dove la prova le va a leggere */
-	if (tx_reg && fd_console < 0 && !getenv("HML_METAL_REGISTRO") && !nome_uguale(getprogname(), "WindowServer")) {
+	/* (fd_console può già essere lo stderr, 2: lo apre scrivi() quando la console non si apre) */
+	if (tx_reg && fd_console <= 2 && !getenv("HML_METAL_REGISTRO") && !nome_uguale(getprogname(), "WindowServer")) {
+		if (fd_console == 2) fd_console = -1;
 		/* TMPDIR, altrimenti la cartella di casa (nelle app in sandbox è quella del contenitore) e la sua tmp */
 		const char *basi[3] = {getenv("TMPDIR"), getenv("HOME"), getenv("HOME")};
 		const char *code[3] = {"/HMLMetal.log", "/tmp/HMLMetal.log", "/HMLMetal.log"};
@@ -129,6 +194,11 @@ static void tx_leggi(void)
 			int fd = open(per, 1 | 8 | 0x200, 0644); /* O_WRONLY | O_APPEND | O_CREAT */
 			if (fd >= 0) { fd_console = fd; su_file = 1; }
 		}
+		/* senza file le righe dell'adattatore non vanno nello stderr (che diventa la pipe qui sotto) ma a /dev/null:
+		   quelle che contano passano comunque da syslog */
+		if (fd_console < 0) { fd_console = open("/dev/null", 1); su_file = 1; }
+		tx_sys = 1;
+		tx_stderr_al_registro();
 	}
 	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf)
 		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf) ? "ripiego acceso" : "ripiego spento");
@@ -215,6 +285,7 @@ static void tx_detta(int bit, const char *cosa, unsigned long prima, unsigned lo
 	tx_u(&t, dopo);
 	tx_s(&t, " (scritto solo la prima volta)");
 	scrivi(t.b, "", "");
+	tx_syslog(t.b);
 }
 /* formati che solo le GPU Apple hanno, e uno con gli stessi byte per punto che il driver Intel conosce */
 static unsigned long tx_formato_intel(unsigned long f)
@@ -468,26 +539,30 @@ INTERPONI(my_IOSurfaceCreate, IOSurfaceCreate)
 /* -[MTLRenderPipelineDescriptorInternal validateWithDevice:error:]: con «registro» prima della validazione si scrive il
    descrittore (la sua description, a pezzi): se Metal poi chiude il programma, l'ultima riga dice che cosa aveva chiesto */
 static IMP tx_pval_orig;
-static u64_ tx_pvalida(id self, SEL s, id dev, void *err)
+static void tx_pvalida_scrivi(id self)
 {
-	if (tx_reg) {
+
 		char b[1600];
 		id d = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("description"));
 		typedef int (*cstr)(void *, char *, long, unsigned int);
 		cstr CFStringGetCString = (cstr)dlsym(RTLD_DEFAULT, "CFStringGetCString");
 		if (d && CFStringGetCString && CFStringGetCString(d, b, sizeof b, 0x08000100)) {
 			for (char *c = b; *c; c++) if (*c == '\n' || *c == '\t') *c = ' ';
+			memcpy(tx_ultima_pipeline, b, sizeof tx_ultima_pipeline - 1);
 			struct tx_buf t = {{0}, 0};
 			tx_s(&t, "texture: pipeline da validare: ");
 			unsigned i = 0, n = (unsigned)strlen(b);
 			while (i < n) {
 				while (i < n && t.n < sizeof t.b - 2) t.b[t.n++] = b[i++];
 				t.b[t.n] = 0;
-				if (tx_nuovo(t.b)) scrivi(t.b, "", "");
+				if (tx_nuovo(t.b)) { scrivi(t.b, "", ""); tx_syslog(t.b); }
 				t.n = 0; tx_s(&t, "texture:   ... ");
 			}
 		}
 	}
+static u64_ tx_pvalida(id self, SEL s, id dev, void *err)
+{
+	if (tx_reg) tx_pvalida_scrivi(self);
 	/* «validazione» anche per le pipeline di disegno: sul dispositivo Intel Metal 27 non le controlla più (chiudeva Meteo,
 	   prova 163675749951); se il driver non sa fare la pipeline, la creazione restituisce nil con l'errore */
 	if (tx_val && dev) {
@@ -500,6 +575,25 @@ static u64_ tx_pvalida(id self, SEL s, id dev, void *err)
 	}
 	return ((u64_ (*)(id, SEL, id, void *))tx_pval_orig)(self, s, dev, err);
 }
+/* -[MTLRenderPipelineDescriptorInternal validateWithDevice:] (un argomento): la chiama il driver Intel prima di fare
+   la pipeline (driver +0x3310b..+0x33126: [descrittore validateWithDevice:dispositivo], risultato non usato, poi
+   MTLIGRenderPipelineState initWithDevice:pipelineStateDescriptor:...). Con una pipeline che Metal 27 non accetta sulla
+   GPU Intel chiude il programma (Meteo, prova 163736639834). Con «validazione», quando la chiama il driver, non si
+   controlla (il driver non guarda il risultato); con «registro» prima si scrive la pipeline */
+static IMP tx_pval1_orig;
+static u64_ tx_pvalida1(id self, SEL s, id dev)
+{
+	if (tx_reg) tx_pvalida_scrivi(self);
+	if (tx_val && tx_dal_driver(__builtin_return_address(0))) {
+		static unsigned dette;
+		if (dette++ == 0) {
+			scrivi("texture: ripiego validazione: pipeline chiesta dal driver Intel non controllata da Metal (scritto solo la prima volta)", "", "");
+			tx_syslog("texture: ripiego validazione: pipeline chiesta dal driver Intel non controllata da Metal");
+		}
+		return 0;
+	}
+	return ((u64_ (*)(id, SEL, id))tx_pval1_orig)(self, s, dev);
+}
 /* validateWithDevice: presa una volta (validazione o buffer); Metal c'è già quando arriva il driver */
 static void tx_val_installa(void)
 {
@@ -507,6 +601,9 @@ static void tx_val_installa(void)
 		Class pd = objc_getClass("MTLRenderPipelineDescriptorInternal");
 		void *pm = pd ? class_getInstanceMethod(pd, sel_registerName("validateWithDevice:error:")) : 0;
 		if (pm) { tx_pval_orig = method_getImplementation(pm); method_setImplementation(pm, (IMP)tx_pvalida); }
+		void *pm1 = pd ? class_getInstanceMethod(pd, sel_registerName("validateWithDevice:")) : 0;
+		if (pm1) { tx_pval1_orig = method_getImplementation(pm1); method_setImplementation(pm1, (IMP)tx_pvalida1); }
+		scrivi("texture: validateWithDevice: delle pipeline ", pm1 ? "presa" : "NON trovata", pm ? " (anche validateWithDevice:error:)" : "");
 	}
 	if (tx_val_orig || !(tx_val || tx_buf)) return;
 	Class vd = objc_getClass("MTLTextureDescriptorInternal");
@@ -515,83 +612,6 @@ static void tx_val_installa(void)
 	tx_val_orig = method_getImplementation(vm);
 	method_setImplementation(vm, (IMP)tx_valida);
 	scrivi("texture: validateWithDevice: di MTLTextureDescriptorInternal presa (", tx_val ? "validazione" : "buffer", ")");
-}
-/* La validazione delle pipeline di disegno che fa il driver stesso (driver +0x33126, prova 163715327972): il driver
-   chiama la funzione C++ di Metal validateWithDevice(id<MTLDevice>, MTLRenderPipelineDescriptorPrivate const&), che
-   con una pipeline che la GPU Intel non sa fare chiude il programma. Con «validazione» il puntatore che il driver ha
-   legato a quella funzione (__got) si cambia con una che restituisce 0 (nessun errore). Vale solo per il driver. */
-extern int mach_vm_protect(mach_port_t_, uint64_t, uint64_t, int, int);
-/* con vero = 0 si cerca per nome: il simbolo esportato a cui punta il puntatore contiene i due pezzi */
-static const char *tx_pezzo1, *tx_pezzo2;
-static int tx_nome_va(const void *p)
-{
-	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
-	return p && dladdr(p, &info) && info.sname && info.saddr == p && strstr(info.sname, tx_pezzo1) && strstr(info.sname, tx_pezzo2);
-}
-static int tx_rattoppa(const void *mh, const void *vero, const void *nuovo)
-{
-	const uint32_t *h = mh;
-	if (!mh || h[0] != 0xfeedfacf) return -1;
-	uint32_t ncmds = h[4];
-	const char *lc = (const char *)mh + 32;
-	uint64_t slide = 0;
-	int fatti = 0;
-	for (int giro = 0; giro < 2; giro++) {
-		const char *c = lc;
-		for (uint32_t k = 0; k < ncmds; k++) {
-			uint32_t cmd = ((const uint32_t *)c)[0], size = ((const uint32_t *)c)[1];
-			if (cmd == 0x19) {
-				const char *nome = c + 8;
-				uint64_t vm = *(const uint64_t *)(c + 24), fo = *(const uint64_t *)(c + 40);
-				uint32_t ns = *(const uint32_t *)(c + 64);
-				if (giro == 0 && fo == 0 && nome[0] == '_' && nome[2] == 'T') slide = (uint64_t)(uintptr_t_)mh - vm; /* __TEXT */
-				for (uint32_t j = 0; giro == 1 && j < ns; j++) {
-					const char *se = c + 72 + j * 80;
-					uint64_t a = *(const uint64_t *)(se + 32) + slide, n = *(const uint64_t *)(se + 40);
-					uint32_t tipo = *(const uint32_t *)(se + 64) & 0xff;
-					int got = se[0] == '_' && se[1] == '_' && ((se[2] == 'g' && se[3] == 'o') || (se[2] == 'l' && se[3] == 'a') || (se[2] == 'a' && se[3] == 'u'));
-					if (tipo != 6 && tipo != 7 && !got) continue; /* puntatori non pigri e pigri (__got, __la_symbol_ptr, __auth_got) */
-					for (uint64_t o = 0; o + 8 <= n; o += 8) {
-						const void **q = (const void **)(uintptr_t_)(a + o);
-						if (vero ? *q != vero : !tx_nome_va(*q)) continue;
-						uint64_t pag = (a + o) & ~0xfffull;
-						mach_vm_protect(mach_task_self_, pag, 0x1000, 0, 1 | 2 | 0x10); /* READ|WRITE|COPY */
-						*q = nuovo;
-						fatti++;
-					}
-				}
-			}
-			c += size;
-		}
-	}
-	return fatti;
-}
-
-static unsigned tx_pdette;
-static u64_ tx_pval_driver(id dev, const void *desc)
-{
-	(void)dev; (void)desc;
-	if (tx_pdette++ == 0) scrivi("texture: ripiego validazione: validateWithDevice(pipeline) chiamata dal driver Intel, nessun errore (scritto solo la prima volta)", "", "");
-	return 0;
-}
-static void tx_pval_rattoppa(const void *mh)
-{
-	static const char *const nomi[] = {
-		"_Z18validateWithDevicePU19objcproto9MTLDevice11objc_objectRK34MTLRenderPipelineDescriptorPrivate",
-		"_Z18validateWithDeviceP11objc_objectRK34MTLRenderPipelineDescriptorPrivate",
-	};
-	int n = 0;
-	char b1[12];
-	for (unsigned i = 0; i < sizeof nomi / sizeof *nomi && !n; i++) {
-		void *vero = dlsym(RTLD_DEFAULT, nomi[i]);
-		if (vero) n = tx_rattoppa(mh, vero, (const void *)tx_pval_driver);
-	}
-	if (!n) { /* il nome storpiato non torna: si cerca fra i puntatori del driver per nome */
-		tx_pezzo1 = "validateWithDevice";
-		tx_pezzo2 = "RenderPipelineDescriptorPrivate";
-		n = tx_rattoppa(mh, 0, (const void *)tx_pval_driver);
-	}
-	scrivi("texture: validazione: puntatori del driver a validateWithDevice(pipeline) cambiati: ", numero(n, b1), n ? "" : " (nessuno: il driver la chiamerà così com'è)");
 }
 /* chiamata da prova() per ogni immagine caricata: quando arriva il driver Intel (prima che qualcuno possa creare un
    dispositivo) si prende subito validateWithDevice:, senza aspettare le classi del driver */
@@ -605,7 +625,6 @@ static void tx_immagine(const void *mh)
 	tx_drv_mh = mh;
 	tx_leggi();
 	tx_val_installa();
-	if (tx_val) tx_pval_rattoppa(mh);
 }
 static void *tx_attesa(void *x)
 {
