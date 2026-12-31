@@ -204,9 +204,11 @@ def main() -> int:
         nv.hs.RUN.mkdir(parents=True, exist_ok=True)
         sola = open(nv.hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8")  # noqa: SIM115 - resta aperto finché dura la prova
         fcntl and fcntl.flock(sola, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except BlockingIOError:
         print("Questa prova è già aperta in un'altra finestra: usa quella.")
         return 1
+    except OSError as exc:                                  # senza il segno si va avanti: serve solo contro la seconda finestra
+        nv.hs.log(f"nvidia: niente segno di prova aperta: {exc}")
     if hana.running():
         print("Una costruzione o un'installazione è in corso: aspetta che finisca.")
         return 1

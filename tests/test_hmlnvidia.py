@@ -290,8 +290,9 @@ class Terminale(Mondo):
     @unittest.skipIf(sys.platform == "win32", "flock")
     def test_only_one_window(self):
         import fcntl
-        nv.hs.RUN.mkdir(parents=True, exist_ok=True)
-        with open(nv.hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8") as altra, contextlib.redirect_stdout(io.StringIO()) as out:
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        with mock.patch.object(nv.hs, "RUN", Path(t.name)), open(nv.hs.RUN / "prova-nvidia.lock", "w", encoding="utf-8") as altra, contextlib.redirect_stdout(io.StringIO()) as out:
             fcntl.flock(altra, fcntl.LOCK_EX)
             self.assertEqual(ui.main(), 1)
         self.assertIn("già aperta", out.getvalue())
