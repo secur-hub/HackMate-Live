@@ -36,6 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-vulkan, path: programmi, retention-days: 30 }
       - name: MoltenVK che c'è adesso nel motore, e l'ultimo pubblicato
+        if: always()
         run: |
           curl -fsSL --retry 4 -o w.txz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz; echo "65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40  w.txz" | sha256sum -c
           mkdir w; tar xf w.txz -C w; R="w/Wine Devel.app/Contents/Resources/wine"; ls -l "$R"/lib/lib{MoltenVK,vulkan}*; cat "$R/share/vulkan/icd.d/MoltenVK_icd.json"
