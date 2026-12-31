@@ -84,8 +84,15 @@ static void tx_syslog(const char *t)
 static int tx_pipe_r = -1;
 static void tx_abort(int sig)
 {
-	char b[3000];
-	long n = tx_pipe_r >= 0 ? read(tx_pipe_r, b, sizeof b - 1) : -1;
+	/* si legge tutta la pipe e si tengono gli ultimi 3000 byte: il messaggio di Metal è in fondo */
+	static char b[3001], tmp[4096];
+	long n = 0, k;
+	while (tx_pipe_r >= 0 && (k = read(tx_pipe_r, tmp, sizeof tmp)) > 0) {
+		if (k >= 3000) { memcpy(b, tmp + k - 3000, 3000); n = 3000; continue; }
+		if (n + k > 3000) { long via = n + k - 3000; for (long i = via; i < n; i++) b[i - via] = b[i]; n -= via; }
+		memcpy(b + n, tmp, (size_t)k);
+		n += k;
+	}
 	if (n > 0) {
 		b[n] = 0;
 		char *r = b;
@@ -159,7 +166,9 @@ static void tx_leggi(void)
 	tx_buf = tutto || tx_parola(e, "buffer");
 	/* «registro» in un programma senza console (le app in sandbox, come Meteo): le righe nella cartella temporanea
 	   del programma ($TMPDIR/HMLMetal.log, dentro il suo contenitore), dove la prova le va a leggere */
-	if (tx_reg && fd_console < 0 && !getenv("HML_METAL_REGISTRO") && !nome_uguale(getprogname(), "WindowServer")) {
+	/* (fd_console può già essere lo stderr, 2: lo apre scrivi() quando la console non si apre) */
+	if (tx_reg && fd_console <= 2 && !getenv("HML_METAL_REGISTRO") && !nome_uguale(getprogname(), "WindowServer")) {
+		if (fd_console == 2) fd_console = -1;
 		/* TMPDIR, altrimenti la cartella di casa (nelle app in sandbox è quella del contenitore) e la sua tmp */
 		const char *basi[3] = {getenv("TMPDIR"), getenv("HOME"), getenv("HOME")};
 		const char *code[3] = {"/HMLMetal.log", "/tmp/HMLMetal.log", "/HMLMetal.log"};
@@ -173,6 +182,9 @@ static void tx_leggi(void)
 			int fd = open(per, 1 | 8 | 0x200, 0644); /* O_WRONLY | O_APPEND | O_CREAT */
 			if (fd >= 0) { fd_console = fd; su_file = 1; }
 		}
+		/* senza file le righe dell'adattatore non vanno nello stderr (che diventa la pipe qui sotto) ma a /dev/null:
+		   quelle che contano passano comunque da syslog */
+		if (fd_console < 0) { fd_console = open("/dev/null", 1); su_file = 1; }
 		tx_sys = 1;
 		tx_stderr_al_registro();
 	}
