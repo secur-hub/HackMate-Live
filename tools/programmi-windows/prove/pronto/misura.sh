@@ -32,6 +32,10 @@ metti_app() { # dmg: l'app in Applicazioni, al posto di quella che c'è (Wine sp
   chiudi_app; spegni; rm -rf "$APP"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$1" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || exit 1
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"; echo "app: $1, motore $(cat "$APP/Contents/Resources/motore/versione.txt")"; }
 avvio() { printf '%s\n' "$1" > "$B/impostazioni-avvio.json"; }   # impostazioni di avvio dell'app nuova (quella di prima non le legge)
+riposo() { # id: aperto e chiuso il programma, quanto processore usano i processi di Wine nel minuto dopo (Wine tenuto pronto)
+  local o; o=$("$T/orologio" "$(proc "$1")" 180 -- /usr/bin/open "$AV/$(nome "$1").app"); sleep 5; chiudi "$1"; sleep 5
+  ps -axo pid=,time=,command= > "$T/r1"; sleep 60; ps -axo pid=,time=,command= > "$T/r2"
+  echo "  riposo dopo $1: $(python3 -I "$Q/riposo.py" "$T/r1" "$T/r2" 60)" | tee -a "$E"; }
 memoria() { ps -axo rss=,command= | grep -E 'wineserver|C:\\windows' | grep -v grep | awk '{s += $1; n++} END {printf "%d processi, %.0f MB", n, s / 1024}'; }
 
 # programmi: id, icona (regex fra le icone nuove), finestra e processi (regex negli argomenti)
@@ -107,6 +111,8 @@ metti_app "$DOPO"; rm -f "$B/impostazioni-avvio.json"
 o=$("$T/orologio" "$(proc prova)" 600 -- /usr/bin/open "$AV/Prova Programma.app"); echo "  apertura di controllo: $(echo "$o" | tr '\n' ' ')"; chiudi prova
 if grep -q 'aggiornato Programmi' "$D"; then no "le due app hanno motori diversi: l'ambiente è stato aggiornato"; fi
 giro dopo
+echo "== Wine tenuto pronto: processore a riposo nel minuto dopo la chiusura"
+for id in $SCELTI; do [ -n "$(nome "$id")" ] && riposo "$id"; done
 echo "== app nuova, Wine tenuto pronto spento (deve andare come quella di prima)"
 avvio '{"serverAcceso": 0, "preavvio": false, "modello": true}'; giro dopo-spento "freddo riapertura"; rm -f "$B/impostazioni-avvio.json"
 grep -E 'server pronto|preavvio|spento' "$D" | sort | uniq -c | sort -rn | head -8 | sed 's/^/  diario: /'
