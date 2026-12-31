@@ -4,8 +4,8 @@ name: prova-wine-unito
 # Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
 on:
   push:
-    branches: [prova/wine-unito, prova/f37b, prova/f39, prova/f40c]
-    paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
+    branches: [prova/wine-unito, prova/f37b, prova/f39, prova/f40c, prova/f40d, prova/f40e]
+    paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**", "!tools/wine-unito/avvio/**"]
 
 permissions:
   contents: read
@@ -24,8 +24,9 @@ env:
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52749995713"         # il motore unito di prima (F39, con finally-una-volta, senza cache-caratteri), per confronto
   D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
-  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u.so (cache-caratteri) e crypt32 (cache-certificati)
-  CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/crypt32.dll lib/wine/i386-windows/crypt32.dll"
+  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u.so (cache-caratteri), crypt32 (cache-certificati)
+  # e services.exe a 64 bit (servizi-dopo)
+  CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/crypt32.dll lib/wine/i386-windows/crypt32.dll lib/wine/x86_64-windows/services.exe"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
   UNITO_DA: "52873647196"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit (prova/f40c)
 
