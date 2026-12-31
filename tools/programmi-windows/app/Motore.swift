@@ -84,8 +84,8 @@ final class Motore {
         // la cache dei caratteri del motore (cache-caratteri.patch): ogni processo guarda solo la data dei file dei caratteri invece di
         // aprirli e leggerli tutti, e l'elenco dei caratteri chiesto dai programmi si prende già misurato (C:\windows\fontfiles.dat)
         v["WINE_CACHE_CARATTERI"] = "1"
-        // e quella dei certificati radice (cache-certificati.patch): il confronto con i certificati del Mac si rifà solo se sono cambiati
-        v["WINE_CACHE_CERTIFICATI"] = "1"
+        // la cache dei certificati radice (cache-certificati.patch, WINE_CACHE_CERTIFICATI) resta spenta: sui Mac di GitHub non ha dato
+        // un guadagno chiaro (giri 52888338599 e 52903583171), con Paint.NET a Wine spento anzi un po' di più
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"
