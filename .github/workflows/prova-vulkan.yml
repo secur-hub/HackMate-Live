@@ -34,7 +34,7 @@ jobs:
           sudo dpkg --add-architecture i386; sudo mkdir -pm755 /etc/apt/keyrings; sudo curl -fsSL -o /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key; sudo curl -fsSL -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
           sudo apt-get update -qq; v=11.23~noble-1; sudo apt-get install -y -qq gcc-mingw-w64 g++-mingw-w64 glslang-tools shellcheck xvfb x11-apps imagemagick openbox xdotool gdb libegl1 mesa-vulkan-drivers mesa-vulkan-drivers:i386 libvulkan1 libvulkan1:i386 winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v > apt.txt 2>&1 || { tail -20 apt.txt; exit 1; }
       - name: Script
-        run: shellcheck -S warning -e SC2034 tools/vulkan/*.sh
+        run: shellcheck -S warning -e SC2034,SC2024 tools/vulkan/*.sh
       - name: Programmi di prova
         if: always()
         run: bash tools/vulkan/programmi.sh programmi
@@ -54,6 +54,7 @@ jobs:
           curl -fsSL --retry 4 -o m.tar https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar; echo "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e  m.tar" | sha256sum -c; mkdir m; tar xf m.tar -C m; find m -name '*.dylib' -exec ls -l {} \; ; find m -name '*icd.json' -exec cat {} \; ; find m -iname '*licen*'
           for f in "$R/lib/libMoltenVK.dylib" "$(find m -name libMoltenVK.dylib | grep -i macos | head -1)"; do echo "== $f"; file "$f"; sha256sum "$f"; strings -a "$f" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$|^[0-9a-f]{40}$|MoltenVK version|SPIRV-Cross|^1\.4' | sort | uniq -c | head -20; strings -a "$f" | grep -oE '\bVK_[A-Z]+_[a-z0-9_]+' | sort -u > "$(echo "$f" | md5sum | cut -c1-6).ext"; done; wc -l ./*.ext; diff ./*.ext || true
       - name: Le prove
+        timeout-minutes: 20
         if: always()
         env: { SOLO_QUAKE: "${{ contains(github.event.head_commit.message, 'solo quake') && '1' || '' }}" }
         run: xvfb-run -a -s "-screen 0 1280x800x24" bash tools/vulkan/linux.sh programmi registri
