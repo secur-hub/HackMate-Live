@@ -17,7 +17,7 @@ static FILE *esito; static int bene, male; static const char *volatile passo = "
 static void riga(const char *f, ...) { va_list a; va_start(a, f); char b[900]; vsnprintf(b, sizeof b, f, a); va_end(a); puts(b); fflush(stdout); if (esito) { fputs(b, esito); fputs("\n", esito); fflush(esito); } }
 static int prova(int va, const char *f, ...) { va_list a; va_start(a, f); char b[800]; vsnprintf(b, sizeof b, f, a); va_end(a); if (va) bene++; else male++; riga("%s  %s", va ? "ok" : "NO", b); return va; }
 static void fine(int u) { riga("FINE ok=%d no=%d", bene, male); if (esito) fclose(esito); TerminateProcess(GetCurrentProcess(), u); }
-static DWORD WINAPI guardia(void *x) { (void)x; LONG v = -1; for (int n = 0;; n++) { Sleep(1000); if (battito != v) { v = battito; n = 0; } if (n > 60) { prova(0, "%s: fermo da 60 secondi", passo); fine(3); } } }
+static DWORD WINAPI guardia(void *x) { (void)x; LONG v = -1; for (int n = 0;; n++) { Sleep(1000); if (battito != v) { v = battito; n = 0; } if (n > 60) { prova(0, "%s: fermo da 60 secondi", passo); fine(3); } } return 0; }
 static LONG WINAPI caduta(EXCEPTION_POINTERS *e) { prova(0, "%s: il programma cade, codice %08lx", passo, (unsigned long)e->ExceptionRecord->ExceptionCode); fine(4); return 0; }
 static void inizia(const char *n) { passo = n; battito++; }
 
