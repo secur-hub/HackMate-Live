@@ -44,6 +44,9 @@ def leggi_ciao(f):
     return d
 
 
+ATTESE = re.compile(r"^(__ulock_wait2?|mach_msg2?_trap|__workq_kernreturn|__psynch_cvwait|__psynch_mutexwait|__semwait_signal|kevent\w*|__select|poll|read|__recvfrom|__recvmsg|__sigsuspend|semaphore_\w*_trap|__wait4\w*) ")
+
+
 def campione(f, n=15):
     """Da un'uscita di sample: le funzioni in cima alla pila con più campioni («Sort by top of stack»)."""
     r, dentro = [], False
@@ -57,7 +60,9 @@ def campione(f, n=15):
                 if r:
                     break
                 continue
-            r.append([int(m.group(2)), re.sub(r"\s+", " ", m.group(1))])
+            f = re.sub(r"\s+", " ", m.group(1))
+            if not ATTESE.search(f):   # i fili fermi ad aspettare non dicono dove va il processore
+                r.append([int(m.group(2)), f])
     return r[:n]
 
 
