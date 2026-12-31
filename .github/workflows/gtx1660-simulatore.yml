@@ -48,7 +48,7 @@ jobs:
           [ -n "$COLLEZIONE" ] || { echo "::error::Serve collezione_da."; exit 1; }
       - uses: actions/checkout@v4
       - name: Spazio di lavoro
-        run: bash tools/ricerca-nvidia/pc-1660/spazio.sh qemu-system-x86 ovmf
+        run: bash tools/ricerca-nvidia/pc-1660/spazio.sh qemu-system-x86 ovmf tesseract-ocr tesseract-ocr-ita python3-pil
       - name: Copia e collezione
         env:
           GH_TOKEN: ${{ github.token }}

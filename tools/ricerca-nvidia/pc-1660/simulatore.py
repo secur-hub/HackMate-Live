@@ -2,7 +2,7 @@
 """Le partenze di gtx1660-simulatore.yml: macOS 27 in QEMU senza scheda NVIDIA, con e senza la collezione di prova.
 
   simulatore.py DISCO PEZZI USCITA      PEZZI: manifesto.json e la collezione; USCITA: schermate e seriali (privati)
-Sullo schermo (pubblico) escono solo nomi, sì/no e minuti. Le scritture restano nel disco: serve la seconda partenza.
+Sullo schermo (pubblico) escono solo nomi, sì/no, numeri e quali fra le parole di SCRIVANIA e ACCESSO si leggono. Le scritture restano nel disco: serve la seconda partenza.
 """
 import json
 import os
@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from PIL import Image
 
 DISCO, PEZZI, OUT = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 MAN = json.loads((PEZZI / "manifesto.json").read_text())
@@ -46,8 +48,45 @@ def metti(argomenti):
     m("mcopy", "-o", "-i", EFI, PEZZI / MAN["collezione"]["file"], "::/anathema/xkc-try.bin")
 
 
-def parti(nome, minuti=25):
-    """Una partenza. Finita bene quando parte loginwindow e passano due minuti senza panic."""
+# Le scritte che dicono dove si è arrivati, lette nella schermata: il nome WindowServer nella seriale non basta, può restare tutto nero
+SCRIVANIA = {"finder", "archivio", "file", "modifica", "vista", "vai", "finestra", "aiuto", "edit", "view", "window", "help"}
+ACCESSO = {"password", "inserisci", "annulla", "enter", "accedi", "login", "spegni", "riavvia"}
+
+
+def fotografa(qmp, dove):
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(20)
+            s.connect(str(qmp))
+            f = s.makefile("rw")
+            f.readline()
+            for c in ({"execute": "qmp_capabilities"}, {"execute": "screendump", "arguments": {"filename": str(dove)}}):
+                f.write(json.dumps(c) + "\n")
+                f.flush()
+                f.readline()
+            time.sleep(2)
+        return dove.exists()
+    except OSError as e:
+        print("schermata non presa:", type(e).__name__)
+        return False
+
+
+def guarda(foto):
+    """(che cosa si vede, colori, parole riconosciute): «scrivania» con tre voci della barra dei menu, «accesso» con una della pagina di accesso."""
+    im = Image.open(foto).convert("RGB")
+    colori = len(im.getcolors(1 << 24) or [])
+    if colori < 200:
+        return "", colori, []
+    im.resize((im.width * 2, im.height * 2)).save(OUT / "grande.png")
+    t = subprocess.run(["tesseract", str(OUT / "grande.png"), "-", "-l", "ita+eng", "--psm", "11"], capture_output=True).stdout.decode(errors="replace")
+    (OUT / "grande.png").unlink()
+    lette = set(re.findall(r"[a-zà-ù]{3,}", t.lower()))
+    s, a = sorted(lette & SCRIVANIA), sorted(lette & ACCESSO)
+    return "scrivania" if len(s) >= 3 else "accesso" if a else "", colori, s + a
+
+
+def parti(nome, minuti=20):
+    """Una partenza. Finita bene quando nella schermata si leggono la scrivania o la pagina di accesso, e un minuto dopo ci sono ancora, senza panic."""
     intel = "GenuineIntel" in Path("/proc/cpuinfo").read_text()
     ser, qmp, var = OUT / f"{nome}.txt", OUT / "qmp", OUT / "vars.fd"
     var.write_bytes(Path("/usr/share/OVMF/OVMF_VARS_4M.fd").read_bytes())
@@ -58,32 +97,28 @@ def parti(nome, minuti=25):
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={var}",
         "-device", "qemu-xhci,id=x", "-device", "usb-kbd,bus=x.0", "-drive", f"file={DISCO},format=raw,if=none,id=u,cache=unsafe",
         "-device", "usb-storage,bus=x.0,drive=u,bootindex=0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    t0, visto, panico = time.time(), 0.0, False
+    t0, visto, panico, che, colori, parole = time.time(), 0.0, False, "", 0, []
+    foto = OUT / f"{nome}.ppm"
     while p.poll() is None and time.time() - t0 < minuti * 60:
-        time.sleep(5)
-        t = ser.read_text(errors="replace") if ser.exists() else ""
-        panico = "panic(" in t
-        if not visto and re.search(r"loginwindow|WindowServer", t):
-            visto = time.time()
-        if panico or visto and time.time() - visto > 120:
+        time.sleep(15)
+        panico = "panic(" in (ser.read_text(errors="replace") if ser.exists() else "")
+        if panico:
             break
-    if p.poll() is None:
-        try:
-            with socket.socket(socket.AF_UNIX) as s:
-                s.settimeout(20)
-                s.connect(str(qmp))
-                f = s.makefile("rw")
-                f.readline()
-                for c in ({"execute": "qmp_capabilities"}, {"execute": "screendump", "arguments": {"filename": str(OUT / f"{nome}.ppm")}}):
-                    f.write(json.dumps(c) + "\n")
-                    f.flush()
-                    f.readline()
-                time.sleep(3)
-        except OSError as e:
-            print("schermata non presa:", type(e).__name__)
+        if qmp.exists() and fotografa(qmp, foto):
+            che, colori, parole = guarda(foto)
+            if not che:
+                visto = 0.0
+            elif not visto:
+                visto = time.time()
+            elif time.time() - visto > 60:
+                break
+    vivo = p.poll() is None
+    if vivo:
         p.send_signal(signal.SIGKILL)
         p.wait()
-    return {"schermo": bool(visto), "panic": panico, "minuti": round((visto or time.time()) - t0) // 60, "seriale": ser.read_text(errors="replace")}
+    seriale = ser.read_text(errors="replace") if ser.exists() else ""
+    return {"schermo": che if vivo and visto and time.time() - visto > 60 else "", "panic": panico or "panic(" in seriale, "colori": colori,
+            "parole": parole, "secondi": round((visto or time.time()) - t0), "seriale": seriale}
 
 
 def main():
@@ -92,7 +127,7 @@ def main():
     if stabile["xkc.bin"] not in MAN["stabili"]:
         sys.exit("la collezione del disco non è quella del manifesto")
     male = 0
-    print("| partenza | schermo di macOS | panic | minuti | prova usata | stabile intatta | NVClean |\n|---|---|---|---|---|---|---|")
+    print("| partenza | schermata, ancora lì dopo un minuto | panic | secondi | colori | parole lette | prova usata | stabile intatta | NVClean |\n|---|---|---|---|---|---|---|---|---|")
     for nome, arg in (("normale-1", None), ("prova-nvc0", ["nvc=0"]), ("normale-2", None), ("prova-senza-scheda", []), ("normale-3", None)):
         if arg is not None:
             metti(arg)
@@ -101,9 +136,9 @@ def main():
         usata = arg is None or ({"xkc-tried.bin", "xargs-tried.txt"} <= e and not {"xkc-try.bin", "xargs-try.txt"} & e)
         intatta = {n: hashlib.sha256(leggi(n)).hexdigest() for n in stabile} == stabile
         nv = "acceso lo schermo?!" if "display: lit" in r["seriale"] else "fermo"
-        bene = r["schermo"] and not r["panic"] and usata and intatta and nv == "fermo"
+        bene = bool(r["schermo"]) and not r["panic"] and usata and intatta and nv == "fermo"
         male += not bene
-        print(f"| {nome} | {'sì' if r['schermo'] else 'NO'} | {'SÌ' if r['panic'] else 'no'} | {r['minuti']} | {'-' if arg is None else 'sì' if usata else 'NO'} | {'sì' if intatta else 'NO'} | {nv} |", flush=True)
+        print(f"| {nome} | {r['schermo'] or 'NO'} | {'SÌ' if r['panic'] else 'no'} | {r['secondi']} | {r['colori']} | {' '.join(r['parole']) or '-'} | {'-' if arg is None else 'sì' if usata else 'NO'} | {'sì' if intatta else 'NO'} | {nv} |", flush=True)
     sys.exit(1 if male else 0)
 
 
