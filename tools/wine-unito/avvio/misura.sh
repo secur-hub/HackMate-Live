@@ -116,7 +116,7 @@ for p in "${PROG[@]}"; do [ -n "$(get EXE $p)" ] || continue; b=$(basename "$(ge
     case ",${SILENZI:-}," in *",$p,"*)
         spegni $n; avvio $n $p > /dev/null; sleep 3; prepara_modo $n $m $p; rm -f "$o/traccia.txt"
         env $(amb "$n" | tr '\n' ' ') WINEDEBUG=${TRACCIA:-+timestamp,+pid,+process,+loaddll,+server} CONTA_USCITA="$o/traccia.txt" "$CONTA" 120 200 100 "$(get DIR $n)/bin/wine" "C:\\$(echo "$(get EXE $p | sed "s#^drive_c/##")" | tr / '\\')" | sed 's/^/   con la traccia: /'
-        sleep 2; python3 "$qui/silenzi.py" "$o/traccia.txt" 0.15 | head -150 ;;
+        sleep ${TRACCIA_DOPO:-25}; python3 "$qui/silenzi.py" "$o/traccia.txt" 0.15 | head -150; spegni $n ;;
     esac
 done; done; done
 exit 0
