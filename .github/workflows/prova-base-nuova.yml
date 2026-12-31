@@ -798,6 +798,7 @@ jobs:
           if [ -s HMLMetal.log ]; then echo "== righe delle texture dell'adattatore in WindowServer"; grep -a 'texture' HMLMetal.log | cut -c1-300 | head -150 | tee /work/rapporto/texture-windowserver.txt; fi
           for f in serial-*.log; do [ -f "$f" ] || continue; echo "== programma delle texture ($f)"
             echo "-- Meteo: adattatore e registro"; grep -a -E 'HMLBN (meteo-adattatore|meteo-registro|registro dell)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-300 | awk '!v[$0]++' | head -120
+            echo "-- righe dell'adattatore dei programmi sulla console (Meteo e altri)"; grep -a 'HMLMetal\[Weather' "$f" | tr -d '\r' | cut -c1-300 | awk '!v[$0]++' | head -80
             echo "-- rapporti d'arresto"; grep -a -E 'HMLBN (altro rapporto|rapporto|ESITO Meteo)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -40
             awk '/HMLBN altro rapporto Weather-/ {w = 1; next} /HMLBN altro rapporto/ {w = 0} w && /HMLBN altro-arresto/' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-220 | head -170
             grep -a 'HMLBN tex-' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | grep -aE 'CADUTO|NIL|FERMO|riassunto|validazione|ripiego [a-z]|ESITO texture|ambiente: dispositivo|has |must be|not a supported|unknown bits|does not support' | cut -c1-220 | awk '!v[$0]++' | head -250; done
