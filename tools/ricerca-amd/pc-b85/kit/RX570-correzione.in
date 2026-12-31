@@ -118,10 +118,13 @@ for t in 180 480 900; do
 	rm -f "$T/ioreg-tutto.tmp"
 	(kmutil showloaded 2>/dev/null || kextstat 2>/dev/null) > "$T/kext.txt" 2>&1
 	pmset -g > "$T/pmset.txt" 2>&1
-	log show --boot --style compact --predicate 'processID == 0' 2>/dev/null \
+	dmesg > "$T/dmesg.tmp" 2>&1; tail -c 3000000 "$T/dmesg.tmp" > "$T/dmesg.txt"; rm -f "$T/dmesg.tmp"
+	log show --boot --style compact --predicate 'process == "kernel"' 2>"$T/log-errore.txt" \
 		| grep -aiE 'AMD|ATI[^O]|Radeon|Accel|Framebuffer|AtiFb|display|HDMI|DP[ :]|connector|VBIOS|bin_image|EDID|DCE|Clamshell|PE(En|Dis)ableScreen|PowerPlay|PPLIB|CAIL|ATOM|hotplug|HPD|link|WSAA' \
 		| tail -c 3000000 > "$T/kernel-amd.txt"
-	log show --boot --style compact --predicate 'process == "WindowServer"' 2>/dev/null | grep -aiE 'display|metal|GPU|FB|error|fail|connect' | tail -c 1500000 > "$T/windowserver.txt"
+	[ -s "$T/kernel-amd.txt" ] || log show --boot --style compact 2>>"$T/log-errore.txt" | grep -a 'kernel' \
+		| grep -aiE 'AMD|Radeon|Accel|Framebuffer|AtiFb|display|HDMI|connector|VBIOS|bin_image|EDID|Clamshell|PE(En|Dis)ableScreen|PPLIB|CAIL|ATOM|WSAA' | tail -c 3000000 > "$T/kernel-amd.txt"
+	log show --boot --style compact --predicate 'process == "WindowServer"' 2>>"$T/log-errore.txt" | grep -aiE 'display|metal|GPU|FB|error|fail|connect' | tail -c 1500000 > "$T/windowserver.txt"
 	# nella partizione EFI (anathema/prova-rx570/N/MINUTI), così si legge anche da un altro computer
 	if efi rw; then
 		libero=$(df -k "$m" | awk 'NR == 2 {print $4}'); serve=$(( $(du -sk "$T" | cut -f1) + 4096 ))
@@ -169,7 +172,7 @@ raccogli() {
 	for c in $(ls /Library/Logs/HackMate/avvii 2>/dev/null | grep -E '^[0-9]{4}-' | sort | tail -4); do cp -R "/Library/Logs/HackMate/avvii/$c" "$R/avvio-$c"; done
 	{ echo "kit $VERSIONE"; cat "$K/numero" 2>/dev/null; ls -l "$K" 2>/dev/null; date; } > "$R/kit.txt"
 	system_profiler SPDisplaysDataType > "$R/schermi-adesso.txt" 2>&1
-	rm -f "$ZIP"; ( cd "$T" && ditto -c -k --sequesterRsrc RX570-risultati "$ZIP" ) && chown "$UTENTE" "$ZIP" 2>/dev/null
+	rm -f "$ZIP"; ( cd "$T" && ditto -c -k --sequesterRsrc --keepParent RX570-risultati "$ZIP" ) && chown "$UTENTE" "$ZIP" 2>/dev/null
 	rm -rf "$T"; [ -s "$ZIP" ] || ferma "Lo zip non si è creato."
 	for f in $(ls "$K" | grep '^finita-'); do mv "$K/$f" "$K/raccolta-${f#finita-}"; done
 	echo "Fatto: sulla Scrivania c'è RX570-risultati.zip ($(( $(stat -f %z "$ZIP") / 1024 )) KB). Mandalo a chi ti aiuta."; }

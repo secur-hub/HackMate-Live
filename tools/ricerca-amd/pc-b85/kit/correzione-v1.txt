@@ -1,0 +1,5 @@
+# variante senza-acc: 2 cambi
+prima e2591bd210e31892822dc5ee68272a0c5a6f75a24bac1550413a54dda27ace05 38592576
+dopo 837e1cb34575562e2c48ee4e896343842d29f0a1adf3b874446ba18e199ccf45 38592576
+cambia 37898965 65 58 AMDBaffinGraphicsAccelerator
+cambia 37900599 65 58 AMDEllesmereGraphicsAccelerator

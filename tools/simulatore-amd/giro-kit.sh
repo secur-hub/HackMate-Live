@@ -72,12 +72,12 @@ se kit "dopo ripristina nella EFI non resta niente della prova" sh -c "! mdir -b
 grep -a 'panic(' giro/kit.seriale | grep -av 'anathema watchdog' | head -3 | cut -c1-240
 
 # lo zip, letto a macOS spento: si guarda che cosa c'è; si mostrano solo righe scelte, dopo il controllo della ROM
-rm -rf zip; mkdir zip; am get "/Users/$U/Desktop/RX570-risultati.zip" --out zip/r.zip >/dev/null 2>&1 && (cd zip && unzip -q r.zip)
+rm -rf zip; mkdir zip; am get "/Users/$U/Desktop/RX570-risultati.zip" --out zip/r.zip >/dev/null 2>&1 && (cd zip && unzip -q r.zip); [ -d zip/RX570-risultati ] || { mkdir -p zip/RX570-risultati && (cd zip/RX570-risultati && unzip -q ../r.zip); }
 se kit "zip letto" [ -d zip/RX570-risultati ]
 R=zip/RX570-risultati; D=$(ls -d $R/efi-prova-rx570/1 2>/dev/null)
 echo "== file nello zip"; (cd zip && find RX570-risultati -type f -printf '%s %p\n' | sort -k2 | sed 's/^/   /' | head -80)
 for t in 3min 8min 15min; do
-	se kit "nello zip: $t con ioreg della scheda, kernel e schermi" sh -c "[ -s $D/$t/ioreg-scheda.txt ] && [ -s $D/$t/kernel-amd.txt ] && [ -s $D/$t/schermi.txt ]"
+	se kit "nello zip: $t con ioreg della scheda, dmesg e schermi" sh -c "[ -s $D/$t/ioreg-scheda.txt ] && [ -s $D/$t/dmesg.txt ] && [ -s $D/$t/schermi.txt ]"
 	dico "kit: $t cattura dello schermo: $(stat -c %s $D/$t/schermo.png 2>/dev/null || echo 0) byte ($(head -c 200 $D/$t/schermo-errore.txt 2>/dev/null | tr '\n' ' '))"; done
 find zip -type f ! -name '*.png' ! -name '*.zip' -print0 | xargs -0 python3 -I /work/controlla-privata.py privata/rom > tmp/controllo.txt; c=$?
 se kit "nei file dello zip nessun pezzo della ROM" [ $c = 0 ]
@@ -87,7 +87,8 @@ if [ $c = 0 ]; then
 	echo "== uscite nell'ioreg della scheda (8 minuti)"; grep -aE '\+-o|connector|Connector|display-type|IODisplayConnect|AAPL,boot-display|ATY,|online|DisplayPort|HDMI' $D/8min/ioreg-scheda.txt 2>/dev/null \
 		| grep -av 'EDID' | cut -c1-200 | head -80 | sed 's/^/   /'
 	echo "== kext AMD caricati (8 minuti)"; grep -aE 'AMD|ATI' $D/8min/kext.txt 2>/dev/null | awk '{print $NF, $(NF-1)}' | cut -c1-120 | head -12 | sed 's/^/   /'
-	echo "== kernel (dall'inizio, righe AMD scelte)"; grep -aiE 'VBIOS|bin_image|connector|HDMI|AtiFb|Clamshell|framebuffer|accel|ATOM|PPLIB|CAIL' $D/8min/kernel-amd.txt 2>/dev/null | cut -c1-220 | awk '!s[substr($0, 30)]++' | head -60 | sed 's/^/   /'
+	echo "== kernel (dall'inizio, righe AMD scelte)"; grep -aiE 'VBIOS|bin_image|connector|HDMI|AtiFb|Clamshell|framebuffer|accel|ATOM|PPLIB|CAIL' $D/8min/kernel-amd.txt $D/8min/dmesg.txt 2>/dev/null | cut -c1-220 | awk '!s[substr($0, 30)]++' | head -60 | sed 's/^/   /'
+	echo "== kernel-amd: $(wc -c < $D/8min/kernel-amd.txt 2>/dev/null) byte, dmesg: $(wc -c < $D/8min/dmesg.txt 2>/dev/null) byte; errori di log show:"; head -c 300 $D/8min/log-errore.txt 2>/dev/null; echo
 	echo "== diagnosi.log"; cat $R/disco-rx570-kit/diagnosi.log 2>/dev/null | sed 's/^/   /'
 fi
 echo "== scheda finta: uscite accese"; grep -aE 'hml-amd: (monitor|schermo|CRTC|uscita|DIG|HDMI|EDID)' giro/kit.scheda | awk '!s[$0]++' | cut -c1-200 | head -40
