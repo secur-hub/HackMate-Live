@@ -139,7 +139,7 @@ robusta() {
 
 aggiorna() {
   if [ -n "${VECCHIA:-}" ]; then   # l'immagine dell'app di prima, con il suo motore: l'aggiornamento è quello vero
-    sessione "si parte dall'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
+    sessione "si parte dall'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }; registra     # senza, macOS a volte non sa ancora che c'è un'app per i file .exe
     echo "da: $(cat "$APP/Contents/Resources/motore/versione.txt")"; echo "a:  $(cat "$T/nuova.app/Contents/Resources/motore/versione.txt")"; prova "i due motori sono diversi" bash -c "! cmp -s '$APP/Contents/Resources/motore/versione.txt' '$T/nuova.app/Contents/Resources/motore/versione.txt'"
   fi
   [ -z "${VECCHIA:-}" ] || AV=$AVM     # l'app di prima metteva le icone in ~/Applications
