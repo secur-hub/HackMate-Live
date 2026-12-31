@@ -4,7 +4,7 @@ name: prova-wine-unito
 # Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
 on:
   push:
-    branches: [prova/wine-unito, prova/f37b]
+    branches: [prova/wine-unito, prova/f37b, prova/vulkan]
     paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
 
 permissions:
@@ -22,10 +22,10 @@ env:
   VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
-  PRIMA_DA: "52658185481"         # il motore unito di prima, con la 58, la 59 e la 60 di Direct2D ma senza finally-una-volta, per confronto
+  PRIMA_DA: "52749995713"         # il motore unito di prima, senza vulkan-portabilita, per confronto
   D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
-  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: con finally-una-volta, __C_specific_handler a 64 bit
-  CAMBIANO: "lib/wine/x86_64-windows/ntdll.dll lib/wine/x86_64-windows/ucrtbase.dll lib/wine/x86_64-windows/msvcrt.dll lib/wine/x86_64-windows/msvcr80.dll lib/wine/x86_64-windows/msvcr90.dll lib/wine/x86_64-windows/msvcr100.dll lib/wine/x86_64-windows/msvcr110.dll lib/wine/x86_64-windows/msvcr120.dll"
+  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u con vulkan-portabilita, e la scheda di MoltenVK
+  CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/vulkan/icd.d/MoltenVK_icd.json"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
   UNITO_DA: "52658185481"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
@@ -356,6 +356,50 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-finestre, path: registri, retention-days: 14, if-no-files-found: ignore }
+
+  vulkan-programmi:     # programmi liberi compilati qui, e vkQuake con LibreQuake
+    if: "!contains(github.event.head_commit.message, 'macOS 27')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64 g++-mingw-w64 glslang-tools > /dev/null; bash tools/vulkan/programmi.sh programmi
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-vulkan, path: programmi, retention-days: 30 }
+
+  vulkan:     # i programmi Windows che usano Vulkan, con il motore di prima (deve rispondere di no) e con questo
+    needs: [costruisci, vulkan-programmi]
+    if: "!contains(github.event.head_commit.message, 'solo disegno') && !contains(github.event.head_commit.message, 'solo d2d1') && !contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-vulkan, path: programmi }
+      - name: Motore di prima e motore nuovo con monta.sh
+        run: |
+          bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima-pezzi
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; cp -cR motore motore-prima
+          bash unito/monta.sh motore; bash prima-pezzi/monta.sh motore-prima; ls motore/lib/*.dylib
+      - name: Il motore di prima (Vulkan non risponde)
+        run: SOLO_CONTROLLO=1 bash tools/vulkan/mac.sh motore-prima programmi registri prima
+      - name: Il motore nuovo
+        run: bash tools/vulkan/mac.sh motore programmi registri nuovo 3 | tee registri/esito-nuovo.txt; e=${PIPESTATUS[0]}; { echo '```'; cat registri/esito-nuovo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Lo stesso motore con l'ultimo MoltenVK, per confronto
+        if: always()
+        run: |
+          bash tools/vulkan/moltenvk.sh m; cp -cR motore motore-mvk; cp m/libMoltenVK.dylib motore-mvk/lib/libMoltenVK.dylib.nuovo; mv -f motore-mvk/lib/libMoltenVK.dylib.nuovo motore-mvk/lib/libMoltenVK.dylib
+          bash tools/vulkan/mac.sh motore-mvk programmi registri mvk142 3 | tee registri/esito-mvk142.txt || true
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          curl -fsSL --retry 4 -o foto.pem "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/897830fa13ffbed8759a63b49c7ef0a109a48191/tools/programmi-windows/prove/foto-cifrate.pem"; tar cf foto.tar -C registri foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 foto.pem; rm -rf registri/foto foto.tar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-vulkan, path: registri, retention-days: 14, if-no-files-found: ignore }
 
   disegno:     # le tre patch per il disegno perso (riaggancio-win32u, riaggancio-winemac, wined3d-misura-prima-della-copia) in macOS 15
     needs: costruisci

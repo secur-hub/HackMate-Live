@@ -23,17 +23,17 @@ for b in 64 32; do
             echo "$v" | awk '{split($2, a, "="); split($3, b, "="); split($4, c, "="); exit !(a[2] > 10 && b[2] > 8 && c[2] > 35)}'; esito $? "$b bit, da fuori: $c, il cubo si vede con i colori giusti"
         done; wait $p; cat "$T"; u=$(cat "$R/uscita"); esito "$u" "$b bit, prova-vulkan (uscita $u)"; righe "$R/$N-$b-$g.log"; spegni
     done
-    W 90 "$P/vulkaninfo$b.exe" > "$R/$N-vulkaninfo$b.txt" 2> "$R/$N-vulkaninfo$b.log" < /dev/null; u=$?; esito $u "$b bit, vulkaninfo: $(wc -l < "$R/$N-vulkaninfo$b.txt" | tr -d ' ') righe, $(grep -cE '^[[:space:]]+VK_[A-Z]+_.*extension revision' "$R/$N-vulkaninfo$b.txt") estensioni, $(tr -d '\r' < "$R/$N-vulkaninfo$b.txt" | grep -m1 driverInfo | tr -s ' ')"
+    W 90 "$P/vulkaninfo$b.exe" -o "Z:$R/$N-vulkaninfo$b.txt" > "$R/$N-vulkaninfo$b.log" 2>&1 < /dev/null; u=$?; esito $u "$b bit, vulkaninfo: $(wc -l < "$R/$N-vulkaninfo$b.txt" | tr -d ' ') righe, $(grep -cE '^[[:space:]]+VK_[A-Z]+_.*extension revision' "$R/$N-vulkaninfo$b.txt") estensioni, $(tr -d '\r' < "$R/$N-vulkaninfo$b.txt" | grep -m1 driverInfo | tr -s ' ')"
     W 120 "$P/vkcube$b.exe" --c 400 --suppress_popups > /dev/null 2> "$R/$N-vkcube$b.log" < /dev/null & p=$!; sleep 6; "$K" "$R/foto" "$N-vkcube$b" | sed 's/^/  vkcube: /'; wait $p; u=$?; esito $u "$b bit, vkcube di Khronos, 400 fotogrammi (uscita $u)"; [ $u = 0 ] || righe "$R/$N-vkcube$b.log"
     W 60 "$P/dodici$b.exe" 2> /dev/null < /dev/null | tr -d '\r'; spegni
 done
 for modo in "-window -width 800 -height 600" "-fullscreen"; do
-    echo "-- vkQuake con LibreQuake ($modo)"; rm -f "$P/vkquake/id1/qconsole.log" "$P/vkquake/qconsole.log"; cd "$P/vkquake" || exit 1
+    echo "-- vkQuake con LibreQuake ($modo)"; U="$WINEPREFIX/drive_c/users"; find "$U" -name qconsole.log -delete; cd "$P/vkquake" || exit 1
     # shellcheck disable=SC2086
-    W 240 vkQuake.exe -condebug $modo +vid_vsync 0 +timedemo demo1 > "$R/$N-vkquake.txt" 2>&1 < /dev/null & p=$!; o=$(pwd); cd - > /dev/null || exit 1
-    i=0; visto=""; L="$o/qconsole.log"; until grep -aqE 'frames .*seconds' "$L" "$o/id1/qconsole.log" 2>/dev/null || ! kill -0 $p 2>/dev/null || [ $i -ge 200 ]; do sleep 2; i=$((i + 2)); v=$("$K" "$R/foto" "$N-vkquake-${modo%% *}" | sort -t= -k6 -n | tail -1); [ -z "$v" ] || visto=$v; done
-    f=$(cat "$L" "$o/id1/qconsole.log" 2>/dev/null | tr -d '\r' | grep -aE 'frames .*seconds' | tail -1); echo "  finestra: $visto"; [ -n "$f" ]; esito $? "vkQuake, una partita registrata: ${f:-non finisce} ($i s)"
-    [ -n "$f" ] || { cat "$L" "$o/id1/qconsole.log" 2>/dev/null | tail -12; righe "$R/$N-vkquake.txt"; }
+    W 240 vkQuake.exe -condebug -nosound $modo +vid_vsync 0 +timedemo demo1 > "$R/$N-vkquake.txt" 2>&1 < /dev/null & p=$!; cd - > /dev/null || exit 1
+    i=0; visto=""; f=""; until [ -n "$f" ] || ! kill -0 $p 2>/dev/null || [ $i -ge 200 ]; do sleep 2; i=$((i + 2)); v=$("$K" "$R/foto" "$N-vkquake${modo%% *}" | sort -t= -k6 -n | tail -1); [ "$v" = "nessuna finestra" ] || visto=$v; f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1); done
+    echo "  finestra: $visto"; [ -n "$f" ]; esito $? "vkQuake ${modo%% *}, una partita registrata: ${f:-non finisce} ($i s)"
+    find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' > "$R/$N-vkquake${modo%% *}-qconsole.txt"; [ -n "$f" ] || { tail -12 "$R/$N-vkquake${modo%% *}-qconsole.txt"; righe "$R/$N-vkquake.txt"; }
     kill $p 2>/dev/null; spegni; wait $p 2>/dev/null
 done
 exit $e

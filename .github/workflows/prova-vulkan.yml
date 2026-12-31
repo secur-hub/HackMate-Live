@@ -1,7 +1,9 @@
 name: prova-vulkan
 
 # I programmi Windows che usano Vulkan con il nostro motore Wine 11.23: MoltenVK dove il caricatore lo cerca e la modifica 11538 di Wine.
-# Solo programmi liberi. Con «sui Mac» nel messaggio del commit si fanno anche le prove sui Mac, con il motore del giro MOTORE_DA.
+# Solo programmi liberi. Il motore si costruisce e si prova con prova-wine-unito.yml; qui, con «sui Mac» nel messaggio del commit, il motore del giro
+# MOTORE_DA va nell'app del commit APP_REV e si provano l'app, Steam fino alla pagina di accesso e il pacchetto «Prova Vulkan».
+# Di Steam (scaricato da Valve dentro la corsa) non esce niente: solo esiti, diario dell'app e foto cifrate.
 on:
   push:
     branches: [prova/vulkan]
@@ -17,6 +19,9 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
+  MOTORE_DA: "0"
+  APP_REV: 897830fa13ffbed8759a63b49c7ef0a109a48191      # prova/programmi-windows
+  STEAM_REV: d183228139e441aac43041ac0860e2b43cf1789e                                    # prova/steam-app, solo le prove
 
 jobs:
   linux:
@@ -33,13 +38,19 @@ jobs:
       - name: Programmi di prova
         if: always()
         run: bash tools/vulkan/programmi.sh programmi
+      - name: Programmi dell'app e di Steam per le prove sui Mac
+        if: "contains(github.event.head_commit.message, 'sui Mac')"
+        run: |
+          sudo apt-get install -y -qq nsis wixl > /dev/null; mkdir a s; git fetch -q --depth 1 origin "$APP_REV"; git archive "$APP_REV" tools/programmi-windows | tar x -C a; bash a/tools/programmi-windows/prove/compila.sh programmi/nostri
+          for i in 1 2 3; do git fetch -q --depth 1 origin "$STEAM_REV" && break; sleep 10; done; git archive "$STEAM_REV" tools/programmi-windows/prove/steam | tar x -C s; Q=s/tools/programmi-windows/prove/steam; mkdir programmi/nostri/steam
+          x86_64-w64-mingw32-gcc -municode -O2 -s -o programmi/nostri/steam/tocca.exe $Q/tocca.c -luser32; x86_64-w64-mingw32-gcc -municode -O2 -s -o programmi/nostri/steam/vk.exe $Q/vk.c; ls programmi/nostri
       - uses: actions/upload-artifact@v4
         with: { name: programmi-vulkan, path: programmi, retention-days: 30 }
       - name: MoltenVK che c'è adesso nel motore, e l'ultimo pubblicato
         if: always()
         run: |
           curl -fsSL --retry 4 -o w.txz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz; echo "65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40  w.txz" | sha256sum -c
-          mkdir w; tar xf w.txz -C w; R="w/Wine Devel.app/Contents/Resources/wine"; ls -l "$R"/lib/lib{MoltenVK,vulkan}*; cat "$R/share/vulkan/icd.d/MoltenVK_icd.json"
+          mkdir w; tar xf w.txz -C w 2> /dev/null; R="w/Wine Devel.app/Contents/Resources/wine"; ls -l "$R"/lib/lib{MoltenVK,vulkan}*; cat "$R/share/vulkan/icd.d/MoltenVK_icd.json"
           curl -fsSL --retry 4 -o m.tar https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar; echo "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e  m.tar" | sha256sum -c; mkdir m; tar xf m.tar -C m; find m -name '*.dylib' -exec ls -l {} \; ; find m -name '*icd.json' -exec cat {} \; ; find m -iname '*licen*'
           for f in "$R/lib/libMoltenVK.dylib" "$(find m -name libMoltenVK.dylib | grep -i macos | head -1)"; do echo "== $f"; file "$f"; sha256sum "$f"; strings -a "$f" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$|^[0-9a-f]{40}$|MoltenVK version|SPIRV-Cross|^1\.4' | sort | uniq -c | head -20; strings -a "$f" | grep -oE '\bVK_[A-Z]+_[a-z0-9_]+' | sort -u > "$(echo "$f" | md5sum | cut -c1-6).ext"; done; wc -l ./*.ext; diff ./*.ext || true
       - name: Le prove
@@ -47,3 +58,62 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-vulkan-linux, path: registri, retention-days: 7, if-no-files-found: ignore }
+
+  app:
+    if: "contains(github.event.head_commit.message, 'sui Mac')"
+    needs: linux
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-vulkan, path: programmi }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.APP_REV }}", path: app-sorgenti }
+      - name: L'app con il motore nuovo
+        run: |
+          bash tools/wine-unito/scarica.sh "$MOTORE_DA" wine-unito unito; (cd unito && shasum -a 256 -c SHA256.txt > /dev/null)
+          bash app-sorgenti/tools/programmi-windows/costruisci.sh unito programmi/nostri/strumento.exe 1.0-vulkan uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-windows-vulkan, path: uscita, retention-days: 30, compression-level: 0 }
+      - name: Il pacchetto «Prova Vulkan»
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; bash unito/monta.sh motore
+          [ -f motore/lib/winbridge.dylib ] || { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" uscita/*.dmg; cp "$RUNNER_TEMP/dmg/Programmi Windows.app/Contents/Resources/motore/lib/winbridge.dylib" motore/lib/; }
+          bash tools/vulkan/moltenvk.sh m; bash tools/vulkan/pacco.sh motore programmi m unito "Prova giochi HackMate"
+          mkdir -p "$HOME/Desktop"; HML_AUTO=1 bash "Prova giochi HackMate/Prova Vulkan.command"; cat "Prova giochi HackMate/Esito-prova-vulkan.txt"; grep -q '^FINE' "Prova giochi HackMate/Esito-prova-vulkan.txt"; ! grep -i "$(id -un)" "Prova giochi HackMate/Esito-prova-vulkan.txt"; rm "Prova giochi HackMate/Esito-prova-vulkan.txt"
+      - uses: actions/upload-artifact@v4
+        with: { name: Prova-Vulkan, path: "Prova giochi HackMate/", retention-days: 30, compression-level: 0 }
+
+  prove:
+    needs: app
+    strategy: { fail-fast: false, matrix: { gruppo: [vulkan_app, base, steam_app] } }
+    name: app ${{ matrix.gruppo }}
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.APP_REV }}", path: app-sorgenti }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-vulkan, path: programmi }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-windows-vulkan, path: app }
+      - name: SteamSetup.exe dal sito di Valve, e le prove di prova/steam-app
+        if: matrix.gruppo == 'steam_app'
+        run: |
+          for i in 1 2 3; do git fetch -q --depth 1 origin "$STEAM_REV" && break; sleep 10; done; git archive "$STEAM_REV" tools/programmi-windows/prove/steam | tar x -C "$RUNNER_TEMP"
+          bash "$RUNNER_TEMP/tools/programmi-windows/prove/steam/scarica.sh" "$RUNNER_TEMP/steam"
+          { echo "PARTE=vulkan"; echo "STEAM_SETUP=$RUNNER_TEMP/steam/SteamSetup.exe"; echo "STEAM_PROVE=$RUNNER_TEMP/tools/programmi-windows/prove/steam"; echo "ALTRE_PROVE=$PWD/tools/vulkan/steam-vulkan.sh"; } >> "$GITHUB_ENV"
+      - if: matrix.gruppo == 'vulkan_app'
+        run: "{ echo \"VULKAN=$PWD/programmi\"; echo \"ALTRE_PROVE=$PWD/tools/vulkan/app.sh\"; } >> \"$GITHUB_ENV\""
+      - name: Prova
+        run: bash app-sorgenti/tools/programmi-windows/prove/prova.sh ${{ matrix.gruppo }} app/*.dmg programmi/nostri
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 app-sorgenti/tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-app-${{ matrix.gruppo }}", path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 14, if-no-files-found: ignore }
