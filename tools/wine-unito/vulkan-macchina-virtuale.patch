@@ -1,0 +1,45 @@
+Titolo:  vulkan-macchina-virtuale
+Origine: https://github.com/secur-hub/HackMate-Live, tools/wine-unito, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  In un macOS dentro una macchina virtuale la scheda è quella finta di Apple («Apple Paravirtual device»), che non ha gli heap di Metal
+  (risponde 0 a heapBufferSizeAndAlign) né gli argument encoder. MoltenVK 1.4.0 non riesce a chiedere memoria e cade creando i
+  descrittori; dalla 1.4.1 si ferma già creando l'istanza, e siccome win32u la crea per elencare le schede si ferma ogni programma
+  Windows, anche senza Vulkan (misurato con e senza Wine, giro 53012557298). Solo lì (kern.hv_vmm_present) si dice a MoltenVK di farne
+  a meno; chi ha già scritto quelle variabili tiene le sue. Sui computer veri non cambia niente.
+
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -27,6 +27,9 @@
+ #include <dlfcn.h>
+ #include <pthread.h>
+ #include <unistd.h>
++#ifdef __APPLE__
++#include <sys/sysctl.h>
++#endif
+ 
+ #include "ntstatus.h"
+ #include "win32u_private.h"
+@@ -3157,6 +3160,21 @@
+     uint32_t count = 0;
+     VkResult res;
+ 
++#ifdef __APPLE__
++    {
++        /* The paravirtualized Metal device of macOS virtual machines implements neither heaps nor argument encoders,
++         * MoltenVK >= 1.4.1 aborts on the latter as soon as an instance is created. Variables already set are kept. */
++        int vmm = 0;
++        size_t size = sizeof(vmm);
++
++        if (!sysctlbyname( "kern.hv_vmm_present", &vmm, &size, NULL, 0 ) && vmm)
++        {
++            setenv( "MVK_CONFIG_USE_MTLHEAP", "0", 0 );
++            setenv( "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0 );
++        }
++    }
++#endif
++
+ #ifdef SONAME_LIBVULKAN
+     vulkan_handle = dlopen( SONAME_LIBVULKAN, RTLD_NOW );
+     if (!vulkan_handle) ERR( "Failed to load %s\n", SONAME_LIBVULKAN );
