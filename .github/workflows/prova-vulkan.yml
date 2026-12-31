@@ -82,9 +82,9 @@ jobs:
       - name: Il pacchetto «Prova Vulkan»
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1
-          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; bash unito/monta.sh motore
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; cp motore/lib/libMoltenVK.dylib gcenx.dylib; bash unito/monta.sh motore
           [ -f motore/lib/winbridge.dylib ] || { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" uscita/*.dmg; cp "$RUNNER_TEMP/dmg/Programmi Windows.app/Contents/Resources/motore/lib/winbridge.dylib" motore/lib/; }
-          bash tools/vulkan/moltenvk.sh m; bash tools/vulkan/pacco.sh motore programmi m unito "Prova giochi HackMate"
+          bash tools/vulkan/pacco.sh motore programmi gcenx.dylib unito "Prova giochi HackMate"
           mkdir -p "$HOME/Desktop"; HML_AUTO=1 bash "Prova giochi HackMate/Prova Vulkan.command"; cat "Prova giochi HackMate/Esito-prova-vulkan.txt"; grep -q '^FINE' "Prova giochi HackMate/Esito-prova-vulkan.txt"; ! grep -i "$(id -un)" "Prova giochi HackMate/Esito-prova-vulkan.txt"; rm "Prova giochi HackMate/Esito-prova-vulkan.txt"
       - uses: actions/upload-artifact@v4
         with: { name: Prova-Vulkan, path: "Prova giochi HackMate/", retention-days: 30, compression-level: 0 }

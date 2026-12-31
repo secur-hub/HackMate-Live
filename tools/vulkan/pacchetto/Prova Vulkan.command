@@ -53,12 +53,12 @@ giro() { # sigla descrizione
   scrivi ""; scrivi "== MoltenVK $2"; prova "cubo64-$1" 240 "Cubo colorato, programma a 64 bit, MoltenVK $2" cubo 64 "cubo64-$1"
   prova "cubo32-$1" 240 "Cubo colorato, programma a 32 bit, MoltenVK $2" cubo 32 "cubo32-$1"; prova "gioco-$1" 200 "Un gioco vero: vkQuake con LibreQuake, MoltenVK $2" gioco "gioco-$1"; }
 prova avvio 240 "Programma Windows" wine cmd /c ver
-metti moltenvk/motore.dylib; giro motore "del motore"
-metti moltenvk/ultimo.dylib; giro ultimo "1.4.2"; metti moltenvk/motore.dylib
+metti moltenvk/motore.dylib; giro motore "1.4.2"
+metti moltenvk/gcenx.dylib; giro gcenx "1.4.0"; metti moltenvk/motore.dylib
 prova dx12 60 "Che cosa rispondono DirectX 11 e 12" wine dodici64.exe; sed 's/^/      /' "$R/dx12.log" | grep DirectX | pulisci >> "$E"; spegni
 if [ -z "${HML_AUTO:-}" ]; then echo; read -r -p "Hai visto il cubo con le facce colorate? (si/no) " a; read -r -p "Hai visto il gioco, con le immagini giuste? (si/no) " b; scrivi ""; scrivi "VISTO DA CHI PROVA: cubo ${a:-?}, gioco ${b:-?}"; fi
 fps() { LC_ALL=C grep -aoE '[0-9.]+ fps' "$R/$1.txt" 2>/dev/null | tr '\n' ' '; }
-scrivi ""; scrivi "NUMERI (motore | 1.4.2): cubo a 64 bit $(fps cubo64-motore)| $(fps cubo64-ultimo); a 32 bit $(fps cubo32-motore)| $(fps cubo32-ultimo); gioco $(fps gioco-motore)| $(fps gioco-ultimo)"
+scrivi ""; scrivi "NUMERI (1.4.2 | 1.4.0): cubo a 64 bit $(fps cubo64-motore)| $(fps cubo64-gcenx); a 32 bit $(fps cubo32-motore)| $(fps cubo32-gcenx); gioco $(fps gioco-motore)| $(fps gioco-gcenx)"
 scrivi "riuscite:$si"; scrivi "non riuscite:${no:- nessuna}"; scrivi "FINE"; salva; [ -n "${HML_AUTO:-}" ] || open -e "$E" 2>/dev/null
 fine "L'esito è nel file Esito-prova-vulkan.txt, sulla Scrivania e accanto a questo programma: manda quello.
 Per togliere tutto basta buttare nel Cestino la cartella HackMate-Giochi dalla tua cartella Inizio."

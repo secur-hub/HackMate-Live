@@ -13,8 +13,7 @@ esito() { if [ "$1" = 0 ]; then echo "ok  $N $2"; else echo "NO  $N $2"; e=1; fi
 righe() { LC_ALL=C grep -aE 'err:|Assert|assert|mvk-error|SPIR|Metal' "$1" | sed -E 's/0x[0-9a-fA-F]+/0x/g; s/^[0-9a-f]{4}://' | cut -c1-220 | sort | uniq -c | sort -rn | head -"${2:-8}"; }
 echo "== $N, scheda di MoltenVK: $(cat "$M/lib/wine/x86_64-unix/vulkan/icd.d/MoltenVK_icd.json" 2>/dev/null | tr -d ' \n')"
 if [ -n "${SOLO_CONTROLLO:-}" ]; then for b in 64 32; do W 90 "$P/prova-vulkan$b.exe" "Z:$R/$N-$b.txt" -solo-scheda > /dev/null 2>&1 < /dev/null; cat "$R/$N-$b.txt"; W 60 "$P/dodici$b.exe" 2> /dev/null | tr -d '\r'; done; spegni; exit 0; fi
-W 90 "$P/prova-vulkan64.exe" "Z:$R/$N-prima.txt" -solo-scheda > /dev/null 2> "$R/$N-prima.log" < /dev/null; u=$?; [ $u = 0 ] || { cat "$R/$N-prima.txt"; righe "$R/$N-prima.log"; esito 1 "Vulkan non risponde (uscita $u): il resto non si prova"; spegni
-    for w in "" "$M/lib/winbridge.dylib"; do echo "-- lldb${w:+, con winbridge}"; CROLLO="$M/bin/wine $P/prova-vulkan64.exe Z:$R/$N-lldb.txt -solo-scheda" CROLLO_INSERISCI=$w entro 240 lldb -b -o "command script import $q/crollo.py" < /dev/null > "$R/$N-lldb${w:+-winbridge}.txt" 2>&1; grep -v 'VK_' "$R/$N-lldb${w:+-winbridge}.txt" | cut -c1-200 | head -150; spegni; done; exit 1; }
+W 90 "$P/prova-vulkan64.exe" "Z:$R/$N-prima.txt" -solo-scheda > /dev/null 2> "$R/$N-prima.log" < /dev/null; u=$?; [ $u = 0 ] || { cat "$R/$N-prima.txt"; righe "$R/$N-prima.log"; esito 1 "Vulkan non risponde (uscita $u): il resto non si prova"; spegni; exit 1; }
 for b in 64 32; do
     for g in $(seq "${5:-1}"); do
         echo "-- prova-vulkan, $b bit, giro $g"; T="$R/$N-$b-$g.txt"; rm -f "$T"
