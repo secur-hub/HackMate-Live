@@ -86,7 +86,7 @@ contatori di copertura (`inc qword [rip+…]` dappertutto, segmento `__LLVM_COV`
 - Testi del driver: «[AGDC] AGDC not registered. Unmanaged display», «Link training failed - notifying AGDC to take display
   offline», «Too many link integrity failures - notifying AGDC to take display offline», e due proprietà che il driver legge da
   solo: `AAPL0%d,no-hotplug-interrupt` e `AAPL0%d,no-hotplug-support` (per framebuffer).
-- `getPlatformID`: i byte di chiavetta-intel.sh ci sono una volta. Spazio libero in fondo a `__TEXT` (dopo `__eh_frame`): 3504 byte.
+- `getPlatformID`: i byte di chiavetta-intel.sh ci sono una volta.
 
 ## Le varianti (tools/ricerca-igpu/a53/fb-nuc.py), spente di base
 
@@ -107,3 +107,87 @@ Nessuna cambia la chiavetta, la live o il corredo: sono byte da cambiare nella c
   scrittura sul posto. Fuori dal repository ho anche eseguito il codice cambiato con un emulatore x86: con `online` la funzione
   finta risponde 1 per 0, 1 e 2, con la pila a posto.
 
+## Prove nel simulatore (prova-desktop-a34 → prova-base-nuova, ramo `prova/a53`)
+
+Come F41/F41d: chiavetta 1.13 (`52591911176`, copia 0.1.5 `52402174656`), voce del corredo del NUC8 BE, simulatore cfl-gt2
+(8086:3EA9 presentata come 3E9B) con la VBT vera del NUC8, monitor HDMI dietro l'LSPCON a 1600x900, HDA con ALC233 e codec
+HDMI, Metal, attesa corretta, 4 processori. `-tex-predefinito` = l'adattatore Metal della 1.14 (regole accese di base, quello
+di `prova/f41d-chiavetta` `c1d756e`) e il programma delle texture; `-modo` = 20 cambi di risoluzione (1600x900 ↔ 1344x756),
+ognuno seguito dal pannello Suono; poi audio (afplay, say), pannelli Monitor, Sfondo, Salvaschermo e Suono, Meteo.
+`-hotplug` = il monitor si stacca per 5 s ogni 45 s (76 volte), con Suono ripetuto. Telegram non c'è nel simulatore.
+
+| Parte | Job | Varianti nel disco | WindowServer | Schermo, Metal, audio, Meteo |
+| --- | --- | --- | --- | --- |
+| `nucfb` (analisi) | 164090645363, 164108444668 | — | — | firme e prova delle varianti in memoria sulla collezione vera |
+| `suono-tex-predefinito-1600-modo-xp3ea50009` | 164090777227 | p3ea50009 | mai caduto (0 rapporti dopo 20 cambi di modo e Suono) | immagine HDMI, 5924 immagini composte, Metal 3, Meteo acceso, audio analogico registrato |
+| `suono-tex-predefinito-1600-modo-xonline` | 164108444550 | online | mai caduto | 7531 immagini, Metal 3, Meteo acceso, «Online: Yes», un solo monitor |
+| `suono-tex-predefinito-1600-modo-xonline.p3ea50009` | 164108444648 | online,p3ea50009 | mai caduto | 7911 immagini, Metal 3, Meteo acceso |
+| `suono-tex-predefinito-1600-modo-xp3ea50004` | 164144214105 | p3ea50004 | mai caduto | 7613 immagini, Metal 3, Meteo acceso |
+| `suono-tex-predefinito-1600-modo-xkit` | 164144343826 | online, messa con `prova-nuc.sh` | mai caduto | il kit dalla live sulla partizione EFI vera del disco: stato «nessuna» → `online,p3ea50009` (copia `xkc.bin.apple` sulla chiavetta) → `togli` → «nessuna» → `online`; poi macOS parte, 6381 immagini, Meteo acceso |
+| `suono-1600-hotplug-xonline` | 164108444703 | online | mai caduto con 76 distacchi del monitor | lo schermo torna a ogni riattacco (2199 immagini, come F41 senza varianti: 2172); una volta «Link training failed - notifying AGDC to take display offline» (monitor staccato ma tenuto «acceso») |
+
+In tutte: «[AGDC] AGDC not registered. Unmanaged display» nel registro del kernel (copia 0.1.5), un solo monitor per
+macOS (nessuno schermo fantasma con `online`), gli stessi rapporti d'arresto non grafici della prova finale di F41d senza
+varianti (`163800959187`: iconservicesagent, WeatherIntents; qui anche dock.extra, e i casi del programma delle texture
+che cadono apposta), nessun rapporto di WindowServer, nessun panic. Il crash del NUC non si riproduce, con e senza
+varianti: nel simulatore non c'è il caso che lo provoca.
+
+## Che cosa consiglio di far provare sul NUC vero (più avanti, dal proprietario)
+
+1. **Prima `online`** (force-online). È la sola opzione delle configurazioni dei NUC8 che sotto Anathema manca davvero e che
+   tocca proprio il punto dell'ipotesi di F41b: se il driver vede per un attimo l'uscita «spenta» (HPD basso) o «convertitore
+   senza monitor» (l'LSPCON che dice 0 monitor a valle mentre il monitor rinegozia), macOS toglie e rimette lo schermo; per
+   l'utente non si vede niente se il modo non cambia, ma Core Animation ricrea il suo display e il filtro colore può usare
+   quello vecchio. Con `online` il driver risponde sempre «acceso» e lo schermo non viene tolto. Nel simulatore non rompe
+   niente (vedi la tabella), nemmeno con il monitor staccato davvero 76 volte.
+2. Se WindowServer cade ancora: **`online,p3ea50009`**, cioè la configurazione di Lorys89 tradotta per Anathema (AGDC è già
+   spento da sé). Provata anche questa nel simulatore. In alternativa solo `p3ea50009` o `p3ea50004`, per capire.
+3. Come capire se è andata: aprire Impostazioni → Suono 5 volte di fila (prima cadeva 4 volte su 5) e aprire Telegram; poi
+   cercare in /Library/Logs/DiagnosticReports nuovi `WindowServer-*.ips`. Il registro del driver (se il registro unificato
+   funziona) scrive ancora il valore vero di getDisplayStatus: righe di `getDisplayStatus` con 0 o 2 sul NUC confermerebbero
+   la pista.
+
+**Come si applica** (dalla live, F9 → shell, che è già root; il NUC con la chiavetta completa inserita):
+
+    curl -fsSLO https://raw.githubusercontent.com/secur-hub/HackMate-Live/prova/a53/tools/ricerca-igpu/a53/prova-nuc.sh
+    curl -fsSLO https://raw.githubusercontent.com/secur-hub/HackMate-Live/prova/a53/tools/ricerca-igpu/a53/fb-nuc.py
+    sh prova-nuc.sh stato                  # deve dire «Adesso: nessuna»
+    sh prova-nuc.sh online                 # poi riavviare macOS
+    sh prova-nuc.sh online,p3ea50009       # seconda prova, se serve
+
+(oppure i due file copiati su una chiavetta qualsiasi). Lo script trova da solo la partizione EFI del macOS installato da
+HackMate (`\anathema\xkc.bin` e `hackmate-installato.json`; se ce n'è più di una chiede quale), la prima volta salva la
+collezione com'era su HML-MACOS27/`hackmate-nuc/xkc.bin.apple`, cambia solo i byte della variante e rilegge il file. Se i byte
+non sono quelli attesi non scrive niente. La parte `-xkit` della prova fa esattamente questi comandi sulla partizione EFI
+del disco del simulatore (job 164144343826, run 53012121747), e dopo macOS parte e passa tutte le prove.
+
+**Come si torna indietro:** `sh prova-nuc.sh togli` (rimette i byte di Apple, uguali a prima); in ogni caso c'è la copia
+`xkc.bin.apple` sulla chiavetta. Reinstallare macOS con la guida riscrive la collezione (la variante sparisce). F9 «attesa»
+e F9 «processori» non la toccano (cambiano altri byte o altri file).
+
+**Rischi:**
+- `online` vale per tutte le uscite: se si stacca davvero il monitor, macOS lo crede ancora acceso (schermo nero ma
+  finestre «lì»); riattaccandolo l'immagine torna (simulatore, 76 volte). Con un secondo monitor sulla USB-C non provato.
+- Lo spegnimento dello schermo per inattività con HDMI/LSPCON nel simulatore dava già un panic senza varianti (F41e,
+  probabilmente un limite del simulatore): con `online` non provato in questa sede.
+- `p3ea5000x` permette il link training veloce (manca `FBAvoidFastLinkTraining`) e abilita il 5K: sul monitor vero può
+  cambiare il modo scelto o dare un primo collegamento più lento; si toglie con `togli`.
+- La scheda del disco (`hackmate-installato.json`) ha ancora l'impronta della collezione di prima: la vedrà come cambiata
+  (oggi è solo informativa). Non tocca il caricatore né il volume di macOS.
+- Valido solo per il driver CFL di Tahoe 25G342 (le chiavette 1.13 e 1.14): con un altro driver le firme non si trovano e non
+  si scrive niente.
+
+## Cosa resta e proposte
+
+- **Riprodurre nel simulatore il caso più probabile** (per D, `tools/simulatore-igpu`): non il distacco lungo già provato, ma
+  un «impulso corto» (IRQ_HPD) con il DPCD 0x200 (SINK_COUNT) a 0 per 1-2 s e l'HPD alto, come fa un LSPCON in PCON quando il
+  monitor HDMI abbassa e rialza il suo HPD (rinegoziazione, standby, cambio d'ingresso). È il ramo di getDisplayStatus che
+  risponde 2 («convertitore senza monitor») e che `online` copre; nessuna prova finora lo esercita.
+- **Proprietà che il driver di Apple legge da solo** (testi del driver): `AAPL0%d,no-hotplug-interrupt` e
+  `AAPL0%d,no-hotplug-support` per framebuffer. HMLGraficaIntel potrebbe metterle sul dispositivo PCI come già fa con
+  `AAPL,ig-platform-id` (`hml-ig-platform-id`), ma cambiarlo vuol dire rifare il corredo della chiavetta: da valutare solo se
+  `online` non basta (effetto non provato).
+- Se `online` risolve sul NUC vero: metterlo nella live come scelta automatica per i NUC8 BE (per esempio un
+  `HML_FB_ONLINE=1` in chiavetta-intel.sh con gli stessi tre byte, e la voce del corredo), oppure come le correzioni già
+  scritte sul disco (attesa_grafica.py).
+- Non fatto: Telegram nel simulatore; prova sul ferro (non si contatta nessuno).
