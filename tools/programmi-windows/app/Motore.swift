@@ -153,7 +153,7 @@ final class Motore {
         } else if !sano {
             throw Guaio(titolo: "«\(ambiente.nome)» va riparato", consiglio: "Qualche file di Windows è rovinato, forse per uno spegnimento improvviso. Premi «Ripara»: programmi e documenti restano.", riparabile: true)
         } else if archivioStato.leggi().motore != Self.versione {
-            // app aggiornata: il servizio di Office tiene acceso Wine anche a programmi chiusi, e all'utente non si può chiedere di chiudere quello che non vede
+            // app aggiornata: un servizio, come quello di Office, tiene acceso Wine anche a programmi chiusi, e all'utente non si può chiedere di chiudere quello che non vede
             if acceso { let p = tuttiProcessi(); if finestre(di: p).isEmpty, soloServizi(p.map(programmaDi)) { passo("Preparo «\(ambiente.nome)» per la versione nuova…"); diario("spengo i servizi di \(ambiente.rawValue): \(chiudi(forza: false) ? "spenti" : "ancora accesi")") } }
             try stessoMotore()
             for _ in 0..<40 where acceso { usleep(200_000) }   // dopo l'ultimo programma Wine resta acceso ancora qualche secondo
