@@ -3,13 +3,15 @@
 set -u; P=$(cd "$1" && pwd); mkdir -p "$2"; R=$(cd "$2" && pwd); export WINEPREFIX="$PWD/pfx" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='; e=0
 entro() { timeout -k 5 "$@"; }
 wineboot -i > /dev/null 2>&1; wineserver -w
-for b in 64 32; do
+[ -z "${SOLO_QUAKE:-}" ] && for b in 64 32; do
     echo "== $b bit"; entro 300 wine "$P/prova-vulkan$b.exe" "Z:$R/prova-vulkan$b.txt" > /dev/null 2> "$R/prova-vulkan$b.log"; r=$?; cat "$R/prova-vulkan$b.txt"; [ $r = 0 ] || { echo "uscita $r"; e=1; }
     entro 90 wine "$P/vulkaninfo$b.exe" -o "Z:$R/vulkaninfo$b.txt" > "$R/vulkaninfo$b.log" 2>&1; r=$?; echo "vulkaninfo $b: uscita $r, $(wc -l < "$R/vulkaninfo$b.txt") righe, $(grep -cE '^\s*VK_[A-Z]+_' "$R/vulkaninfo$b.txt") estensioni, $(grep -m1 -oE 'driverInfo .*' "$R/vulkaninfo$b.txt")"; [ $r = 0 ] || { tail -5 "$R/vulkaninfo$b.txt"; e=1; }
     entro 90 wine "$P/vkcube$b.exe" --c 200 --suppress_popups > "$R/vkcube$b.txt" 2>&1; r=$?; echo "vkcube $b, 200 fotogrammi: uscita $r"; [ $r = 0 ] || { head -5 "$R/vkcube$b.txt"; e=1; }
 done
 for b in 64 32; do entro 60 wine "$P/dodici$b.exe" 2> /dev/null; done
-echo "== vkQuake con LibreQuake"; cd "$P/vkquake" || exit 1; i=0; f=""; t=$(date +%s); U="$WINEPREFIX/drive_c/users"
-WINEDEBUG=err+all,fixme-all entro 330 wine vkQuake.exe -condebug -window -width 640 -height 480 +vid_vsync 0 +timedemo demo1 > "$R/vkquake.txt" 2>&1 &
-until [ -n "$f" ] || [ $i -ge 300 ]; do sleep 5; i=$((i + 5)); f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1); case $i in 20|60|120) xwd -root -silent | convert xwd:- "$R/vkquake-$i.png"; echo "$i s: colori diversi $(identify -format %k "$R/vkquake-$i.png")" ;; esac; done
-[ -n "$f" ]; r=$?; echo "vkQuake: ${f:-non finisce} ($(($(date +%s) - t)) s, uscita $r)"; [ $r = 0 ] || e=1; find "$U" -name qconsole.log -exec head -45 {} \; ; wineserver -k; wait; grep -v 'trace:' "$R/vkquake.txt" | head -20; exit $e
+echo "== vkQuake con LibreQuake"; cd "$P/vkquake" || exit 1; i=0; f=""; t=$(date +%s); U="$WINEPREFIX/drive_c/users"; openbox > /dev/null 2>&1 &
+sleep 2; WINEDEBUG=err+all,fixme-all entro 330 wine vkQuake.exe -condebug -nosound -window -width 640 -height 480 +vid_vsync 0 +timedemo demo1 > "$R/vkquake.txt" 2>&1 &
+until [ -n "$f" ] || [ $i -ge 300 ]; do sleep 5; i=$((i + 5)); f=$(find "$U" -name qconsole.log -exec cat {} + | tr -d '\r' | grep -aE 'frames .*seconds .*fps' | tail -1)
+    case $i in 20|60|120|200) xwd -root -silent | convert xwd:- "$R/vkquake-$i.png"; echo "$i s: colori diversi $(identify -format %k "$R/vkquake-$i.png"), processore $(ps -eo pcpu,args | grep '[v]kQuake.exe' | sort -rn | head -1 | cut -c1-6)"; xdotool search --name -- . getwindowname 2>/dev/null | sort | uniq -c | head -5; xdotool mousemove 400 300 click 1 ;; esac; done
+[ -n "$f" ] || { pid=$(pgrep -f 'vkQuake.exe' | tail -1); sudo gdb -batch -p "$pid" -ex 'thread apply all bt 12' > "$R/fili.txt" 2>&1; }
+[ -n "$f" ]; r=$?; echo "vkQuake: ${f:-non finisce} ($(($(date +%s) - t)) s, uscita $r)"; [ $r = 0 ] || e=1; find "$U" -name qconsole.log -exec cat {} \; | sed -n '1,6p;45,120p'; wineserver -k; wait; grep -v 'trace:' "$R/vkquake.txt" | head -20; exit $e
