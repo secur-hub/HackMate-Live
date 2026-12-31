@@ -130,7 +130,7 @@ else REGDIR="$AMB/hackmate-componenti"; fi
 mkdir -p "$CACHE" "$REGDIR" || { echo "ERRORE 1 - non riesco a creare $CACHE o $REGDIR"; exit 1; }
 REG="$REGDIR/$(date +%Y%m%d-%H%M%S)-000 Componenti $(echo "${CHIESTI[*]}" | tr -c 'A-Za-z0-9_.\n-' ' ' | cut -c1-60).log"
 echo "REGISTRO $REG"
-{ echo "Componenti per $AMB: ${DA_FARE[*]}"; echo "catalogo: $CATALOGO"; date; } >> "$REG"
+{ echo "Componenti per $AMB: ${DA_FARE[*]}"; echo "catalogo: $CATALOGO"; date; echo "bash $BASH_VERSION, file aperti al massimo $(ulimit -n)"; } >> "$REG"
 
 # --- scaricare e controllare
 scarica() { # id nome url sha dim -> percorso nella cache, o esce
@@ -225,6 +225,19 @@ somiglia() { # nome modello (senza badare a maiuscole)
 }
 # i nomi dentro un pacchetto (.cab, .exe che contiene un .cab, .zip)
 nomi_in() { bsdtar -tf "$1" 2>> "$REG" || tar -tf "$1" 2>> "$REG"; }
+# i nomi (uno per riga, dallo stdin) che somigliano a uno dei modelli dati (uno per riga negli argomenti), senza badare alle
+# maiuscole, come somiglia. Un solo awk per tutto l'elenco: con un ciclo di bash (tr e <( ) per ogni nome) le migliaia di
+# nomi di Windows XP SP3 facevano finire bash 3.2 di macOS in «Abort trap: 6» (vb6run, run 52788131035)
+filtra() {
+  MODELLI="$(printf '%s\n' "$@")" awk 'BEGIN { n = split(ENVIRON["MODELLI"], m, "\n"); k = 0
+      for (i = 1; i <= n; i++) { if (m[i] == "") continue; r = tolower(m[i]); gsub(/[.+^${}()|\\]/, "\\\\&", r); gsub(/\*/, ".*", r); gsub(/\?/, ".", r); re[++k] = "^" r "$" } }
+    { x = tolower($0); for (i = 1; i <= k; i++) if (x ~ re[i]) { print; next } }'
+}
+nomi_scelti() { # pacchetto modelli -> i nomi dentro il pacchetto che somigliano ai modelli; quanti nel registro
+  local t="$TMPW/nomi-$RANDOM.txt"; nomi_in "$1" > "$t"
+  filtra "$2" < "$t" > "$t.scelti"; echo "nomi in $(basename "$1"): $(wc -l < "$t" | tr -d ' '), scelti: $(wc -l < "$t.scelti" | tr -d ' ')" >> "$REG"
+  cat "$t.scelti"; rm -f "$t" "$t.scelti"
+}
 estrai() { # pacchetto destinazione nome...
   local p=$1 d=$2 c; shift 2; mkdir -p "$d"
   bsdtar -xf "$p" -C "$d" "$@" >> "$REG" 2>&1 && return 0
@@ -330,16 +343,13 @@ passo() { # id riga
       tmp="$TMPW/cab-$RANDOM"; mkdir -p "$tmp"
       local cabs=() voluti=() pat
       pat=$(opzione "$r" cab)
-      while IFS= read -r x; do [ -n "$x" ] && somiglia "$x" "$pat" && cabs+=("$x"); done <<< "$(nomi_in "$f")"
+      while IFS= read -r x; do [ -n "$x" ] && cabs+=("$x"); done <<< "$(nomi_scelti "$f" "$pat")"
       [ ${#cabs[@]} -gt 0 ] || { echo "nessun $pat dentro $f" >> "$REG"; return 1; }
       estrai "$f" "$tmp" "${cabs[@]}" || return 1
       n=0
       for x in "${cabs[@]}"; do
         voluti=()
-        while IFS= read -r m; do
-          [ -n "$m" ] || continue
-          while IFS= read -r pat; do somiglia "$m" "$pat" && { voluti+=("$m"); break; }; done < <(elenco "$(opzione "$r" membri)")
-        done <<< "$(nomi_in "$tmp/$x")"
+        while IFS= read -r m; do [ -n "$m" ] && voluti+=("$m"); done <<< "$(nomi_scelti "$tmp/$x" "$(elenco "$(opzione "$r" membri)")")"
         [ ${#voluti[@]} -gt 0 ] || continue
         estrai "$tmp/$x" "$tmp/fuori" "${voluti[@]}" || return 1
         for m in "${voluti[@]}"; do cp -f "$tmp/fuori/$m" "$dir/$(minuscolo "$(basename "$m")")" || return 1; n=$((n + 1)); done
@@ -352,10 +362,7 @@ passo() { # id riga
     estrai_tmp)
       f=$(percorso_file "$id" "$(opzione "$r" file)")
       local voluti=() pat
-      while IFS= read -r x; do
-        [ -n "$x" ] || continue
-        while IFS= read -r pat; do somiglia "$x" "$pat" && { voluti+=("$x"); break; }; done < <(elenco "$(opzione "$r" membri)")
-      done <<< "$(nomi_in "$f")"
+      while IFS= read -r x; do [ -n "$x" ] && voluti+=("$x"); done <<< "$(nomi_scelti "$f" "$(elenco "$(opzione "$r" membri)")")"
       if [ ${#voluti[@]} -gt 0 ]; then estrai "$f" "$TMPW" "${voluti[@]}" || return 1
       else apri "$f" "$TMPW/sfx" || return 1; cp -R "$TMPW/sfx/." "$TMPW/"; fi
       # i nomi voluti, anche se dentro c'erano con le maiuscole
@@ -371,7 +378,7 @@ passo() { # id riga
     caratteri)
       f=$(percorso_file "$id" "$(opzione "$r" file)"); tmp="$TMPW/c-$RANDOM"; dir="$AMB/drive_c/windows/Fonts"; mkdir -p "$dir"
       local voluti=()
-      while IFS= read -r x; do [ -n "$x" ] && somiglia "$x" '*.tt[fc]' && voluti+=("$x"); done <<< "$(nomi_in "$f")"
+      while IFS= read -r x; do [ -n "$x" ] && voluti+=("$x"); done <<< "$(nomi_scelti "$f" '*.tt[fc]')"
       [ ${#voluti[@]} -gt 0 ] && estrai "$f" "$tmp" "${voluti[@]}" || return 1
       for x in "${voluti[@]}"; do cp -f "$tmp/$x" "$dir/$(minuscolo "$(basename "$x")")" || return 1; done
       { echo '[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\Fonts]'

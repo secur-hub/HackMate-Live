@@ -10,7 +10,7 @@ printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nex
 openssl req -x509 -newkey rsa:2048 -nodes -days 5 -sha256 -config ca.cnf -extensions ca -keyout ca.key -out ca.pem 2>/dev/null; openssl x509 -in ca.pem -outform DER -out ca.der
 openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr 2>/dev/null; openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 5 -sha256 -extfile server.ext -out server.pem 2>/dev/null
 openssl pkcs12 -export -in server.pem -inkey server.key -certfile ca.pem -name server -passout "pass:$K" -out server.p12
-nohup java -Dgreenmail.smtps.hostname=127.0.0.1 -Dgreenmail.smtps.port=3465 -Dgreenmail.imaps.hostname=127.0.0.1 -Dgreenmail.imaps.port=3993 "-Dgreenmail.users=prova:$P@hackmate.test" \
+nohup java -Dgreenmail.verbose -Dgreenmail.smtps.hostname=127.0.0.1 -Dgreenmail.smtps.port=3465 -Dgreenmail.imaps.hostname=127.0.0.1 -Dgreenmail.imaps.port=3993 "-Dgreenmail.users=prova:$P@hackmate.test" \
   "-Dgreenmail.tls.keystore.file=$PWD/server.p12" "-Dgreenmail.tls.keystore.password=$K" -jar greenmail.jar > server.log 2>&1 &
 for _ in $(seq 60); do nc -z 127.0.0.1 3993 && nc -z 127.0.0.1 3465 && break; sleep 1; done
 printf 'user = "prova:%s"\ncacert = "%s/ca.pem"\n' "$P" "$PWD" > curl.txt

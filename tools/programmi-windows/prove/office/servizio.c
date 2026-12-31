@@ -1,5 +1,6 @@
 // Il finto OfficeClickToRun.exe delle prove: un servizio che resta acceso, come quello vero, e la rimozione di tutto il finto Office.
-//   /installa crea e avvia il servizio;  /service è il servizio;  qualunque altra riga con «productstoremove» toglie i programmi.
+//   /installa crea e avvia il servizio;  /service è il servizio;  /resta aspetta e basta, senza finestre: tiene acceso Wine;
+//   qualunque altra riga con «productstoremove» toglie i programmi.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -18,6 +19,7 @@ static void WINAPI lavora(DWORD n, WCHAR **v) {
 int WINAPI wWinMain(HINSTANCE h, HINSTANCE x, PWSTR riga, int come) {
     (void)h; (void)x; (void)come; SC_HANDLE m, s; SERVICE_STATUS t;
     if (wcsstr(riga, L"/service")) { SERVICE_TABLE_ENTRYW e[] = { { NOME, lavora }, { NULL, NULL } }; return !StartServiceCtrlDispatcherW(e); }
+    if (wcsstr(riga, L"/resta")) for (;;) Sleep(1000);
     if (!(m = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS))) return 2;
     if (wcsstr(riga, L"/installa")) {
         WCHAR f[MAX_PATH], c[MAX_PATH + 20]; GetModuleFileNameW(NULL, f, MAX_PATH); _snwprintf(c, MAX_PATH + 20, L"\"%ls\" /service", f);
