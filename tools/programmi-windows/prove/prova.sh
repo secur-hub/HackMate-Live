@@ -108,7 +108,8 @@ robusta() {
   sessione "un installatore che lascia accesi dei programmi senza finestre"
   spegni; prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Residua.exe" Programmi "Prova Residua" 200; prova "l'app dice che cosa è rimasto acceso, senza quelli di Windows" dopo "Installa Prova Residua.exe ha lasciato acceso: vicino orologio.exe\$"
   prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"
-  chiudi_app; sleep 40; prova "il registro con il programma nuovo non è ancora fra le copie" test -z "$(copie_con 'Prova Residua')"; prova "il programma si apre" apri "Prova Residua" ff00ff; prova "e aprendolo si fa la copia, anche con Wine sempre acceso" test -n "$(copie_con 'Prova Residua')"; spegni
+  chiudi_app; sleep 40; mv "$B/Copie del registro/Programmi" "$T/copie-di-prima"     # come se l'app si fosse chiusa prima di farle: a volte ce n'è già una, fatta mezzo minuto dopo l'installazione di prima
+  prova "il registro con il programma nuovo non è ancora fra le copie" test -z "$(copie_con 'Prova Residua')"; prova "il programma si apre" apri "Prova Residua" ff00ff; prova "e aprendolo si fa la copia, anche con Wine sempre acceso" test -n "$(copie_con 'Prova Residua')"; spegni
   sessione "percorsi difficili"; : > "$P/risposte.txt"
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
