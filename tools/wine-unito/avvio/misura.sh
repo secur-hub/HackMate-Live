@@ -59,7 +59,10 @@ done
 
 if [ "${RIPOSO:-0}" = 1 ]; then
     echo "== Wine a riposo (variante $B)"; cp -cRp "$L/pfx-$B" "$L/pfx-riposo"
-    bash "$qui/riposo.sh" "$(get DIR $B)" "$L/pfx-riposo" "$R/riposo"; rm -rf "$L/pfx-riposo"
+    bash "$qui/riposo.sh" "$(get DIR $B)" "$L/pfx-riposo" "$R/riposo"
+    # e con il primo programma aperto e fermo (nel prefisso copiato il percorso è lo stesso)
+    p0=${PROG[0]}; [ -z "$(get EXE $p0)" ] || bash "$qui/riposo.sh" "$(get DIR $B)" "$L/pfx-riposo" "$R/riposo-$p0" "C:\\$(get EXE $p0 | sed 's#^drive_c/##' | tr / '\\\\')"
+    rm -rf "$L/pfx-riposo"
 fi
 
 # Un avvio: stampa i secondi fino alla prima finestra (o NIENTE) e lascia il programma acceso
