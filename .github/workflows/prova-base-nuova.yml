@@ -53,6 +53,9 @@
 #            di risoluzione avanti e indietro 20 volte, ogni volta Suono), -hotplug (il monitor si stacca
 #            per 5 s ogni 45 s dal settimo minuto, mentre si riapre Suono per una ventina di minuti), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
 #            dopo suono (HD 530 come il PC fisso con la 1.12, al posto del NUC8). Rapporti d'arresto solo in testo
+#            -hdmi (F44b, prima di -vecchio): tools/aiuto-remoto/nuc-audio-hdmi.sh dalla «live» sulla partizione EFI vera
+#            (stato, spegni, accendi), poi dentro macOS come con sudo: spegni, riaccensione, uscite senza HDMI, accendi,
+#            riaccensione, uscite come prima (hdmi.sh)
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -91,8 +94,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-hotplug|-dormi|-modo][-xVARIANTI A53][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture", "nucfb") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-hotplug|-dormi|-modo)?(-x[a-z0-9.]+)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-hotplug|-dormi|-modo][-xVARIANTI A53][-hdmi][-vecchio]
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture", "nucfb") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-hotplug|-dormi|-modo)?(-x[a-z0-9.]+)?(-hdmi)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -473,6 +476,13 @@ jobs:
               echo "ESITO varianti del driver nella collezione: $(sudo python3 -I tools/ricerca-igpu/a53/fb-nuc.py immagine stato "$D@@20480")" | tee -a /work/prova.txt
               sudo python3 -I tools/ricerca-igpu/a53/fb-nuc.py immagine stato "$D@@20480" | grep -qx "$v"
             fi
+            if [[ $PARTE = *-hdmi* ]]; then      # F44b: nuc-audio-hdmi.sh come lo lancia chi aiuta dalla live (root), sulla partizione EFI vera del disco
+              E=$(sudo losetup --find --show -o 20480 /work/mac.raw); sudo udevadm settle || true; lsblk -lnpo NAME,FSTYPE "$E"
+              for c in stato spegni stato accendi stato; do echo "== sh nuc-audio-hdmi.sh $c"; sudo sh tools/aiuto-remoto/nuc-audio-hdmi.sh $c 2>&1 | tail -6; done | tee /work/hdmi-live.txt
+              sync; sudo blockdev --flushbufs "$E"; sudo losetup -d "$E"; sudo blockdev --flushbufs "$D"
+              [ "$(grep -c '^Fatto' /work/hdmi-live.txt)" = 2 ] && [ "$(grep '^Adesso' /work/hdmi-live.txt | tr '\n' ' ')" = "Adesso l'audio HDMI è acceso. Adesso l'audio HDMI è spento. Adesso l'audio HDMI è acceso. " ] \
+                && echo "ESITO audio HDMI dalla live: stato, spegni, accendi SI" | tee -a /work/prova.txt || { echo "::error::audio HDMI dalla live"; exit 1; }
+            fi
             if [[ $PARTE = *-iahdaoff* ]]; then x=$(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr -d '\r\n'); printf '%s -iahdaoff' "$x" > /work/xargs.txt
               sudo env MTOOLS_SKIP_CHECK=1 mcopy -o -i "$D@@20480" /work/xargs.txt ::/anathema/xargs.txt; fi
             echo "ESITO argomenti di avvio: $(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr ' ' '\n' | grep -E '^(-iahda|cpus=|anx|-v$)' | grep -v psk | sed 's/^anxwifi_ssid=.*/anxwifi_ssid=presente/' | tr '\n' ' ')" | tee -a /work/prova.txt
@@ -553,6 +563,16 @@ jobs:
                 $([ -f $X/metal-texture ] && echo put /usr/local/hackmate/metal-texture --from $X/metal-texture --mode 644 --owner 0:0) | tail -3
               rm -rf $X' "$D"
             echo "ESITO texture: programma e adattatore nel disco, «$m»" | tee -a /work/prova.txt
+          fi
+          if [[ $PARTE = *-hdmi* ]]; then      # F44b: lo script dell'aiuto a distanza e le fasi dentro macOS (hdmi.sh, letto da prova.sh)
+            X=$A/work/f44b; sudo mkdir -p "$X"; sudo cp tools/aiuto-remoto/nuc-audio-hdmi.sh $B/hdmi.sh "$X/"
+            sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+              set -e; AM="/work/metal/anathema-media apfs-edit"; X=/work/f44b; dove=
+              for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+              [ -n "$dove" ]; $AM "$dove" --volume M27 put /usr/local/hml-b85/nuc-audio-hdmi.sh --from $X/nuc-audio-hdmi.sh --mode 644 --owner 0:0 \
+                put /usr/local/hml-b85/hdmi.sh --from $X/hdmi.sh --mode 644 --owner 0:0 | tail -3
+              rm -rf $X' "$D"
+            echo "ESITO audio HDMI: script e fasi nel disco, impronta $(sha256sum < tools/aiuto-remoto/nuc-audio-hdmi.sh | cut -c1-64)" | tee -a /work/prova.txt
           fi
           printf '%s' "$PW" > /work/parola
           [[ $PARTE != calda* ]] || sudo cat "$A/work/m27/credentials/password" | tr -d '\n' > /work/parola      # per sbloccare lo schermo: quella della copia, mai nei registri
@@ -730,7 +750,7 @@ jobs:
           suono*)
             rustup target add x86_64-unknown-uefi >/dev/null; (cd sim/tools/simulatore-igpu/gop && cargo build -q --release)
             python3 -I sim/tools/simulatore-igpu/crea-rom.py sim/tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi hml-gop.rom 8086 "$([[ $PARTE = suono-skl* ]] && echo 1912 || echo 3EA9)"
-            if [[ $PARTE = *-mac* ]]; then      # F41d -mac: macOS si spegne dopo ogni fase e qui si riaccende da freddo (un QEMU nuovo)
+            if [[ $PARTE = *-mac* || $PARTE = *-hdmi* ]]; then      # F41d -mac, F44b -hdmi: macOS si spegne dopo ogni fase e qui si riaccende da freddo (un QEMU nuovo)
               for i in 1 2 3 4 5; do r=0; avvia suono 40 4 || r=1
                 if grep -aq 'HMLBN RIACCENDIMI' serial-suono.log && ! grep -aq 'HMLBN CHIUSO' serial-suono.log; then mv serial-suono.log serial-suono-$i.log; continue; fi
                 [ $r = 0 ] || male=1; break; done
@@ -744,6 +764,13 @@ jobs:
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
             for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
+            if [[ $PARTE = *-hdmi* ]]; then      # F44b: gli esiti delle tre fasi dentro macOS, e nessun panic
+              echo "== audio HDMI dentro macOS"; grep -a 'HMLBN \(hdmi\|RIACCENDIMI\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-260 | head -80
+              grep -a 'HMLBN ESITO hdmi' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
+              for c in 'hdmi prima: IOAudioHDA ha' 'hdmi stato prima: acceso' 'hdmi copia della collezione' 'hdmi spento: nessuna uscita' 'hdmi spento: uscite da' 'hdmi stato dopo spegni' 'hdmi riacceso: uscite' 'hdmi riacceso: IOAudioHDA' 'hdmi stato dopo accendi'; do
+                grep -aq "HMLBN ESITO $c.* SI" serial-suono.log || { echo "::error::audio HDMI: $c"; male=1; }; done
+              if grep -aq '^panic(cpu' serial-suono.log; then echo "::error::panic"; echo "ESITO panic SI" | tee -a prova.txt; male=1; else echo "ESITO nessun panic in tutti gli avvii SI" | tee -a prova.txt; fi
+            fi
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== dispositivo Metal, schermi e registro unificato"; grep -a 'HMLBN \(metal-caps\|schermi\|registro\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-220 | head -90
             echo "== WindowServer: rapporti d'arresto (testo)"; grep -a 'HMLBN \(rapporto\|ws-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -200

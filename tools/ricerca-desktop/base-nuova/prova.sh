@@ -158,6 +158,7 @@ suono)
   /usr/sbin/system_profiler SPAudioDataType 2>/dev/null | grep -vE 'Serial|UUID' | sed 's/^ *//' | grep -v '^$' | head -40 | p audio
   for c in IOAudioHDAController IOAudioHDAHDMI IOAudioEngine AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IODisplayConnect AppleHDAController; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
   /usr/sbin/sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | grep -E '^-iahda|^cpus=|^-v$' | tr '\n' ' ' | p argomenti; echo
+  [ ! -f $Q/nuc-audio-hdmi.sh ] || . $Q/hdmi.sh      # F44b (parti -hdmi): lo script che spegne e riaccende l'audio HDMI, con i riavvii
   [ ! -x $Q/HMLProvaTexture ] || . $Q/texture.sh      # F41d (parti -tex): le texture che il driver Metal Intel rifiuta
   # che cosa risponde il dispositivo Metal (per confrontare 3E9B e 1912), come l'utente
   fermo 120 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript $Q/metal-caps.js 2>&1 | p metal-caps
