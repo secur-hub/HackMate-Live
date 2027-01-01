@@ -110,7 +110,7 @@ jobs:
            for i in 1 2 3; do timeout 120 git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV" && break; sleep 20; done; git -C "$A" checkout -q FETCH_HEAD
            cd "$A" && timeout 900 cargo build -q --release -p anathema-media) > /work/media.log 2>&1 & b=$!
           for t in 1 2 3; do
-            timeout 600 gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            timeout 1500 gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
             [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica."; exit 1; }; sleep 20
           done
           mv "/work/copia-$t" /work/copia
