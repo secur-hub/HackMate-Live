@@ -1,22 +1,26 @@
-# F45e: Meteo del NUC8 BE che si chiude (coda com.apple.weather.localSearch), provato nel simulatore
+# F45e: Meteo del NUC8 BE che si chiude (coda com.apple.weather.localSearch), riprodotto nel simulatore
 
 Solo testo: nomi, offset, poche istruzioni. Nessun file di Apple, nessuna immagine dello schermo. Il rapporto d'arresto vero
 del NUC8 BE non è qui.
 
 ## Risultato in breve
 
-- **Nel simulatore Meteo non cade**, né su cfl/3EA9 né su skl/1912, né con la copia 0.1.5 né con la chiavetta 1.12: aperto e
-  lasciato fermo 3 minuti, clic nella barra laterale (l'elenco delle località), ricerca di «R», «Roma», «Milano», «Napoli»,
-  «Palermo» scritte piano, scelta di un risultato. La ricerca funziona davvero (righe `SearchViewModel`/«Search module» nel
-  registro dopo «R» e «Roma»). La rete verso i servizi di Apple c'è (`gsp-ssl.ls.apple.com` 403, `gsp64`/`gspe35`/`configuration`
-  404, `weatherkit` 302, `www.apple.com` 200; solo `gspe1-ssl` non risponde): **la prova vale per la rete**.
-- **Differenza che conta rispetto al NUC: la posizione.** Nel simulatore i servizi di localizzazione sono spenti per tutto il
-  sistema (`locationd`: «location disabled system-wide», BigSwitch 0) e non c'è Wi-Fi: Meteo usa la località predefinita
-  (New York) e non chiede mai «dove sono». Sul NUC la posizione c'è, la geocodifica inversa riesce e il campo di ricerca si
-  attiva da solo a 23 s, poi la coda `localSearch` cade. Quella strada qui non si può percorrere.
-- **La firma è già nel simulatore, in WeatherIntents**, in tutte le prove (anche F45d): `m27aot-crash[WeatherIntents] SIGSEGV
-  pc c+372c3d8 addr fffffffffffffff9`, rapporto `EXC_BAD_ACCESS KERN_INVALID_ADDRESS at 0xfffffffffffffff9`, durante la dealloc
-  (libobjc `_objc_rootDealloc` ← Intents). Stesso indirizzo del NUC.
+- **Crash riprodotto nel simulatore, con la firma del NUC**, su cfl/3EA9 con la copia 0.1.5 e con la chiavetta 1.12: dopo una
+  ricerca («Roma», «Napoli») e il clic su un risultato, Meteo cade: `EXC_BAD_ACCESS KERN_INVALID_ADDRESS at
+  0xfffffffffffffff9`, filo sulla coda `com.apple.weather.localSearch`, cima `ValueWitnesses<OpaqueExistentialBox<1u>>::
+  initializeWithCopy` ← `initializeWithCopy for ClosedRange<>.Index` (due volte) ← 8 cornici senza immagine ← **TeaFoundation
+  +0x12e734** ← 6 senza immagine ← **TeaFoundation +0x169a37**: le stesse cornici del NUC. Riga di m27aot: `m27aot-crash[Weather]
+  SIGSEGV pc c+3732545 addr fffffffffffffff9 arm-lr a+11134`. Frequenza: 2 scelte su 4 in `ea2a735a` (0.1.5, job 164694799160) e
+  in `4641c71a` (1.12, job 164724028554); 0 su 4 nella ripetizione 0.1.5 (job 164724048163) e su skl (job 164694715957).
+- Meteo aperto e fermo 3 minuti, clic nella barra laterale, sola scrittura nel campo: **mai caduto** (tutte le parti).
+- Rete verso Apple presente in tutte le prove (`gsp-ssl.ls.apple.com` 403, `gsp64`/`gspe35`/`configuration` 404, `weatherkit`
+  302, `www.apple.com` 200; solo `gspe1-ssl` non risponde): la prova vale. La ricerca lavora davvero (righe `SearchViewModel`).
+- Differenza dal NUC: qui la localizzazione è spenta per tutto il sistema (`locationd`: «location disabled system-wide») e non
+  c'è Wi-Fi, quindi Meteo usa la località predefinita e la ricerca non parte da sola come sul NUC (posizione trovata,
+  geocodifica inversa, «Initializing Search module» a 23 s). Sul NUC la stessa strada (localSearch che risolve una località)
+  parte da sola; qui la si fa partire scegliendo un risultato.
+- **WeatherIntents cade con lo stesso indirizzo in tutte le prove** (anche F45d, anche con l'adattatore «spento»):
+  `pc c+372c3d8`, `_objc_rootDealloc` ← Intents.
 
 ## La causa (letta, non corretta): un errore noto di m27aot di Anathema (A14)
 
@@ -48,8 +52,9 @@ Anathema la unisca). Non si può fare con un file nel kit. Metal resta acceso; l
 
 ## Variante senza adattatore (solo confronto)
 
-`-spento` (adattatore del ramo con `spento` in `/usr/local/hackmate/metal-texture`): su cfl Meteo non cade (ricerca uguale);
-su skl Meteo cade all'apertura (7-18 s) con l'errore già noto di F41d (`MTLReportFailure` ← `validateWithDevice:` ←
+`-spento` (adattatore del ramo con `spento` in `/usr/local/hackmate/metal-texture`, job 164724777878 e 164673173430): la
+caduta di localSearch non è comparsa (una sola scelta riuscita), WeatherIntents cade uguale (0xfffffffffffffff9); a volte Meteo
+cade all'apertura (7-18 s, cfl e skl) con l'errore già noto di F41d (`MTLReportFailure` ← `validateWithDevice:` ←
 `validateTextureDescriptor`+81 ← driver+0x30619 ← WeatherMaps), che la regola «validazione» corregge. Nessuna caduta nella
 coda `localSearch`.
 
