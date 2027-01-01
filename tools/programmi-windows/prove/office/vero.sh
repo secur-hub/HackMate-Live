@@ -81,8 +81,8 @@ office-vero() {
 vero_rete() { installa_vero || return; chiudi_app; apri_vero Word prima; }
 vero_avvii() {
   local a
-  sessione "Giochi, prima"; prova "Giochi, con un gioco" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; chiudi_app; spegni; WINEPREFIX="$B/Giochi" "$APP/Contents/Resources/motore/bin/wineserver" -w; impronte "$B/Giochi" > "$T/giochi-prima.txt"
-  installa_vero || return; prova "Office non è andato in Giochi" test ! -e "$B/Giochi/drive_c/Program Files/Microsoft Office"; impronte "$B/Giochi" | cmp -s - "$T/giochi-prima.txt" && ok "Giochi è identico a prima, file per file" || no "Giochi è cambiato"
+  sessione "Giochi, prima"; prova "Giochi, con un gioco" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; chiudi_app; spegni; WINEPREFIX="$B/Giochi" "$APP/Contents/Resources/motore/bin/wineserver" -w; impronte_ambiente "$B/Giochi" > "$T/giochi-prima.txt"
+  installa_vero || return; prova "Office non è andato in Giochi" test ! -e "$B/Giochi/drive_c/Program Files/Microsoft Office"; chiudi_app; spegni; WINEPREFIX="$B/Giochi" "$APP/Contents/Resources/motore/bin/wineserver" -w; impronte_ambiente "$B/Giochi" > "$T/giochi-dopo.txt"; cmp -s "$T/giochi-prima.txt" "$T/giochi-dopo.txt" && ok "Giochi è identico a prima, file per file e nel registro" || { no "Giochi è cambiato"; diff "$T/giochi-prima.txt" "$T/giochi-dopo.txt" | cut -c1-200 | head -20; }
   sessione "avvio dalle icone, ad app chiusa"; chiudi_app; prova "l'app è chiusa" test -z "$(pgrep -f 'MacOS/Programmi Windows')"
   for a in Word Excel PowerPoint; do apri_vero $a prima; pagine $a "$([ $a = Word ] && echo 100 || echo 30)" || return; chiudi_vero $a prima; done
   sessione "riapertura"; for a in Word Excel PowerPoint; do apri_vero $a seconda; pagine $a 10 || return; chiudi_vero $a seconda; done

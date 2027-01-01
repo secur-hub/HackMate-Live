@@ -33,7 +33,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "52757840043"           # prova/f39 d776d68: motore 52749995713 (finally-una-volta), script .bat/.cmd, componenti, .NET 10
+  APP_DA: "53149852924"           # commit 9cd0c68, motore 53147498309
   ATTREZZI_DA: "52638649475"
 
 jobs:

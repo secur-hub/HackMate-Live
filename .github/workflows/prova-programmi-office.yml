@@ -19,7 +19,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "52962806311"
+  APP_DA: "53149852924"           # commit 9cd0c68, motore 53147498309
 
 jobs:
   office:

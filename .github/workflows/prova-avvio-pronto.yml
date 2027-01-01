@@ -44,7 +44,7 @@ permissions:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  APP_DOPO: ""                    # il giro di prova-programmi-windows con l'app da misurare; vuoto = si costruisce qui
+  APP_DOPO: "53149852924"                    # il giro di prova-programmi-windows con l'app da misurare; vuoto = si costruisce qui
   UNITO_DA: "53147498309"         # come prova-programmi-windows
   UNITO_SHA: "06cb6bb5cd7a04821d870eabb9cbd6ca2141f33ed96a04c7566ee0862160fc49"
 

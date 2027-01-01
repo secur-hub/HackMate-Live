@@ -7,6 +7,8 @@ wine_qui() { WINEPREFIX="$B/Programmi" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRID
 entro() { local t=$1 p j=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null && [ $j -lt "$t" ]; do sleep 1; j=$((j + 1)); done; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; }
 finestre_win() { entro 40 wine_qui "$N/office/ufficio.exe" finestre | tr -d '\r' > "$T/finestre.txt"; cat "$T/finestre.txt"; }
 impronte() { (cd "$1" && find . -type f -exec shasum {} + 2>/dev/null | LC_ALL=C sort -k2); }
+# Aprendo l'app Wine si prepara anche in Giochi, e quando si spegne riscrive i file del registro: di quelli si confrontano chiavi e valori, non le date
+impronte_ambiente() { local r; impronte "$1" | grep -vE ' \./(system|user|userdef)\.reg$'; for r in system user userdef; do LC_ALL=C sed -E 's/^(\[.*\]) [0-9]+$/\1/; /^#time=/d' "$1/$r.reg" | LC_ALL=C awk -v r=$r '/^\[/ {k = $0} {print r ": " k " " $0}' | LC_ALL=C sort; done; }
 di_sistema() { impronte "$F/windows" | grep -E '/(system32|syswow64)/[^/]*$'; }
 liberi() { df -k "$HOME" | awk 'END{print int($4 / 1024)}'; }
 nome_di() { case $1 in Word) echo WINWORD ;; Excel) echo EXCEL ;; *) echo POWERPNT ;; esac; }
@@ -40,10 +42,10 @@ office() {
   local a s x t0 min l d
   sessione "prima di Office"
   prova "Giochi, con un gioco" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "Programmi, con un programma" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
-  chiudi_app; spegni; WINEPREFIX="$B/Giochi" "$APP/Contents/Resources/motore/bin/wineserver" -w; impronte "$B/Giochi" > "$T/giochi-prima.txt"; di_sistema > "$T/sistema-prima.txt"; echo "Giochi: $(wc -l < "$T/giochi-prima.txt" | tr -d ' ') file"
+  chiudi_app; spegni; WINEPREFIX="$B/Giochi" "$APP/Contents/Resources/motore/bin/wineserver" -w; impronte_ambiente "$B/Giochi" > "$T/giochi-prima.txt"; di_sistema > "$T/sistema-prima.txt"; echo "Giochi: $(wc -l < "$T/giochi-prima.txt" | tr -d ' ') fra file e righe del registro"
   s="$HOME/Downloads/Office"; cp -R "$N/office" "$s"; x="setup.exe"
   : > "$D"; app; rispondi "ambiente=Programmi" "liberi=7000000000" "spazio=Annulla"; segna; open "$s/setup.exe"
-  prova "con poco spazio lo dice prima di cominciare" aspetta 60 dopo 'risposta spazio: Annulla'; sleep 3; prova "e se si annulla non parte niente" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q '^[0-9]* wine '"
+  prova "con poco spazio lo dice prima di cominciare" aspetta 60 dopo 'risposta spazio: Annulla'; sleep 3; prova "e se si annulla non parte niente" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep '^[0-9]* wine ' | grep -qv 'strumento.exe pronto'"     # preparare Wine aprendo l'app non c'entra
   rispondi "ambiente=Programmi" "spazio=Continua"; prova "un altro programma è aperto durante l'installazione" apri "Prova Programma" ff00ff
 
   sessione "installazione"
@@ -99,7 +101,7 @@ office() {
   for a in Word Excel PowerPoint; do prova "$a si apre dopo «Ripara»" apri_office "$a"; chiudi_office; done
 
   sessione "Giochi"
-  spegni; impronte "$B/Giochi" > "$T/giochi-dopo.txt"; prova "Giochi è identico a prima, file per file" cmp "$T/giochi-prima.txt" "$T/giochi-dopo.txt"; diff "$T/giochi-prima.txt" "$T/giochi-dopo.txt" | cut -c1-160 | head -10
+  spegni; impronte_ambiente "$B/Giochi" > "$T/giochi-dopo.txt"; prova "Giochi è identico a prima, file per file e nel registro" cmp "$T/giochi-prima.txt" "$T/giochi-dopo.txt"; diff "$T/giochi-prima.txt" "$T/giochi-dopo.txt" | cut -c1-160 | head -10
 
   sessione "rimozione"; : > "$D"; app; rispondi "rimuovi=Rimuovi"; segna; comando "rimuovi Word"; prova "dice che se ne vanno anche gli altri due" aspetta 30 dopo 'domanda rimuovi.*Excel, PowerPoint'
     prova "Office rimosso" aspetta 120 dopo 'rimozione di Word: tolto'; prova "via tutte e tre le icone" test ! -e "$AV/Word.app" -a ! -e "$AV/Excel.app" -a ! -e "$AV/PowerPoint.app"; prova "il programma di prima resta" apri "Prova Programma" ff00ff

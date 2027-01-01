@@ -18,7 +18,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: ""
+  APP_DA: "53149852924"        # commit 9cd0c68
   MOTORE_DA: "53147498309"     # prova/f40e e prova/vulkan insieme
   PRIMA_DA: "52749995713"      # il motore della 1.14
   STEAM_REV: d183228139e441aac43041ac0860e2b43cf1789e      # prova/steam-app, solo le prove
