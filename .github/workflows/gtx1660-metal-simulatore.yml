@@ -29,7 +29,7 @@ on:
       lavapipe_da:
         description: "Prova gtx1660-metal-lavapipe riuscita (il Vulkan del processore, solo per il simulatore)"
         type: string
-        default: "53153129773"
+        default: "53156594029"
   push:
     branches: [prova/gtx1660-metal]
     paths: [.github/workflows/gtx1660-metal-simulatore.yml]

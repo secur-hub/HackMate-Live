@@ -415,7 +415,7 @@ def giro():
             (5, ok(6), gpu("", "PASS  9 of 9 steps", 9), "", ("s", "s"), "riuscita", ["9 passi riusciti su 9"]),
             (6, ok(7), gpu(" (nvc_gputest=3)", "PASS  11 of 11 steps", 11), "", ("s", "s"), "riuscita", ["11 passi riusciti su 11"]),
             (7, ok(8), b"", "errore", ("s", "s"), "non riuscita", ["render, disegno: NON RIUSCITA, 23 su 54 (sbagliate: tex)", "(Xid): 31"]),
-            (7, ok(9), b"", "fermo", ("n", "n"), "non riuscita", ["nella parte «memoria, eventi, errori»", "runtime, memoria, eventi, errori: INTERROTTA"]),
+            (7, ok(9), b"", "fermo", ("n", "n"), "non riuscita", ["nella parte memoria, eventi, errori", "runtime, memoria, eventi, errori: INTERROTTA"]),
             (7, ok(10), b"", "bene", ("s", "s"), "riuscita", ["NVIDIA GeForce GTX 1660 (NVK TU116), macOS 26C62", "150 prove riuscite su 150", "(Xid): nessuno"])):
         presa(None if fase < 3 else 0x101 if fase in hdmi else 0x801)
         minuti = 45 if fase == nv.FASE_METAL else 20

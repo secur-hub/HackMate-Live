@@ -439,7 +439,7 @@ def main():
         esito(f"  e il volume è sano per apfsck ({t} s)", s, nota)
 
     tagli["Metal tolto"] = []
-    for t in (0.0, 0.05, 0.15, 0.3, 0.6, 1.0):
+    for t in (0.0, 0.03, 0.06, 0.1, 0.15, 0.6):          # è una scrittura breve: da 0,3 s in poi è già finita
         d = copia(W / "col-metal.img", W / "d.img")
         out = live("taglio_metal", chi, (d, "usb"), taglio=t, lento=MB // 2)
         tagli["Metal tolto"].append("SCRIVO" in out and "FINITO" not in out)

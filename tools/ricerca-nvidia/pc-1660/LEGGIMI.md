@@ -24,7 +24,8 @@ La chiavetta già consegnata (run `53015941838`, ramo `prova/gtx1660`) ha solo l
 ## Metal: da dove viene, chi lo mette, chi lo toglie
 
 - `gtx1660-metal-livello.yml` lo costruisce: NVK su Linux, il resto su un Mac Intel di GitHub con lo Xcode che ha già sopra. Niente da
-  Apple, niente da NVIDIA, niente AGREE: sono file aperti (MIT, Apache). Costruisce anche lavapipe, **solo per il simulatore**.
+  Apple, niente da NVIDIA, niente AGREE: sono file aperti (MIT, Apache).
+- `gtx1660-metal-lavapipe.yml` costruisce il Vulkan del processore, **solo per il simulatore**: su un disco vero non va mai.
 - Lo mette in macOS chi è al PC: `PROVA-METAL.command` sulla chiavetta lancia `i` (con `METAL_FOR=26C62`: da solo accetta soltanto
   26C5056a), poi `m state gate` e `m`.
 - Lo toglie la voce 5 della live (`nvidia_metal.togli`): gli stessi passi di `i undo`, ma in una transazione sola di `apfs-edit`. Vale anche per
