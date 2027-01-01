@@ -7,6 +7,7 @@ Esegue, una volta per numero, quello che ricerca.sh scrive sulla seriale:
     HMLBN TASTI n tasto tasto ... .   i tasti (nomi di sendkey di QEMU) sulla tastiera USB finta
     HMLBN PREMI n regex .             legge le parole dello schermo e fa clic sulla più in basso uguale a regex (tavoletta USB)
     HMLBN LEGGI n nome .              scrive le righe di parole che legge sullo schermo
+    HMLBN CLIC n x y .                clic in x/10000, y/10000 dello schermo (posizione calcolata dentro macOS)
     HMLBN SINISTRA n k .              clic sulla k-esima riga di parole della parte sinistra dello schermo (la barra laterale
                                       di Meteo con l'elenco delle località), dall'alto, sotto la barra dei menu
 L'immagine dello schermo serve solo a leggere le parole (tesseract) e si cancella subito: qui escono solo parole.
@@ -23,7 +24,7 @@ import time
 from pathlib import Path
 
 FOTO = "/work/ricerca.ppm"
-ORDINE = re.compile(r"HMLBN (TASTI|PREMI|LEGGI|SINISTRA) (\d+) ([\w|. -]+?) \.\r*(?:\n|$)")
+ORDINE = re.compile(r"HMLBN (TASTI|PREMI|LEGGI|SINISTRA|CLIC) (\d+) ([\w|. -]+?) \.\r*(?:\n|$)")
 
 
 def ordini(testo):
@@ -109,6 +110,11 @@ def main():
                         q.tasto(t)
                         time.sleep(0.3)
                     print(f"{k}: tasti {cosa}", flush=True)
+                    continue
+                if che == "CLIC":
+                    x, y = (int(v) for v in cosa.split()[:2])
+                    q.clic(x / 10000, y / 10000)
+                    print(f"{k}: clic a {x / 100:.1f}% {y / 100:.1f}%", flush=True)
                     continue
                 w, h, p = schermo(q)
                 print(f"{k}: {che.lower()} {cosa} ({w}x{h}, {len(p)} parole): " + " / ".join(righe(p))[:900], flush=True)

@@ -501,7 +501,7 @@ jobs:
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
           { case $PARTE in *-colore*) printf 'colore ' ;; *-da|*-da-*) printf 'da ' ;; esac; case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac; } | sudo tee "$H/stress" >/dev/null
           python3 -I $B/icc-finto.py /work/icc && sudo cp /work/icc/hml-matrice.icc /work/icc/hml-nuc.icc "$H/"      # F45a: profili ICC finti (-colore)
-          sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh $B/meteo-arresto.js tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
+          sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh $B/meteo-arresto.js $B/meteo-finestra.js tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           [[ $PARTE != *-ricerca* ]] || sudo cp $B/ricerca.sh "$H/"      # F45e: con questo file prova.sh fa la ricerca delle città in Meteo
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
@@ -512,7 +512,7 @@ jobs:
             ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
             [ -n "$1" ] || ops+=(put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0)
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
-            for f in $H/ricerca.sh $H/meteo-arresto.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+            for f in $H/ricerca.sh $H/meteo-arresto.js $H/meteo-finestra.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
@@ -762,14 +762,14 @@ jobs:
             [[ $PARTE = *-ricerca* ]] || for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
             if [[ $PARTE = *-ricerca* ]]; then mkdir -p rapporto      # F45e: tutto quello che serve della ricerca in Meteo, in testo
               { echo "== esiti"; grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'
-                echo "== rete, lingua, posizione"; grep -a 'HMLBN \(rete\|lingua\|posizione\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -60
+                echo "== rete, lingua, posizione"; grep -a 'HMLBN \(rete\|lingua\|posizione\|finestra\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -60
                 echo "== righe di m27aot dei programmi caduti (pila tradotta)"; grep -aE 'm27aot-crash|^ *\[[0-9]+\] (bt|sym|msg|note|exception)' serial-suono.log | tr -d '\r' | cut -c1-1400 | awk '!v[$0]++' | head -80
                 echo "== rapporti di Meteo e WeatherIntents"; grep -a 'HMLBN \(rapporto-meteo\|meteo-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -500
                 echo "== registro di Meteo (List, Search, Geocode, GeoServices, MapKit)"; grep -a 'HMLBN \(meteo-avvio\|fermo-\|sinistra-\|ricerca-\|meteo-fine\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | awk '!v[$0]++' | head -400
                 echo "== tasti, clic e parole sullo schermo"; cut -c1-900 ospite-suono.txt; } > rapporto/meteo-ricerca.txt 2>&1
               sed -n '1,/^== rapporti di Meteo/p' rapporto/meteo-ricerca.txt | head -150
               grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
-              grep -aq 'HMLBN ESITO ricerca «Palermo»' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
+              grep -aq 'HMLBN ESITO ricerca "Palermo"' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
             fi
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\|colore\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== F45a: colore dello schermo"; grep -a 'HMLBN \(colore\|virtual-display\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true
