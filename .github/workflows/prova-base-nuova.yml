@@ -603,6 +603,14 @@ jobs:
           s=$(grep -A14 '^== ripara-meteo stato' /work/ripara.txt | grep -E "^La correzione|^NON FATTO" | tr '\n' '|'); echo "stato: $s"
           a=$(grep -A14 '^== ripara-meteo stato' /work/ripara.txt | grep -E "^adattatore Metal: (quello della chiavetta|un altro|non c)" | tr '\n' '|'); echo "adattatore: $a"
           grep -E "^(adattatore Metal: nel disco|lista di fiducia)" /work/ripara.txt | head -2 | tee -a /work/prova.txt
+          # il runtime nuovo di m27aot si riconosce dal nome del tipo che chiede (Any??, «ypSgSg»): nei programmi di prima (salvati
+          # da ripara-meteo nella chiavetta) non c'è, in quelli scritti nel disco sì
+          W=System/Applications/Weather.app/Contents; grep -q " $A/dev " /proc/mounts || sudo mount --rbind /dev "$A/dev"
+          for x in MacOS/Weather PlugIns/WeatherIntents.appex/Contents/MacOS/WeatherIntents; do
+            sudo chroot "$A" /work/metal/anathema-media apfs-edit "$D@p2" --volume M27 get "/$W/$x" --out /work/.f45f-x >/dev/null 2>&1 || true
+            n=$(sudo grep -ac ypSgSg "$A/work/.f45f-x" || true); v=$(sudo grep -ac ypSgSg /mnt/m27/hackmate-meteo/a14-*/$([ "${x##*/}" = Weather ] && echo 1 || echo 2) || true)
+            echo "ESITO runtime con la correzione A14 in ${x##*/}: nel disco dopo ripara-meteo ${n:-0}, nel programma di prima ${v:-0}" | tee -a /work/prova.txt; sudo rm -f "$A/work/.f45f-x"
+          done
           grep -q " $A/dev " /proc/mounts && sudo umount -l "$A/dev" || true
           sudo losetup -d "$D"; sudo umount "$A/work/m27"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; sudo rm -rf /work/nuova-w
           if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|" ] && [ "$a" = "adattatore Metal: un altro|adattatore Metal: quello della chiavetta|adattatore Metal: un altro|" ]; then
