@@ -10,7 +10,7 @@ dentro ci sono pezzi di Arrack, anche loro GPL-3.0. Ogni altro pezzo tiene la su
       si ricompila con tools/wine-unito/compila.sh dello stesso deposito; correzioni-di-Wine.txt dice da dove viene ognuna
   Wine per Mac, costruito da Gcenx                      LGPL-2.1; contiene anche librerie libere, ognuna con la sua licenza:
       GnuTLS, Nettle, GMP, Libtasn1, libidn2, libunistring, libiconv, gettext (LGPL); FreeType (FTL); SDL2, libpng, zlib (zlib);
-      MoltenVK, Vulkan Loader (Apache-2.0); Brotli, libffi, libxml2, libxslt (MIT); ICU (Unicode); p11-kit, libpcap, zstd, lz4 (BSD);
+      Vulkan Loader (Apache-2.0); Brotli, libffi, libxml2, libxslt (MIT); ICU (Unicode); p11-kit, libpcap, zstd, lz4 (BSD);
       bzip2 (BSD), XZ (0BSD), MacPorts Legacy Support (BSD/ISC). Sorgenti: i «port» di https://github.com/macports/macports-ports
       https://github.com/Gcenx/macOS_Wine_builds, versione 11.23
   GStreamer 1.28.1 (GStreamer.framework, audio e video) LGPL-2.1 o successiva; arriva già pronto dentro il Wine di Gcenx, non cambiato.
@@ -24,6 +24,8 @@ dentro ci sono pezzi di Arrack, anche loro GPL-3.0. Ogni altro pezzo tiene la su
       https://github.com/idiazraz/arrack, commit cdfc9b1
   DXMT 0.81, con la correzione di Arrack                LGPL-2.1 (LICENZA-dxmt.txt)
       https://github.com/3Shain/dxmt, versione v0.81
+  MoltenVK 1.4.2   Apache-2.0 (Apache-2.0-moltenvk.txt)
+      https://github.com/KhronosGroup/MoltenVK, versione v1.4.2
   Wine Mono 11.3.0                                      MIT, LGPL-2.1, MPL e altre licenze libere (mono.txt)
       https://github.com/wine-mono/wine-mono, versione wine-mono-11.3.0
       sorgenti: https://github.com/wine-mono/wine-mono/releases/download/wine-mono-11.3.0/wine-mono-11.3.0-src.tar.xz

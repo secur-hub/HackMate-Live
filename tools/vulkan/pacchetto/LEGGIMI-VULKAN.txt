@@ -1,0 +1,29 @@
+PROVA DI VULKAN SU MACOS (HackMate-Live)
+@VERSIONE@
+
+A che cosa serve
+  Controlla se sul PC avviato dalla chiavetta di HackMate funzionano i programmi e i giochi Windows che usano Vulkan:
+  un cubo colorato a 64 e a 32 bit e un gioco libero, con due versioni di MoltenVK.
+
+Come si fa
+  1. Copia «Prova Vulkan.command» e «vulkan.tar.gz» nella cartella «Prova giochi HackMate», su una chiavetta o sul disco.
+  2. Nel PC avviato dalla chiavetta di HackMate apri Terminale: tasto Windows e Spazio, scrivi   terminal   e premi Invio.
+  3. Scrivi   bash   e uno spazio, trascina nella finestra il file «Prova Vulkan.command» e premi Invio.
+  4. Aspetta 10-20 minuti senza usare il PC. Alla fine rispondi a due domande.
+  5. Manda il file «Esito-prova-vulkan.txt»: è sulla Scrivania e accanto al programma.
+
+Se il PC si blocca
+  Riavvialo e manda lo stesso il file dell'esito: dice a quale prova si è fermato.
+
+Che cosa c'è nell'esito
+  Versione di macOS, processore, memoria, scheda video, risultato delle prove e velocità. Niente nomi, password o file tuoi.
+  La prova non usa Internet. Per togliere tutto butta nel Cestino la cartella «HackMate-Giochi» dalla cartella Inizio.
+
+Programmi usati e licenze (i testi sono in vulkan.tar.gz, cartella licenze)
+  Wine 11.23 con le nostre correzioni, LGPL-2.1 o successiva: https://github.com/secur-hub/HackMate-Live, tools/wine-unito
+  Wine per Mac costruito da Gcenx: https://github.com/Gcenx/macOS_Wine_builds
+  Arrack, GPL-3.0: https://github.com/idiazraz/arrack (commit cdfc9b1)
+  DXMT 0.81: https://github.com/3Shain/dxmt
+  MoltenVK 1.4.2 (quello del motore) e 1.4.0, Apache-2.0: https://github.com/KhronosGroup/MoltenVK
+  vkQuake 1.38.0, GPL-2.0: https://github.com/Novum/vkQuake
+  LibreQuake 0.09 beta, BSD a tre punti e GPL-2.0: https://github.com/lavenderdotpet/LibreQuake

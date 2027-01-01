@@ -296,7 +296,7 @@ final class Motore {
 
     /// Le impostazioni che Office vuole, solo in Programmi. Niente che riguardi licenza, privacy o accesso: quelle pagine le vede l'utente.
     /// In Giochi due, solo per il browser di Steam, altrimenti resta sulla schermata di caricamento: pagine web senza scheda grafica (se il valore c'è già l'ha scelto
-    /// l'utente dentro Steam, e resta il suo), disegnate con il Vulkan che Steam porta con sé, perché quello di Wine non sa disegnare nelle finestre. I giochi non cambiano.
+    /// l'utente dentro Steam, e resta il suo), disegnate con il Vulkan che Steam porta con sé, con cui le pagine di Steam sono state provate. I giochi usano quello del motore.
     private func impostazioni(registro r: URL) throws {
         guard ambiente == .programmi else {
             let v = ["HKCU\\Software\\Valve\\Steam", "/v", "GPUAccelWebViewsV3"]

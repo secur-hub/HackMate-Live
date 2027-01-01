@@ -10,7 +10,7 @@ tar xf downloads/wine-devel-*.tar.xz -C o & a=$!; tar xf downloads/llvm-mingw-*.
 O="o/Wine Devel.app/Contents/Resources/wine"
 for m in originale $(ls "$motori"); do # -p tiene le date: se wine.inf sembra nuovo, Wine rifà la cartella Windows
     cp -cRp "$O" "banco/$m"; [ $m = originale ] && continue
-    (cd "$motori/$m" && find . -type f) | while read -r f; do cp "$motori/$m/$f" "banco/$m/$f.nuovo"; chmod +x "banco/$m/$f.nuovo"; mv -f "banco/$m/$f.nuovo" "banco/$m/$f"; done
+    (cd "$motori/$m" && find . -type f) | while read -r f; do mkdir -p "banco/$m/${f%/*}"; cp "$motori/$m/$f" "banco/$m/$f.nuovo"; chmod +x "banco/$m/$f.nuovo"; mv -f "banco/$m/$f.nuovo" "banco/$m/$f"; done
 done; ls banco
 mingw/bin/x86_64-w64-mingw32-clang -O2 -w -o misure.exe "$qui/misure.c" -lgdi32 -luser32 -ladvapi32 -lmsimg32
 export WINEDEBUG=-all WINEMSYNC=1 WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
