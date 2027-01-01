@@ -312,6 +312,24 @@ def dati(cache, sim, img, bersagli, tutte=False):
     print(f"  ({n})")
 
 
+def usi(cache, sim, img, bersagli):
+    bs = set(bersagli)
+    slot = set()
+    for seg in img.segments:
+        if seg.name in ("__TEXT", "__LINKEDIT"):
+            continue
+        try:
+            r = cache.rebases(seg.vmaddr, seg.end)
+        except Exception:  # noqa: BLE001
+            continue
+        for a, v in r.items():
+            if (v & PTR) in bs:
+                slot.add(a)
+    t = testo(img)
+    print(f"\n==== {img.path.rsplit('/', 1)[-1]}: {len(slot)} puntatori nei dati verso " + ", ".join(sim.nome(b) or hex(b) for b in bersagli) + ": " + ", ".join(hex(a - t.vmaddr) for a in sorted(slot)[:20]))
+    riferimenti(cache, sim, img, bs | slot, "codice che li usa", massimo=60)
+
+
 def vtlunga(cache, sim, img, vt, n=330):
     """Tutte le caselle di una vtable (vt = offset come lo scrive F41b, cioè rispetto all'inizio di __TEXT)."""
     t = testo(img)
@@ -359,6 +377,12 @@ def main(argv):
                 dati(cache, sim, img, [int(x, 16) for x in arg.split(",")], tutte=True)
             elif cmd == "rif":
                 riferimenti(cache, sim, img, [t.vmaddr + int(x, 16) for x in arg.split(",")], f"riferimenti a {arg}")
+            elif cmd == "rif0":      # offset nell'immagine principale, cercati nel codice di IMG
+                t0 = testo(img0)
+                riferimenti(cache, sim, img, [t0.vmaddr + int(x, 16) for x in arg.split(",")], f"riferimenti in {img.path.rsplit('/', 1)[-1]} a {arg} di {img0.path.rsplit('/', 1)[-1]}")
+            elif cmd == "usi":       # puntatori nei dati di IMG verso img0+OFF, e il codice di IMG che li usa
+                t0 = testo(img0)
+                usi(cache, sim, img, [t0.vmaddr + int(x, 16) for x in arg.split(",")])
             elif cmd == "vtlunga":
                 vtlunga(cache, sim, img, int(arg, 16))
             elif cmd == "vtdi":
