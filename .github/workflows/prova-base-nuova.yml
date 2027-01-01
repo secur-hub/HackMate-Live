@@ -433,7 +433,9 @@ jobs:
       - name: «Installa su un disco», senza rete
         if: matrix.parte != 'attesa-letta'
         run: |
-          fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
+          # F45f: la chiavetta 1.14 per i driver Intel vuole LICENZE_APPLE=AGREE (prova su GitHub, componenti gratuiti, niente rete qui)
+          AGREE=; [[ $PARTE != suono* ]] || AGREE=LICENZE_APPLE=AGREE
+          fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" $AGREE "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
           CPU=tutti; NEL=; PW=; QUALE=; ITA=it      # due password di prova, pubbliche; la prima è quella che propone la guida
           case $PARTE in accesso-base*|accesso-italiano-base|accesso-inglese) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; accesso-italiano) QUALE=scelta PW='Scelta-2027.@' ;; esac
           case $PARTE in accesso-inglese|cestino-inglese|calda*) ITA=no ;; esac      # calda scrive la password della copia con i tasti americani
