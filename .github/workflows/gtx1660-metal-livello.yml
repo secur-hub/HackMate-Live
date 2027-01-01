@@ -67,12 +67,18 @@ jobs:
           sw_vers; uname -m; sysctl -n hw.ncpu; df -h / | tail -1
           X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"; xcodebuild -version
           echo "SDK=$(xcrun --sdk macosx --show-sdk-path)" >>"$GITHUB_ENV"; echo "SDK $(xcrun --sdk macosx --show-sdk-version)"; mkdir -p "$W"
-          # bash 5: build-macos.sh usa «wait -n»
-          for p in bash lld llvm glslang spirv-tools cmake ninja coreutils gnu-sed gnu-tar xz; do brew install -q $p >/dev/null 2>&1 || brew list $p >/dev/null || brew install $p; done
-          echo "$(brew --prefix)/bin" >>"$GITHUB_PATH"
-          for p in coreutils gnu-sed gnu-tar; do echo "$(brew --prefix $p)/libexec/gnubin" >>"$GITHUB_PATH"; done
-          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" -q install numpy; echo "$RUNNER_TEMP/py/bin" >>"$GITHUB_PATH"
-          echo "LLVMBIN=$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin" >>"$GITHUB_ENV"
+          # Homebrew per i Mac Intel compila LLVM dai sorgenti (run 53147328475, oltre mezz'ora): gli attrezzi vengono da conda-forge, già fatti.
+          # Le versioni sono quelle provate dall'autore (clang, lld 19). Solo «clang», senza la libc++ di conda: si usa quella dell'SDK
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/mamba" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64; chmod +x "$RUNNER_TEMP/mamba"
+          E="$RUNNER_TEMP/attrezzi"; "$RUNNER_TEMP/mamba" create -y -q -r "$RUNNER_TEMP/mm" -p "$E" --override-channels -c conda-forge \
+            bash clang=19 lld=19 llvm-tools=19 glslang spirv-tools cmake ninja coreutils sed tar xz "python=3.12" numpy
+          [ -x "$E/bin/clang++" ] || ln -s clang "$E/bin/clang++"; rm -rf "$E/include/c++"
+          echo "E=$E" >>"$GITHUB_ENV"; for t in clang++ ld64.lld llvm-ar llvm-objdump glslangValidator spirv-opt sha256sum nproc; do ls "$E/bin/$t"; done; "$E/bin/clang" --version | head -1; "$E/bin/bash" --version | head -1
+          # lld 19 si ferma su «arm64e.x1» nei file .tbd degli SDK nuovi: se c'è, si toglie da una copia che resta su questa macchina
+          S=$(xcrun --sdk macosx --show-sdk-path)
+          if grep -rlq 'arm64e\.x1' "$S/usr/lib" --include='*.tbd'; then
+            cp -Rc "$S/" "$W/sdk" 2>/dev/null || cp -R "$S/" "$W/sdk"; grep -rl 'arm64e\.x1' "$W/sdk" --include='*.tbd' | while read -r f; do LC_ALL=C "$E/bin/sed" -i -E 's/, *arm64e\.x1[a-z0-9-]*//g; s/arm64e\.x1[a-z0-9-]*, *//g' "$f"; done
+            echo "SDK=$W/sdk" >>"$GITHUB_ENV"; echo "SDK: copia senza arm64e.x1"; fi
       - name: Sorgenti
         run: |
           git init -q "$W/ana" && cd "$W/ana" && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANA_METAL" && git checkout -q FETCH_HEAD
@@ -83,7 +89,7 @@ jobs:
         with: { name: nvk-gtx1660, path: /Users/runner/w/nvk }
       - name: Livello Metal (prima LLVM 23.1.5 per macOS, poi il resto)
         run: |
-          cd "$W/ana"; export SDK_HEADERS="$W/mks/Headers" ANATHEMA_KEXTLD="$W/ana/target/release/anathema-kextld" LLVM="$LLVMBIN"
+          cd "$W/ana"; export PATH="$E/bin:$PATH" SDKROOT="$SDK" SDK_HEADERS="$W/mks/Headers" ANATHEMA_KEXTLD="$W/ana/target/release/anathema-kextld" LLVM="$E/bin"
           mkdir -p "$W/mesa/docs"; cp "$W/nvk/mesa-license.rst" "$W/mesa/docs/license.rst"      # build.sh cerca lì la licenza di Mesa
           JOBS=$(sysctl -n hw.ncpu) bash tools/m27/kext/NVClean/tools/metal/build.sh "$W/metal" "$W/nvk" 2>&1 | tail -60
       - name: Registri se è fallito
@@ -91,7 +97,7 @@ jobs:
         run: for f in "$W"/metal/log/*; do echo "== $f"; grep -m20 -iE 'error|undefined|FAILED' "$f" || tail -20 "$f"; done
       - name: Che cosa è uscito e quanto occupa
         run: |
-          O="$W/metal/stick/metal"; export PATH=$PATH:$LLVMBIN; cat "$O/sums"; (cd "$O" && sha256sum -c --quiet SHA256)
+          O="$W/metal/stick/metal"; export PATH="$E/bin:$PATH"; cat "$O/sums"; (cd "$O" && sha256sum -c --quiet SHA256)
           echo "occupa: $(du -sk "$O" | cut -f1) KiB, file $(find "$O" -type f | wc -l)"
           echo "byte da installare in macOS: $(cat "$O"/files/* | wc -c)"
           # niente di NVIDIA e niente di Apple copiato dentro: solo i file che build.sh ha costruito
@@ -117,11 +123,15 @@ jobs:
       - name: Attrezzi
         run: |
           X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
-          for p in llvm meson ninja bison flex glslang pkgconf; do brew install -q $p >/dev/null 2>&1 || brew list $p >/dev/null || brew install $p; done
-          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" -q install mako pyyaml packaging setuptools
-          { echo "$(brew --prefix bison)/bin"; echo "$(brew --prefix flex)/bin"; echo "$RUNNER_TEMP/py/bin"; } >>"$GITHUB_PATH"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/mamba" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64; chmod +x "$RUNNER_TEMP/mamba"
+          E="$RUNNER_TEMP/attrezzi"; "$RUNNER_TEMP/mamba" create -y -q -r "$RUNNER_TEMP/mm" -p "$E" --override-channels -c conda-forge \
+            llvmdev=20 zstd-static meson ninja bison flex glslang pkg-config "python=3.12" mako pyyaml packaging setuptools
+          # nella libreria finita niente di conda: LLVM e zstd statici, il resto dal sistema
+          cd "$E/lib"; ls libLLVMCore.a libzstd.a; for l in libzstd libz libxml2 libc++ libiconv libLLVM; do rm -f "$l.dylib"; done; rm -rf "$E/include/c++"
+          echo "E=$E" >>"$GITHUB_ENV"
       - name: Mesa, solo il Vulkan del processore
         run: |
+          export PATH="$E/bin:$PATH" SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" CC=/usr/bin/clang CXX=/usr/bin/clang++
           git init -q mesa; cd mesa; git fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$MESA" || git fetch -q --depth 1 https://github.com/chaotic-cx/mesa-mirror.git "$MESA"
           git checkout -q FETCH_HEAD
           # METAL-TU116.md di NVClean: macOS 27 rifiuta la memoria MAP_JIT con cui Mesa si chiede se può compilare, ma compilare si può.
@@ -131,16 +141,16 @@ jobs:
           import re, sys
           s = open(sys.argv[1]).read(); t, n = re.subn(r"(os_probe_jit_allowed\(void\)\s*\{)", r"\1\n   return true;", s); assert n >= 1, n; open(sys.argv[1], "w").write(t)
           P
-          printf '[binaries]\nllvm-config = "%s"\n' "$(brew --prefix llvm)/bin/llvm-config" >../n.ini
+          printf '[binaries]\nllvm-config = "%s"\n' "$E/bin/llvm-config" >../n.ini
           meson setup b --native-file ../n.ini -Dbuildtype=release -Dplatforms=macos -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dopengl=false \
-            -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled -Dshared-llvm=disabled -Dzstd=disabled -Dvideo-codecs= 2>&1 | tail -25
+            -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled -Dshared-llvm=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dvideo-codecs= 2>&1 | tail -25
           ninja -C b 2>&1 | tail -15; find b -name '*lvp*'
       - if: failure()
         run: tail -60 mesa/b/meson-logs/meson-log.txt
       - name: Da sola si carica e vede un «GPU»
         run: |
           L=$(find mesa/b -name 'libvulkan_lvp.dylib' | head -1); mkdir -p art; cp "$L" art/; cp mesa/docs/license.rst art/lic-mesa.rst; otool -L art/libvulkan_lvp.dylib; ls -l art
-          ! otool -L art/libvulkan_lvp.dylib | tail -n +3 | grep -E '/usr/local|@rpath|/opt' || { echo "dipende da Homebrew: nel simulatore non si caricherebbe"; exit 1; }
+          ! otool -L art/libvulkan_lvp.dylib | tail -n +3 | grep -E '/usr/local|@rpath|/opt|attrezzi' || { echo "dipende da conda: nel simulatore non si caricherebbe"; exit 1; }
           codesign -f -s - art/libvulkan_lvp.dylib
           cat >v.c <<'C'
           #include <dlfcn.h>
