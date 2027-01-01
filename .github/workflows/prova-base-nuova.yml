@@ -769,7 +769,7 @@ jobs:
                 echo "== tasti, clic e parole sullo schermo"; cut -c1-900 ospite-suono.txt; } > rapporto/meteo-ricerca.txt 2>&1
               sed -n '1,/^== rapporti di Meteo/p' rapporto/meteo-ricerca.txt | head -150
               grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
-              grep -aq 'HMLBN ESITO ricerca "Palermo"' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
+              grep -aqE 'HMLBN ESITO ricerca "?Palermo"?:' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
             fi
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\|colore\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== F45a: colore dello schermo"; grep -a 'HMLBN \(colore\|virtual-display\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true
