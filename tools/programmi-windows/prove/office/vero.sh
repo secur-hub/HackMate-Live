@@ -98,10 +98,10 @@ tempo_vero() { # fase scenario programma
   local o f g t; t=$(ora_ms); o=$("$T/orologio" "$(nome_di "$3")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$3.app"); f=$(awk '$1 == "finestra" {print $2 / 1000}' <<< "$o"); g=$(awk '$1 == "grande" {print $2 / 1000}' <<< "$o")
   aspetta "$(attesa 180)" disegnata "$3" || no "$1, $2, $3: non disegnata"; echo "$1|$2|$3|${f:-niente}|${g:--}|$(passati "$t")" | tee -a "$R/tempi-office.txt"; sleep 3; chiudi_vero "$3" "$1, $2" > /dev/null; }
 tempi_vero() { # fase
-  local i a; sessione "tempi: $1 (fase|scenario|programma|prima finestra|finestra grande|disegnata)"
-  for i in 1 2 3; do for a in Word Excel; do
-    chiudi_app; spegni; sleep 5; tempo_vero "$1" spento $a; sleep 15; tempo_vero "$1" riapertura $a
-    spegni; segna; app; aspetta "$([ "$1" = nuova ] && echo 60 || echo 15)" dopo 'preavvio Programmi'; tempo_vero "$1" app-aperta $a
+  local giro prog; sessione "tempi: $1 (fase|scenario|programma|prima finestra|finestra grande|disegnata)"
+  for giro in 1 2 3; do for prog in Word Excel; do     # «a» no: la usa spegni
+    chiudi_app; spegni; sleep 5; tempo_vero "$1" spento $prog; sleep 15; tempo_vero "$1" riapertura $prog
+    spegni; segna; app; aspetta "$([ "$1" = nuova ] && echo 60 || echo 15)" dopo 'preavvio Programmi'; tempo_vero "$1" app-aperta $prog
   done; done; chiudi_app; }
 vero_tempi() {
   local a; clang -fobjc-arc -O2 -o "$T/orologio" "$Q/pronto/orologio.m" -framework Cocoa || return
