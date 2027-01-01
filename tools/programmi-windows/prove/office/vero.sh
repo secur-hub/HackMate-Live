@@ -4,6 +4,7 @@
 #   documenti    installazione, documenti con il doppio clic e con «Apri con», app aggiornata, «Ripara»
 #   tempi        Word ed Excel con l'app VECCHIA e poi con quella nuova, sullo stesso Mac: quanto ci mettono ad aprirsi
 #   chiusura     quanto resta acceso Excel dopo la X, con l'app VECCHIA e con quella nuova a turno: conta anche quante volte è già stato aperto
+#   fermo        Excel aperto centinaia di volte con i due motori e con i pezzi nuovi spenti, vedi fermo.sh
 #   rete         come avvii, ma i file li scarica l'installatore: quanto spazio serve a chi non li ha già?
 # OFFICE_SORGENTE: la cartella con setup.exe e i file. OFFICE_XML: la configurazione. PROVA_GENERALE=si: con il finto Office, per provare le prove.
 # Le foto delle finestre di Office vanno nella cartella foto, che esce solo cifrata.
@@ -158,4 +159,5 @@ vero_documenti() {
   prova "le tre icone ci sono ancora" test -d "$AV/Word.app" -a -d "$AV/Excel.app" -a -d "$AV/PowerPoint.app"; senza_scheda; chiudi_app
   for a in Word Excel PowerPoint; do apri_vero $a riparata; pagine $a 10 || return; chiudi_office; done
 }
+. "$Q/office/fermo.sh"     # PARTE=fermo
 [ -z "${ALTRE_PROVE:-}" ] || . "$ALTRE_PROVE"     # il gruppo «outlook», in tools/programmi-outlook
