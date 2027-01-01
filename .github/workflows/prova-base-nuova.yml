@@ -575,26 +575,37 @@ jobs:
           printf '%s' "$PW" > /work/parola
           [[ $PARTE != calda* ]] || sudo cat "$A/work/m27/credentials/password" | tr -d '\n' > /work/parola      # per sbloccare lo schermo: quella della copia, mai nei registri
           sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"
-          if [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
+          if [[ $PARTE = *-ripara* ]]; then echo "F45f: la chiavetta di prima resta aperta per ripara-meteo"
+          elif [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
           rm -rf /work/tmp; df -h /work | tail -1
-      - name: "F45f: ripara-meteo della chiavetta nuova (copia_nuova = la sua run di chiavetta-completa) sul disco scritto dalla chiavetta di prima"
+      - name: "F45f: ripara-meteo sul disco scritto dalla chiavetta di prima, con la copia nuova (copia_nuova = run di anathema-prova con la patch 08) e l'adattatore del ramo per la chiavetta"
         if: ${{ contains(matrix.parte, '-ripara') }}
-        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", RIPARA_DA: "${{ inputs.copia_nuova }}", RAMO_RIPARA: prova/f45f-chiavetta }
+        env: { GH_TOKEN: "${{ github.token }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", RIPARA_DA: "${{ inputs.copia_nuova }}", RAMO_RIPARA: prova/f45f-chiavetta }
         run: |
           set -o pipefail
-          for t in 1 2 3; do gh run download "$RIPARA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D /work/arc && break; rm -rf /work/arc; sleep 20; done
-          LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/nuova /work/arc/hackmate-live-macos27.7z hackmate-live-macos27.img >/dev/null; rm -rf /work/arc
-          L=$(sudo losetup -P --find --show /work/nuova/hackmate-live-macos27.img); D=$(sudo losetup -P --find --show /work/mac.raw); sudo udevadm settle || true
-          # lo script com'è nel ramo per la chiavetta, lanciato come lo lancia la persona dalla shell della live (root)
-          git fetch -q --depth 1 origin "$RAMO_RIPARA"; mkdir -p /work/rip; git archive FETCH_HEAD rootfs-overlay/usr/local/lib/hackmate-live/anathema/ripara-meteo.sh rootfs-overlay/usr/local/lib/hackmate-live/anathema/trustcache.py | tar -x -C /work/rip
-          S=/work/rip/rootfs-overlay/usr/local/lib/hackmate-live/anathema/ripara-meteo.sh; sha256sum $S | tee -a /work/prova.txt
+          # la chiavetta nuova non c'è ancora (la fa A): si fa come lei nella chiavetta di prima, ancora aperta in /mnt/m27. Al posto
+          # della sua copia (work/m27) quella nuova, montata sopra; al posto del suo adattatore quello del ramo per la chiavetta
+          for t in 1 2 3; do gh run download "$RIPARA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia-nuova && break; rm -rf /work/copia-nuova; sleep 20; done
+          f=$(ls /work/copia-nuova/*.aes); [[ $f == *anathema-risultato-070cf06.* ]] || { echo "::error::la copia nuova non è di 070cf06"; exit 1; }
+          git fetch -q --depth 1 origin "$RAMO_RIPARA"; mkdir -p /work/rip; git archive FETCH_HEAD rootfs-overlay/usr/local/lib/hackmate-live/anathema tools/ricerca-igpu/HMLMetalAdattatore | tar -x -C /work/rip
+          echo "ESITO ramo per la chiavetta: $(git rev-parse FETCH_HEAD)" | tee -a /work/prova.txt
+          H=/work/rip/rootfs-overlay/usr/local/lib/hackmate-live/anathema
+          mkdir -p /work/nuova-w; sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV=070cf06ac279470e83da11e4fde85b65909a51d5 -v /work/nuova-w:/work -v /work/copia-nuova:/copia:ro -v "$H:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "/copia/$(basename "$f")" | tail -3
+          rm -rf /work/copia-nuova; sudo cat /work/nuova-w/m27/patch /work/nuova-w/m27/copia-rev | tee -a /work/prova.txt
+          sudo mount --bind /work/nuova-w/m27 "$A/work/m27"
+          sudo apt-get install -y -qq clang lld >/dev/null; sh /work/rip/tools/ricerca-igpu/HMLMetalAdattatore/build.sh /work/ad | head -1
+          echo "ESITO adattatore del ramo per la chiavetta: $(sha256sum < /work/ad/HMLMetalAdattatore.dylib | cut -c1-64)" | tee -a /work/prova.txt
+          sudo cp /work/ad/HMLMetalAdattatore.dylib "$A/work/metal/radice/usr/lib/HMLMetalAdattatore.dylib"
+          D=$(sudo losetup -P --find --show /work/mac.raw); sudo udevadm settle || true
+          S=$H/ripara-meteo.sh; echo "ESITO ripara-meteo.sh $(sha256sum < $S | cut -c1-64)" | tee -a /work/prova.txt
           for c in stato "" stato ripristina stato ""; do echo "== ripara-meteo $c"; sudo env HML_RIPARA_DISCO="$D@p2" sh $S $c 2>&1 | tail -14; done | tee /work/ripara.txt
           s=$(grep -A14 '^== ripara-meteo stato' /work/ripara.txt | grep -E "^La correzione|^NON FATTO" | tr '\n' '|'); echo "stato: $s"
           a=$(grep -A14 '^== ripara-meteo stato' /work/ripara.txt | grep -E "^adattatore Metal: (quello della chiavetta|un altro|non c)" | tr '\n' '|'); echo "adattatore: $a"
-          grep -E "^adattatore Metal: nel disco" /work/ripara.txt | head -1 | tee -a /work/prova.txt
-          R=$(awk '$1 ~ /loop/ && $2 ~ /hml-ripara-meteo/ {print $2; exit}' /proc/mounts); [ -z "$R" ] || { sudo umount -l "$R/alpine/dev" || true; sudo umount "$R" || true; }
-          sudo losetup -d "$D"; sudo losetup -d "$L" || true; rm -rf /work/nuova
-          if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|"  ] && [ "$a" = "adattatore Metal: un altro|adattatore Metal: quello della chiavetta|adattatore Metal: un altro|" ]; then
+          grep -E "^(adattatore Metal: nel disco|lista di fiducia)" /work/ripara.txt | head -2 | tee -a /work/prova.txt
+          grep -q " $A/dev " /proc/mounts && sudo umount -l "$A/dev" || true
+          sudo losetup -d "$D"; sudo umount "$A/work/m27"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; sudo rm -rf /work/nuova-w
+          if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|" ] && [ "$a" = "adattatore Metal: un altro|adattatore Metal: quello della chiavetta|adattatore Metal: un altro|" ]; then
             echo "ESITO ripara-meteo dalla live (Meteo A14 e adattatore Metal): stato, applica, stato, ripristina, stato, applica SI" | tee -a /work/prova.txt
           else echo "ESITO ripara-meteo dalla live NO" | tee -a /work/prova.txt; echo "::error::ripara-meteo"; exit 1; fi
       - name: Caricatore con le correzioni di oggi (solo per le porte USB), dalla fase della chiavetta completa
