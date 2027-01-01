@@ -1,0 +1,270 @@
+# E3 (sessione E, Latitude 5285): Ethernet con un adattatore USB-C sotto macOS 27 e Anathema (il Latitude non ha una
+# porta di rete). Si rifà solo la chiavetta della copia personale con la rete di Anathema accesa (M27_NET=1 e, a scelta,
+# M27_NET_URE=1 per i Realtek RTL8153/8156 con i driver di Apple, M27_NET_AXEN=1 per gli ASIX AX88179), si elencano le
+# personalità USB dei driver di rete del KDK di macOS 27 (solo nomi e numeri), si mette nel disco un servizio di launchd
+# che scrive sulla console cosa vede macOS (interfacce, albero USB, DHCP, DNS, collegamenti per ogni interfaccia) e si
+# avvia la copia in QEMU con adattatori USB finti:
+#   anthem: QEMU 11.1.4 di Anthem (destinal/anthem-qemu, commit fissato) con usb-net (CDC ECM + RNDIS di QEMU),
+#           usb-rtl8153, usb-ax88179 e usb-rtl8156, ognuno sulla sua rete (10.0.11-14.0/24), e la correzione dell'xHCI;
+#   stock:  il QEMU 11.1.4 di Alpine con il solo usb-net (senza la correzione dell'xHCI), per confronto.
+# Il traffico di ogni adattatore è contato a parte (conta-rete.py). Solo testo nei registri, nessun file di Apple
+# caricato. Vedi tools/ricerca-latitude/e3/RISULTATI.md.
+name: prova-latitude-e3
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      rete:
+        description: "Interruttori di Anathema per la collezione (vuoto = nessuna rete, controllo)"
+        type: string
+        default: "M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1"
+      prove:
+        description: "Avvii: anthem (4 adattatori finti, QEMU di Anthem), stock (solo usb-net, QEMU di Alpine) o tutti e due"
+        type: choice
+        options: [anthem+stock, anthem, stock]
+        default: anthem+stock
+      rtl8153_id:
+        description: "vendor:product dell'RTL8153 finto (0bda:8153 = Realtek generico)"
+        type: string
+        default: "0bda:8153"
+      minuti:
+        description: "Per quanti minuti far girare macOS a ogni avvio"
+        type: string
+        default: "14"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      RETE: ${{ github.event.inputs.rete }}
+      PROVE: ${{ github.event.inputs.prove || 'anthem+stock' }}
+      RTL_ID: ${{ github.event.inputs.rtl8153_id || '0bda:8153' }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # come prova-amd-avvio: EPYC simulato, con vendor AMD anche su una macchina Intel (A1, run 51213682324)
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+          case "$RTL_ID" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]:[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) echo "::error::rtl8153_id come 0bda:8153"; exit 1 ;; esac
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: QEMU di Anthem (adattatori USB finti e correzione dell'xHCI)
+        if: contains(env.PROVE, 'anthem')
+        run: |
+          sudo docker build -q -t hml-qemu-anthem tools/ricerca-latitude/e3
+          sudo docker run --rm hml-qemu-anthem sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep -E "usb-(net|rtl|ax)"'
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con la rete (solo il passo 70) e personalità USB dei driver di rete del KDK
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
+            -e HML_RETE_USB="$RETE" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-latitude/e3:/e3:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /e3/chiavetta-e3.sh' 2>&1 | tail -60
+          echo "== kcbuild: simboli aperti"; grep -A45 '^UNRESOLVED' /work/kcbuild-e3.log || echo "(nessuno)"
+          echo "== personalità USB dei driver di rete di macOS 27 (KDK)"; cat /work/kdk-rete-usb.txt
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
+          ls -ls /work/usb.raw
+
+      - name: Servizio di prova nel disco; DriverKit e driver di rete presenti nel sistema
+        run: |
+          R=/work/radice; rm -rf "$R"
+          python3 -I tools/ricerca-latitude/e3/rete-usb.py radice "$R"
+          sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
+            AM=/work/anathema-media; dove=
+            for n in 1 2 3 4 5; do
+              r=$($AM apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+              if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+            done
+            [ -n "$dove" ] || { echo "nessun volume M27 modificabile"; exit 1; }
+            echo "volume: $dove"
+            echo "== /System/Library/DriverExtensions (dext di DriverKit: sotto Anathema non partono, nessun passaggio a DriverKit)"
+            $AM apfs-edit "$dove" --volume M27 ls /System/Library/DriverExtensions 2>&1 | head -60
+            echo "== /System/Library/Extensions: nomi di rete e USB"
+            $AM apfs-edit "$dove" --volume M27 ls /System/Library/Extensions 2>&1 | grep -iE "ethernet|cdc|ncm|ecm|realtek|asix|usb|network|8153|ax88" | head -60
+            ops=""
+            for d in /usr/local /usr/local/hml-rete /Library/LaunchDaemons; do
+              $AM apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops="$ops mkdir $d --mode 755 --owner 0:0"
+            done
+            $AM apfs-edit "$dove" --volume M27 $ops \
+              put /usr/local/hml-rete/prova.sh --from /work/radice/usr/local/hml-rete/prova.sh --mode 755 --owner 0:0 \
+              put /Library/LaunchDaemons/org.hackmate.rete-usb.plist --from /work/radice/Library/LaunchDaemons/org.hackmate.rete-usb.plist --mode 644 --owner 0:0 | tail -5
+            for f in /usr/local/hml-rete/prova.sh /Library/LaunchDaemons/org.hackmate.rete-usb.plist; do
+              echo "   $f: $($AM apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"
+            done'
+          # file da scaricare per la prova di velocità (dati casuali, nessun contenuto)
+          mkdir -p /work/srv && head -c 16777216 /dev/urandom > /work/srv/prova16
+          echo "sha256 del file di prova: $(sha256sum /work/srv/prova16 | cut -c1-16)"
+
+      - name: macOS 27 con adattatori USB finti (QEMU)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60))
+          echo "processore per macOS: $CPU_QEMU"
+          avvia() {   # $1 = nome, $2 = immagine docker, $3 = dispositivi di rete
+            local t0 run
+            t0=$(date +%s)
+            echo "== avvio $1"
+            ( while true; do sleep 60; echo "[$(date -u +%H:%M)] $1: seriale $(sudo wc -l < /work/serial-$1.log 2>/dev/null || echo 0) righe, HMLRETE $(sudo grep -ac HMLRETE /work/serial-$1.log 2>/dev/null || echo 0)" | sudo tee -a /work/andamento.txt; done ) &
+            local w=$!
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e NET="$3" -e NOME="$1" "$2" sh -c '
+              command -v qemu-system-x86_64 >/dev/null || apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+              command -v python3 >/dev/null || apk add -q --no-cache python3 >/dev/null
+              qemu-system-x86_64 --version | head -1 >&2
+              # il «host» per l ospite è il gateway di ogni rete (10.0.1x.2): un piccolo server http qui dentro
+              (cd /work/srv && python3 -m http.server 8080 >/dev/null 2>&1) &
+              cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+              exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+                -global driver=cfi.pflash01,property=secure,value=on \
+                -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+                -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci,p2=7,p3=7 \
+                -m 8G -smp 1 -vga std -serial file:/work/serial-$NOME.log -nic none \
+                -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+                -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 $NET' \
+              "$secs" "$CPU_QEMU" 2> "/work/qemu-$1.log" || true
+            kill "$w" 2>/dev/null || true
+            run=$(( $(date +%s) - t0 ))
+            echo "QEMU ($1) è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+            [ "$run" -ge 60 ] || { sudo cat "/work/qemu-$1.log"; echo "::error::QEMU ($1) si è fermato subito"; }
+          }
+          rete() {    # $1 = numero (11..14), $2 = dispositivo
+            echo "-netdev user,id=n$1,net=10.0.$1.0/24 -object filter-dump,id=f$1,netdev=n$1,file=/work/rete-$1.pcap -device $2,bus=xhci.0,netdev=n$1"
+          }
+          if [ "$PROVE" != stock ]; then
+            V=${RTL_ID%:*}; P=${RTL_ID#*:}
+            NET="$(rete 11 usb-net,port=2) $(rete 12 usb-rtl8153,port=5,vendorid=0x$V,productid=0x$P) $(rete 13 usb-ax88179,port=6) $(rete 14 usb-rtl8156,port=7)"
+            avvia anthem hml-qemu-anthem "$NET"
+            mkdir -p /work/anthem && sudo mv /work/rete-1?.pcap /work/anthem/ 2>/dev/null || true
+          fi
+          if [ "$PROVE" != anthem ]; then
+            avvia stock alpine:3.25 "$(rete 11 usb-net,port=2)"
+            mkdir -p /work/stock && sudo mv /work/rete-1?.pcap /work/stock/ 2>/dev/null || true
+          fi
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod -R a+r serial-*.log qemu-*.log kcbuild-e3.log mappa-e3.txt kdk-rete-usb.txt andamento.txt anthem stock 2>/dev/null || true
+          echo "== interruttori della collezione: ${RETE:-nessuno}"
+          echo "== andamento"; cat andamento.txt 2>/dev/null
+          for nome in anthem stock; do
+            [ -f "serial-$nome.log" ] || continue
+            s=serial-$nome.log
+            echo; echo "################ avvio $nome ################"
+            echo "== QEMU"; grep -av "^$" "qemu-$nome.log" | head -12
+            echo "== traffico per adattatore (solo numeri; 11 usb-net, 12 usb-rtl8153 $RTL_ID, 13 usb-ax88179, 14 usb-rtl8156)"
+            for f in "$nome"/rete-1?.pcap; do
+              [ -f "$f" ] || continue
+              echo "-- $(basename "$f" .pcap)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" "$f" | sed 's/^/   /'
+            done
+            echo "== quello che vede macOS (servizio di launchd, righe HMLRETE)"
+            python3 -I "$GITHUB_WORKSPACE/tools/ricerca-latitude/e3/rete-usb.py" rapporto "$s"
+            echo "== kernel: driver USB di rete (avvio, scelta della configurazione, errori)"
+            grep -aiE "AppleUSBECM|AppleUSBNCM|AppleUSBCDC|Realtek8153|8153Patcher|AnathemaAXEN|AppleUSBEthernet|RNDIS|AppleUSBACM|AppleUSBHostCompositeDevice|kUSBPreferredConfiguration|SetConfiguration|ECMControl|ECMData|NCMControl|NCMData" "$s" | awk '!s[$0]++' | cut -c1-220 | head -80
+            echo "== kernel: rete (interfacce, collegamento, IONetworking)"
+            grep -aiE "IONetworking|IOEthernet|en[0-9]+: |link (up|down)|Link (up|down)|sandbox_check_network|configd|DHCP" "$s" | awk '!s[$0]++' | cut -c1-220 | head -40
+            echo "== kernel: USB (porte, dispositivi, errori)"
+            grep -aiE "AppleUSBXHCI|createPort|usb.*(fail|error|stall|timeout)|IOUSBHost.*(fail|error)" "$s" | awk '!s[$0]++' | cut -c1-220 | head -40
+            echo "== kernel: kext che non si caricano o simboli mancanti"
+            grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|unresolved" "$s" | awk '!s[$0]++' | cut -c1-220 | head -20
+            echo "== programmi della scrivania"; for p in WindowServer loginwindow configd mDNSResponder; do echo "   $p: $(grep -ac "$p" "$s") righe"; done
+            echo "== arresti anomali"; grep -aE "m27aot-crash|Crashed|SIGSEGV|SIGABRT" "$s" | awk '!s[$0]++' | cut -c1-220 | head -15
+            echo "== panic"; grep -a -m1 -A25 "panic(cpu" "$s" | cut -c1-220 || true
+            echo "== righe della seriale: $(wc -l < "$s")"
+            echo "== ultime righe"; tail -n 20 "$s" | cut -c1-200
+          done
+          mkdir -p /work/rapporto && cp serial-*.log qemu-*.log kcbuild-e3.log mappa-e3.txt kdk-rete-usb.txt andamento.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-latitude-e3
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,282 @@
+# Latitude 5285, filone E6 (batteria, alimentatore, coperchio, luminosità, tasti Fn, sensori) sotto macOS 27 con
+# Anathema v0.1.0-beta1. Due cose nella stessa run:
+#  1. a tavolino: inventario dei kext di macOS 27 (KDK 26C60) che c'entrano (SMC, batteria, SMBus, luminosità, sensori),
+#     librerie e collegamento con il kcbuild di Anathema di Lilu, VirtualSMC e plug-in (release ufficiali di acidanthera,
+#     sha256 fissati qui sotto), classi C++ doppie (tools/ricerca-latitude/e6/e6-analisi.py);
+#  2. avvio della copia personale in QEMU con i driver da portatile di Anathema (M27_LAPTOP=1: AnathemaPlatform) e un
+#     SSDT di portatile finto (batteria 3000/4000 mAh, AC, coperchio), con variante=lilu anche Lilu + VirtualSMC + plug-in.
+# Si rifà solo la chiavetta (tools/ricerca-latitude/e6/chiavetta-e6.sh), si scrive il disco come fa la live e si avvia.
+# Solo testo nei registri: niente immagini dello schermo, nessun file di Apple salvato. Vedi
+# tools/ricerca-latitude/e6/RISULTATI.md.
+name: prova-latitude-e6
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      variante:
+        description: "laptop = driver da portatile di Anathema (M27_LAPTOP=1); lilu = laptop + Lilu, VirtualSMC, SMCProcessor, SMCBatteryManager, SMCLightSensor; controllo = la chiavetta come la copia"
+        type: choice
+        options: [laptop, lilu, controllo]
+        default: laptop
+      ssdt:
+        description: "Portatile finto in QEMU (fake_ssdt.py di Anathema): batteria = batteria, AC e coperchio; batteria-ec = la batteria legge dall'EC (QEMU non ne ha: AnathemaEC deve dare timeout); nessuno"
+        type: choice
+        options: [batteria, batteria-ec, nessuno]
+        default: batteria
+      smc_qemu:
+        description: "Aggiunge l'SMC Apple finto di QEMU (-device isa-applesmc, senza chiave osk): si guarda cosa fa AppleSMC di macOS 27"
+        type: boolean
+        default: false
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "20"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      VARIANTE: ${{ github.event.inputs.variante || 'laptop' }}
+      SSDT: ${{ github.event.inputs.ssdt || 'batteria' }}
+      SMC_QEMU: ${{ github.event.inputs.smc_qemu == 'true' && '1' || '0' }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      # release ufficiali di acidanthera (licenza BSD-3-Clause), scaricate nella run, mai nel repository
+      LILU_URL: https://github.com/acidanthera/Lilu/releases/download/1.7.2/Lilu-1.7.2-RELEASE.zip
+      LILU_SHA256: 53967d7dcfaab01023a33df2e969a89522f13d6654a6a56ac4711b62dabf3ab8
+      VSMC_URL: https://github.com/acidanthera/VirtualSMC/releases/download/1.3.8/VirtualSMC-1.3.8-RELEASE.zip
+      VSMC_SHA256: 2e29a8aaf91b4eb0bcdf5913ed17e70f5cf76531122acd4132eff7813a54de8b
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # come prova-amd-avvio: su AMD un EPYC simulato; su Intel lo stesso EPYC con vendor AMD
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Kext di terze parti (Lilu, VirtualSMC e plug-in) dalle release ufficiali
+        run: |
+          set -e
+          mkdir -p /work/e6-zip /work/e6-ext
+          curl -sfL -o /work/e6-zip/lilu.zip "$LILU_URL"
+          curl -sfL -o /work/e6-zip/vsmc.zip "$VSMC_URL"
+          echo "$LILU_SHA256  /work/e6-zip/lilu.zip" | sha256sum -c
+          echo "$VSMC_SHA256  /work/e6-zip/vsmc.zip" | sha256sum -c
+          cd /work/e6-zip && unzip -q -o lilu.zip -d lilu && unzip -q -o vsmc.zip -d vsmc
+          find /work/e6-zip -name '*.kext' -prune -not -path '*dSYM*' -exec cp -R {} /work/e6-ext/ \;
+          # VirtualSMC si aggancia ad AppleACPIPlatformExpert, che in macOS 27 non c'è: sotto Anathema il gestore della
+          # piattaforma è AnathemaPlatform (sottoclasse di IOACPIPlatformExpert) e il suo IOAPIC si chiama io-apic
+          python3 -I - /work/e6-ext/VirtualSMC.kext/Contents/Info.plist <<'PY'
+          import plistlib, sys
+          p = sys.argv[1]; d = plistlib.load(open(p, "rb"))
+          per = d["IOKitPersonalities"]["as.vit9696.VirtualSMC"]
+          print("VirtualSMC: IOProviderClass %s -> IOACPIPlatformExpert, IOInterruptControllers %s -> io-apic" % (per["IOProviderClass"], per.get("IOInterruptControllers")))
+          per["IOProviderClass"] = "IOACPIPlatformExpert"; per["IOInterruptControllers"] = ["io-apic"]
+          plistlib.dump(d, open(p, "wb"))
+          PY
+          ls /work/e6-ext
+          case $VARIANTE in
+            lilu) R="as.vit9696.Lilu as.vit9696.VirtualSMC as.vit9696.SMCProcessor ru.usrsse2.SMCBatteryManager ru.usrsse2.SMCLightSensor"
+                  X="-lilubetaall -vsmcbeta" ;;
+            *) R=; X= ;;
+          esac
+          L=1; [ "$VARIANTE" = controllo ] && L=0
+          { echo "HML_E6_RADICI=$R"; echo "HML_LAPTOP=$L"; echo "HML_XARGS=$X $ARGOMENTI"; } >> "$GITHUB_ENV"
+          echo "variante $VARIANTE: laptop $L, radici ${R:-nessuna}, argomenti in più: $X $ARGOMENTI"
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con i driver da portatile (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$HML_XARGS" \
+            -e HML_LAPTOP="$HML_LAPTOP" -e HML_E6_EXT=/work/e6-ext -e HML_E6_RADICI="$HML_E6_RADICI" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-latitude/e6:/e6:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /e6/chiavetta-e6.sh' 2>&1 | tail -40
+          grep -A30 '^UNRESOLVED' /work/kcbuild-e6.log || echo "nessun simbolo non risolto"
+
+      - name: A tavolino - inventario di macOS 27, librerie, collegamento per gruppi
+        run: |
+          K=$(ls -d /work/kca/kdk/k_*/kdk_files/System/Library | head -1)
+          echo "KDK: $K"
+          mkdir -p /work/rapporto
+          sudo python3 -I tools/ricerca-latitude/e6/e6-analisi.py inventario "$K" | tee /work/rapporto/inventario.txt
+          sudo python3 -I tools/ricerca-latitude/e6/e6-analisi.py librerie "$K" /work/e6-ext | tee /work/rapporto/librerie.txt
+          sudo python3 -I tools/ricerca-latitude/e6/e6-analisi.py gruppi /work/kcbuild-e6-argomenti.json /work/e6-ext /work/e6-kc \
+            2>&1 | tee /work/rapporto/gruppi.txt
+          for g in /work/e6-kc/*/kcbuild.log; do [ -f "$g" ] && sudo cp "$g" "/work/rapporto/kcbuild-gruppo-$(basename "$(dirname "$g")").log"; done || true
+          sudo chmod -R a+r /work/rapporto
+          echo "== QEMU: dispositivi per batteria, SMC, coperchio, sensori"
+          sudo docker run --rm alpine:3.25 sh -c 'apk add -q --no-cache qemu-system-x86_64 >/dev/null; qemu-system-x86_64 --version | head -1;
+            qemu-system-x86_64 -device help | grep -iE "smc|batt|acpi|lid|ac-adapter|backlight|sensor|accel|i2c|ish" || true' | tee /work/rapporto/qemu-dispositivi.txt
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target /work/e6-kc
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 in QEMU con il portatile finto
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU"
+          EXTRA=
+          case $SSDT in batteria) EXTRA="-acpitable file=/work/finto-portatile.aml" ;; batteria-ec) EXTRA="-acpitable file=/work/finto-portatile-ec.aml" ;; esac
+          [ "$SMC_QEMU" = 1 ] && EXTRA="$EXTRA -device isa-applesmc"
+          echo "in più per QEMU: ${EXTRA:-niente}"
+          # schermo: ogni minuto una fotografia dal monitor di QEMU, ridotta subito a due numeri, poi cancellata
+          ( sleep 60; prima=; cambi=0; while true; do
+              echo "screendump /work/schermo.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              sleep 2
+              r=$(sudo python3 -I - /work/schermo.ppm 2>/dev/null <<'PY'
+          import hashlib, sys
+          d = open(sys.argv[1], "rb").read()
+          parti = d.split(b"\n", 3)
+          px = parti[3]
+          acc = sum(1 for i in range(0, len(px) - 2, 3 * 7) if px[i] | px[i + 1] | px[i + 2])
+          tot = len(range(0, len(px) - 2, 3 * 7))
+          print("%s %.0f %s" % (parti[1].decode().replace(" ", "x"), 100.0 * acc / max(tot, 1), hashlib.sha1(px).hexdigest()[:12]))
+          PY
+              ) || r=
+              sudo rm -f /work/schermo.ppm
+              set -- $r
+              [ -n "${3:-}" ] && [ "$3" != "$prima" ] && { cambi=$((cambi + 1)); prima=$3; }
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; schermo ${1:-?} ${2:-?}% di punti accesi, cambiato $cambi volte" | sudo tee -a /work/andamento.txt
+              sleep 58
+            done ) &
+          watcher=$!
+          # come prova-amd-avvio: un processore, 8 GB, tastiera e mouse USB, la porta seriale, schermo VGA standard
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e EXTRA="$EXTRA" alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+            qemu-system-x86_64 --version | head -1 >&2
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 $EXTRA' \
+            "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log kcbuild-e6.log mappa-e6.txt andamento.txt 2>/dev/null || true
+          echo "== variante $VARIANTE, ssdt $SSDT, smc_qemu $SMC_QEMU"
+          echo "== QEMU"; head -5 qemu.log 2>/dev/null
+          echo "== caricatore (tabelle ACPI, collezione)"
+          grep -aiE "acpi|ssdt|kext collection|LOG AREA|xargs|fail" serial.log | grep -avE "AnathemaACPI:|AppleACPI" | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
+          echo "== kernel: piattaforma ACPI di Anathema"
+          grep -aE "AnathemaACPI|anacpi" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
+          echo "== kernel: driver da portatile (batteria, EC, coperchio, luminosità, PS/2, I2C)"
+          grep -aE "AnathemaBattery|AnathemaEC|AnathemaLid|AnathemaBacklight|AnathemaPanel|AnathemaPS2|AnathemaI2CHID|AnathemaHotKeys" serial.log | awk '!s[$0]++' | cut -c1-240 | head -60
+          echo "== kernel: Lilu, VirtualSMC e plug-in"
+          grep -aiE "Lilu|VirtualSMC|vsmc|SMCBattery|SMCProcessor|SMCLight|SMCSMBus|\(prov\)|\(config\)|\(patcher\)|\(mach\)" serial.log | awk '!s[$0]++' | cut -c1-240 | head -80
+          echo "== kernel e programmi: SMC, batteria, alimentazione, coperchio"
+          grep -aiE "AppleSMC|SMC[: ]|APP0001|SmartBattery|InternalBattery|powerd|PowerSource|pmset|battery|clamshell|PMRD|AC adapter|ACPI0003|PNP0C0A|PNP0C0D|PNP0C09" serial.log \
+            | grep -avE "AnathemaBattery|AnathemaLid|AnathemaEC" | awk '!s[$0]++' | cut -c1-240 | head -80
+          echo "== kernel: kext che non si caricano, classi doppie, simboli mancanti"
+          grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|duplicate|undefined symbol|unresolved|OSMetaClass" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== programmi della scrivania (WindowServer, loginwindow, Dock, Finder)"
+          for p in WindowServer loginwindow Dock Finder SystemUIServer ControlCenter powerd; do
+            echo "   $p: $(grep -ac "$p" serial.log) righe"
+          done
+          echo "== arresti anomali"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)|m27aot-crash|Crashed|SIGSEGV|SIGABRT" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== kernel: errori"; grep -aiE "panic|backtrace|page fault|assert" serial.log | awk '!s[$0]++' | head -30
+          echo "== panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== righe della seriale: $(wc -l < serial.log)"
+          echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
+          sudo mkdir -p /work/rapporto && sudo cp serial.log qemu.log kcbuild-e6.log mappa-e6.txt andamento.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-latitude-e6-${{ github.event.inputs.variante || 'laptop' }}
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30

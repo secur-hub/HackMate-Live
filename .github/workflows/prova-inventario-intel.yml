@@ -1,0 +1,143 @@
+# Ricerca (a tavolino, niente avvio): inventario dello spazio utente grafico e video Intel di Tahoe 26.7.3 (OpenGL,
+# Metal, VA/VAME per VideoToolbox, AppleIntelGraphicsShared) che servirebbe sotto macOS 27: dove sta ogni eseguibile
+# (disco o solo cache x86_64h), x86_64 o x86_64h, da che cosa dipende e se le dipendenze ci sono nella copia di macOS 27.
+# Si scaricano da Apple solo le parti necessarie di Tahoe (licenza accettata con AGREE); la copia di macOS 27 si apre
+# con CHIAVE_PERSONALE solo nella macchina della prova. Rapporto solo testo (nomi e numeri), nessun file di Apple
+# pubblicato. Vedi tools/ricerca-igpu/inventario-intel.py.
+name: prova-inventario-intel
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (Tahoe 26.7.3 da Apple e la copia di macOS 27.3)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inventario:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+    steps:
+      - name: Licenza Apple e chiave
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica e non si usa nessun file di Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          [[ "$COPIA_DA" =~ ^[0-9]+$ ]] || { echo "::error::Numero della copia non valido."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+          sudo apt-get install -y -qq qemu-utils zstd >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq qemu-utils zstd; }
+
+      - name: anathema-media (Anathema v0.1.0-beta1, più la parte cryptex-x86)
+        run: |
+          A=/work/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
+          git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$A" checkout -q FETCH_HEAD
+          git -C "$A" apply "$GITHUB_WORKSPACE/tools/ricerca-igpu/anathema-media-x86.patch"
+          (cd "$A" && cargo build -q --release -p anathema-media)
+          echo "AM=$A/target/release/anathema-media" >> "$GITHUB_ENV"
+
+      - name: cache-dylib di hao (commit fissato, impronte controllate)
+        run: |
+          git init -q /work/hao && cd /work/hao
+          git remote add origin https://github.com/lythka/hao && git config core.sparseCheckout true
+          echo release/host-tools/cache-dylib/ > .git/info/sparse-checkout
+          git fetch -q --depth 1 origin "$HAO_REV" && git checkout -q FETCH_HEAD
+          T=/work/hao/release/host-tools/cache-dylib
+          echo "$HAO_SHA_CACHE_DYLIB  $T/cache_dylib.py" | sha256sum -c -
+          echo "$HAO_SHA_DSC  $T/dsc.py" | sha256sum -c -
+          echo "HAO=$T" >> "$GITHUB_ENV"
+
+      - name: Tahoe 26.7.3 - pacchetti grafici e video, cache x86_64 e x86_64h (solo le parti che servono)
+        run: |
+          P=/work/anathema/tools/m27/r273/pipeline
+          mkdir -p /work/licenze
+          python3 -I "$P/fetch_apple.py" 25G342 --dest /work/licenze --license-only >/dev/null
+          echo "accettata con licenze_apple=AGREE il $(date -u +%F) dal proprietario del repository" > /work/licenze/25G342-accettata.txt
+          URL=$(python3 -c "import sys; sys.path.insert(0, '$P'); import fetch_apple as f; print(f.find_product('25G342')[1])")
+          F=System/Library/Extensions,System/Library/Video,System/Library/Frameworks/OpenGL.framework
+          F=$F,System/Library/Frameworks/OpenCL.framework,System/Library/Frameworks/VideoToolbox.framework
+          F=$F,System/Library/PrivateFrameworks/AppleGVA.framework,System/Library/PrivateFrameworks/AppleGVACore.framework
+          F=$F,System/Library/PrivateFrameworks/GPUSupport.framework
+          "$AM" m27-extract "$URL" --out /work/tahoe --work /work/tahoe-lavoro --parts system,cryptex-x86 \
+            --filter "$F" 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -8
+          rm -rf /work/tahoe-lavoro
+          ls /work/tahoe/cryptex-x86/System/Library/dyld | grep -v '\.map$' | tr '\n' ' '; echo; df -h /work | tail -1
+
+      - name: Copia personale di macOS 27 (cifrata)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; rm -rf "/work/copia-$t"; sleep 20
+          done
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$(ls /work/copia-$t/*.aes)" | zstd -dq |
+            tar -xf - -C /work deb/pipe273.target.qcow2
+          rm -rf /work/copia-*
+          qemu-img convert -O raw /work/deb/pipe273.target.qcow2 /work/m27.raw && rm -f /work/deb/pipe273.target.qcow2
+          for p in "" @p1 @p2 @p3 @p4 @p5; do
+            v=$("$AM" apfs-edit "/work/m27.raw$p" 2>&1 || true); echo "  ${p:-disco}: $(head -c 300 <<<"$v" | tr '\n' ' ')"
+            case "$v" in *M27*) dove="/work/m27.raw$p"; break ;; esac
+          done
+          [ -n "${dove:-}" ] || { echo "::error::volume M27 non trovato"; exit 1; }
+          mkdir -p /work/cache27
+          D=/System/Library/dyld
+          "$AM" apfs-edit "$dove" --volume M27 ls "$D" | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+            while read -r f; do "$AM" apfs-edit "$dove" --volume M27 get "$D/$f" --out "/work/cache27/$f" >/dev/null; done
+          ls /work/cache27 | tr '\n' ' '; echo; df -h /work | tail -1
+          echo "DISCO27=$dove" >> "$GITHUB_ENV"
+
+      - name: Inventario (solo nomi e numeri)
+        run: |
+          set -o pipefail
+          python3 --version
+          python3 -I tools/ricerca-igpu/inventario-intel.py --hao "$HAO" --tahoe-sys /work/tahoe/system \
+            --tahoe-dyld /work/tahoe/cryptex-x86/System/Library/dyld --m27-dyld /work/cache27 \
+            --am "$AM" --disco "$DISCO27" --tmp /work/tmp-inventario | tee /work/rapporto-inventario-intel.txt
+          rm -rf /work/tmp-inventario
+
+      - name: Rapporto (solo testo)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-inventario-intel
+          path: /work/rapporto-inventario-intel.txt
+          if-no-files-found: ignore
+          retention-days: 30

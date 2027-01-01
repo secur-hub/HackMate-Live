@@ -1,0 +1,14 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+current-version: 1351
+exports:
+  - targets:     [ x86_64-macos ]
+    symbols:     [ dyld_stub_binder, __NSGetEnviron, _access, _dlerror, _dlopen, _dlsym, _getpid, _kill, _open,
+                   _posix_spawn, _sleep, _snprintf, _strcmp, _strlen, _memset, _memcpy, _sysctlbyname, _time,
+                   _usleep, _vsnprintf, _waitpid, _write, _close, _exit, _getenv, _atoi, _gettimeofday,
+                   _xpc_connection_create_mach_service, _bootstrap_look_up,
+                   __os_log_impl, __os_log_error_impl, __os_log_fault_impl, __os_log_debug_impl, _os_log_type_enabled,
+                   _getprogname ]
+...

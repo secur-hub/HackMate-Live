@@ -1,0 +1,272 @@
+# Ricerca: quale sottotipo di processore (x86_64 o x86_64h) dà macOS 27 sotto Anathema ai programmi, e chi rifiuta i
+# file x86_64h (il plugin degli shader di Tahoe: «have 'x86_64h', need 'x86_64'», anche con un Haswell simulato).
+# 1. Senza avviare nulla: nel kernel della copia (xkernel) se c'è ancora la scelta di x86_64h, in dyld se la scelta delle
+#    architetture chiede il sottotipo al kernel (tools/ricerca-igpu/sottotipo-cpu.py statico; solo nomi e numeri).
+# 2. Avvio della copia (schermo VGA, nessuna grafica finta) con due servizi di launchd che scrivono sulla console i sysctl
+#    del processore, `machine` e l'esito di due eseguibili di prova: /usr/bin/true rifirmato ad hoc così com'è (x86_64)
+#    e con il sottotipo cambiato in x86_64h. Solo testo nei registri, nessun file di Apple caricato.
+name: prova-sottotipo-cpu
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (si usano i file della copia di macOS 27.3)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      processore:
+        description: "Macchina di GitHub: intel (Haswell simulato, stepping 3), amd (EPYC simulato) o qualsiasi"
+        type: choice
+        options: [intel, amd, qualsiasi]
+        default: intel
+      cpu_qemu:
+        description: "Processore per macOS scritto come per QEMU -cpu, al posto di quello scelto da «processore» (vuoto = quello)"
+        type: string
+        default: ""
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "10"
+      tentativo:
+        description: "(interno) quante volte la prova è ripartita cercando la macchina giusta"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write    # per rilanciarsi su un'altra macchina
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      PROCESSORE: ${{ github.event.inputs.processore || 'intel' }}
+    steps:
+      - name: Licenza Apple e macchina giusta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si usa nessun file di Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
+          # come prova-igpu-macos: su Intel un Haswell simulato con stepping 3 (Skylake e -cpu host si fermano subito)
+          if [ "$PROCESSORE" = qualsiasi ] || [ "$PROCESSORE" = "$qui" ]; then
+            if [ "$qui" = amd ]; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+            else echo "CPU_QEMU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+            [ -z "$CPU_A_MANO" ] || echo "CPU_QEMU=$CPU_A_MANO" >> "$GITHUB_ENV"
+            echo "macchina $qui: processore per macOS $(tail -1 "$GITHUB_ENV" | cut -d= -f2-)"
+            exit 0
+          fi
+          if [ "$TENTATIVO" -lt 6 ]; then
+            gh workflow run prova-sottotipo-cpu.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
+              -f copia_da="$COPIA_DA" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f minuti="$MINUTI" \
+              -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else
+            echo "::error::Sei macchine sbagliate di fila: riprova più tardi."
+          fi
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: anathema-media (apfs-edit) e m27aot (firma ad hoc)
+        run: |
+          sudo apt-get install -y -qq socat mtools >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat mtools; }
+          A=/work/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
+          git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$A" checkout -q FETCH_HEAD
+          (cd "$A" && cargo build -q --release -p anathema-media)
+          (cd "$A/tools/m27/aot" && CARGO_TARGET_DIR=/work/aot-target cargo build -q --release)
+          ls -l "$A/target/release/anathema-media" /work/aot-target/release/m27aot
+          for t in llvm-nm llvm-objdump; do command -v $t >/dev/null || sudo ln -sf "$(ls /usr/lib/llvm-*/bin/$t | tail -1)" /usr/local/bin/$t; done
+          llvm-objdump --version | head -2
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb
+          ls -ls /work/usb.raw
+
+      - name: "1. Senza avviare: kernel e dyld della copia"
+        run: |
+          AM=/work/anathema/target/release/anathema-media; S=tools/ricerca-igpu/sottotipo-cpu.py
+          mkdir -p /work/file && cd /work/file
+          export MTOOLS_SKIP_CHECK=1
+          echo "== chiavetta: file del caricatore"; mdir -i /work/m27/stick/stick.img ::/anathema | grep -iE "xkernel|xargs|xpatch|xcpu|xmark" || true
+          mcopy -n -i /work/m27/stick/stick.img ::/anathema/xkernel xkernel
+          echo "== argomenti di avvio (xargs.txt)"; mcopy -n -i /work/m27/stick/stick.img ::/anathema/xargs.txt - 2>/dev/null || echo "(nessuno)"
+          echo; echo "== xcpu.txt"; mcopy -n -i /work/m27/stick/stick.img ::/anathema/xcpu.txt - 2>/dev/null || echo "(nessuno)"
+          echo
+          dove=
+          for n in 1 2 3 4 5; do
+            r=$(sudo "$AM" apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+            echo "   partizione $n: $(echo "$r" | tr '\n' ' ' | cut -c1-200)"
+            if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+          done
+          [ -n "$dove" ] || { echo "::error::nessun volume M27 modificabile"; exit 1; }
+          echo "DOVE=$dove" >> "$GITHUB_ENV"
+          for p in /usr/lib/dyld /usr/bin/true /bin/sh /usr/sbin/sysctl /usr/bin/machine /usr/bin/arch /usr/local /Library/LaunchDaemons; do
+            echo "   $p: $(sudo "$AM" apfs-edit "$dove" --volume M27 stat "$p" 2>&1 | head -1 | cut -c1-150)"
+          done
+          sudo "$AM" apfs-edit "$dove" --volume M27 get /usr/lib/dyld --out dyld
+          # l'eseguibile di prova: /usr/bin/true, se manca un altro piccolo programma che esce da solo
+          for c in /usr/bin/true /usr/bin/false /bin/echo; do
+            sudo "$AM" apfs-edit "$dove" --volume M27 get "$c" --out true >/dev/null 2>&1 && { echo "   eseguibile di prova: $c"; break; }
+          done
+          sudo chmod a+r dyld true xkernel
+          python3 -I "$GITHUB_WORKSPACE/$S" statico --kernel xkernel --dyld dyld
+
+      - name: "2. Servizi di prova nel disco (sysctl, machine, eseguibile x86_64 e x86_64h)"
+        run: |
+          AM=/work/anathema/target/release/anathema-media; AOT=/work/aot-target/release/m27aot
+          R=/work/radice; rm -rf "$R"
+          python3 -I tools/ricerca-igpu/sottotipo-cpu.py radice "$R"
+          C=$R/usr/local/hml-sottotipo
+          python3 -I tools/ricerca-igpu/sottotipo-cpu.py eseguibile-h /work/file/true "$C/true-h"
+          cp /work/file/true "$C/true-x.uni"
+          python3 -I - "$C/true-x.uni" "$C/true-x" <<'PY'
+          import struct, sys
+          d = open(sys.argv[1], "rb").read()
+          if struct.unpack_from(">I", d, 0)[0] in (0xCAFEBABE, 0xCAFEBABF):
+              n = struct.unpack_from(">I", d, 4)[0]
+              for i in range(n):
+                  t, s, o, z = struct.unpack_from(">5I", d, 8 + 20 * i)[:4]
+                  if t == 0x01000007:
+                      d = d[o:o + z]
+          open(sys.argv[2], "wb").write(d)
+          print("true-x: sottotipo %#x, %d byte" % (struct.unpack_from("<I", d, 8)[0], len(d)))
+          PY
+          rm -f "$C/true-x.uni"; chmod 755 "$C/true-x" "$C/true-h"
+          "$AOT" --sign "$C/true-x" --ident org.hackmate.true-x
+          "$AOT" --sign "$C/true-h" --ident org.hackmate.true-h
+          python3 -I - "$C/true-x" "$C/true-h" <<'PY'
+          import struct, sys
+          for f in sys.argv[1:]:
+              d = open(f, "rb").read()
+              print("   %s: sottotipo %d, %d byte dopo la firma" % (f.rsplit("/", 1)[1], struct.unpack_from("<I", d, 8)[0] & 0xffffff, len(d)))
+          PY
+          ops=()
+          for d in /usr/local /usr/local/hml-sottotipo /Library/LaunchDaemons; do
+            sudo "$AM" apfs-edit "$DOVE" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0)
+          done
+          while IFS= read -r f; do
+            rel=${f#$R}; modo=644; [ -x "$f" ] && modo=755
+            ops+=(put "$rel" --from "$f" --mode "$modo" --owner 0:0)
+          done < <(find "$R" -type f | sort)
+          echo "== apfs-edit: ${#ops[@]} parole"
+          sudo "$AM" apfs-edit "$DOVE" --volume M27 "${ops[@]}" | tail -10
+          for f in /usr/local/hml-sottotipo/prova.sh /usr/local/hml-sottotipo/true-h /Library/LaunchDaemons/org.hackmate.sottotipo.plist /System/Library/LaunchDaemons/org.hackmate.sottotipo-sysctl.plist; do
+            echo "   $f: $(sudo "$AM" apfs-edit "$DOVE" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"
+          done
+
+      - name: macOS 27 (QEMU, schermo VGA)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU"
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+            qemu-system-x86_64 --version | head -1 >&2
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+            "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log 2>/dev/null || true
+          echo "== QEMU"; head -5 qemu.log
+          echo "== caricatore: processore e correzioni"
+          grep -aiE "cpu: family|spoof|amd cpu|patched|patch skipped|tsc:|apic timer|jumping" serial.log | awk '!s[$0]++' | cut -c1-200 | head -60
+          python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/sottotipo-cpu.py" rapporto serial.log
+          echo "== kernel: processore"; grep -aiE "cpu_subtype|cpufamily|Unsupported CPU|x86_64h|Haswell|Penryn" serial.log | awk '!s[$0]++' | cut -c1-200 | head -20
+          echo "== launchd e i servizi di prova"; grep -aiE "hackmate|hml-sottotipo|org\.hackmate" serial.log | grep -v HMLSOTTOTIPO | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== dyld"; grep -aE "dyld\[|incompatible architecture|Bad CPU" serial.log | awk '!s[$0]++' | cut -c1-220 | head -20
+          echo "== programmi della scrivania"
+          for p in launchd WindowServer loginwindow Dock Finder; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
+          echo "== kernel: errori"; grep -aiE "panic|page fault" serial.log | awk '!s[$0]++' | head -15
+          echo "== righe della seriale: $(wc -l < serial.log)"
+          echo "== ultime righe"; tail -n 25 serial.log | cut -c1-200
+          mkdir -p /work/rapporto && cp serial.log qemu.log /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-sottotipo-cpu
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30

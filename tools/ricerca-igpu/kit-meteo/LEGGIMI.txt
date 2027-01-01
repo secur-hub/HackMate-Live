@@ -1,0 +1,8 @@
+Ripara Meteo (HackMate, grafica Intel con Metal) - vale per la chiavetta 1.12 e per la 1.13
+Da macOS (il modo più semplice):
+1. Copia ripara-meteo-mac.sh nella cartella Download.
+2. Apri il Terminale e scrivi:   sudo sh ~/Downloads/ripara-meteo-mac.sh   (poi la tua password)
+3. Alla scritta «Fatto: riavvia e apri Meteo», riavvia il Mac.
+Per tornare come prima:  sudo sh ~/Downloads/ripara-meteo-mac.sh ripristina
+Se dice «NON FATTO», dalla chiavetta: spegni macOS (Mela > Spegni), copia ripara-meteo.sh su una chiavetta FAT,
+avvia la live di HackMate, F9, shell, e scrivi:  sh /media/*/ripara-meteo.sh

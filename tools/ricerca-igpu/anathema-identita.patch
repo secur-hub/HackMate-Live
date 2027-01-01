@@ -1,0 +1,62 @@
+Proposta per B (A21, 23/12), non ancora in patches/: identità di un Mac vero per tutto il sistema, scelta con due
+argomenti di avvio di macOS, anacpi_model=MODELLO e anacpi_board=BOARD-ID (per esempio anacpi_model=MacBookPro15,2
+anacpi_board=Mac-827FB448E656EC26, il MacBook Pro 13" 2018 con la Iris Plus 655 dei NUC8). Senza i due argomenti non
+cambia niente (Anathema1,1, nessun board-id).
+In Anathema hw.model (e hw.product) li dà AnathemaPlatform::getModelName (fisso «Anathema1,1»); il «model» della radice
+del registro (IOPlatformExpertDevice, lo stesso oggetto della radice del device tree) lo scrive il caricatore
+(anathema-xboot, dt.rs: compatible «ACPI», model «Anathema1,1»); il board-id non lo scrive nessuno, perché su un Mac
+Intel lo pubblicava AppleSMBIOS (dalla tabella SMBIOS di tipo 2), che macOS 27 non ha più per x86 e Anathema ha tolto.
+AppleGVA (video hardware) legge hw.model e cerca board-id dalla radice del piano IOService: qui il driver della
+piattaforma, all'avvio, mette «model» e «board-id» (dati con lo zero finale, come su un Mac) su IOPlatformExpertDevice e
+getModelName risponde con il modello scelto. «compatible» resta «ACPI»: il driver si aggancia lì.
+Si applica uguale a 9a5310c (v0.1.0-beta1) e a 8083935 (installer-v0.1.0). Nelle prove: tools/ricerca-igpu/chiavetta-intel.sh
+la applica da sola quando gli argomenti di avvio in più (HML_XARGS) contengono anacpi_model= o anacpi_board=.
+
+diff --git a/tools/m27/kext/AnathemaACPIPlatform/platform.cpp b/tools/m27/kext/AnathemaACPIPlatform/platform.cpp
+index b8902505..b20811cc 100644
+--- a/tools/m27/kext/AnathemaACPIPlatform/platform.cpp
++++ b/tools/m27/kext/AnathemaACPIPlatform/platform.cpp
+@@ -163,7 +163,34 @@ void AnathemaPlatform::startCPUs() {
+     IOLog("AnathemaACPI: %u CPUs, %u I/O APIC inputs\n", (unsigned)ncpus, ioapic ? (unsigned)ioapic->count : 0);
+ }
+ 
++// Optional Mac identity, from two boot arguments: anacpi_model=MacBookPro15,2 anacpi_board=Mac-827FB448E656EC26.
++// Without them nothing changes (Anathema1,1, no board-id). Some of Apple's code only turns a feature on for a Mac it
++// knows: AppleGVA (hardware video decode and encode) reads hw.model and looks for board-id from the IOService root, as
++// AppleSMBIOS published it on IOPlatformExpertDevice on an Intel Mac. Both are DT-style data with a trailing NUL.
++static char gModel[64] = "Anathema1,1";
++static char gBoard[64];
++
++static void readIdentity() {
++    static bool done;
++    if (done) return;
++    done = true;
++    char v[64] = { 0 };
++    if (PE_parse_boot_argn("anacpi_model", v, sizeof(v) - 1) && v[0]) strlcpy(gModel, v, sizeof(gModel));
++    memset(v, 0, sizeof(v));
++    if (PE_parse_boot_argn("anacpi_board", v, sizeof(v) - 1) && v[0]) strlcpy(gBoard, v, sizeof(gBoard));
++}
++
++static void publishIdentity(IOService *root) {
++    readIdentity();
++    if (strcmp(gModel, "Anathema1,1"))
++        if (OSData *d = OSData::withBytes(gModel, (unsigned)strlen(gModel) + 1)) { root->setProperty("model", d); d->release(); }
++    if (gBoard[0])
++        if (OSData *d = OSData::withBytes(gBoard, (unsigned)strlen(gBoard) + 1)) { root->setProperty("board-id", d); d->release(); }
++    IOLog("AnathemaACPI: identity model %s, board-id %s\n", gModel, gBoard[0] ? gBoard : "(none)");
++}
++
+ bool AnathemaPlatform::start(IOService *provider) {
++    publishIdentity(provider);
+     ioapicName = OSSymbol::withCString("io-apic");
+     nextMessagedVector = 0x70;
+     if (!initACPI()) return false;
+@@ -194,7 +221,7 @@ const char *AnathemaPlatform::excludeList(void) { return "()"; }
+ // have to be here: IODTPlatformExpert takes the machine name from the device tree's "model" and the model name from its
+ // "compatible", and ours is "ACPI" (this driver matches on it).
+ bool AnathemaPlatform::getMachineName(char *name, int max) { strlcpy(name, "x86_64", max); return true; }
+-bool AnathemaPlatform::getModelName(char *name, int max) { strlcpy(name, "Anathema1,1", max); return true; }
++bool AnathemaPlatform::getModelName(char *name, int max) { readIdentity(); strlcpy(name, gModel, max); return true; }
+ 
+ // ---- device nubs ----
+ 
