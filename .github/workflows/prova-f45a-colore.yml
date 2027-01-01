@@ -18,7 +18,7 @@ on:
       offset:
         description: "Cosa guardare: offset esadecimali (ritorni), scrive:DISP, casella:DISP:IMMAGINI|*, funzione:OFFSET"
         type: string
-        default: "/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay@pezzo:9c900:9d120 /System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay@pezzo:61380:61480 pezzo:12d74c:12d8a0"
+        default: "/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay@pezzo:9c980:9d120"
       immagine:
         description: "Immagine della cache"
         type: string
@@ -122,7 +122,7 @@ jobs:
           rm -f /work/m27.raw
 
       - name: Analisi (solo testo)
-        env: { OFFSET: "${{ inputs.offset || '/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay@pezzo:9c900:9d120 /System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay@pezzo:61380:61480 pezzo:12d74c:12d8a0' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
+        env: { OFFSET: "${{ inputs.offset || '/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay@pezzo:9c980:9d120' }}", IMMAGINE: "${{ inputs.immagine || '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore' }}" }
         run: |
           set -o pipefail
           [[ "$IMMAGINE" =~ ^/System/[A-Za-z0-9./_-]+$ ]] || { echo "::error::immagine non valida"; exit 1; }

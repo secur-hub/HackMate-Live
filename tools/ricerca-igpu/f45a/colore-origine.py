@@ -795,8 +795,13 @@ def pezzo(cache, sim, md, img, da, a):
     text = next(s for s in img.segments if s.name == "__TEXT")
     f0, fn, _ = sim.limiti(text.vmaddr + da)
     print(f"\n==== istruzioni da {da:#x} a {a:#x} (dentro {fn}, colonna + dall'inizio della funzione)")
-    for k, ins in enumerate(md.disasm(cache.read(text.vmaddr + da, a - da), text.vmaddr + da)):
-        if k >= 900:
+    # dall'inizio della funzione, per restare allineati alle istruzioni; si scrive solo da DA ad A
+    k = 0
+    for ins in md.disasm(cache.read(f0, text.vmaddr + a - f0), f0):
+        if ins.address < text.vmaddr + da:
+            continue
+        k += 1
+        if k > 900:
             print("   (troncato)")
             break
         print(riga(cache, sim, md, ins, f0))
