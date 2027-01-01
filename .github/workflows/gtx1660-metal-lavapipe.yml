@@ -46,7 +46,7 @@ jobs:
           F=$(grep -rl 'os_probe_jit_allowed(void)' src/util --include=*.c | head -1); echo "$F"
           python3 - "$F" <<'P'
           import re, sys
-          s = open(sys.argv[1]).read(); t, n = re.subn(r"(os_probe_jit_allowed\(void\)\s*\{)", r"\1\n   return true;", s); assert n >= 1, n; open(sys.argv[1], "w").write(t)
+          s = open(sys.argv[1]).read(); t, n = re.subn(r"(os_probe_jit_allowed\(void\)\s*\{)", r"\1\n   jit_allowed = true;\n   return;", s); assert n >= 1, n; open(sys.argv[1], "w").write(t)
           P
           printf "[binaries]\nllvm-config = '%s'\n" "$E/bin/llvm-config" >../n.ini
           meson setup b --native-file ../n.ini -Dbuildtype=release -Dplatforms=macos -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dopengl=false \
