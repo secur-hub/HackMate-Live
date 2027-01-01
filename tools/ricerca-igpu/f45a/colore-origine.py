@@ -8,6 +8,11 @@
   atomi:N:NOME,...    la tabella dei nomi degli atomi di Core Animation (trovata dai NOMI), e i nomi intorno all'indice N
   testi:P1,P2,...     le stringhe dell'immagine che contengono una delle parole (senza distinguere maiuscole)
   riferimenti:TESTO   chi usa una stringa, un selettore o una CFString uguale a TESTO (funzioni f_OFFSET)
+  nomi:N/N/..:NOME,.. i blocchi di nomi attaccati (stringhe separate da zero, come la tabella degli atomi di CA) che
+                      contengono i NOMI: indice di ciascun nome e il nome all'indice N (contando da 0)
+  salti:TABELLA:QUANTI:PRIMO  una tabella di salti (int32 relativi alla tabella): per ogni valore da PRIMO, dove salta
+  ovunque:TESTO       le immagini della cache che hanno la stringa TESTO (esatta)
+  esporta:P1,P2,..    i simboli esportati dell'immagine che contengono una delle parole, con l'offset
   metodi:CLASSE,P1,.. i metodi Objective-C della classe (anche della metaclasse) che contengono una delle parole
   IMMAGINE@COMANDO    lo stesso comando su un'altra immagine della cache (per esempio SkyLight o CoreDisplay)
 Prima, per i comandi di F41b:
@@ -518,6 +523,16 @@ def main(argv):
                 testi(cache, img, o.split(":", 1)[1].split(","))
             elif o.startswith("riferimenti:"):
                 riferimenti(cache, sim, md, img, o.split(":", 1)[1])
+            elif o.startswith("nomi:"):
+                _, ns, nomi = o.split(":", 2)
+                blocchi_nomi(cache, img, [int(x, 16) for x in ns.split("/") if x], nomi.split(","))
+            elif o.startswith("salti:"):
+                _, t, q, pr = o.split(":")
+                salti(cache, sim, img, int(t, 16), int(q, 16), int(pr, 16))
+            elif o.startswith("ovunque:"):
+                ovunque(cache, o.split(":", 1)[1])
+            elif o.startswith("esporta:"):
+                esporta(img, o.split(":", 1)[1].split(","))
             elif o.startswith("metodi:"):
                 c, *parole = o.split(":", 1)[1].split(",")
                 metodi(cache, sim, img, c, parole)
@@ -892,6 +907,91 @@ def riferimenti(cache, sim, md, img, testo):
                 if n <= 40:
                     print(f"  f_{f0 - text.vmaddr:x} (+{a - f0}) {m} {o}")
     print(f"  ({n} usi)")
+
+
+def blocchi_nomi(cache, img, indici, nomi):
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    print(f"\n==== blocchi di nomi attaccati con {', '.join(nomi)}; indici cercati {', '.join(hex(i) for i in indici)}")
+    visti = set()
+    for sez in img.sections():
+        if sez.segment != "__TEXT" or sez.name == "__text" or sez.size > 64 << 20:
+            continue
+        dati = cache.read(sez.addr, sez.size)
+        for nome in nomi:
+            chiave = b"\0" + nome.encode() + b"\0"
+            at = dati.find(chiave)
+            while at >= 0:
+                # il blocco: all'indietro e in avanti finché le stringhe sono nomi stampabili
+                def buono(x):
+                    return 0 < len(x) < 80 and all(32 < c < 127 for c in x)
+                ini = at + 1
+                while True:
+                    j = dati.rfind(b"\0", 0, ini - 1)
+                    if j < 0 or not buono(dati[j + 1:ini - 1]):
+                        break
+                    ini = j + 1
+                lista, k = [], ini
+                while True:
+                    j = dati.find(b"\0", k)
+                    if j < 0 or not buono(dati[k:j]):
+                        break
+                    lista.append(dati[k:j].decode())
+                    k = j + 1
+                if len(lista) >= 100 and (sez.name, ini) not in visti:
+                    visti.add((sez.name, ini))
+                    print(f"  blocco in {sez.name} a {sez.addr + ini - text.vmaddr:#x}: {len(lista)} nomi, primi {', '.join(lista[:4])}")
+                    for q in nomi:
+                        if q in lista:
+                            print(f"     «{q}» = {lista.index(q):#x}")
+                    for i in indici:
+                        for dd in (0, 1):
+                            if 0 <= i - dd < len(lista):
+                                print(f"     indice {i:#x}" + (" contando da 1" if dd else "") + f": {lista[i - dd]}")
+                at = dati.find(chiave, at + 1)
+    if not visti:
+        print("  nessun blocco trovato")
+
+
+def salti(cache, sim, img, tabella, quanti, primo):
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    t = text.vmaddr + tabella
+    print(f"\n==== tabella di salti a {tabella:#x}, {quanti} voci dal valore {primo:#x}")
+    dest = collections.defaultdict(list)
+    for i in range(quanti):
+        rel = struct.unpack("<i", cache.read(t + 4 * i, 4))[0]
+        dest[t + rel].append(primo + i)
+    for a, vs in sorted(dest.items()):
+        print(f"  -> {sim.nome(a)} ({a - text.vmaddr:#x}): valori {', '.join(hex(v) for v in vs)}")
+
+
+def ovunque(cache, testo):
+    chiave = b"\0" + testo.encode() + b"\0"
+    trovate = []
+    for _, percorso in cache.image_list:
+        try:
+            im = cache.image(percorso)
+            for sez in im.sections():
+                if sez.name in ("__cstring", "__objc_methname", "__const") and sez.segment == "__TEXT" and sez.size < 32 << 20:
+                    if chiave in cache.read(sez.addr - 1, sez.size + 1):
+                        trovate.append(f"{percorso.rsplit('/', 1)[-1]} ({sez.name})")
+                        break
+        except Exception:  # noqa: BLE001
+            continue
+    print(f"\n==== immagini con la stringa «{testo}»: {len(trovate)}")
+    for t in trovate[:80]:
+        print("  " + t)
+
+
+def esporta(img, parole):
+    parole = [w.lower() for w in parole if w]
+    print(f"\n==== simboli esportati di {img.path.rsplit('/', 1)[-1]} con {', '.join(parole)}")
+    n = 0
+    for nome, (flags, val) in sorted(img.exports().items()):
+        if any(w in nome.lower() for w in parole):
+            n += 1
+            if n <= 120:
+                print(f"  {nome} = {val:#x}" if isinstance(val, int) else f"  {nome} = {val}")
+    print(f"  ({n})")
 
 
 def metodi(cache, sim, img, classe, parole):
