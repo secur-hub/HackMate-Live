@@ -330,6 +330,67 @@ def usi(cache, sim, img, bersagli):
     riferimenti(cache, sim, img, bs | slot, "codice che li usa", massimo=60)
 
 
+def stringa_a(cache, img, nome):
+    b = nome.encode() + b"\0"
+    out = []
+    for s in img.sections():
+        if s.segment != "__TEXT" or s.name not in ("__cstring", "__const", "__objc_methname"):
+            continue
+        d = cache.read(s.addr, s.size)
+        i = d.find(b)
+        while i >= 0:
+            if i == 0 or d[i - 1] == 0:
+                out.append(s.addr + i)
+            i = d.find(b, i + 1)
+    return out
+
+
+def atomi(cache, sim, img, nomi, numeri):
+    """Tabella degli atomi: una lista di puntatori a stringhe nei dati; indice = atomo."""
+    t = testo(img)
+    tutte = {}
+    for seg in img.segments:
+        if seg.name in ("__TEXT", "__LINKEDIT"):
+            continue
+        try:
+            tutte.update(cache.rebases(seg.vmaddr, seg.end))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def e_stringa(v):
+        v &= PTR
+        if not (t.vmaddr <= v < t.end):
+            return False
+        try:
+            c = cache.cstring(v, 80)
+            return 0 < len(c) < 80 and all(32 <= x < 127 for x in c)
+        except Exception:  # noqa: BLE001
+            return False
+    print(f"\n==== atomi: {', '.join(nomi)}")
+    inizi = set()
+    for n in nomi:
+        ind = set(stringa_a(cache, img, n))
+        slot = sorted(a for a, v in tutte.items() if (v & PTR) in ind)
+        for sl in slot:
+            for passo in (8, 16):
+                a = sl
+                while (a - passo) in tutte and e_stringa(tutte[a - passo]):
+                    a -= passo
+                b = sl
+                while (b + passo) in tutte and e_stringa(tutte[b + passo]):
+                    b += passo
+                lung = (b - a) // passo + 1
+                if lung >= 50:
+                    print(f"  «{n}»: casella {sl - t.vmaddr:#x}, tabella da {a - t.vmaddr:#x} passo {passo}, {lung} voci: indice {(sl - a) // passo:#x}")
+                    inizi.add((a, passo, lung))
+        if not slot:
+            print(f"  «{n}»: nessun puntatore nei dati ({len(ind)} stringhe)")
+    for a, passo, lung in sorted(inizi):
+        for k in numeri:
+            if k < lung:
+                print(f"  tabella {a - t.vmaddr:#x}: atomo {k:#x} = «{cache.cstring(tutte[a + k * passo] & PTR, 80).decode()}»")
+
+
 def vtlunga(cache, sim, img, vt, n=330):
     """Tutte le caselle di una vtable (vt = offset come lo scrive F41b, cioè rispetto all'inizio di __TEXT)."""
     t = testo(img)
@@ -383,6 +444,16 @@ def main(argv):
             elif cmd == "usi":       # puntatori nei dati di IMG verso img0+OFF, e il codice di IMG che li usa
                 t0 = testo(img0)
                 usi(cache, sim, img, [t0.vmaddr + int(x, 16) for x in arg.split(",")])
+            elif cmd == "atomi":      # atomi:nome1,nome2/7b,1b5
+                nomi, _, numeri = arg.partition("/")
+                atomi(cache, sim, img, [x for x in nomi.split(",") if x], [int(x, 16) for x in numeri.split(",") if x])
+            elif cmd == "tabella":    # tabella:OFF_TABELLA:PRIMO:QUANTI (switch con offset a 32 bit dalla tabella)
+                a, primo, n = arg.split(":")
+                tab = t.vmaddr + int(a, 16)
+                print(f"\n==== tabella di salti a {a}")
+                for k in range(int(n)):
+                    d = struct.unpack("<i", cache.read(tab + 4 * k, 4))[0]
+                    print(f"  valore {int(primo, 16) + k:#x} -> {sim.nome(tab + d)}")
             elif cmd == "vtlunga":
                 vtlunga(cache, sim, img, int(arg, 16))
             elif cmd == "vtdi":
