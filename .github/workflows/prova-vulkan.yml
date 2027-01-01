@@ -89,9 +89,19 @@ jobs:
           mkdir -p "$HOME/Desktop"; HML_AUTO=1 bash "Prova giochi HackMate/Prova Vulkan.command"; cat "Prova giochi HackMate/Esito-prova-vulkan.txt"; grep -q '^FINE' "Prova giochi HackMate/Esito-prova-vulkan.txt"; ! grep -i "$(id -un)" "Prova giochi HackMate/Esito-prova-vulkan.txt"; rm "Prova giochi HackMate/Esito-prova-vulkan.txt"
       - uses: actions/upload-artifact@v4
         with: { name: Prova-Vulkan, path: "Prova giochi HackMate/", retention-days: 30, compression-level: 0 }
+      - name: Il gioco fotografato mentre si gioca
+        run: bash tools/vulkan/partita.sh motore programmi foto
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; mkdir -p registri; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 app-sorgenti/tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-partita, path: registri, retention-days: 14, if-no-files-found: ignore }
 
   prove:
     needs: app
+    if: "!cancelled() && contains(github.event.head_commit.message, 'sui Mac')"      # se il pacchetto o la partita non vanno, l'app si prova lo stesso
     strategy: { fail-fast: false, matrix: { gruppo: [vulkan_app, base, steam_app] } }
     name: app ${{ matrix.gruppo }}
     runs-on: macos-15-intel
