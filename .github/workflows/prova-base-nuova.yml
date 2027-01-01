@@ -99,7 +99,7 @@ jobs:
           import json, os
           parti = os.environ["PARTI"].split()
           import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-colore|-da][-hotplug|-dormi|-modo][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag|-spento)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-ricerca)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -376,7 +376,7 @@ jobs:
           # F41 (suono*): il simulatore di questo ramo, cioè quello di H7 con modello=cfl-gt2 (3EA9, da F28a) e il codec alc233 (F28b);
           # e la tabella video vera dei NUC8 (rifatta dal BIOS pubblico, mai nel repository)
           case $PARTE in suono*) cp -R tools/simulatore-igpu/. /work/sim/tools/simulatore-igpu/; sudo apt-get install -y -qq python3-venv >/dev/null; bash tools/simulatore-igpu/vbt-nuc8.sh /work/vbt >/dev/null; ls -l /work/vbt/vbt-nuc8.bin ;; esac
-          case $PARTE in cestino*) sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ita python3-pil >/dev/null ;; esac
+          case $PARTE in cestino*|*-ricerca*) sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ita python3-pil >/dev/null ;; esac
           case $PARTE in attesa-lunga*|metal*) python3 -I $B/conta-interruzioni.py /work/sim/tools/simulatore-igpu/hml-igd.c ;; esac
           sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools > /work/docker.txt 2>&1 & qemu=$!
           prendi() { # prendi RUN NOME CARTELLA: fino a tre volte, la connessione a volte cade
@@ -446,6 +446,11 @@ jobs:
           f9) NEL=prova ;;
           suono*|filtro|texture)      # F41: come la guida della 1.13 per il NUC8 BE (3ea9): cfl, Wi-Fi di Anathema, IOAudioHDA, Metal, tutti i processori
             m=1; [[ $PARTE != *-nometal* ]] || m=0; r=anawifi a=ioaudiohda; [[ $PARTE != *-noaudio* ]] || { r=1 a=; }
+            # F45e -ricerca: Meteo deve arrivare ai servizi di Apple; nel simulatore non c'è il Wi-Fi: rete Intel (AnathemaGbE, e1000e
+            # di QEMU) se la chiavetta ha quel caricatore, se no resta senza rete (e la prova lo dice); -skl ha già la Realtek
+            if [[ $PARTE = *-ricerca* && $PARTE != suono-skl* ]]; then sudo ls "$A/work/m27/corredo" | grep -E '^cfl_' | tr '\n' ' '; echo
+              ! sudo test -f "$A/work/m27/corredo/cfl_base_no_intera_rete1_audio-ioaudiohda.img.zst" || r=1; fi
+            if [[ $PARTE = suono-skl* ]]; then echo re > /work/rete; else echo "$r" > /work/rete; fi; echo "ESITO rete del caricatore: $(cat /work/rete)" | tee -a /work/prova.txt
             if [[ $PARTE = suono-skl* ]]; then      # -skl: il PC fisso con HD 530 (come il PC dell'amico con la 1.12), stessa voce del corredo
               [[ $PARTE != *-noaudio* ]] || a=; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=$m HML_AUDIO=$a bash /hml/costruisci-in-alpine.sh intel
             else fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=$r HML_METAL=$m HML_AUDIO=$a bash /hml/costruisci-in-alpine.sh intel; fi
@@ -470,7 +475,10 @@ jobs:
             echo "ESITO attesa sul disco: $(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true)" | tee -a /work/prova.txt
             if [[ $PARTE = *-iahdaoff* ]]; then x=$(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr -d '\r\n'); printf '%s -iahdaoff' "$x" > /work/xargs.txt
               sudo env MTOOLS_SKIP_CHECK=1 mcopy -o -i "$D@@20480" /work/xargs.txt ::/anathema/xargs.txt; fi
-            echo "ESITO argomenti di avvio: $(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr ' ' '\n' | grep -E '^(-iahda|cpus=|anx|-v$)' | grep -v psk | sed 's/^anxwifi_ssid=.*/anxwifi_ssid=presente/' | tr '\n' ' ')" | tee -a /work/prova.txt
+            if [[ $PARTE = *-ricerca* ]]; then      # F45e: i programmi tradotti da m27aot che cadono scrivono anche la pila con i nomi (solo righe in più)
+              x=$(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr -d '\r\n'); [[ " $x " = *" m27aot_crash_detail=1 "* ]] || printf '%s m27aot_crash_detail=1' "$x" > /work/xargs.txt
+              [ ! -f /work/xargs.txt ] || sudo env MTOOLS_SKIP_CHECK=1 mcopy -o -i "$D@@20480" /work/xargs.txt ::/anathema/xargs.txt; fi
+            echo "ESITO argomenti di avvio: $(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr ' ' '\n' | grep -E '^(-iahda|cpus=|anx|m27aot|-v$)' | grep -v psk | sed 's/^anxwifi_ssid=.*/anxwifi_ssid=presente/' | tr '\n' ' ')" | tee -a /work/prova.txt
             [[ $PARTE = *-nometal* || $LIVE_USATA != oggi ]] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
           fi
           if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
@@ -489,10 +497,12 @@ jobs:
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
           p="Displays Wallpaper ScreenSaver Sound"; [[ $PARTE != *-hotplug* ]] || p="$p Sound Wallpaper Sound Displays Sound Sound Sound Sound"      # -hotplug: una ventina di minuti col monitor che si stacca
+          [[ $PARTE != *-ricerca* ]] || p=      # F45e: solo Meteo e la sua ricerca
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
           { case $PARTE in *-colore*) printf 'colore ' ;; *-da|*-da-*) printf 'da ' ;; esac; case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac; } | sudo tee "$H/stress" >/dev/null
           python3 -I $B/icc-finto.py /work/icc && sudo cp /work/icc/hml-matrice.icc /work/icc/hml-nuc.icc "$H/"      # F45a: profili ICC finti (-colore)
-          sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
+          sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh $B/meteo-arresto.js tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
+          [[ $PARTE != *-ricerca* ]] || sudo cp $B/ricerca.sh "$H/"      # F45e: con questo file prova.sh fa la ricerca delle città in Meteo
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -502,6 +512,7 @@ jobs:
             ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
             [ -n "$1" ] || ops+=(put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0)
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+            for f in $H/ricerca.sh $H/meteo-arresto.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
@@ -514,7 +525,9 @@ jobs:
             sudo apt-get install -y -qq clang lld >/dev/null; X=$A/work/f41d; sudo mkdir -p "$X"; sudo chmod 777 "$X"
             sh tools/ricerca-igpu/HMLProvaTexture/build.sh "$X"; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
             [[ $PARTE != *-anteprime* ]] || echo anteprime > "$X/anteprime"      # F41f: le anteprime del Finder e di Quick Look
-            m=registro; [[ $PARTE != *-ripiego* ]] || m=registro,ripiego; [[ $PARTE != *-diag* ]] || m=registro,formato,memoria,compressione,uso; printf '%s\n' "$m" > "$X/metal-texture"; cp $B/texture.sh "$X/"
+            m=registro; [[ $PARTE != *-ripiego* ]] || m=registro,ripiego; [[ $PARTE != *-diag* ]] || m=registro,formato,memoria,compressione,uso
+            [[ $PARTE != *-spento* ]] || m=spento      # F45e: l'adattatore c'è (Metal acceso) ma senza ripieghi né filtro, solo per confronto
+            printf '%s\n' "$m" > "$X/metal-texture"; cp $B/texture.sh "$X/"
             if [[ $PARTE = *-diag* ]]; then      # -diag: le stesse regole anche accese di base (Meteo in sandbox potrebbe non leggere il file)
               sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "registro,formato,memoria,compressione,uso"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
               sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
@@ -595,7 +608,8 @@ jobs:
             local flash=on fermo=-no-reboot; case $PARTE in porte-corrente*) flash=off fermo= ;; esac
             local xhci=qemu-xhci,id=xhci,p2=6,p3=6 presa=1
             case $PARTE in porte*) xhci=qemu-xhci,id=xhci,p2=15,p3=11,usb2-first=on presa=12 ;; esac
-            local qmp=() punta=usb-mouse; case $PARTE in cestino*) qmp=(-qmp unix:/work/qmp.sock,server,nowait) punta=usb-tablet ;; esac
+            local qmp=() punta=usb-mouse; case $PARTE in cestino*|*-ricerca*) qmp=(-qmp unix:/work/qmp.sock,server,nowait) punta=usb-tablet ;; esac
+            local scheda=rtl8168,hwrev=0x4c0; [ "$(cat /work/rete 2>/dev/null)" != 1 ] || scheda=e1000e      # F45e: rete Intel (AnathemaGbE) per cfl -ricerca
             [ "$n" != piena ] || dischi+=(-drive file=usb/HMLFAT.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=12,drive=u0,id=s0,removable=on)
             for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
             ( if [ -n "${TAGLIO:-}" ]; then      # la corrente se ne va TAGLIO secondi dopo che il caricatore ha guardato le porte
@@ -618,7 +632,7 @@ jobs:
               -global driver=cfi.pflash01,property=secure,value=$flash -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log "${qmp[@]}" "${igd[@]}" \
-              -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
+              -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device $scheda,netdev=n0,bus=rp1 \
               -device "$xhci" -device usb-kbd,bus=xhci.0,port="${TASTIERA:-3}" -device $punta,bus=xhci.0,port=4 "${dischi[@]}" \
               "${disco[@]}" -device ide-hd,drive=d2,bus=ide.2,bootindex=0 2> "qemu-$n.log" || true
             kill $g 2>/dev/null || true; echo "acceso $(( $(date +%s) - t0 )) secondi"; sudo chmod a+r ./*.log; head -5 "qemu-$n.log"
@@ -733,6 +747,10 @@ jobs:
                 if grep -aq 'HMLBN RIACCENDIMI' serial-suono.log && ! grep -aq 'HMLBN CHIUSO' serial-suono.log; then mv serial-suono.log serial-suono-$i.log; continue; fi
                 [ $r = 0 ] || male=1; break; done
               cat serial-suono-*.log serial-suono.log > serial-tutto.log 2>/dev/null; mv serial-tutto.log serial-suono.log; rm -f serial-suono-*.log
+            elif [[ $PARTE = *-ricerca* ]]; then      # F45e: tasti e clic per la ricerca in Meteo (meteo-ricerca.py legge la seriale)
+              rm -f fatto-*; touch serial-suono.log; sudo python3 -I "$G/$B/meteo-ricerca.py" /work/serial-suono.log /work/qmp.sock > ospite-suono.txt 2>&1 & o=$!
+              avvia suono 90 4 || male=1; sudo kill $o 2>/dev/null || true
+              echo "== F45e: tasti, clic e parole sullo schermo"; cut -c1-900 ospite-suono.txt
             else avvia suono 90 4 || male=1; fi
             echo "== il simulatore: schermo e audio"; grep -aE 'pronta|IMMAGINE|NESSUN SEGNALE|LSPCON|hml-igd: audio|hml-hda' qemu-suono.log | awk '!s[$0]++' | cut -c1-260 | head -80 || true
             ls -l hdmi.wav realtek.wav 2>/dev/null || true
@@ -741,7 +759,18 @@ jobs:
             am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null 2>&1 || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
-            for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
+            [[ $PARTE = *-ricerca* ]] || for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
+            if [[ $PARTE = *-ricerca* ]]; then mkdir -p rapporto      # F45e: tutto quello che serve della ricerca in Meteo, in testo
+              { echo "== esiti"; grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'
+                echo "== rete, lingua, posizione"; grep -a 'HMLBN \(rete\|lingua\|posizione\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -60
+                echo "== righe di m27aot dei programmi caduti (pila tradotta)"; grep -aE 'm27aot-crash|^ *\[[0-9]+\] (bt|sym|msg|note|exception)' serial-suono.log | tr -d '\r' | cut -c1-1400 | awk '!v[$0]++' | head -80
+                echo "== rapporti di Meteo e WeatherIntents"; grep -a 'HMLBN \(rapporto-meteo\|meteo-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -500
+                echo "== registro di Meteo (List, Search, Geocode, GeoServices, MapKit)"; grep -a 'HMLBN \(meteo-avvio\|ricerca-\|meteo-fine\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | awk '!v[$0]++' | head -400
+                echo "== tasti, clic e parole sullo schermo"; cut -c1-900 ospite-suono.txt; } > rapporto/meteo-ricerca.txt 2>&1
+              sed -n '1,/^== rapporti di Meteo/p' rapporto/meteo-ricerca.txt | head -150
+              grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
+              grep -aq 'HMLBN ESITO ricerca «Palermo»' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
+            fi
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\|colore\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== F45a: colore dello schermo"; grep -a 'HMLBN \(colore\|virtual-display\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true
             echo "== dispositivo Metal, schermi e registro unificato"; grep -a 'HMLBN \(metal-caps\|schermi\|registro\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-220 | head -90
@@ -810,6 +839,24 @@ jobs:
           python3 -m venv /tmp/v && /tmp/v/bin/pip install -q capstone
           # le cornici 1, 2 e 3 dei rapporti del NUC vero (copia 0.1.5): prepare_one_filter+2040, prepare_filters+155, prepare_layer_image+9271
           /tmp/v/bin/python -I $GITHUB_WORKSPACE/$B/filtro-chiamata.py /tmp/dsc.py /work/dsc x86_64 /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore 1d130e 1d0a7d a417e 2>&1 | c++filt -_ | tee /work/rapporto/filtro-chiamata.txt || true
+          sudo rm -rf /work/dsc
+      - name: "F45e: che cosa c'è nelle cornici di Meteo (TeaFoundation del NUC8 BE, c+ delle righe di m27aot), cache della copia, solo testo"
+        if: ${{ always() && contains(matrix.parte, '-ricerca') && !endsWith(matrix.parte, '-vecchio') }}
+        run: |
+          cd /work 2>/dev/null || exit 0; [ -f mac.raw ] && [ -x /work/strumenti-015/bin/anathema-media ] || exit 0; mkdir -p /work/rapporto
+          am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
+          mkdir -p /work/dsc; am ls /System/Library/dyld > /work/dsc.txt 2>&1 || true
+          for f in $(grep -o 'dyld_shared_cache_x86_64[A-Za-z0-9._]*' /work/dsc.txt | sort -u); do am get "/System/Library/dyld/$f" --out "/work/dsc/$f" >/dev/null || echo "non letto: $f"; done
+          sudo chmod -R a+rX /work/dsc; ls /work/dsc | head -5
+          eval "$(grep -E '^HAO_(REV|SHA_DSC)=' $GITHUB_WORKSPACE/tools/ricerca-igpu/metal-pezzi.sh)"; git init -q /tmp/hao; git -C /tmp/hao fetch -q --depth 1 https://github.com/lythka/hao "$HAO_REV"
+          git -C /tmp/hao show FETCH_HEAD:release/host-tools/cache-dylib/dsc.py > /tmp/dsc.py; echo "$HAO_SHA_DSC  /tmp/dsc.py" | sha256sum -c -
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q capstone
+          F=$GITHUB_WORKSPACE/$B/filtro-chiamata.py
+          # le cornici di TeaFoundation del rapporto del NUC8 BE (coda com.apple.weather.localSearch), dall'alto
+          { echo "== TeaFoundation, cornici del NUC8 BE"; /tmp/v/bin/python -I $F /tmp/dsc.py /work/dsc x86_64 /System/Library/PrivateFrameworks/TeaFoundation.framework/Versions/A/TeaFoundation 12e734 169a37 169c22 3caa9 2>&1
+            # i «c+» (offset nella cache) delle righe m27aot-crash e bt di questa prova
+            c=$(grep -aE 'm27aot-crash\[Weather|^ *\[[0-9]+\] bt' serial-suono.log 2>/dev/null | grep -aoE 'c\+[0-9a-f]+' | sed 's/c+//' | awk '!v[$0]++' | head -16 | tr '\n' ' ')
+            echo; echo "== c+ di m27aot in questa prova: ${c:-nessuno}"; [ -z "$c" ] || /tmp/v/bin/python -I $F /tmp/dsc.py /work/dsc x86_64 cache $c 2>&1; } | c++filt -_ | cut -c1-300 | tee /work/rapporto/meteo-cornici.txt | head -400
           sudo rm -rf /work/dsc
       - name: "F41d: che cosa controllano GetMTLTexture, validateWithDevice: e il driver Intel prima di fermarsi (solo testo)"
         if: ${{ always() && (matrix.parte == 'texture' || contains(matrix.parte, '-tex')) }}

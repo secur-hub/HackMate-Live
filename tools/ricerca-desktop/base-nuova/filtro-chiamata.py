@@ -1,6 +1,10 @@
 """F41: che cosa chiama un indirizzo di ritorno di un rapporto d'arresto, letto nella cache di dyld della copia (solo testo).
 
     filtro-chiamata.py DSC_PY CARTELLA_CACHE ARCH IMMAGINE OFFSET [OFFSET...]
+    filtro-chiamata.py DSC_PY CARTELLA_CACHE ARCH cache OFFSET [OFFSET...]
+
+(F45e) Con «cache» al posto dell'immagine gli OFFSET sono dall'inizio della cache (i «c+...» delle righe m27aot-crash): si
+scrive prima a quale immagine appartengono. IMMAGINE può essere anche solo il nome del file (la prima immagine con quel nome).
 
 DSC_PY è dsc.py di cache-dylib (hao, commit e impronta fissati da metal-pezzi.sh). OFFSET è l'imageOffset di una
 cornice del rapporto (esadecimale), cioè l'indirizzo di ritorno meno l'inizio dell'immagine. Per ognuno scrive la
@@ -122,9 +126,25 @@ def leggi_puntatore(cache, ind):
 def main(argv):
     dsc = carica_dsc(argv[1])
     cache = dsc.Cache(argv[2], argv[3])
+    sim = Simboli(cache, argv[2], argv[3])
+    if argv[4] == "cache":
+        inizi = []
+        for o in argv[5:]:
+            a = cache.base + int(o, 16)
+            im = cache.image_at(a)
+            if im is None:
+                print(f"c+{int(o, 16):#x}: fuori dalle immagini della cache")
+                continue
+            t = next(s for s in im.segments if s.name == "__TEXT")
+            print(f"c+{int(o, 16):#x} = {im.path} +{a - t.vmaddr:#x}: {sim.nome(a)}")
+            inizi.append((im.path, a - t.vmaddr))
+        for path, off in inizi:
+            main(argv[:4] + [path, f"{off:x}"])
+        return 0
+    if argv[4] not in [p for _a, p in cache.image_list]:
+        argv[4] = next((p for _a, p in cache.image_list if p.rsplit("/", 1)[-1] == argv[4].rsplit("/", 1)[-1]), argv[4])
     img = cache.image(argv[4])
     text = next(s for s in img.segments if s.name == "__TEXT")
-    sim = Simboli(cache, argv[2], argv[3])
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     md.detail = True
     md.skipdata = True
@@ -150,7 +170,7 @@ def main(argv):
                     p = leggi_puntatore(cache, a) if cache.mapped(a, 8) else "fuori dalla cache"
                     pn = sim.nome(p) if isinstance(p, int) and p else None
                     note.append(f"[{a:#x} {sim.nome(a) or ''}] = {p if not isinstance(p, int) else hex(p)} {pn or ''}".rstrip())
-            segno = "   <== ritorno" if ins.address + ins.size == rit else ""
+            segno = "   <== ritorno" if ins.address + ins.size == rit else ("   <== qui (se è il punto della caduta)" if ins.address == rit else "")
             righe.append((ins.address, ins.mnemonic, ins.op_str, f"  +{ins.address - f0:5d}  {ins.mnemonic} {ins.op_str}  {'; '.join(note)}{segno}"))
         for a, m, ops, r in righe:
             if a >= da:
