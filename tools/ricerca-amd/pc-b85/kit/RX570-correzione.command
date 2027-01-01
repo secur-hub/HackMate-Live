@@ -20,7 +20,7 @@
 # Tutto il resto come prova-rx570.sh: \anathema\xkc.bin (la stabile) non si tocca, xkc-try.bin si usa una volta sola, dopo
 # 20 minuti il guardiano riavvia sempre e torna macOS normale.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
-VERSIONE=43863bef
+VERSIONE=2bca2633
 Q=${HML_RX570:-/usr/local/hackmate/rx570}; K=/usr/local/hackmate/rx570-kit; L=/Library/Logs/HackMate/rx570-kit
 PL=/Library/LaunchDaemons/org.hackmate.rx570-diagnosi.plist; SECONDI=1200
 SHA_AMD=e2591bd210e31892822dc5ee68272a0c5a6f75a24bac1550413a54dda27ace05
@@ -180,17 +180,48 @@ raccogli() {
 
 ripristina() {
 	{ ls "$K" 2>/dev/null | grep -qE '^finita-|^corso$'; } && raccogli
+	[ ! -f "$K/fissa" ] || togli_fissa
 	apri rw; rm -f "$A/xkc-try.bin" "$A/xkc-try.tmp"; [ -f "$A/xkc-tried.bin" ] || rm -f "$A/xwatchdog-try"
 	rm -rf "$A/prova-rx570"; sync; [ ! -e "$A/xkc-try.bin" ] || ferma "Non sono riuscito a togliere la prova."; chiudi
 	launchctl bootout system/org.hackmate.rx570-diagnosi 2>/dev/null; rm -f "$PL"; rm -rf "$K" "$L"
 	[ ! -e "$PL" ] && [ ! -e "$K" ] || ferma "Non sono riuscito a togliere tutto."
 	echo "Tolto tutto. macOS parte normale; i risultati, se c'erano, sono in RX570-risultati.zip sulla Scrivania."; }
 
+fissa() { # fissa VARIANTE: la collezione della variante diventa quella di tutti gli avvii (solo dopo una prova fatta)
+	scheda || ferma "Qui non vedo una RX 570 (1002:67df). Non ho cambiato niente."
+	ls "$K" 2>/dev/null | grep -qE '^(finita|raccolta)-' || ferma "Prima serve una prova fatta (doppio clic, prova, riavvio). Non ho cambiato niente."
+	[ -z "${HML_KIT_SI:-}" ] && {
+		echo "Da adesso macOS parte SEMPRE con i driver AMD della variante $1. Fallo solo se nella prova hai visto la Scrivania."
+		echo "Per tornare indietro: questo file con «togli-fissa», oppure dalla chiavetta HackMate rimetti anathema/xkc-stabile.bin come xkc.bin."
+		printf 'Scrivi SI per renderla fissa: '; read -r r; case $r in SI|si|Si|sì|Sì|SÌ) ;; *) echo "Non ho cambiato niente."; exit 0 ;; esac; }
+	collezione "$1"; apri rw
+	rm -f "$A/xkc-try.bin" "$A/xkc-try.tmp"
+	if [ ! -f "$A/xkc-stabile.bin" ]; then
+		cp "$A/xkc.bin" "$A/xkc-stabile.tmp" && sync && cmp -s "$A/xkc.bin" "$A/xkc-stabile.tmp" && mv "$A/xkc-stabile.tmp" "$A/xkc-stabile.bin" \
+			|| { rm -f "$A/xkc-stabile.tmp"; ferma "Non riesco a salvare la collezione di adesso. Non ho cambiato niente."; }
+	fi
+	serve=$(($(stat -f %z "$C") / 1024 + 8192)); libero=$(df -k "$m" | awk 'NR == 2 {print $4}')
+	[ "${libero:-0}" -ge "$serve" ] || ferma "Nella partizione di avvio non c'è posto ($libero KB, ne servono $serve). Non ho cambiato niente."
+	cp "$C" "$A/xkc-nuova.tmp" && sync && cmp -s "$C" "$A/xkc-nuova.tmp" && mv "$A/xkc-nuova.tmp" "$A/xkc.bin" && sync \
+		|| { rm -f "$A/xkc-nuova.tmp"; cp "$A/xkc-stabile.bin" "$A/xkc.bin"; sync; ferma "Non sono riuscito a metterla: ho rimesso quella di prima."; }
+	cmp -s "$C" "$A/xkc.bin" || { cp "$A/xkc-stabile.bin" "$A/xkc.bin"; sync; ferma "La copia non torna: ho rimesso quella di prima."; }
+	echo "$1 $(impronta "$C") $(date +%s) $VERSIONE" > "$K/fissa"; chiudi
+	echo "Fatto: da adesso macOS parte con i driver AMD (variante $1). Riavvia quando vuoi."; }
+
+togli_fissa() {
+	apri rw
+	[ -f "$A/xkc-stabile.bin" ] || ferma "Non c'è una collezione salvata (xkc-stabile.bin): niente da togliere."
+	cp "$A/xkc-stabile.bin" "$A/xkc-nuova.tmp" && sync && cmp -s "$A/xkc-stabile.bin" "$A/xkc-nuova.tmp" && mv "$A/xkc-nuova.tmp" "$A/xkc.bin" && sync \
+		|| { rm -f "$A/xkc-nuova.tmp"; ferma "Non sono riuscito a rimettere quella di prima."; }
+	chiudi; rm -f "$K/fissa"
+	echo "Fatto: al prossimo avvio macOS parte come prima della correzione."; }
+
 stato() {
 	echo "Correzione RX 570, versione $VERSIONE"
 	if [ -f "$K/attesa" ]; then echo "Prova pronta per il prossimo avvio: $(cat "$K/attesa")"
 	elif [ -f "$K/corso" ]; then echo "Questo è l'avvio di prova: $(cat "$K/corso")"
 	else echo "Prove fatte: $(cat "$K/numero" 2>/dev/null || echo 0)"; fi
+	[ ! -f "$K/fissa" ] || echo "Correzione fissa: $(cat "$K/fissa")"
 	[ ! -f "$L/diagnosi.log" ] || tail -5 "$L/diagnosi.log"
 	[ ! -x /usr/local/hackmate/prova-rx570.sh ] || /bin/sh /usr/local/hackmate/prova-rx570.sh stato; }
 
@@ -217,5 +248,7 @@ stato) stato ;;
 ripristina) ripristina ;;
 ancora) chiedi; prova 1; riavvia ;;
 variante) chiedi; prova "${2:?quale variante: 1 o 2}"; riavvia ;;
-*) echo "Non conosco «$1»: lascia vuoto, oppure raccogli, stato, ripristina."; exit 1 ;;
+fissa) fissa "${2:-1}" ;;
+togli-fissa) togli_fissa ;;
+*) echo "Non conosco «$1»: lascia vuoto, oppure raccogli, stato, ripristina, fissa, togli-fissa."; exit 1 ;;
 esac
