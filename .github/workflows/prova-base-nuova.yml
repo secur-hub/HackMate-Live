@@ -45,6 +45,8 @@
 #            -predefinito l'adattatore come nel ramo per la chiavetta (regole accese di base, nessun file, niente registro);
 #            -kit ripara-meteo.sh dalla «live» prima dell'avvio; -mac ripara-meteo-mac.sh dentro macOS, con tre riavvii;
 #            -anteprime (dopo le altre) una cartella di immagini, PDF e video nel Finder e con qlmanage (F41f)
+#            F45d: -tex-predefinito-...-da con l'adattatore di questo ramo (anche «filtro»: WindowServer non cade col filtro 0x71);
+#            le righe «filtro:» dell'adattatore e i campioni della finestra con i filtri vanno in rapporto/filtro-windowserver.txt
 #   suono    F41, chiavetta completa NUOVA (chiavetta_da): il NUC8 BE (UHD 620 3EA9 con la VBT del NUC8, HDMI via LSPCON, HDA del NUC8 con
 #            ALC233 e codec HDMI, IOAudioHDA, Metal, attesa corretta, 4 processori): si aprono Monitor, Sfondo, Salvaschermo e Suono e si
 #            conta se WindowServer cade; in più, nell'ordine: -nometal, -senzaattesa, -iahdaoff (IOAudioHDA spento) o -noaudio
@@ -811,6 +813,10 @@ jobs:
           cd /work 2>/dev/null || exit 0; [ -f mac.raw ] && [ -x /work/strumenti-015/bin/anathema-media ] || exit 0; mkdir -p /work/rapporto
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
           if [ -s HMLMetal.log ]; then echo "== righe delle texture dell'adattatore in WindowServer"; grep -a 'texture' HMLMetal.log | cut -c1-300 | head -150 | tee /work/rapporto/texture-windowserver.txt; fi
+          # F45d: il salto a 0 del filtro colorInvertDisplayAware in WindowServer (righe «filtro:» dell'adattatore) e i campioni della finestra
+          { [ ! -s HMLMetal.log ] || grep -a 'filtro: ' HMLMetal.log; cat serial-*.log 2>/dev/null | tr -d '\r' | grep -a 'HMLMetal\[WindowServer\]: filtro: '; } | sed 's/.*filtro: /filtro: /' | cut -c1-300 | awk '!v[$0]++' | head -60 | tee /work/rapporto/filtro-windowserver.txt
+          n=$(grep -ac 'risposto 0' /work/rapporto/filtro-windowserver.txt || true); echo "ESITO filtro: righe del salto a 0 con risposta 0: $n" | tee -a prova.txt
+          cat serial-*.log 2>/dev/null | tr -d '\r' | grep -a -E 'HMLBN (ESITO colore|.*campione)' | sed 's/.*HMLBN //' | cut -c1-300 | head -40 | tee -a /work/rapporto/filtro-windowserver.txt
           for f in serial-*.log; do [ -f "$f" ] || continue; echo "== programma delle texture ($f)"
             echo "-- Meteo: adattatore e registro"; grep -a -E 'HMLBN (meteo-adattatore|meteo-registro|registro dell)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-300 | awk '!v[$0]++' | head -120
             echo "-- anteprime"; grep -a -E 'HMLBN (ESITO anteprime|anteprime|ql-)' "$f" | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | awk '!v[$0]++' | head -120

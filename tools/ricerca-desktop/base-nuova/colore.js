@@ -203,12 +203,35 @@ function vibranza(secondi) {
   w.makeKeyAndOrderFront($());
   app.activateIgnoringOtherApps(true);
   console.log('finestra con vibrancy aperta, filtri sui livelli: ' + fatti.join(' '));
-  var fine = Date.now() + secondi * 1000;
+  var fine = Date.now() + secondi * 1000, campionato = false;
   while (Date.now() < fine) {
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.5));
+    if (!campionato && Date.now() > fine - secondi * 1000 + 4000) { campionato = true; campiona(w); }
     w.setFrameDisplay($.NSMakeRect(80 + Math.random() * 40, 80, 720, 480), true);
   }
   w.close;
+}
+
+// F45d: la finestra come la compone WindowServer (screencapture della sola finestra, in /tmp, cancellata subito): tre punti
+// in numeri, solo testo. Il riquadro con colorInvertDisplayAware (in basso a sinistra) deve avere il colore del suo livello
+// come il vicino con colorMatrix, non quello dello sfondo: vuol dire che il livello con il filtro si disegna.
+function campiona(w) {
+  prova('campione', function () {
+    var f = '/tmp/hml-campione-' + $.NSProcessInfo.processInfo.processIdentifier + '.png';
+    var sa = Application.currentApplication(); sa.includeStandardAdditions = true;
+    sa.doShellScript('/usr/sbin/screencapture -x -o -l' + w.windowNumber + ' ' + f + ' 2>&1 || true');
+    var r = $.NSBitmapImageRep.imageRepWithContentsOfFile($(f));
+    $.NSFileManager.defaultManager.removeItemAtPathError($(f), $());
+    if (!r || r.isNil()) { console.log('campione: nessuna immagine della finestra (permesso di registrare lo schermo?)'); return; }
+    var W = r.pixelsWide, H = r.pixelsHigh, k = W / 720;
+    function punto(nome, x, y) {
+      var c = r.colorAtXY(Math.round(x * k), Math.round(H - y * k));
+      if (!c || c.isNil()) return nome + ' ?';
+      c = c.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
+      return nome + ' ' + [c.redComponent, c.greenComponent, c.blueComponent].map(function (v) { return Math.round(v * 255); }).join(',');
+    }
+    console.log('campione ' + W + 'x' + H + ': ' + punto('colorInvertDisplayAware', 125, 85) + '; ' + punto('colorMatrix', 355, 85) + '; ' + punto('sfondo', 240, 85) + '; ' + punto('sfondo-alto', 360, 470));
+  });
 }
 
 function run(argv) {

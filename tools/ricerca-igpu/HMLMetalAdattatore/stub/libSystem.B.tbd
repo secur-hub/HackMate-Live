@@ -6,7 +6,7 @@ current-version: 1351
 exports:
   - targets:     [ x86_64-macos ]
     symbols:     [ _strlen, _fork, _waitpid, _kill, _memcpy, _write, __dyld_register_func_for_add_image, dyld_stub_binder, _open, _sleep,
-                   _getprogname, _dlopen, _dlsym, _dlerror, _pthread_create, _strstr,
+                   _getprogname, _dlopen, _dlsym, _dlerror, _pthread_create, _strstr, _sigaction, _task_get_exception_ports,
                    __dyld_image_count, __dyld_get_image_name, __dyld_get_image_header, __os_log_impl,
                    __os_log_error_impl, __os_log_fault_impl, _getpid, _read, _close, _unlink,
                    _sysctlbyname, _sysctl, _getenv, _gpu_bundle_find_trusted,

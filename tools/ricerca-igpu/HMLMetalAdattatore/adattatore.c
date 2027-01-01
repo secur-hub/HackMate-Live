@@ -282,6 +282,8 @@ static int pronto;
 extern int dladdr(const void *, void *);
 static void tx_installa(void); /* texture.c (F41d), spento di base */
 static void tx_immagine(const void *);
+static void fl_immagine(const void *); /* filtro.c (F45d): il salto a 0 di QuartzCore in WindowServer */
+static void fl_installa(void);
 static void prova(const void *mh, intptr_t slide)
 {
 	(void)slide;
@@ -296,6 +298,7 @@ static void prova(const void *mh, intptr_t slide)
 	trappole();
 	tx_immagine(mh);
 	tx_installa();
+	fl_immagine(mh);
 	if (pronto)
 		return;
 	int r = aggiungi("_MTLRenderPipelineState", RENDER, 10);
@@ -2696,6 +2699,7 @@ INTERPONI(my_IOConnectTrap6, IOConnectTrap6)
 
 #include "preferenze.c" /* metal=si-sw con hml_pref=1: preferenze lette e stato di CoreDisplay (A18) */
 #include "texture.c" /* F41d: texture chieste al driver Intel (registro) e ripiego, spenti di base */
+#include "filtro.c" /* F45d: WindowServer non cade più con il filtro colorInvertDisplayAware (acceso di base) */
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
@@ -3002,6 +3006,7 @@ __attribute__((constructor)) static void avvio(void)
 		_dyld_register_func_for_add_image(prova);
 		return;
 	}
+	fl_installa(); /* prima di tutto: il salto a 0 del filtro 0x71 può arrivare al primo disegno */
 	schermo_avvia();
 	/* HML_METAL_TRACCIA=1: solo la traccia leggera (metal=si); =2: traccia e diagnosi; assente: solo la diagnosi */
 	const char *tr = getenv("HML_METAL_TRACCIA");
