@@ -6,6 +6,8 @@
  * (posto 126) su un oggetto preso dal contesto del disegno. Con il compositore Metal di WindowServer sulla grafica Intel in
  * quella casella c'è 0: il processo salta a 0 e cade (SIGSEGV a 0, prepare_one_filter+2040). Sempre, al primo livello con
  * quel filtro (F45a).
+ * Diagnosi F45d: la «vtable» usata è `quartzcore_vtable` di SkyLight, una tabella di 14 funzioni di QuartzCore; la
+ * casella 126 sta molto oltre la sua fine, nei dati di SkyLight, dove c'è 0.
  *
  * Qui, solo in WindowServer: un gestore di SIGSEGV che riconosce proprio quel salto (indirizzo 0, indirizzo di ritorno
  * dentro QuartzCore subito dopo un'istruzione `call [registro+0x3f0]`) e fa come se la funzione avesse risposto 0 («lo
