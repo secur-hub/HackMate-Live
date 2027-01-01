@@ -50,7 +50,7 @@ jobs:
           P
           printf "[binaries]\nllvm-config = '%s'\n" "$E/bin/llvm-config" >../n.ini
           meson setup b --native-file ../n.ini -Dbuildtype=release -Dplatforms=macos -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dopengl=false \
-            -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled -Dshared-llvm=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dvideo-codecs= 2>&1 | tail -25
+            -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled -Dshared-llvm=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dspirv-tools=disabled -Dvideo-codecs= 2>&1 | tail -25
           ninja -C b 2>&1 | tail -15; find b -name '*lvp*'
       - if: failure()
         run: tail -60 mesa/b/meson-logs/meson-log.txt
