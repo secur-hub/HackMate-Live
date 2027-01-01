@@ -5,6 +5,7 @@
 //   strumento esegui COMANDO.txt          avvia la riga di comando scritta nel file, aspetta e restituisce il suo codice
 //   strumento cab ARCHIVIO.cab CARTELLA NOME...   estrae dal .cab solo i file chiesti (con il percorso dentro il .cab) con
 //                                         cabinet.dll, che sa anche Quantum e LZX (i componenti di Microsoft, F32); 0 se ci sono tutti
+//   strumento pronto                      prepara Wine senza mostrare niente (scrivania, caratteri, librerie comuni): F40b
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -230,11 +231,22 @@ static int estrai_cab(const WCHAR *cab, const WCHAR *dove, int n, WCHAR **nomi) 
     for (int i = 0; i < n; i++) if (!k.presi[i]) { fprintf(stderr, "cab: manca %ls\n", nomi[i]); mancano++; }
     free(k.presi); return mancano ? 1 : 0;
 }
+// Prepara Wine senza mostrare niente: la scrivania (che accende explorer e il driver delle finestre del Mac), i caratteri
+// e le librerie che usano quasi tutti i programmi. Così il primo programma vero trova tutto già acceso e già letto dal disco.
+static int pronto(void) {
+    static const WCHAR *librerie[] = { L"comctl32.dll", L"comdlg32.dll", L"shell32.dll", L"oleaut32.dll", L"uxtheme.dll", L"gdiplus.dll", L"riched20.dll", L"msftedit.dll", L"windowscodecs.dll", L"dwrite.dll" };   // niente Direct3D: nei Giochi accenderebbe Metal
+    GetDesktopWindow();
+    HDC dc = GetDC(NULL); RECT r = { 0, 0, 100, 100 }; DrawTextW(dc, L"Pronto", -1, &r, DT_CALCRECT); ReleaseDC(NULL, dc);
+    for (size_t i = 0; i < sizeof(librerie) / sizeof(*librerie); i++) LoadLibraryW(librerie[i]);
+    return 0;
+}
+
 int wmain(int n, WCHAR **v) {
     SetErrorMode(SEM_FAILCRITICALERRORS); CoInitialize(NULL);
     if (n == 3 && !wcscmp(v[1], L"elenco")) return elenco(v[2]);
     if (n == 3 && !wcscmp(v[1], L"icone")) return icone(v[2]);
     if (n == 3 && !wcscmp(v[1], L"esegui")) { WCHAR *c = leggi(v[2]); return c ? avvia(c) : 2; }
     if (n >= 5 && !wcscmp(v[1], L"cab")) return estrai_cab(v[2], v[3], n - 4, v + 4);
-    fputs("strumento elenco|icone|esegui|cab\n", stderr); return 2;
+    if (n == 2 && !wcscmp(v[1], L"pronto")) return pronto();
+    fputs("strumento elenco|icone|esegui|cab|pronto\n", stderr); return 2;
 }

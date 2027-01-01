@@ -16,6 +16,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         try? qui.write(to: Posti.base.appendingPathComponent("app.txt"), atomically: true, encoding: .utf8)   // gli avviatori ci trovano da qui, anche se l'app cambia posto
         Raccolta.sposta(); finestra = Finestra(self); finestra!.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); pronta = true
         diario("app pronta, motore \(Motore.versione)"); Centro.solo.riprendi()
+        // Wine si prepara negli ambienti che ci sono già: il primo programma aperto lo trova pronto (Impostazioni › Avvio dei programmi)
+        DispatchQueue.global(qos: .utility).async { for a in Ambiente.allCases { Motore(a).preavvia() } }
         let f = inAttesa; inAttesa = []; f.forEach(apri)
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in Centro.solo.sorveglia() }
         if let prova { Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.comandoDiProva(prova + "/comando.txt") } }

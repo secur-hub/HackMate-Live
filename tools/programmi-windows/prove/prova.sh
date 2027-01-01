@@ -49,6 +49,7 @@ base() {
   prova "ambiente Programmi creato da zero e .exe installato" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
   prova "ambiente Giochi non creato finché non serve" test ! -e "$B/Giochi"
   prova "ambiente Giochi creato da zero e .exe installato" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"
+  prova "Giochi è una copia istantanea del modello fatto con Programmi" dopo 'ambiente Giochi copiato dal modello'; grep -E 'modello|wineboot --init di' "$D" | sed 's/^/  /'
   prova ".msi installato in Programmi" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
   lista; prova "solo le icone dei programmi, niente disinstallatori o guide" test "$(lista | grep -c '\.app$')" = 3
   prova "icona vera presa dal .exe" test "$(g icona "$AV/Prova Programma.app/Contents/Resources/icona.icns" | cut -d' ' -f1)" = ff00ff
@@ -77,6 +78,18 @@ base() {
   prova "il programma predefinito dei .docx non è cambiato" test "$(g predefinita docx)" = "$PREDEFINITA"
   open -a "$AV/Prova Programma.app" "$HOME/Documents/Cartella d'è prova/Perché no.docx"; prova "il documento arriva al programma, con accenti e apostrofo" aspetta 40 grep -q "Cartella d'è prova.Perché no.docx.*ultimo argomento trovato" "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
   tail -1 "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+
+  sessione "Wine tenuto pronto (F40b)"
+  local W="$APP/Contents/Resources/motore/bin/wineserver" t
+  pkill -f 'Prova Programma.programma.exe'; aspetta 30 nonvede ff00ff
+  prova "chiuso il programma, l'avviatore esce senza aspettare Wine" aspetta 20 test -z "$(pgrep -f 'Prova Programma.app/Contents/MacOS/avvia')"
+  sleep 12; prova "Wine resta pronto dopo l'ultimo programma" env WINEPREFIX="$B/Programmi" "$W" -k0
+  t=$(date +%s); prova "riaperto con Wine pronto" apri "Prova Programma" ff00ff; echo "  riaperto in $(( $(date +%s) - t )) s"
+  echo '{"serverAcceso": 0}' > "$B/impostazioni-avvio.json"; WINEPREFIX="$B/Programmi" "$W" -k; sleep 3
+  prova "con «Spento» si apre come prima" apri "Prova Programma" ff00ff; pkill -f 'Prova Programma.programma.exe'; aspetta 30 nonvede ff00ff; sleep 12
+  prova "e Wine si chiude da solo dopo pochi secondi" bash -c "! WINEPREFIX='$B/Programmi' '$W' -k0"
+  rm -f "$B/impostazioni-avvio.json"; segna; app; prova "all'apertura dell'app Wine si prepara da solo" aspetta 120 dopo 'preavvio Programmi: codice 0'
+  grep -E 'preavvio|server pronto' "$D" | tail -3 | sed 's/^/  /'; prova "e il programma si apre" apri "Prova Programma" ff00ff; chiudi_app
 
   sessione "ambienti separati"
   : > "$D"; app; rispondi "chiudi=Chiudi tutto" "forza=Aspetta"; segna; comando "chiudi Giochi"; aspetta 60 dopo 'chiusura di Giochi: tutto chiuso'; prova "«Chiudi tutto» su Giochi chiude i giochi" nonvede 0000ff; sleep 3; prova "senza falsi errori degli avviatori" bash -c "! grep -q 'domanda avviatore' '$D'"

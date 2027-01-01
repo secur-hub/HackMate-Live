@@ -1,0 +1,121 @@
+Titolo:  cache-certificati
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Si accende con WINE_CACHE_CERTIFICATI=1 (spenta di base). Ogni processo che apre l'archivio dei certificati radice (lo fanno
+  schannel, rsaenh e quasi tutti i programmi che usano la rete o le firme) chiede al Mac tutti i suoi certificati (portachiavi
+  di sistema, dell'amministratore e dell'utente; su Linux i file di /etc/ssl) e li confronta con la copia nel registro.
+  Con la cache il confronto si rifà solo se è cambiato uno dei file che li tengono (portachiavi di sistema, radici di Apple,
+  impostazioni di fiducia, portachiavi dell'utente, /etc/ssl/certs) o crypt32 stesso: l'impronta (data e grandezza di quei
+  file) sta in HKLM\Software\Wine\RootCertificatesCache. Se un file non si legge conta come assente, sempre allo stesso modo.
+  Limite: un certificato reso fidato senza toccare quei file si vede alla prossima volta che uno di loro cambia.
+
+--- a/dlls/crypt32/rootstore.c
++++ b/dlls/crypt32/rootstore.c
+@@ -758,12 +758,72 @@
+     TRACE( "existing %u, deleted %u, new %u.\n", existing_count, deleted_count, new_count );
+ }
+ 
++/* WINE_CACHE_CERTIFICATI=1: the copy of the host certificates in the registry is synced again only if the files that hold
++ * them, or crypt32 itself, have changed since the last sync. Otherwise every process that opens the root store asks the
++ * host for all its certificates and compares them with the registry. */
++static const WCHAR *root_cache_files[] =
++{
++    L"\\\\?\\unix\\Library\\Keychains\\System.keychain",
++    L"\\\\?\\unix\\System\\Library\\Keychains\\SystemRootCertificates.keychain",
++    L"\\\\?\\unix\\Library\\Security\\Trust Settings\\Admin.plist",
++    L"\\\\?\\unix\\etc\\ssl\\certs",
++    L"\\\\?\\unix\\etc\\ssl\\certs\\ca-certificates.crt",
++    L"\\\\?\\unix\\etc\\pki\\tls\\certs\\ca-bundle.crt",
++};
++
++struct root_cache_item
++{
++    DWORD    found;
++    FILETIME time;
++    DWORD    size_low, size_high;
++};
++
++static void root_cache_item( const WCHAR *path, struct root_cache_item *item )
++{
++    WIN32_FILE_ATTRIBUTE_DATA data;
++
++    memset( item, 0, sizeof(*item) );
++    if (!GetFileAttributesExW( path, GetFileExInfoStandard, &data )) return;
++    item->found = 1;
++    item->time = data.ftLastWriteTime;
++    item->size_low = data.nFileSizeLow;
++    item->size_high = data.nFileSizeHigh;
++}
++
++static DWORD root_cache_fingerprint( struct root_cache_item *items, DWORD count )
++{
++    WCHAR path[MAX_PATH * 2], home[MAX_PATH];
++    DWORD i, n = 0, len;
++    HMODULE module;
++
++    if (count < ARRAY_SIZE(root_cache_files) + 2) return 0;
++    for (i = 0; i < ARRAY_SIZE(root_cache_files); i++) root_cache_item( root_cache_files[i], &items[n++] );
++    /* the trust settings of the user are in the login keychain */
++    len = GetEnvironmentVariableW( L"WINEHOMEDIR", home, ARRAY_SIZE(home) );
++    if (len > 4 && len < ARRAY_SIZE(home) && !wcsncmp( home, L"\\??\\", 4 ))
++    {
++        swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s\\Library\\Keychains\\login.keychain-db", home + 4 );
++        root_cache_item( path, &items[n] );
++    }
++    else memset( &items[n], 0, sizeof(items[n]) );
++    n++;
++    /* the certificates of Microsoft in crypt32 */
++    memset( &items[n], 0, sizeof(items[n]) );
++    if ((module = GetModuleHandleW( L"crypt32.dll" )) && GetModuleFileNameW( module, path, ARRAY_SIZE(path) ) < ARRAY_SIZE(path))
++        root_cache_item( path, &items[n] );
++    n++;
++    return n * sizeof(items[0]);
++}
++
+ void CRYPT_ImportSystemRootCertsToReg(void)
+ {
+     HCERTSTORE cached = NULL;
+-    HKEY key = NULL;
++    HKEY key = NULL, cache_key = NULL;
+     LONG rc;
+     HANDLE hmutex;
++    struct root_cache_item fingerprint[16], saved[16];
++    DWORD fingerprint_size = 0;
++    WCHAR env[2];
+ 
+     static BOOL root_certs_imported = FALSE;
+ 
+@@ -787,6 +847,20 @@
+     if (root_certs_imported)
+         goto done;
+ 
++    if (GetEnvironmentVariableW( L"WINE_CACHE_CERTIFICATI", env, ARRAY_SIZE(env) ) == 1 && env[0] == '1' &&
++        !RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\RootCertificatesCache", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &cache_key, 0 ) &&
++        (fingerprint_size = root_cache_fingerprint( fingerprint, ARRAY_SIZE(fingerprint) )))
++    {
++        DWORD type, size = sizeof(saved);
++
++        if (!RegQueryValueExW( cache_key, L"Fingerprint", NULL, &type, (BYTE *)saved, &size ) && type == REG_BINARY &&
++            size == fingerprint_size && !memcmp( saved, fingerprint, size ))
++        {
++            TRACE( "host certificates unchanged since the last sync\n" );
++            goto done;
++        }
++    }
++
+     rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\SystemCertificates\\Root\\Certificates", 0, NULL, 0,
+             KEY_ALL_ACCESS, NULL, &key, 0);
+     if (rc)
+@@ -800,8 +874,11 @@
+     CRYPT_RegReadSerializedFromReg(key, CERT_STORE_CERTIFICATE_CONTEXT_FLAG, cached, CERT_STORE_ADD_ALWAYS);
+     add_ms_root_certs(key, cached);
+     sync_trusted_roots_from_known_locations(key, cached);
++    if (cache_key && fingerprint_size)
++        RegSetValueExW( cache_key, L"Fingerprint", 0, REG_BINARY, (const BYTE *)fingerprint, fingerprint_size );
+ 
+ done:
++    RegCloseKey(cache_key);
+     RegCloseKey(key);
+     CertCloseStore(cached, 0);
+     root_certs_imported = TRUE;

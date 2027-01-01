@@ -8,8 +8,8 @@ name: prova-programmi-windows
 # che le parole compaiano in un punto qualsiasi del messaggio, anche citate.
 on:
   push:
-    branches: [prova/programmi-windows, prova/f32b, prova/f32f, prova/f38, prova/f39]
-    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**", "!tools/programmi-windows/prove/office/vero.sh", "!tools/programmi-windows/prove/office/prova.xml"]
+    branches: [prova/programmi-windows, prova/programmi-windows-2, prova/f32b, prova/f32f, prova/f38, prova/f39, prova/f40b, prova/f40c, prova/f40d, prova/f40e]
+    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**", "!tools/programmi-windows/prove/office/vero.sh", "!tools/programmi-windows/prove/office/prova.xml", "!tools/programmi-windows/prove/pronto/**"]
 
 permissions:
   contents: read
@@ -22,8 +22,8 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52749995713"         # wine-unito, commit 4146096: in più __finally una volta sola (LibreOffice)
-  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+  UNITO_DA: "52920088329"         # wine-unito di prova/f40e: F39 più cache-caratteri, cache-certificati e servizi-dopo (spente di base, l'app le accende)
+  UNITO_SHA: "0bee805707a363d6ef014548c9f90a4c107ff56f8950c41cf56ef80527e923cf"
 
   APP_DI_PRIMA: "52632321086"     # commit 2ba714d, motore 52528201098
   APP_DI_PRIMA_SHA: "6826b0eb129a9db2bd2a67fdb0e990f983c6b007719d4a998597568dc8781dbc"

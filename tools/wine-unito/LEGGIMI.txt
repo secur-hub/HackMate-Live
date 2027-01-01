@@ -16,6 +16,13 @@ d3d11, d3d10core, dxgi e wined3d da quella cartella. La variabile vale per tutto
 prefisso non cambiano. Conviene comunque tenere Office e i giochi in due prefissi diversi.
 Un prefisso si può copiare e dare a un altro utente: Wine crea le sue cartelle (Desktop, Documents...) al primo avvio.
 WINEMSYNC=1 accende la sincronizzazione veloce.
+WINE_CACHE_CARATTERI=1 accende la cache dei caratteri: ogni processo, invece di aprire e leggere tutti i file dei caratteri
+(C:\windows\Fonts, quelli di Wine e quelli del Mac), ne guarda solo la data e prende nomi e misure da C:\windows\fontfiles.dat.
+Un file cambiato si rilegge, uno sparito si toglie; la cache rovinata si rifà da sola e si può cancellare quando si vuole.
+WINE_CACHE_CERTIFICATI=1: i certificati radice del Mac si confrontano con la copia nel registro solo quando sono cambiati i
+portachiavi o le impostazioni di fiducia (impronta in HKLM\Software\Wine\RootCertificatesCache), non in ogni processo.
+WINE_SERVIZI_DOPO=1 fa partire i programmi prima quando Wine è spento: i servizi di Windows (registro eventi, plugplay,
+lsass, quelli dei programmi installati) si avviano subito dopo, invece che prima; i driver restano prima. Senza la variabile come sempre.
 Le attività pianificate partono da sole mentre Wine è acceso, e Wine resta acceso finché lavorano; quelle che vogliono la rete
 non partono se non c'è. Se nel Mac non c'è nessuna stampante c'è «PDF (Wine)», che scrive un PDF in Documenti; sparisce appena ce n'è una vera.
 

@@ -19,7 +19,7 @@ final class Avviatore: NSObject, NSApplicationDelegate {
         if let q = f.first { diario("riporto avanti \(p.nome)"); porta(q.pid) } else { avvia(nil) }   // c'è ma non si vede: se ne apre un altro, come farebbe Windows
         return false
     }
-    private func processiMiei() -> Set<pid_t> { let s = Set(aperti.keys); return processi { v in v["HML_ATTIVITA"].map(s.contains) ?? false } }
+    private func processiMiei() -> Set<pid_t> { let s = Set(aperti.keys); return processi { v in v["HML_ATTIVITA"].map(s.contains) ?? false }.filter { !processoDiWine(argomentiDi($0) ?? []) } }
     private func porta(_ pid: pid_t) {
         guard let a = NSRunningApplication(processIdentifier: pid) else { return }
         NSApp.yieldActivation(to: a); if !a.activate(from: .current, options: []) { a.activate(options: []) }

@@ -86,6 +86,7 @@ extension Motore {
         guard let cart = Componenti.cartella else { throw Guaio(titolo: "Il catalogo dei componenti non c'è", consiglio: "Questa versione di Programmi Windows non sa installare i componenti di Microsoft.") }
         guard let s = Serratura(ambiente, esclusiva: true, aspetta: 600) else { throw Guaio(titolo: "«\(ambiente.nome)» è occupato", consiglio: "Aspetta che finisca l'altra operazione e riprova.") }
         defer { withExtendedLifetime(s) {} }
+        _ = spegniSeLibero()   // lo script aspetta che Wine si spenga (wineserver -w): non deve aspettare anche i minuti di Wine tenuto pronto
         try? fm.createDirectory(at: cartellaComponenti.appendingPathComponent("registri"), withIntermediateDirectories: true)
         let d = DateFormatter(); d.locale = Locale(identifier: "en_US_POSIX"); d.dateFormat = "yyyyMMdd-HHmmss"
         let r = cartellaComponenti.appendingPathComponent("registri/\(d.string(from: Date())) \(nomeDiFile(c.id)).log"), segno = UUID().uuidString
@@ -229,7 +230,9 @@ final class FinestraImpostazioni: NSWindow {
     static var sola: FinestraImpostazioni?
     static func mostra() { let f = sola ?? FinestraImpostazioni(titolo: "Impostazioni"); sola = f; f.aggiorna(); f.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     private let casella = NSButton(checkboxWithTitle: "Installa da solo i componenti di Microsoft quando un programma li chiede", target: nil, action: nil)
-    private let ambienteScript = NSPopUpButton(), uscitaScript = NSPopUpButton()
+    private let ambienteScript = NSPopUpButton(), uscitaScript = NSPopUpButton(), serverAcceso = NSPopUpButton()
+    private let preavvio = NSButton(checkboxWithTitle: "Prepara Wine quando apri Programmi Windows", target: nil, action: nil)
+    private let modello = NSButton(checkboxWithTitle: "Crea gli ambienti nuovi copiando quello già pronto", target: nil, action: nil)
     private init(titolo: String) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 520, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = titolo; isReleasedWhenClosed = false
@@ -244,15 +247,23 @@ final class FinestraImpostazioni: NSWindow {
         let celle: [[NSView]] = [[NSTextField(labelWithString: "Ambiente per i file .bat e .cmd:"), ambienteScript], [NSTextField(labelWithString: "Dove vedere quello che scrivono:"), uscitaScript]], griglia = NSGridView(views: celle)
         griglia.column(at: 0).xPlacement = .trailing; griglia.rowSpacing = 8; griglia.columnSpacing = 8
         let spiegaScript = NSTextField(wrappingLabelWithString: "Con un doppio clic su un file .bat o .cmd, Programmi Windows lo esegue con cmd di Windows in questo ambiente, nella cartella del file. Un file che sta già dentro un ambiente si esegue lì. Uno script scaricato da Internet, la prima volta, si esegue solo dopo che hai visto come comincia e hai detto sì.")
+        // avvio dei programmi (F40b)
+        for s in ImpostazioniAvvio.scelteServer { serverAcceso.addItem(withTitle: s == 0 ? "Spento (Wine si chiude subito)" : s < 120 ? "Per 1 minuto" : "Per \(s / 60) minuti"); serverAcceso.lastItem?.tag = s }
+        for b in [serverAcceso, preavvio, modello] as [NSControl] { b.target = self; b.action = #selector(cambiaAvvio) }
+        let titoloAvvio = NSTextField(labelWithString: "Avvio dei programmi"); titoloAvvio.font = .systemFont(ofSize: 13, weight: .semibold)
+        let grigliaAvvio = NSGridView(views: [[NSTextField(labelWithString: "Tieni pronto Wine dopo l'ultimo programma:"), serverAcceso]]); grigliaAvvio.columnSpacing = 8
+        let spiegaAvvio = NSTextField(wrappingLabelWithString: "Un programma riaperto mentre Wine è pronto parte prima. Wine pronto usa un po' di memoria e si chiude da solo allo scadere del tempo, anche se Programmi Windows è chiuso. La copia di un ambiente già pronto è istantanea e non occupa spazio in più sul disco finché i due ambienti non cambiano.")
+        let riga0 = NSBox(); riga0.boxType = .separator
         let riga = NSBox(); riga.boxType = .separator
         let titoloComp = NSTextField(labelWithString: "Componenti di Microsoft"); titoloComp.font = .systemFont(ofSize: 13, weight: .semibold)
         let spiega = NSTextField(wrappingLabelWithString: "Se è acceso, quando a un programma manca un componente gratuito di Microsoft (Visual C++, .NET, DirectX…) l'app lo scarica da Microsoft, lo installa e riapre il programma. Hai accettato le licenze di Microsoft la prima volta: togliendo il segno non si scarica più niente senza chiedere.")
-        for t in [spiega, spiegaScript] { t.font = .systemFont(ofSize: 11); t.textColor = .secondaryLabelColor }
-        let s = NSStackView(views: [titoloScript, griglia, spiegaScript, riga, titoloComp, casella, spiega]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 8; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20); s.translatesAutoresizingMaskIntoConstraints = false
-        s.setCustomSpacing(16, after: spiegaScript); s.setCustomSpacing(16, after: riga)
+        for t in [spiega, spiegaScript, spiegaAvvio] { t.font = .systemFont(ofSize: 11); t.textColor = .secondaryLabelColor }
+        let s = NSStackView(views: [titoloScript, griglia, spiegaScript, riga, titoloComp, casella, spiega, riga0, titoloAvvio, grigliaAvvio, preavvio, modello, spiegaAvvio]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 8; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20); s.translatesAutoresizingMaskIntoConstraints = false
+        s.setCustomSpacing(16, after: spiegaScript); s.setCustomSpacing(16, after: riga); s.setCustomSpacing(16, after: spiega); s.setCustomSpacing(16, after: riga0)
         let v = NSView(); v.addSubview(s); contentView = v
         NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo: v.leadingAnchor), s.trailingAnchor.constraint(equalTo: v.trailingAnchor), s.topAnchor.constraint(equalTo: v.topAnchor), s.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            spiega.widthAnchor.constraint(equalToConstant: 480), spiegaScript.widthAnchor.constraint(equalToConstant: 480), riga.widthAnchor.constraint(equalToConstant: 480)])
+            spiega.widthAnchor.constraint(equalToConstant: 480), spiegaScript.widthAnchor.constraint(equalToConstant: 480), riga.widthAnchor.constraint(equalToConstant: 480),
+            spiegaAvvio.widthAnchor.constraint(equalToConstant: 480), riga0.widthAnchor.constraint(equalToConstant: 480)])
         center()
     }
     func aggiorna() {
@@ -260,6 +271,13 @@ final class FinestraImpostazioni: NSWindow {
         let i = Script.impostazioni.leggi()
         ambienteScript.selectItem(at: ambienteScript.indexOfItem(withRepresentedObject: i.ambienteScelto?.rawValue ?? ImpostazioniScript.chiedi))
         uscitaScript.selectItem(at: uscitaScript.indexOfItem(withRepresentedObject: i.inConsole ? "console" : "finestra"))
+        let a = Motore.avvio
+        serverAcceso.selectItem(withTag: ImpostazioniAvvio.scelteServer.min { abs($0 - a.serverAcceso) < abs($1 - a.serverAcceso) } ?? 600)
+        preavvio.state = a.preavvio ? .on : .off; modello.state = a.modello ? .on : .off; preavvio.isEnabled = a.serverAcceso > 0
+    }
+    @objc private func cambiaAvvio() {
+        let a = ImpostazioniAvvio(serverAcceso: serverAcceso.selectedTag(), preavvio: preavvio.state == .on, modello: modello.state == .on)
+        try? Motore.archivioAvvio.scrivi(a); diario("impostazioni avvio: server \(a.serverAcceso) s, preavvio \(a.preavvio), modello \(a.modello)"); aggiorna()
     }
     @objc private func cambiaScript() {
         let a = ambienteScript.selectedItem?.representedObject as? String ?? Ambiente.programmi.rawValue, u = uscitaScript.selectedItem?.representedObject as? String ?? "finestra"

@@ -34,8 +34,8 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "52749995713"         # wine-unito, commit 4146096, con finally-una-volta (come prova-programmi-windows)
-  UNITO_SHA: "37c052f227d54879961ddc4dc38c6b834bd5c73e87564b6f52fcd1d8da96a87c"
+  UNITO_DA: "52920088329"         # wine-unito di prova/f40e: F39 più le due cache e servizi-dopo (come prova-programmi-windows)
+  UNITO_SHA: "0bee805707a363d6ef014548c9f90a4c107ff56f8950c41cf56ef80527e923cf"
   AGREE: "${{ github.event_name == 'workflow_dispatch' && inputs.licenze_microsoft == 'AGREE' }}"
 
 jobs:

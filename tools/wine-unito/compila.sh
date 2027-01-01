@@ -27,7 +27,7 @@ FUORI="  "
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
          "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch \
          "$altri"/wine-finestre/riaggancio/riaggancio-{win32u,winemac}.patch "$altri/disegno-wined3d/wined3d-misura-prima-della-copia.patch" "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
-         "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch" "$qui/finally-una-volta.patch" \
+         "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch" "$qui/finally-una-volta.patch" "$qui/servizi-dopo.patch" "$qui/cache-caratteri.patch" "$qui/cache-certificati.patch" \
          "$altri"/d2d1/office-patch/patches/58-d2d1-shader-condivisi.patch "$altri"/d2d1/office-installa/59-d2d1-curve-coincidenti.patch "$altri"/d2d1/office-patch/patches/60-d2d1-shader-piccoli.patch; do
     case "$FUORI" in *" $(basename "$p") "*) echo "lasciata fuori: $(basename "$p")"; continue;; esac
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }

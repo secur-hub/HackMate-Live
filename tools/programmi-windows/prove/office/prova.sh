@@ -82,8 +82,8 @@ office() {
   sessione "app aggiornata con Office già installato"
   pkill -f 'Contents/MacOS/avvia'; sleep 3
   # il servizio finto si spegne insieme a Wine; quello vero no, e tiene acceso tutto anche a programmi chiusi
-  WINEPREFIX="$B/Programmi" WINEMSYNC=1 WINEDEBUG=-all nohup "$APP/Contents/Resources/motore/bin/wine" 'C:\Program Files\Common Files\microsoft shared\ClickToRun\OfficeClickToRun.exe' /resta > /dev/null 2>&1 < /dev/null &
-  sleep 15; prova "a programmi chiusi il servizio di Office tiene acceso Wine" pgrep -qf 'OfficeClickToRun.exe /resta'; local M; ditto "$APP" "$T/nuova.app"; M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; codesign -s - -f "$T/nuova.app"; mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"
+  WINEPREFIX="$B/Programmi" WINEMSYNC=1 WINEDEBUG=-all nohup "$APP/Contents/Resources/motore/bin/wine" 'C:\Program Files\Common Files\microsoft shared\ClickToRun\OfficeClickToRun.exe' /service /resta > /dev/null 2>&1 < /dev/null &
+  sleep 15; prova "a programmi chiusi il servizio di Office tiene acceso Wine" pgrep -qf 'OfficeClickToRun.exe.*/resta'; local M; ditto "$APP" "$T/nuova.app"; M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; codesign -s - -f "$T/nuova.app"; mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"
   impronte "$F/Program Files/Microsoft Office/root/Office16" | grep -v 'avvii.txt' > "$T/office-prima.txt"
   intatto() { local f n=0; impronte "$F/Program Files/Microsoft Office/root/Office16" | grep -v 'avvii.txt' | cmp -s - "$T/office-prima.txt" || { echo "  cambiato qualcosa in Office16"; return 1; }
     di_sistema > "$T/sistema-ora.txt"; while read -r f; do [ "$(grep -F " $f" "$T/sistema-dopo.txt" | head -1)" = "$(grep -F " $f" "$T/sistema-ora.txt" | head -1)" ] || { echo "  tornato indietro o cambiato: $f"; n=1; }; done < "$T/di-office.txt"; return $n; }
