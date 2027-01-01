@@ -98,11 +98,11 @@ driver AMD senza l'acceleratore, diagnosi salvata da sola a 3, 8 e 15 minuti, po
 
 ```
 cd ~/Desktop
-curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/69e3dbdc2e43cb2fdb1fb48b67de75f5a4a5bab8/tools/ricerca-amd/pc-b85/kit/RX570-correzione.command
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/8401b7033b39b1a69e64d2e84a841789e91d3c19/tools/ricerca-amd/pc-b85/kit/RX570-correzione.command
 shasum -a 256 RX570-correzione.command
 ```
 
-Impronta: `09e8806dd18a28a481537dfffa57df420660fd9292b48ec30d8d85bf9689d1ca`.
+Impronta: `97f57fdd4cb73e215d07d74c3b5ce7c1b34de19123e35fbafd2e545f22e8c6f9`.
 
 1. `sh ~/Desktop/RX570-correzione.command`: chi sta al PC scrive la password, poi `SI`.
 2. Il Mac si riavvia e **upterm si chiude**: è normale. Se serve, chi sta al PC sceglie di nuovo il disco USB con F11.
@@ -122,7 +122,7 @@ Impronta: `09e8806dd18a28a481537dfffa57df420660fd9292b48ec30d8d85bf9689d1ca`.
 7. Solo se serve togliere tutto (anche il fisso): `sh ~/Desktop/RX570-correzione.command ripristina`.
 
 Prima di tutto, per sapere a che punto è: `sh ~/Desktop/RX570-correzione.command stato` (versione del kit, prove
-fatte, se la correzione è fissa). Se la versione non è `2bca2633`, il file è vecchio: si riscarica.
+fatte, se la correzione è fissa). Se la versione non è `73141d85`, il file è vecchio: si riscarica.
 
 Si può lanciare anche con un doppio clic sul file, senza upterm: i passi sono gli stessi.
 
