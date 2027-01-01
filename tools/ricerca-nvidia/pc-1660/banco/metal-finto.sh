@@ -19,7 +19,7 @@ fai mv 'n=$(($(cat /tmp/mosse 2>/dev/null || echo 0) + 1)); echo $n >/tmp/mosse;
 case $1 in
 installa)
 	if [ -n "${2:-}" ]; then rc=0; METAL_FOR=26C62 UCCIDI=$2 sh $M/i || rc=$?; [ $rc = 137 ]; echo "ucciso alla mossa $2"
-	else METAL_FOR=26C62 sh $M/i; sh $M/i 2>&1 | grep "ALREADY INSTALLED"; METAL_FOR=26C62 sh $M/i check; fi ;;
+	else METAL_FOR=26C62 sh $M/i; { sh $M/i 2>&1 || true; } | grep "ALREADY INSTALLED"; METAL_FOR=26C62 sh $M/i check; fi ;;
 togli) sh $M/i undo ;;
 registri)
 	useradd -m -u 501 prova; export SUDO_USER=prova; S=/Volumes/HML-PROVA/metal
@@ -41,7 +41,7 @@ registri)
 	sh $B/PROVA-METAL.command | tail -4; ls $B/metal/metal-*.txt; prendi bene "$2"
 	touch /tmp/rompi; bash $B/metal/m >/dev/null || true; prendi errore "$2"; rm -f /tmp/rompi /tmp/xid
 	touch /tmp/muori; bash $B/metal/m >/dev/null 2>&1 &
-	for i in $(seq 240); do sleep 0.5; f=$(ls $B/metal/metal-*.txt 2>/dev/null || true); [ -z "$f" ] || [ "$(tail -c 3 "$f")" != '7: ' ] || break; done
+	for i in $(seq 240); do sleep 0.5; f=$(ls $B/metal/metal-*.txt 2>/dev/null || true); [ -z "$f" ] || [ "$(tail -c 4 "$f")" != $'\n7: ' ] || break; done
 	kill -9 $!; sleep 1; prendi fermo "$2"
 	sh $B/TOGLI-METAL.command; [ ! -e /System/Library/Extensions/AnathemaMetal.bundle ] && [ ! -e /Library/Anathema ]
 	sha256sum "$2"/*.txt ;;
