@@ -45,7 +45,8 @@
 #            finto a 1600x900, come quello del NUC vero), -30bit (EDID con 10 bit per colore e Deep Color HDMI), -dormi (lo schermo si spegne e si riaccende 20 volte, ogni volta Suono), -modo (cambio
 #            di risoluzione avanti e indietro 20 volte, ogni volta Suono), -colore (F45a: profili ICC finti, gamma, grigi,
 #            inversione, Night Shift, filtri e contrasto di Accessibilità, modo a 30 bit, ognuno seguito da Suono e da una finestra
-#            con vibrancy; profilo e gamma restano per -dormi/-modo/-hotplug), -hotplug (il monitor si stacca
+#            con vibrancy; profilo e gamma restano per -dormi/-modo/-hotplug), -da (F45a: nessun cambio di colore, tre volte Suono e
+#            la finestra con i filtri, anche colorInvertDisplayAware), -hotplug (il monitor si stacca
 #            per 5 s ogni 45 s dal settimo minuto, mentre si riapre Suono per una ventina di minuti), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
 #            dopo suono (HD 530 come il PC fisso con la 1.12, al posto del NUC8). Rapporti d'arresto solo in testo
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
@@ -86,8 +87,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-colore][-hotplug|-dormi|-modo][-vecchio]
-          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore)?(-hotplug|-dormi|-modo)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-skl][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-colore|-da][-hotplug|-dormi|-modo][-vecchio]
+          assert parti and not {p for p in parti if not (p == "filtro" or re.fullmatch(r"suono(-skl)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -478,7 +479,7 @@ jobs:
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
           p="Displays Wallpaper ScreenSaver Sound"; [[ $PARTE != *-hotplug* ]] || p="$p Sound Wallpaper Sound Displays Sound Sound Sound Sound"      # -hotplug: una ventina di minuti col monitor che si stacca
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
-          { case $PARTE in *-colore*) printf 'colore ' ;; esac; case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac; } | sudo tee "$H/stress" >/dev/null
+          { case $PARTE in *-colore*) printf 'colore ' ;; *-da|*-da-*) printf 'da ' ;; esac; case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac; } | sudo tee "$H/stress" >/dev/null
           python3 -I $B/icc-finto.py /work/icc && sudo cp /work/icc/hml-matrice.icc /work/icc/hml-nuc.icc "$H/"      # F45a: profili ICC finti (-colore)
           sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '

@@ -171,20 +171,23 @@ suono)
   # F45a: il colore dello schermo (profilo ICC, gamma, grigi, inversione, Night Shift, filtri e contrasto di Accessibilità,
   # modo a 30 bit), un passo per volta, ognuno seguito da Suono e da una finestra con vibrancy e filtri colore sui livelli
   st=$(cat $Q/stress 2>/dev/null)
-  case " $st " in *" colore "*)
-    st=$(echo "$st" | sed 's/colore//; s/^ *//; s/ *$//')
+  case " $st " in *" colore "*|*" da "*)
+    # «da»: nessun cambio di colore, solo Suono e la finestra con i filtri (anche colorInvertDisplayAware), tre volte
+    passi="profilo $Q/hml-matrice.icc|profilo $Q/hml-nuc.icc|gamma|grigio 1|grigio 0|inverti 1|inverti 0|nightshift 1|nightshift 0|filtro 1|filtro 16|filtro 0|contrasto 1|contrasto 0|trenta|profilo $Q/hml-matrice.icc|profilo $Q/hml-nuc.icc|grigio 1|nightshift 1|grigio 0|nightshift 0|smart 1|smart 0|classico 1|classico 0|profilo $Q/hml-matrice.icc|smart 1|smart 0|profilo $Q/hml-nuc.icc|inverti 1|inverti 0|gamma|smart 1"
+    case " $st " in *" da "*) passi="stato|stato|stato" ;; esac
+    st=$(echo " $st " | sed 's/ colore / /; s/ da / /; s/^ *//; s/ *$//')
     col() { fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript $Q/colore.js "$@" 2>&1 | p "colore $1"; }
     col stato; col modi
     # la profondità scelta da CoreDisplay (force8BPC, ioModeDepth) e l'eventuale preferenza CGSDefaultDepth
     fermo 120 /usr/bin/log show --last boot --style compact --predicate 'eventMessage CONTAINS "force8BPC" OR eventMessage CONTAINS "ioModeDepth" OR eventMessage CONTAINS "isSKL"' 2>&1 \
       | cut -c25- | sed -E 's/0x[0-9a-f]{9,}/N/g' | awk '!v[$0]++' | head -24 | p colore-registro
     /usr/bin/defaults read /Library/Preferences/com.apple.windowserver 2>&1 | grep -iE 'depth|bpc' | head -5 | p colore-registro
-    for x in "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" gamma "grigio 1" "grigio 0" "inverti 1" "inverti 0" "nightshift 1" "nightshift 0" \
-             "filtro 1" "filtro 16" "filtro 0" "contrasto 1" "contrasto 0" trenta "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" "grigio 1" "nightshift 1" \
-             "grigio 0" "nightshift 0" "smart 1" "smart 0" "classico 1" "classico 0" "profilo $Q/hml-matrice.icc" "smart 1" "smart 0" \
-             "profilo $Q/hml-nuc.icc" "inverti 1" "inverti 0" gamma "smart 1"; do riapri
-      u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
-      [ "$u" != root ] && [ -n "$n" ] || { echo "HMLBN ESITO colore $x: nessuno alla scrivania"; break; }
+    IFS='|'; set -- $passi; unset IFS
+    for x in "$@"; do riapri
+      k=0; while [ $k -lt 150 ]; do      # dopo una caduta di WindowServer l'accesso automatico riporta la scrivania
+        u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+        [ "$u" != root ] && [ -n "$n" ] && /usr/bin/pgrep -x Dock >/dev/null && break; sleep 10; k=$((k + 10)); done
+      [ "$u" != root ] && [ -n "$n" ] || { echo "HMLBN ESITO colore ${x#profilo $Q/}: nessuno alla scrivania"; break; }
       c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); y=${x#profilo $Q/}
       col $x
       fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "x-apple.systempreferences:com.apple.Sound-Settings.extension" 2>&1 | p colore
