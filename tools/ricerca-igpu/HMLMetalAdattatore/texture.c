@@ -16,7 +16,9 @@
  *             controllare, come se non ci fosse; per tutti gli altri chiamanti resta com'è
  *             buffer: per le texture fatte da un MTLBuffer la memoria condivisa si fa vedere come gestita solo durante la
  *             validazione, poi si rimette com'era (il buffer resta condiviso)
- *   oppure solo alcune regole: validazione, buffer, memoria (senza memoria -> privata),
+ *   allineamento  (F45d) una texture da MTLBuffer con riga o inizio non allineati come chiede il dispositivo: nil
+ *             invece della chiusura del programma (Metal 27 lo controlla sempre)
+ *   oppure solo alcune regole: validazione, buffer, allineamento, memoria (senza memoria -> privata),
  *             uso (toglie i bit d'uso sconosciuti), compressione (con perdita -> senza), formato (formati solo Apple ->
  *             uno con gli stessi byte per punto: XR10 a 32 bit 554/555 -> BGR10A2Unorm, XR10 a 64 bit 552/553 ->
  *             RGBA16Float, R8/RG8 sRGB -> senza sRGB, Depth24Stencil8 -> Depth32Float_Stencil8), formato16 (anche i
@@ -31,7 +33,7 @@ extern void *IOSurfaceCreate(void *);
 #ifndef TX_PREDEFINITO
 #define TX_PREDEFINITO ""
 #endif
-static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_fmt16, tx_val, tx_buf, tx_letto;
+static int tx_reg, tx_mem, tx_uso, tx_compr, tx_fmt, tx_fmt16, tx_val, tx_buf, tx_all, tx_letto;
 static __thread int tx_da_buffer; /* dentro newTextureWithDescriptor:offset:bytesPerRow: di un buffer, in questo filo */
 static unsigned tx_righe;
 static const void *tx_drv_mh; /* l'immagine del driver Intel, quando è arrivata */
@@ -173,6 +175,7 @@ static void tx_leggi(void)
 	tx_fmt = tx_fmt16 || tutto || tx_parola(e, "formato");
 	tx_val = tutto || tx_parola(e, "validazione");
 	tx_buf = tutto || tx_parola(e, "buffer");
+	tx_all = tutto || tx_parola(e, "allineamento");
 	/* «registro» in un programma senza console (le app in sandbox, come Meteo): le righe nella cartella temporanea
 	   del programma ($TMPDIR/HMLMetal.log, dentro il suo contenitore), dove la prova le va a leggere */
 	/* (fd_console può già essere lo stderr, 2: lo apre scrivi() quando la console non si apre) */
@@ -197,8 +200,8 @@ static void tx_leggi(void)
 		tx_sys = 1;
 		tx_stderr_al_registro();
 	}
-	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf)
-		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf) ? "ripiego acceso" : "ripiego spento");
+	if (tx_reg || tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf || tx_all)
+		scrivi("texture: ", tx_reg ? "registro, " : "", (tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf || tx_all) ? "ripiego acceso" : "ripiego spento");
 }
 
 /* ---------- lettura del descrittore ---------- */
@@ -297,7 +300,7 @@ static unsigned long tx_formato_intel(unsigned long f)
 	default: return f;
 	}
 }
-static int tx_ripiego(void) { return tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf; }
+static int tx_ripiego(void) { return tx_mem || tx_uso || tx_compr || tx_fmt || tx_val || tx_buf || tx_all; }
 /* una copia corretta del descrittore (da rilasciare), oppure 0 se non c'è niente da cambiare */
 static id tx_ripara(id d, int su_superficie)
 {
@@ -374,8 +377,28 @@ static void tx_prima(const char *dove, id d)
 	tx_metodi_descrittore(d); id c = tx_ripara(d, 0); tx_prima(tx_dove[i], c ? c : d); \
 	id r = ((id (*)(id, SEL, id, u64_, u64_))tx_orig[i])(self, s, c ? c : d, a, b); \
 	tx_scrivi(tx_dove[i], c ? c : d, 0, r, c != 0); tx_rilascia(c); return r; }
+/* «allineamento»: una texture da un MTLBuffer con la riga (bytesPerRow) o l'inizio (indirizzo del buffer + offset) non
+   multipli dell'allineamento che il dispositivo Intel dichiara (minimumLinearTextureAlignmentForPixelFormat:, 256):
+   Metal 27 chiude il programma (_mtlValidateStrideTextureParameters, «Linear texture: bytesPerRow (400) must be aligned
+   to 256 bytes»); qui invece la texture non si fa (nil, come fa il driver per quello che non sa fare) */
+static int tx_disallineata(id buf, id d, u64_ off, u64_ riga)
+{
+	if (!tx_all || !buf || !d) return 0;
+	u64_ f = tx_get(d, "pixelFormat", 0);
+	id dev = ((id (*)(id, SEL))objc_msgSend)(buf, sel_registerName("device"));
+	SEL sa = sel_registerName("minimumLinearTextureAlignmentForPixelFormat:");
+	if (!dev || !((int (*)(id, SEL, SEL))objc_msgSend)(dev, sel_registerName("respondsToSelector:"), sa)) return 0;
+	u64_ al = ((u64_ (*)(id, SEL, u64_))objc_msgSend)(dev, sa, f);
+	if (al < 2 || (al & (al - 1)) || al > 65536) return 0;
+	u64_ base = tx_get(buf, "contents", 0);
+	if ((riga & (al - 1)) == 0 && ((base + off) & (al - 1)) == 0) return 0;
+	if (riga & (al - 1)) tx_detta(21, "allineamento: texture da buffer non fatta, riga", riga, al);
+	else tx_detta(22, "allineamento: texture da buffer non fatta, offset", off, al);
+	return 1;
+}
 #define TX_D(i) static id tx_d##i(id self, SEL s, id d, u64_ a, u64_ b) { \
 	tx_metodi_descrittore(d); id c = tx_ripara(d, 1); tx_prima(tx_dove[i], c ? c : d); \
+	if (tx_disallineata(self, c ? c : d, a, b)) { tx_rilascia(c); return 0; } \
 	tx_da_buffer++; id r = ((id (*)(id, SEL, id, u64_, u64_))tx_orig[i])(self, s, c ? c : d, a, b); tx_da_buffer--; \
 	tx_scrivi(tx_dove[i], c ? c : d, 0, r, c != 0); tx_rilascia(c); return r; }
 /* viste: il formato e poi fino a 6 parole (tipo, livelli, strati, canali) passate così come arrivano */

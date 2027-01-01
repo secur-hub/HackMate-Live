@@ -533,7 +533,7 @@ jobs:
               m="kit di Meteo da macOS"; cp /work/ripara-meteo-mac.sh "$X/"
             fi
             if [[ $PARTE = *-predefinito* || $PARTE = *-meteo* ]]; then      # come nel ramo per la chiavetta: le regole accese di base, nessun file
-              r=validazione,formato,memoria,compressione,uso; [[ $PARTE != *-meteo* ]] || r=registro,$r      # -meteo: anche il registro, che nelle app in sandbox va nella loro cartella temporanea
+              r=validazione,formato,memoria,compressione,uso,allineamento; [[ $PARTE != *-meteo* ]] || r=registro,$r      # -meteo: anche il registro, che nelle app in sandbox va nella loro cartella temporanea
               m="nessun file, di base $r"; rm "$X/metal-texture"
               sed -i 's/^#define TX_PREDEFINITO ""$/#define TX_PREDEFINITO "'$r'"/' tools/ricerca-igpu/HMLMetalAdattatore/texture.c
               grep -q '^#define TX_PREDEFINITO "'$r'"$' tools/ricerca-igpu/HMLMetalAdattatore/texture.c; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
