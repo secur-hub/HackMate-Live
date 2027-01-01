@@ -3,10 +3,10 @@ name: prova-programmi-office
 # Office di Microsoft installato e aperto dentro l'app «Programmi Windows», già costruita dal giro APP_DA. Sì del proprietario alla licenza d'uso il
 # 30/12/2026, solo per questa prova e su questi Mac, che poi si cancellano. Office arriva dai server di Microsoft e qui resta: escono solo esiti,
 # il diario dell'app e foto cifrate. Nessun account, nessuna attivazione.
-# Nel messaggio del commit: «programmi finti» prova le prove con il finto Office, senza scaricare niente da Microsoft; «solo documenti» fa quel lavoro soltanto.
+# Nel messaggio del commit: «programmi finti» prova le prove con il finto Office, senza scaricare niente da Microsoft; «solo documenti» e «solo tempi» fanno quel lavoro soltanto, «con la rete» fa solo la parte «rete».
 on:
   push:
-    branches: [prova/programmi-windows]
+    branches: [prova/programmi-windows, prova/programmi-windows-2]
     paths: [".github/workflows/prova-programmi-office.yml", "tools/programmi-windows/prove/office/vero.sh", "tools/programmi-windows/prove/office/prova.xml"]
 
 permissions:
@@ -23,7 +23,7 @@ env:
 
 jobs:
   office:
-    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || '[\"avvii\",\"documenti\",\"rete\"]') }}" } }
+    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\",\"tempi\"]' || contains(github.event.head_commit.message, 'solo tempi') && '[\"tempi\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || contains(github.event.head_commit.message, 'con la rete') && '[\"rete\"]' || '[\"avvii\",\"documenti\",\"tempi\"]') }}" } }
     name: office ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 150
@@ -35,6 +35,9 @@ jobs:
           gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-nostri -D nostri
           gh run download 52528201098 -R "$GITHUB_REPOSITORY" -n programmi-prove -D "$RUNNER_TEMP/prove"; tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
           echo "LIBRERIA=$(find "$RUNNER_TEMP/prove" -name opengl-processore.dylib | head -1)" >> "$GITHUB_ENV"; shasum -a 256 app/*
+      - name: L'app pubblicata, per il confronto dei tempi
+        if: matrix.parte == 'tempi'
+        run: gh release download v1.14 -R "$GITHUB_REPOSITORY" -p 'Programmi-Windows-*.dmg' -D prima; echo "0e3d988896ac5decd85768117270b0786984bcbf25c6bd7ea372ec40c36b43fb  $(ls prima/*.dmg)" | shasum -a 256 -c -; echo "VECCHIA=$(ls "$PWD"/prima/*.dmg)" >> "$GITHUB_ENV"
       - name: Office dal sito di Microsoft
         run: |
           if [ "$PROVA_GENERALE" = si ]; then cp -R nostri/office "$RUNNER_TEMP/office"

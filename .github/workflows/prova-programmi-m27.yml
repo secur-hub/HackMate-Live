@@ -10,7 +10,7 @@ name: prova-programmi-m27
 # Restano solo su quei dischi di prova, che spariscono con la macchina: mai in artifact, cache o registri.
 on:
   push:
-    branches: [prova/programmi-windows]
+    branches: [prova/programmi-windows, prova/programmi-windows-2]
     paths: [".github/workflows/prova-programmi-m27.yml", "tools/programmi-windows/m27/**"]
   workflow_dispatch:
     inputs:

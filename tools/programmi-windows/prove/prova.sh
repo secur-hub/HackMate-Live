@@ -123,6 +123,7 @@ robusta() {
   prova "e non chiude niente" test "$(vivi "Prova Residua.vicino orologio.exe")|$(vivi 'Prova Residua.lsass.exe')" = "1|1"
   chiudi_app; sleep 40; mv "$B/Copie del registro/Programmi" "$T/copie-di-prima"     # come se l'app si fosse chiusa prima di farle: a volte ce n'è già una, fatta mezzo minuto dopo l'installazione di prima
   prova "il registro con il programma nuovo non è ancora fra le copie" test -z "$(copie_con 'Prova Residua')"; prova "il programma si apre" apri "Prova Residua" ff00ff; prova "e aprendolo si fa la copia, anche con Wine sempre acceso" test -n "$(copie_con 'Prova Residua')"; spegni
+  chiudi_app; mv "$B/Copie del registro/Programmi" "$T/copie-di-prima-2"; segna; app; prova "anche aprendo soltanto l'app, che prepara Wine da sola" aspetta 120 dopo 'preavvio Programmi: codice 0'; prova "la copia del registro si fa prima" test -n "$(copie_con 'Prova Residua')"; chiudi_app; spegni
   sessione "un installatore che alla fine apre il programma"
   prova "l'installazione finisce lo stesso, con l'icona" installa "Installa Prova Aperta.exe" Programmi "Prova Aperta" 120; prova "e il programma resta aperto" vede ff00ff; spegni
   sessione "percorsi difficili"; : > "$P/risposte.txt"
@@ -152,10 +153,10 @@ robusta() {
 
 aggiorna() {
   if [ -n "${VECCHIA:-}" ]; then   # l'immagine dell'app di prima, con il suo motore: l'aggiornamento è quello vero
-    sessione "si parte dall'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
+    sessione "si parte dall'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }; registra     # senza, macOS a volte non sa ancora che c'è un'app per i file .exe
     echo "da: $(cat "$APP/Contents/Resources/motore/versione.txt")"; echo "a:  $(cat "$T/nuova.app/Contents/Resources/motore/versione.txt")"; prova "i due motori sono diversi" bash -c "! cmp -s '$APP/Contents/Resources/motore/versione.txt' '$T/nuova.app/Contents/Resources/motore/versione.txt'"
   fi
-  [ -z "${VECCHIA:-}" ] || AV=$AVM     # l'app di prima metteva le icone in ~/Applications
+  local casa=no; [ -z "${VECCHIA:-}" ] || [ "${ICONE_IN_APPLICAZIONI:-no}" = si ] || casa=si; [ $casa = no ] || AV=$AVM     # le app prima della 1.14 mettevano le icone in ~/Applications
   sessione "due ambienti con la versione di adesso"
   prova "Programmi" installa "Installa Prova Programma.exe" Programmi "Prova Programma"; prova "Giochi" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "avviatore prima" apri "Prova Programma" ff00ff
   chiudi_app; local s0; s0=$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")
@@ -167,7 +168,7 @@ aggiorna() {
   for a in system32:x86_64 syswow64:i386; do for d in d2d1 kernelbase user32 ntdll ucrtbase; do prova "${a%:*}/$d.dll è quella del motore nuovo" cmp "$B/Programmi/drive_c/windows/${a%:*}/$d.dll" "$APP/Contents/Resources/motore/lib/wine/${a#*:}-windows/$d.dll"; done; done
   prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
   prova "l'avviatore non è stato rifatto" test "$s0" = "$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")"
-  [ -z "${VECCHIA:-}" ] || passaggio
+  [ $casa = no ] || passaggio
   app; prova "l'app nuova vede i programmi installati" bash -c "sleep 2; [ \$(grep -c '\"id\"' '$B/Programmi/programmi.json') = 1 ]"; prova "e ne installa altri" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
   sessione "app spostata"
   chiudi_app; spegni; mkdir -p "$HOME/Applications"; mv "$APP" "$HOME/Applications/Programmi Windows.app"; APP="$HOME/Applications/Programmi Windows.app"; prova "gli avviatori la trovano anche se è stata spostata" apri "Prova Programma" ff00ff

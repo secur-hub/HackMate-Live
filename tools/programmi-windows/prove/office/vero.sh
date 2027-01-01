@@ -2,6 +2,7 @@
 # Office di Microsoft dentro l'app, solo dal giro prova-programmi-office.yml. PARTE, un Mac per ognuna:
 #   avvii        installazione in un ambiente che non c'è ancora, i tre programmi aperti dalle icone, chiusi e riaperti; Giochi; rimozione
 #   documenti    installazione, documenti con il doppio clic e con «Apri con», app aggiornata, «Ripara»
+#   tempi        Word ed Excel con l'app VECCHIA e poi con quella nuova, sullo stesso Mac: quanto ci mettono ad aprirsi
 #   rete         come avvii, ma i file li scarica l'installatore: quanto spazio serve a chi non li ha già?
 # OFFICE_SORGENTE: la cartella con setup.exe e i file. OFFICE_XML: la configurazione. PROVA_GENERALE=si: con il finto Office, per provare le prove.
 # Le foto delle finestre di Office vanno nella cartella foto, che esce solo cifrata.
@@ -15,7 +16,7 @@ passati() { echo "$1 $(ora_ms)" | awk '{printf "%.1f", $2 - $1}'; }
 acceso() { pgrep -f "Office16.$(nome_di "$1").EXE" > /dev/null; }
 pagina_sopra() { grep -q '\[NUIDialog\]' "$T/finestre.txt"; }
 # Disegnata: dentro la finestra si leggono almeno otto scritte, fra cui una delle schede o delle voci dell'inizio
-disegnata() { local x; x=$(finestra_di "$1" | rett); [ -n "$x" ] || return 1; g leggi "$x" > "$T/letto.txt"; [ "$(wc -l < "$T/letto.txt")" -ge 8 ] && grep -qiE ' (home|file|inserisci|nuovo|apri|recenti)$' "$T/letto.txt"; }
+disegnata() { local x; x=$(finestra_di "$1" | rett); [ -n "$x" ] || return 1; g leggi "$x" > "$T/letto.txt"; [ "$(wc -l < "$T/letto.txt")" -ge 8 ] && grep -qiE ' (home|file|inserisci|nuovo|apri|recenti)$| home inserisci ' "$T/letto.txt"; }     # Word può riaprire l'ultimo documento, e i nomi delle schede escono su una riga sola
 scritto() { local x; x=$(finestra_di "$1" "$2" | rett); [ -n "$x" ] || return 1; g leggi "$x" > "$T/letto.txt"; grep -qiE 'Hack ?Mate documento|documento nostro' "$T/letto.txt"; }
 attesa() { [ "${PROVA_GENERALE:-}" = si ] && echo 25 || echo "$1"; }
 # Davanti a una pagina che non è fra le tre autorizzate: foto, e non si tocca più niente
@@ -92,6 +93,27 @@ vero_avvii() {
   if dopo 'rimozione di Word: tolto'; then ok "Office rimosso"; prova "via tutte e tre le icone" test ! -e "$AV/Word.app" -a ! -e "$AV/Excel.app" -a ! -e "$AV/PowerPoint.app"
   else sleep 20; fotografa rimozione-schermo; osascript -e 'tell application "System Events" to set visible of process "Programmi Windows" to false'; sleep 2; finestre_win | cut -c1-160; a=$(finestre_win | grep -vE 'explorer|schermo' | head -1 | rett); [ -z "$a" ] || { fotografa rimozione "$a"; g leggi "$a" | cut -d' ' -f3- | head -20; }; nota "rimozione: ferma su una finestra di Microsoft, non premo niente (vedi foto)"; fi
 }
+# Le finestre si aspettano con orologio.m, che non passa da Wine: contarle con un programma di Windows lo accenderebbe prima del tempo
+tempo_vero() { # fase scenario programma
+  local o f g t; t=$(ora_ms); o=$("$T/orologio" "$(nome_di "$3")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$3.app"); f=$(awk '$1 == "finestra" {print $2 / 1000}' <<< "$o"); g=$(awk '$1 == "grande" {print $2 / 1000}' <<< "$o")
+  aspetta "$(attesa 180)" disegnata "$3" || no "$1, $2, $3: non disegnata"; echo "$1|$2|$3|${f:-niente}|${g:--}|$(passati "$t")" | tee -a "$R/tempi-office.txt"; sleep 3; chiudi_vero "$3" "$1, $2" > /dev/null; }
+tempi_vero() { # fase
+  local i a; sessione "tempi: $1 (fase|scenario|programma|prima finestra|finestra grande|disegnata)"
+  for i in 1 2 3; do for a in Word Excel; do
+    chiudi_app; spegni; sleep 5; tempo_vero "$1" spento $a; sleep 15; tempo_vero "$1" riapertura $a
+    spegni; segna; app; aspetta "$([ "$1" = nuova ] && echo 60 || echo 15)" dopo 'preavvio Programmi'; tempo_vero "$1" app-aperta $a
+  done; done; chiudi_app; }
+vero_tempi() {
+  local a; clang -fobjc-arc -O2 -o "$T/orologio" "$Q/pronto/orologio.m" -framework Cocoa || return
+  sessione "l'app di prima"; mv "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }; registra; cat "$APP/Contents/Resources/motore/versione.txt"
+  installa_vero || return; chiudi_app
+  for a in Word Excel; do apri_vero $a prima; pagine $a "$([ $a = Word ] && echo 100 || echo 30)" || return; chiudi_vero $a prima; done     # la prima volta non si conta
+  tempi_vero vecchia
+  sessione "l'app nuova"; spegni; mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"; registra; cat "$APP/Contents/Resources/motore/versione.txt"
+  for a in Word Excel; do apri_vero $a aggiornata; pagine $a 10 || return; chiudi_vero $a aggiornata; done; segna; app; aspetta 120 dopo 'preavvio Programmi'; chiudi_app
+  tempi_vero nuova; sessione "mediane"
+  for a in vecchia nuova; do for i in 4 5 6; do awk -F'|' -v f=$a -v i=$i '$1 == f {print $3 "|" $2 "|" $i}' "$R/tempi-office.txt" | sort -t'|' -k1,2 -k3n | awk -F'|' -v f=$a -v i=$i '{k = $1 " " $2; n[k]++; v[k, n[k]] = $3} END {for (k in n) print k ", " f ", " (i == 4 ? "prima finestra" : i == 5 ? "finestra grande" : "disegnata") ": " v[k, int((n[k] + 1) / 2)] " s"}'; done; done | sort | while read -r i; do nota "$i"; done
+}
 vero_documenti() {
   local a l d x t; installa_vero || return
   di_sistema > "$T/sistema-dopo.txt"; chiudi_app
@@ -109,9 +131,9 @@ vero_documenti() {
   prova "chiuso Word, Wine resta acceso per il servizio di Office" pgrep -qf 'ClickToRun.OfficeClickToRun.exe'; local M; ditto "$APP" "$T/nuova.app"; M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; codesign -s - -f "$T/nuova.app"; mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"
   impronte "$O" | grep -v 'avvii.txt' > "$T/office-prima.txt"
   office_uguale() { impronte "$O" | grep -v 'avvii.txt' | diff "$T/office-prima.txt" - | cut -c1-140 | head -5 | tee "$T/diverso.txt"; [ ! -s "$T/diverso.txt" ]; }
-  : > "$D"; risp "avviatore=Chiudi"; segna; open "$AV/Word.app"; aspetta 90 dopo 'domanda avviatore|aggiornato Programmi'
-  if dopo 'domanda avviatore'; then nota "app aggiornata: aprendo Word chiede di chiudere i programmi di «Programmi», anche se resta acceso solo il servizio di Office"; app; risp "chiudi=Chiudi tutto" "forza=Chiudi di forza"; segna; comando "chiudi Programmi"; prova "«Chiudi tutto» basta" aspetta 90 dopo 'chiusura di Programmi: tutto chiuso'; chiudi_app; : > "$D"; risp "avviatore=Chiudi"; else pkill -f 'Contents/MacOS/avvia'; chiudi_office; fi
-  apri_vero Word aggiornata; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"; prova "i file di Office sono quelli di prima" office_uguale; pagine Word 10 || return; chiudi_office
+  : > "$D"; risp "avviatore=Chiudi"
+  apri_vero Word aggiornata; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"
+  grep -E 'spengo i servizi|aggiornato Programmi|domanda' "$D"; prova "i servizi si sono spenti da soli, senza chiedere niente" bash -c "grep -q 'spengo i servizi di Programmi: spenti' '$D' && ! grep -q 'domanda avviatore' '$D'"; prova "i file di Office sono quelli di prima" office_uguale; pagine Word 10 || return; chiudi_office
   for a in Excel PowerPoint; do apri_vero $a aggiornata; pagine $a 10 || return; chiudi_office; done
   sessione "Ripara con Office installato"
   spegni; rm -f "$F/windows/system32/user32.dll"; : > "$B/Programmi/system.reg"; app; risp "ripara=Ripara" "forza=Chiudi di forza"; segna; t=$(ora_ms); comando "ripara Programmi"; aspetta 900 dopo 'elenco Programmi|guaio Programmi'

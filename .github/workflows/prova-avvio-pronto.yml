@@ -8,7 +8,7 @@ name: prova-avvio-pronto
 # oppure con «[misura]» (Intel) o «[misura arm]» (Apple Silicon) nel messaggio del commit.
 on:
   push:
-    branches: [prova/f40b, prova/f40e]
+    branches: [prova/f40b, prova/f40e, prova/programmi-windows-2]
     paths: [".github/workflows/prova-avvio-pronto.yml", "tools/programmi-windows/prove/pronto/**"]
   workflow_dispatch:
     inputs:
@@ -17,9 +17,9 @@ on:
         required: false
         default: ""
       app_prima:
-        description: "id del giro con l'app di prima (di base F39, 52757840043)"
+        description: "id del giro con l'app di prima (vuoto = quella pubblicata con la 1.14)"
         required: false
-        default: "52757840043"
+        default: ""
       macchina:
         description: "macos-15-intel oppure macos-15 (Apple Silicon, l'app gira con Rosetta)"
         required: false
@@ -44,6 +44,7 @@ permissions:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
+  APP_DOPO: ""                    # il giro di prova-programmi-windows con l'app da misurare; vuoto = si costruisce qui
   UNITO_DA: "52920088329"         # come prova-programmi-windows
   UNITO_SHA: "0bee805707a363d6ef014548c9f90a4c107ff56f8950c41cf56ef80527e923cf"
 
@@ -72,8 +73,10 @@ jobs:
         with: { name: pronto-nostri, path: nostri }
       - name: Le due app
         run: |
-          for i in 1 2 3 4; do gh run download "${{ inputs.app_prima || '52757840043' }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
-          if [ -n "${{ inputs.app_dopo }}" ]; then for i in 1 2 3 4; do gh run download "${{ inputs.app_dopo }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
+          if [ -n "${{ inputs.app_prima }}" ]; then for i in 1 2 3 4; do gh run download "${{ inputs.app_prima }}" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima && break; rm -rf prima; sleep $((i * 20)); done
+          else gh release download v1.14 -R "$GITHUB_REPOSITORY" -p 'Programmi-Windows-*.dmg' -D prima; echo "0e3d988896ac5decd85768117270b0786984bcbf25c6bd7ea372ec40c36b43fb  $(ls prima/*.dmg)" | shasum -a 256 -c -; fi
+          DOPO="${{ inputs.app_dopo }}"; DOPO=${DOPO:-$APP_DOPO}
+          if [ -n "$DOPO" ]; then for i in 1 2 3 4; do gh run download "$DOPO" -R "$GITHUB_REPOSITORY" -n programmi-windows -D dopo && break; rm -rf dopo; sleep $((i * 20)); done
           else   # l'app di questo ramo, costruita qui con lo stesso motore (anche su Apple Silicon si costruisce per Intel)
             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
             for i in 1 2 3 4; do gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done

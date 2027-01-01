@@ -1,0 +1,85 @@
+name: prova-programmi-altre
+
+# L'app già costruita dal giro APP_DA con altri programmi: il cubo Vulkan a 64 e 32 bit (tools/vulkan) e Steam fino alla pagina di accesso.
+# Di Steam, scaricato da Valve dentro la corsa, non esce niente: solo esiti, diario dell'app e foto cifrate. Nessun account.
+# Nel messaggio del commit: «solo sfumatura» prova a turno 21-sfumatura con il motore MOTORE_DA e con quello di prima, e niente altro.
+on:
+  push:
+    branches: [prova/programmi-windows-2]
+    paths: [".github/workflows/prova-programmi-altre.yml", "tools/vulkan/steam-app.sh"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-programmi-altre
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: "${{ github.token }}"
+  APP_DA: ""
+  MOTORE_DA: "53147498309"     # prova/f40e e prova/vulkan insieme
+  PRIMA_DA: "52749995713"      # il motore della 1.14
+  STEAM_REV: d183228139e441aac43041ac0860e2b43cf1789e      # prova/steam-app, solo le prove
+
+jobs:
+  programmi:
+    if: "!contains(github.event.head_commit.message, 'solo sfumatura')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Programmi di prova
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64 g++-mingw-w64 glslang-tools shellcheck > /dev/null; shellcheck -S warning -e SC2034,SC2154,SC1090,SC1091 tools/vulkan/app.sh tools/vulkan/steam-app.sh
+          bash tools/vulkan/programmi.sh programmi; gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-nostri -D programmi/nostri
+          for i in 1 2 3; do git fetch -q --depth 1 origin "$STEAM_REV" && break; sleep 10; done; mkdir s; git archive "$STEAM_REV" tools/programmi-windows/prove/steam | tar x -C s; Q=s/tools/programmi-windows/prove/steam; mkdir programmi/nostri/steam
+          x86_64-w64-mingw32-gcc -municode -O2 -s -o programmi/nostri/steam/tocca.exe $Q/tocca.c -luser32; x86_64-w64-mingw32-gcc -municode -O2 -s -o programmi/nostri/steam/vk.exe $Q/vk.c; ls programmi programmi/nostri
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-altre, path: programmi, retention-days: 14 }
+
+  prove:
+    needs: programmi
+    strategy: { fail-fast: false, matrix: { gruppo: [vulkan_app, steam_com_e] } }
+    name: app ${{ matrix.gruppo }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-altre, path: programmi }
+      - name: L'app
+        run: gh run download "$APP_DA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D app; shasum -a 256 app/*
+      - name: SteamSetup.exe dal sito di Valve, e le prove di prova/steam-app
+        if: matrix.gruppo == 'steam_com_e'
+        run: |
+          for i in 1 2 3; do git fetch -q --depth 1 origin "$STEAM_REV" && break; sleep 10; done; git archive "$STEAM_REV" tools/programmi-windows/prove/steam | tar x -C "$RUNNER_TEMP"
+          bash "$RUNNER_TEMP/tools/programmi-windows/prove/steam/scarica.sh" "$RUNNER_TEMP/steam"
+          { echo "PARTE=com-e"; echo "STEAM_SETUP=$RUNNER_TEMP/steam/SteamSetup.exe"; echo "STEAM_PROVE=$RUNNER_TEMP/tools/programmi-windows/prove/steam"; echo "ALTRE_PROVE=$PWD/tools/vulkan/steam-app.sh"; } >> "$GITHUB_ENV"
+      - if: matrix.gruppo == 'vulkan_app'
+        run: "{ echo \"VULKAN=$PWD/programmi\"; echo \"ALTRE_PROVE=$PWD/tools/vulkan/app.sh\"; } >> \"$GITHUB_ENV\""
+      - name: Prova
+        run: bash tools/programmi-windows/prove/prova.sh ${{ matrix.gruppo }} app/*.dmg programmi/nostri
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-altre-${{ matrix.gruppo }}", path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 14, if-no-files-found: ignore }
+
+  sfumatura:     # una volta su 119 ha sbagliato con Vulkan, mai più su 667: si conta ancora, a turno con il motore di prima
+    if: "contains(github.event.head_commit.message, 'solo sfumatura')"
+    runs-on: macos-15-intel
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - name: I due motori
+        run: |
+          bash tools/wine-unito/scarica.sh "$MOTORE_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima; bash tools/wine-unito/scarica.sh "$MOTORE_DA" programmi-prove p; tar xzf p/prove.tgz
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run m-nuovo; cp -cR m-nuovo m-prima; bash unito/monta.sh m-nuovo; bash prima/monta.sh m-prima
+          for d in prima nuovo; do WINEPREFIX="$PWD/m-$d/template" WINEDEBUG=-all m-$d/bin/wine regedit /S unito/office.reg; WINEPREFIX="$PWD/m-$d/template" m-$d/bin/wineserver -w; ls -d m-$d/lib/wine-wined3d; done
+      - name: A turno per 70 minuti
+        run: GRAFICA="$PWD/prove/opengl-processore.dylib" bash tools/vulkan/ripeti-confronto.sh 4200 prove/prove64.exe 21-sfumatura prima="$PWD/m-prima" nuovo="$PWD/m-nuovo" | tee -a "$GITHUB_STEP_SUMMARY"

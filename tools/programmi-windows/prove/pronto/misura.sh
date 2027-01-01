@@ -17,7 +17,7 @@ PRIMA=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); DOPO=$(cd "$(dirname "$2"
 REP=${5:-3}; SCELTI=" ${6:-prova 7zip notepadpp libreoffice} "; Q=$(cd "$(dirname "$0")" && pwd)
 R=$PWD/registri; P=$R/prova; mkdir -p "$P"; D=$P/diario.txt; : > "$D"; E=$R/esiti.txt; : > "$E"; RIS=$R/tempi.tsv; T=$(mktemp -d)
 APP="/Applications/Programmi Windows.app"; W="$APP/Contents/Resources/motore/bin/wineserver"
-B="$HOME/Library/Application Support/Programmi Windows"; AV="$HOME/Applications/Programmi Windows"; PFX=$B/Programmi
+B="$HOME/Library/Application Support/Programmi Windows"; AV="/Applications/Programmi Windows"; PFX=$B/Programmi
 mkdir -p "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents"
 clang -fobjc-arc -O2 -o "$T/orologio" "$Q/orologio.m" -framework Cocoa || exit 1
 ok() { echo "ok   $1" | tee -a "$E"; }
@@ -119,7 +119,7 @@ echo "== app nuova, impostazioni di base"
 metti_app "$DOPO"; rm -f "$B/impostazioni-avvio.json"
 # un'apertura qualsiasi, non contata: se il motore fosse diverso qui l'app aggiornerebbe l'ambiente
 o=$("$T/orologio" "$(proc prova)" 600 -- /usr/bin/open "$AV/Prova Programma.app"); echo "  apertura di controllo: $(echo "$o" | tr '\n' ' ')"; chiudi prova
-if grep -q 'aggiornato Programmi' "$D"; then no "le due app hanno motori diversi: l'ambiente è stato aggiornato"; fi
+if grep -q 'aggiornato Programmi' "$D"; then echo "  motori diversi: l'ambiente è stato aggiornato, questa apertura non si conta" | tee -a "$E"; fi
 # la prima apertura dell'app nuova sistema una volta l'ambiente di prima (SDL spento in Programmi): non si conta
 segna; open "$APP"; aspetta 60 dopo 'app pronta'; aspetta 120 dopo 'preavvio Programmi' || true; grep -E 'SDL|preavvio' "$D" | tail -3 | sed 's/^/  diario: /'; chiudi_app
 giro dopo

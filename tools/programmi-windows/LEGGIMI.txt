@@ -78,7 +78,8 @@ Aggiornare e togliere
 
 Limiti
   Non tutti i programmi di Windows funzionano. Quelli che vogliono un driver di Windows, gli antivirus e i giochi con
-  anticheat nel sistema non partono. I giochi con DirectX 11 vogliono una scheda grafica con Metal.
+  anticheat nel sistema non partono. I giochi con DirectX 11 e con Vulkan vogliono
+  una scheda grafica con Metal; Vulkan passa da MoltenVK, e non tutti i giochi che lo usano partono.
   Office è di Microsoft e vuole il tuo account o la tua chiave: qui non c'è niente per farne a meno.
 
 Componenti di Microsoft (Visual C++, .NET, DirectX, caratteri)
@@ -94,6 +95,6 @@ Componenti di Microsoft (Visual C++, .NET, DirectX, caratteri)
 
 Che cosa c'è dentro e licenze
   L'app è software libero, GPL-3.0: https://github.com/secur-hub/HackMate-Live, tools/programmi-windows.
-  Dentro ci sono Wine 11.23 (LGPL-2.1), DXMT (LGPL-2.1), pezzi di Arrack (GPL-3.0), Wine Mono, Wine Gecko e caratteri liberi.
+  Dentro ci sono Wine 11.23 (LGPL-2.1), DXMT (LGPL-2.1), MoltenVK (Apache-2.0), pezzi di Arrack (GPL-3.0), Wine Mono, Wine Gecko e caratteri liberi.
   I testi delle licenze e dove trovare i sorgenti sono nel menu Programmi Windows › Licenze.
   Non è un prodotto di Microsoft, di Apple o del progetto Wine. Windows e Office sono marchi di Microsoft.

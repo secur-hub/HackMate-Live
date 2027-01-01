@@ -25,6 +25,8 @@ env:
   UNITO_DA: "52920088329"         # wine-unito di prova/f40e: F39 più cache-caratteri, cache-certificati e servizi-dopo (spente di base, l'app le accende)
   UNITO_SHA: "0bee805707a363d6ef014548c9f90a4c107ff56f8950c41cf56ef80527e923cf"
 
+  PUBBLICATA: v1.14               # l'app che hanno già gli utenti: le icone stanno già in Applicazioni
+  PUBBLICATA_SHA: "0e3d988896ac5decd85768117270b0786984bcbf25c6bd7ea372ec40c36b43fb"
   APP_DI_PRIMA: "52632321086"     # commit 2ba714d, motore 52528201098
   APP_DI_PRIMA_SHA: "6826b0eb129a9db2bd2a67fdb0e990f983c6b007719d4a998597568dc8781dbc"
 
@@ -79,7 +81,7 @@ jobs:
   prove:
     needs: app
     if: "!contains(github.event.head_commit.message, 'solo app')"
-    strategy: { fail-fast: false, matrix: { gruppo: "${{ fromJSON(contains(github.event.head_commit.message, 'solo office') && '[\"office\"]' || contains(github.event.head_commit.message, 'solo aggiorna e office') && '[\"aggiorna\",\"office\"]' || '[\"base\",\"robusta\",\"aggiorna\",\"componenti\",\"script\",\"office\"]') }}" } }
+    strategy: { fail-fast: false, matrix: { gruppo: "${{ fromJSON(contains(github.event.head_commit.message, 'solo office') && '[\"office\"]' || contains(github.event.head_commit.message, 'solo aggiorna e office') && '[\"aggiorna\",\"aggiorna-pubblicata\",\"office\"]' || '[\"base\",\"robusta\",\"aggiorna\",\"aggiorna-pubblicata\",\"componenti\",\"script\",\"office\"]') }}" } }
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
@@ -93,7 +95,10 @@ jobs:
           if [ "${{ matrix.gruppo }}" = aggiorna ]; then   # si parte dall'app vera di prima, con il motore di prima
             gh run download "$APP_DI_PRIMA" -R "$GITHUB_REPOSITORY" -n programmi-windows -D prima; VECCHIA=$(ls "$PWD"/prima/*.dmg); echo "$APP_DI_PRIMA_SHA  $VECCHIA" | shasum -a 256 -c -; export VECCHIA
           fi
-          bash tools/programmi-windows/prove/prova.sh "${{ matrix.gruppo }}" app/*.dmg nostri
+          if [ "${{ matrix.gruppo }}" = aggiorna-pubblicata ]; then
+            gh release download "$PUBBLICATA" -R "$GITHUB_REPOSITORY" -p 'Programmi-Windows-*.dmg' -D prima; VECCHIA=$(ls "$PWD"/prima/*.dmg); echo "$PUBBLICATA_SHA  $VECCHIA" | shasum -a 256 -c -; export VECCHIA ICONE_IN_APPLICAZIONI=si
+          fi
+          g="${{ matrix.gruppo }}"; bash tools/programmi-windows/prove/prova.sh "${g%-pubblicata}" app/*.dmg nostri
       - name: Le foto della nostra finestra, cifrate
         if: always()
         run: |
