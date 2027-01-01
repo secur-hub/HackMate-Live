@@ -155,8 +155,34 @@ Dopo ogni prova, da macOS «Raccogli rapporti» (qui sotto) per avere il rapport
 
 ### NUC8 BE: spegnere l'audio HDMI
 
-Vedi `tools/aiuto-remoto/nuc-audio-hdmi.sh` quando c'è (in preparazione, F44). L'audio HDMI sul NUC resta acceso di
-base: il crash di Suono è grafico (F41), quindi spegnerlo serve solo come prova.
+Solo come prova: di base l'audio HDMI sul NUC resta acceso, perché il crash di Suono è grafico (F41). Vale per macOS 27
+installato dalla live con IOAudioHDA (1.12, 1.13, 1.14). Lo script cambia pochi byte di IOAudioHDA nella collezione dei
+driver (`\anathema\xkc.bin` nella partizione EFI), all'inizio di tre sue funzioni: nessuna uscita HDMI, il codec audio
+della grafica non si tocca, nessuna attesa del driver dello schermo. Restano le prese del Realtek (cuffie, microfono). È lo
+stesso effetto di `-iahdanohdmi` del ramo `prova/h8`, senza ricompilare IOAudioHDA e senza scaricare driver. La prima volta
+la collezione com'era si salva in `/Users/Shared/HackMate`.
+
+```
+cd ~/Downloads
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/8493b95d9ae29b1376599200acdd2824e6e4e584/tools/aiuto-remoto/nuc-audio-hdmi.sh
+shasum -a 256 nuc-audio-hdmi.sh
+```
+
+Impronta: `b63ac9285254d5f5bf4c3b2b46f05a7e7d06ce6d3413f7f1dbb5a2a563281705`.
+
+1. `sudo sh ~/Downloads/nuc-audio-hdmi.sh stato`: che cosa c'è adesso (non cambia niente). Chi sta al PC scrive la
+   password.
+2. `sudo sh ~/Downloads/nuc-audio-hdmi.sh spegni`, poi si riavvia il Mac. upterm si chiude: chi sta al PC rilancia
+   `./upterm host` e manda la riga nuova.
+3. Dopo il riavvio `sudo sh ~/Downloads/nuc-audio-hdmi.sh stato` dice «spento»; in Impostazioni → Suono non c'è più
+   l'uscita del monitor, le cuffie sì.
+4. Per riaccenderlo: `sudo sh ~/Downloads/nuc-audio-hdmi.sh accendi`, poi riavvio.
+
+Se dopo `spegni` macOS non parte più: dalla live (chiavetta, F9 → shell, già root) gli stessi comandi senza `sudo`:
+`cd /tmp`, il `curl` di sopra, `sha256sum nuc-audio-hdmi.sh`, poi `sh /tmp/nuc-audio-hdmi.sh accendi`. Da macOS, solo
+se `accendi` non bastasse: `sudo sh ~/Downloads/nuc-audio-hdmi.sh ripristina` rimette tutta la collezione salvata la prima
+volta (toglie anche le modifiche fatte dopo, per esempio quelle di `prova-nuc.sh`). Se lo script dice «NON FATTO» non ha
+scritto niente.
 
 ## 3. Raccolta di registri (non cambiano niente)
 
