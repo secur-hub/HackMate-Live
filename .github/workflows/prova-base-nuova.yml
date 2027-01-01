@@ -585,10 +585,12 @@ jobs:
           S=/work/rip/rootfs-overlay/usr/local/lib/hackmate-live/anathema/ripara-meteo.sh; sha256sum $S | tee -a /work/prova.txt
           for c in stato "" stato ripristina stato ""; do echo "== ripara-meteo $c"; sudo env HML_RIPARA_DISCO="$D@p2" sh $S $c 2>&1 | tail -14; done | tee /work/ripara.txt
           s=$(grep -A14 '^== ripara-meteo stato' /work/ripara.txt | grep -E "^La correzione|^NON FATTO" | tr '\n' '|'); echo "stato: $s"
+          a=$(grep -A14 '^== ripara-meteo stato' /work/ripara.txt | grep -E "^adattatore Metal: (quello della chiavetta|un altro|non c)" | tr '\n' '|'); echo "adattatore: $a"
+          grep -E "^adattatore Metal: nel disco" /work/ripara.txt | head -1 | tee -a /work/prova.txt
           R=$(awk '$1 ~ /loop/ && $2 ~ /hml-ripara-meteo/ {print $2; exit}' /proc/mounts); [ -z "$R" ] || { sudo umount -l "$R/alpine/dev" || true; sudo umount "$R" || true; }
           sudo losetup -d "$D"; sudo losetup -d "$L" || true; rm -rf /work/nuova
-          if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|" ]; then
-            echo "ESITO ripara-meteo dalla live: stato, applica, stato, ripristina, stato, applica SI" | tee -a /work/prova.txt
+          if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|"  ] && [ "$a" = "adattatore Metal: un altro|adattatore Metal: quello della chiavetta|adattatore Metal: un altro|" ]; then
+            echo "ESITO ripara-meteo dalla live (Meteo A14 e adattatore Metal): stato, applica, stato, ripristina, stato, applica SI" | tee -a /work/prova.txt
           else echo "ESITO ripara-meteo dalla live NO" | tee -a /work/prova.txt; echo "::error::ripara-meteo"; exit 1; fi
       - name: Caricatore con le correzioni di oggi (solo per le porte USB), dalla fase della chiavetta completa
         if: ${{ startsWith(matrix.parte, 'porte') }}
