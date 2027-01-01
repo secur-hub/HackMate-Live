@@ -3,6 +3,7 @@
 #   avvii        installazione in un ambiente che non c'è ancora, i tre programmi aperti dalle icone, chiusi e riaperti; Giochi; rimozione
 #   documenti    installazione, documenti con il doppio clic e con «Apri con», app aggiornata, «Ripara»
 #   tempi        Word ed Excel con l'app VECCHIA e poi con quella nuova, sullo stesso Mac: quanto ci mettono ad aprirsi
+#   chiusura     quanto resta acceso Excel dopo la X, con l'app VECCHIA e con quella nuova a turno: conta anche quante volte è già stato aperto
 #   rete         come avvii, ma i file li scarica l'installatore: quanto spazio serve a chi non li ha già?
 # OFFICE_SORGENTE: la cartella con setup.exe e i file. OFFICE_XML: la configurazione. PROVA_GENERALE=si: con il finto Office, per provare le prove.
 # Le foto delle finestre di Office vanno nella cartella foto, che esce solo cifrata.
@@ -113,6 +114,19 @@ vero_tempi() {
   for a in Word Excel; do apri_vero $a aggiornata; pagine $a 10 || return; chiudi_vero $a aggiornata; done; segna; app; aspetta 120 dopo 'preavvio Programmi'; chiudi_app
   tempi_vero nuova; sessione "mediane"
   for a in vecchia nuova; do for i in 4 5 6; do awk -F'|' -v f=$a -v i=$i '$1 == f {print $3 "|" $2 "|" $i}' "$R/tempi-office.txt" | sort -t'|' -k1,2 -k3n | awk -F'|' -v f=$a -v i=$i '{k = $1 " " $2; n[k]++; v[k, n[k]] = $3} END {for (k in n) print k ", " f ", " (i == 4 ? "prima finestra" : i == 5 ? "finestra grande" : "disegnata") ": " v[k, int((n[k] + 1) / 2)] " s"}'; done; done | sort | while read -r i; do nota "$i"; done
+}
+chiusura_vera() { # fase programma: quando sparisce la finestra e quando finisce il programma, fino a 3 minuti
+  local t i=0 f=; "$T/orologio" "$(nome_di "$2")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$2.app" > /dev/null; aspetta "$(attesa 180)" disegnata "$2"; sleep 5
+  t=$(ora_ms); entro 40 wine_qui "$N/office/ufficio.exe" chiudi "$(classe_di "$2")" > /dev/null
+  while acceso "$2" && [ $i -lt 180 ]; do [ -n "$f" ] || [ -n "$(finestra_di "$2")" ] || f=$(passati "$t"); sleep 1; i=$(passati "$t" | cut -d. -f1)
+    [ -n "${CAMPIONE:-}" ] && [ "$i" -ge 25 ] && { sample "$(pgrep -f "Office16.$(nome_di "$2").EXE" | head -1)" 2 -file "$T/campione.txt" > /dev/null 2>&1; echo "-- a $i s dalla X, $1: dove stanno i fili"; sed -n '/Sort by top of stack/,/^$/p' "$T/campione.txt" | cut -c1-110 | head -12; CAMPIONE=; }; done
+  echo "CHIUSURA|$1|$2|finestra via ${f:-insieme al programma}|finito $(acceso "$2" && echo no || passati "$t")|accesi: $(ps -axo args= | grep -iE '^[A-Z]:.*\.exe' | grep -vciE 'windows.system32')" | tee -a "$R/esiti.txt"; chiudi_office; }
+cambia_app() { spegni; rm -rf "$APP"; ditto "$1" "$APP"; registra; sed 's/^/motore: /' "$APP/Contents/Resources/motore/versione.txt"; segna; risp "avviatore=Chiudi"; apri_vero Excel cambio; grep -o 'aggiornato Programmi.*' "$D" | tail -1; pagine Excel 10; chiudi_office; }
+vero_chiusura() {
+  local giro n; clang -fobjc-arc -O2 -o "$T/orologio" "$Q/pronto/orologio.m" -framework Cocoa || return
+  ditto "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$T/vecchia.app" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
+  installa_vero || return; chiudi_app; apri_vero Word prima; pagine Word 100 || return; chiudi_vero Word prima; apri_vero Excel prima; pagine Excel 30 || return; chiudi_vero Excel prima
+  for giro in vecchia nuova vecchia nuova vecchia; do sessione "$giro"; cambia_app "$T/$giro.app"; CAMPIONE=si; for n in 1 2 3 4; do chiusura_vera $giro Excel; sleep 5; done; done
 }
 vero_documenti() {
   local a l d x t; installa_vero || return
