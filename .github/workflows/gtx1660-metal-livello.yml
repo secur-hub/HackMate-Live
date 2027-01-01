@@ -1,0 +1,157 @@
+# GTX 1660, Metal per i singoli programmi: la cartella «metal» per la chiavetta (NVClean/tools/metal di anathema-drivers 39f8921).
+#   nvk        il driver Vulkan per NVIDIA (Mesa), per macOS ma su Linux, senza SDK di Apple
+#   livello    il livello Metal sopra NVK, su un Mac Intel di GitHub con l'SDK di Xcode che c'è già sopra
+#   lavapipe   Vulkan disegnato dal processore (Mesa), SOLO per il simulatore: lì una scheda NVIDIA non c'è
+# Da Apple non scarica niente (Xcode è già su quella macchina) e da NVIDIA nemmeno: nessun firmware, nessuna copia di macOS. Negli
+# artifact ci sono solo programmi aperti costruiti qui (MIT, Apache), con le loro licenze. Ricavato da prova-metal-nvidia-a49.yml (A49).
+name: gtx1660-metal-livello
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [prova/gtx1660-metal]
+    paths: [".github/workflows/gtx1660-metal-livello.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: gtx1660-metal-livello
+  cancel-in-progress: true
+
+env:
+  ANA_METAL: 29f6075083112d06bd0f26b8421f3523b81fbfcf     # Anathema del 23/12, «metal on tu116: 150 of 150»
+  KEXT_TREE: 857cfda8983ff16f6cc7fe1ce9b72d239e251396     # il suo tools/m27/kext: lo stesso albero di anathema-drivers 39f8921
+  MKS: 3f750085caa17ec3a7880f11c11bf4f48cd6a164           # MacKernelSDK (solo intestazioni)
+  MESA: 41b693e0d018946032c0e8f1d2a17367264eb883          # la stessa Mesa di NVK
+
+jobs:
+  nvk:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 90
+    steps:
+      - name: Pacchetti (la lista in testa a tools/nvk/build.sh)
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git curl xz-utils \
+            python3 python3-mako python3-yaml python3-packaging meson ninja-build bison flex bindgen pkgconf glslang-tools \
+            clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev libclang-cpp19-dev libclc-19 libclc-19-dev llvm-spirv-19 \
+            libllvmspirvlib-19-dev spirv-tools libdrm-dev libelf-dev zlib1g-dev rustup gcc libc6-dev >/dev/null
+          for t in cargo rustc rustdoc; do command -v $t >/dev/null || ln -s "$(command -v rustup)" /usr/local/bin/$t; done
+          git config --global --add safe.directory '*'
+      - name: NVK
+        run: |
+          git init -q /w/ana && cd /w/ana && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANA_METAL" && git checkout -q FETCH_HEAD
+          [ "$(git rev-parse HEAD:tools/m27/kext)" = "$KEXT_TREE" ] || { echo "tools/m27/kext non è l'albero di 39f8921"; exit 1; }
+          JOBS=4 bash tools/m27/kext/NVClean/tools/nvk/build.sh /w/nvk 2>&1 | tail -15
+          mkdir -p /w/art; cp /w/nvk/out/* /w/art/; cp /w/nvk/mesa/docs/license.rst /w/art/mesa-license.rst; cd /w/art; ls -l; sha256sum ./*
+      - if: failure()
+        run: for f in /w/nvk/log/*; do echo "== $f"; tail -30 "$f"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: nvk-gtx1660, path: /w/art, retention-days: 14, if-no-files-found: error }
+
+  livello:
+    needs: nvk
+    runs-on: macos-15-intel
+    timeout-minutes: 330
+    env:
+      W: /Users/runner/w
+    steps:
+      - name: Macchina, Xcode e attrezzi
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu; df -h / | tail -1
+          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"; xcodebuild -version
+          echo "SDK=$(xcrun --sdk macosx --show-sdk-path)" >>"$GITHUB_ENV"; echo "SDK $(xcrun --sdk macosx --show-sdk-version)"; mkdir -p "$W"
+          # bash 5: build-macos.sh usa «wait -n»
+          for p in bash lld llvm glslang spirv-tools cmake ninja coreutils gnu-sed gnu-tar xz; do brew install -q $p >/dev/null 2>&1 || brew list $p >/dev/null || brew install $p; done
+          echo "$(brew --prefix)/bin" >>"$GITHUB_PATH"
+          for p in coreutils gnu-sed gnu-tar; do echo "$(brew --prefix $p)/libexec/gnubin" >>"$GITHUB_PATH"; done
+          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" -q install numpy; echo "$RUNNER_TEMP/py/bin" >>"$GITHUB_PATH"
+          echo "LLVMBIN=$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin" >>"$GITHUB_ENV"
+      - name: Sorgenti
+        run: |
+          git init -q "$W/ana" && cd "$W/ana" && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANA_METAL" && git checkout -q FETCH_HEAD
+          [ "$(git rev-parse HEAD:tools/m27/kext)" = "$KEXT_TREE" ]
+          git clone -q https://github.com/acidanthera/MacKernelSDK.git "$W/mks" && git -C "$W/mks" checkout -q "$MKS"
+          cargo build -q --locked --release -p anathema-kc --bin anathema-kextld
+      - uses: actions/download-artifact@v4
+        with: { name: nvk-gtx1660, path: /Users/runner/w/nvk }
+      - name: Livello Metal (prima LLVM 23.1.5 per macOS, poi il resto)
+        run: |
+          cd "$W/ana"; export SDK_HEADERS="$W/mks/Headers" ANATHEMA_KEXTLD="$W/ana/target/release/anathema-kextld" LLVM="$LLVMBIN"
+          mkdir -p "$W/mesa/docs"; cp "$W/nvk/mesa-license.rst" "$W/mesa/docs/license.rst"      # build.sh cerca lì la licenza di Mesa
+          JOBS=$(sysctl -n hw.ncpu) bash tools/m27/kext/NVClean/tools/metal/build.sh "$W/metal" "$W/nvk" 2>&1 | tail -60
+      - name: Registri se è fallito
+        if: failure()
+        run: for f in "$W"/metal/log/*; do echo "== $f"; grep -m20 -iE 'error|undefined|FAILED' "$f" || tail -20 "$f"; done
+      - name: Che cosa è uscito e quanto occupa
+        run: |
+          O="$W/metal/stick/metal"; export PATH=$PATH:$LLVMBIN; cat "$O/sums"; (cd "$O" && sha256sum -c --quiet SHA256)
+          echo "occupa: $(du -sk "$O" | cut -f1) KiB, file $(find "$O" -type f | wc -l)"
+          echo "byte da installare in macOS: $(cat "$O"/files/* | wc -c)"
+          # niente di NVIDIA e niente di Apple copiato dentro: solo i file che build.sh ha costruito
+          ! find "$O" \( -iname '*gsp*' -o -iname '*.run' -o -iname '*.tbd' -o -iname 'ucodes*' \) | grep .
+          for f in "$O"/files/*.dylib "$O/files/AnathemaMetal"; do echo "== $(basename "$f")"; llvm-objdump --macho --dylibs-used "$f" | tail -n +2; done
+          shasum -a 256 "$W/metal/AnathemaMetalNub.kext/Contents/MacOS/AnathemaMetalNub"
+          mkdir -p "$W/art"; cp -R "$O" "$W/art/metal"
+      - name: Senza scheda su questo Mac (NVK deve dire 0 GPU senza cadere; il livello si deve caricare)
+        run: |
+          O="$W/metal/stick/metal"; N="$W/nvk"; chmod +x "$N/nvkprobe" "$O"/bin/*; set +e
+          "$N/nvkprobe" "$N/libvulkan_nouveau.dylib"; echo "nvkprobe: $?"
+          printf '#include <dlfcn.h>\n#include <stdio.h>\nint main(int c,char**v){for(int i=1;i<c;i++){void*h=dlopen(v[i],RTLD_NOW);printf("%%s\\n",h?"caricato":dlerror());}return 0;}\n' >"$RUNNER_TEMP/apri.c"
+          clang -isysroot "$SDK" -o "$RUNNER_TEMP/apri" "$RUNNER_TEMP/apri.c"; "$RUNNER_TEMP/apri" "$O/files/libanametal.dylib" "$O/files/libvulkan.1.4.363.dylib" "$O/files/libvulkan_nouveau.dylib"
+          "$O/bin/mtldevs" | head -5; echo "mtldevs: $?"; exit 0
+      - uses: actions/upload-artifact@v4
+        with: { name: metal-gtx1660, path: /Users/runner/w/art, retention-days: 90, if-no-files-found: error }
+
+  lavapipe:
+    needs: nvk
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - name: Attrezzi
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
+          for p in llvm meson ninja bison flex glslang pkgconf; do brew install -q $p >/dev/null 2>&1 || brew list $p >/dev/null || brew install $p; done
+          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" -q install mako pyyaml packaging setuptools
+          { echo "$(brew --prefix bison)/bin"; echo "$(brew --prefix flex)/bin"; echo "$RUNNER_TEMP/py/bin"; } >>"$GITHUB_PATH"
+      - name: Mesa, solo il Vulkan del processore
+        run: |
+          git init -q mesa; cd mesa; git fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$MESA" || git fetch -q --depth 1 https://github.com/chaotic-cx/mesa-mirror.git "$MESA"
+          git checkout -q FETCH_HEAD
+          # METAL-TU116.md di NVClean: macOS 27 rifiuta la memoria MAP_JIT con cui Mesa si chiede se può compilare, ma compilare si può.
+          # Solo per il simulatore: questo file non va mai su un disco vero
+          F=$(grep -rl 'os_probe_jit_allowed(void)' src/util --include=*.c | head -1); echo "$F"
+          python3 - "$F" <<'P'
+          import re, sys
+          s = open(sys.argv[1]).read(); t, n = re.subn(r"(os_probe_jit_allowed\(void\)\s*\{)", r"\1\n   return true;", s); assert n >= 1, n; open(sys.argv[1], "w").write(t)
+          P
+          printf '[binaries]\nllvm-config = "%s"\n' "$(brew --prefix llvm)/bin/llvm-config" >../n.ini
+          meson setup b --native-file ../n.ini -Dbuildtype=release -Dplatforms=macos -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dopengl=false \
+            -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled -Dshared-llvm=disabled -Dzstd=disabled -Dvideo-codecs= 2>&1 | tail -25
+          ninja -C b 2>&1 | tail -15; find b -name '*lvp*'
+      - if: failure()
+        run: tail -60 mesa/b/meson-logs/meson-log.txt
+      - name: Da sola si carica e vede un «GPU»
+        run: |
+          L=$(find mesa/b -name 'libvulkan_lvp.dylib' | head -1); mkdir -p art; cp "$L" art/; cp mesa/docs/license.rst art/lic-mesa.rst; otool -L art/libvulkan_lvp.dylib; ls -l art
+          ! otool -L art/libvulkan_lvp.dylib | tail -n +3 | grep -E '/usr/local|@rpath|/opt' || { echo "dipende da Homebrew: nel simulatore non si caricherebbe"; exit 1; }
+          codesign -f -s - art/libvulkan_lvp.dylib
+          cat >v.c <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          typedef void *(*gipa)(void *, const char *);
+          int main(int c, char **v) { void *h = dlopen(v[1], RTLD_NOW); if (!h) { puts(dlerror()); return 2; }
+            gipa g = (gipa)dlsym(h, "vk_icdGetInstanceProcAddr"); struct { int t; const void *p; uint32_t f; const void *a; uint32_t l; const void *ln; uint32_t e; const void *en; } i = { 1 };
+            void *in = 0; int r = ((int (*)(void *, void *, void **))g(0, "vkCreateInstance"))(&i, 0, &in); uint32_t n = 0;
+            if (!r) r = ((int (*)(void *, uint32_t *, void *))g(in, "vkEnumeratePhysicalDevices"))(in, &n, 0); printf("risultato %d, GPU %u\n", r, n); return n != 1; }
+          C
+          clang -o v v.c && ./v "$PWD/art/libvulkan_lvp.dylib"
+      - uses: actions/upload-artifact@v4
+        with: { name: lavapipe-solo-simulatore, path: art, retention-days: 90 }
