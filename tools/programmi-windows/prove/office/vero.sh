@@ -115,18 +115,21 @@ vero_tempi() {
   tempi_vero nuova; sessione "mediane"
   for a in vecchia nuova; do for i in 4 5 6; do awk -F'|' -v f=$a -v i=$i '$1 == f {print $3 "|" $2 "|" $i}' "$R/tempi-office.txt" | sort -t'|' -k1,2 -k3n | awk -F'|' -v f=$a -v i=$i '{k = $1 " " $2; n[k]++; v[k, n[k]] = $3} END {for (k in n) print k ", " f ", " (i == 4 ? "prima finestra" : i == 5 ? "finestra grande" : "disegnata") ": " v[k, int((n[k] + 1) / 2)] " s"}'; done; done | sort | while read -r i; do nota "$i"; done
 }
-chiusura_vera() { # fase programma: quando sparisce la finestra e quando finisce il programma, fino a 3 minuti
-  local t i=0 f=; "$T/orologio" "$(nome_di "$2")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$2.app" > /dev/null; aspetta "$(attesa 180)" disegnata "$2"; sleep 5
-  t=$(ora_ms); entro 40 wine_qui "$N/office/ufficio.exe" chiudi "$(classe_di "$2")" > /dev/null
-  while acceso "$2" && [ $i -lt 180 ]; do [ -n "$f" ] || [ -n "$(finestra_di "$2")" ] || f=$(passati "$t"); sleep 1; i=$(passati "$t" | cut -d. -f1)
-    [ -n "${CAMPIONE:-}" ] && [ "$i" -ge 25 ] && { sample "$(pgrep -f "Office16.$(nome_di "$2").EXE" | head -1)" 2 -file "$T/campione.txt" > /dev/null 2>&1; echo "-- a $i s dalla X, $1: dove stanno i fili"; sed -n '/Sort by top of stack/,/^$/p' "$T/campione.txt" | cut -c1-110 | head -12; CAMPIONE=; }; done
-  echo "CHIUSURA|$1|$2|finestra via ${f:-insieme al programma}|finito $(acceso "$2" && echo no || passati "$t")|accesi: $(ps -axo args= | grep -iE '^[A-Z]:.*\.exe' | grep -vciE 'windows.system32')" | tee -a "$R/esiti.txt"; chiudi_office; }
-cambia_app() { spegni; rm -rf "$APP"; ditto "$1" "$APP"; registra; sed 's/^/motore: /' "$APP/Contents/Resources/motore/versione.txt"; segna; risp "avviatore=Chiudi"; apri_vero Excel cambio; grep -o 'aggiornato Programmi.*' "$D" | tail -1; pagine Excel 10; chiudi_office; }
+chiusura_vera() { # fase programma attesa-prima-della-X: quando sparisce la finestra e quando finisce il programma. Se la X non ha effetto: foto, finestre e una seconda X
+  local t f= u='' x; "$T/orologio" "$(nome_di "$2")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$2.app" > /dev/null; aspetta "$(attesa 180)" disegnata "$2"; sleep "$3"
+  x() { entro 40 wine_qui "$N/office/ufficio.exe" chiudi "$(classe_di "$1")" | tr -d '\r'; }
+  t=$(ora_ms); x "$2"
+  while acceso "$2" && [ "$(passati "$t" | cut -d. -f1)" -lt 150 ]; do
+    [ -n "$f" ] || [ -n "$(finestra_di "$2")" ] || f=$(passati "$t")
+    if [ -z "$f$u" ] && [ "$(passati "$t" | cut -d. -f1)" -ge 30 ]; then u=$(passati "$t"); echo "-- $1, $2: a $u s la finestra c'è ancora"; finestre_win | grep -v 'explorer' | cut -c1-170; fotografa "non-si-chiude-$1-$(date +%H%M%S)"; x "$2"; fi; sleep 1
+  done
+  echo "CHIUSURA|$1|$2|X dopo $3 s|finestra via ${f:-insieme al programma}|seconda X ${u:-no}|finito $(acceso "$2" && echo no || passati "$t")" | tee -a "$R/esiti.txt"; chiudi_office; }
+cambia_app() { spegni; rm -rf "$APP"; ditto "$1" "$APP"; registra; sed 's/^/motore: /' "$APP/Contents/Resources/motore/versione.txt"; : > "$D"; risp "avviatore=Chiudi"; apri_vero Excel aggiornata; grep -o 'aggiornato Programmi.*' "$D" | tail -1; pagine Excel 10; chiudi_vero Excel aggiornata; }
 vero_chiusura() {
-  local giro n; clang -fobjc-arc -O2 -o "$T/orologio" "$Q/pronto/orologio.m" -framework Cocoa || return
+  local giro n m; clang -fobjc-arc -O2 -o "$T/orologio" "$Q/pronto/orologio.m" -framework Cocoa || return
   ditto "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$T/vecchia.app" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
   installa_vero || return; chiudi_app; apri_vero Word prima; pagine Word 100 || return; chiudi_vero Word prima; apri_vero Excel prima; pagine Excel 30 || return; chiudi_vero Excel prima
-  for giro in vecchia nuova vecchia nuova vecchia; do sessione "$giro"; cambia_app "$T/$giro.app"; CAMPIONE=si; for n in 1 2 3 4; do chiusura_vera $giro Excel; sleep 5; done; done
+  for giro in nuova vecchia nuova; do sessione "$giro"; [ "$giro" = nuova ] && [ ! -d "$T/gia" ] && mkdir "$T/gia" || cambia_app "$T/$giro.app"; for n in 1 2 3 4; do for m in 3 20; do chiusura_vera $giro Excel $m; sleep 5; done; done; done
 }
 vero_documenti() {
   local a l d x t; installa_vero || return
