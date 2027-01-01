@@ -765,7 +765,7 @@ jobs:
                 echo "== rete, lingua, posizione"; grep -a 'HMLBN \(rete\|lingua\|posizione\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -60
                 echo "== righe di m27aot dei programmi caduti (pila tradotta)"; grep -aE 'm27aot-crash|^ *\[[0-9]+\] (bt|sym|msg|note|exception)' serial-suono.log | tr -d '\r' | cut -c1-1400 | awk '!v[$0]++' | head -80
                 echo "== rapporti di Meteo e WeatherIntents"; grep -a 'HMLBN \(rapporto-meteo\|meteo-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -500
-                echo "== registro di Meteo (List, Search, Geocode, GeoServices, MapKit)"; grep -a 'HMLBN \(meteo-avvio\|ricerca-\|meteo-fine\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | awk '!v[$0]++' | head -400
+                echo "== registro di Meteo (List, Search, Geocode, GeoServices, MapKit)"; grep -a 'HMLBN \(meteo-avvio\|fermo-\|sinistra-\|ricerca-\|meteo-fine\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | awk '!v[$0]++' | head -400
                 echo "== tasti, clic e parole sullo schermo"; cut -c1-900 ospite-suono.txt; } > rapporto/meteo-ricerca.txt 2>&1
               sed -n '1,/^== rapporti di Meteo/p' rapporto/meteo-ricerca.txt | head -150
               grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt

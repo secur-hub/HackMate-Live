@@ -29,11 +29,32 @@ else
   /usr/sbin/systemsetup -gettimezone 2>&1 | p lingua
   w0=$(conta Weather); i0=$(conta WeatherIntents); t0=$(dall)
   echo "HMLBN ricerca: rapporti di prima Weather $w0, WeatherIntents $i0"
-  apri; sleep 75
+  # 1) come sul NUC vero (che cade senza scrivere: il campo di ricerca prende il fuoco da solo a 23 s e la coda localSearch
+  #    parte da sola): Meteo aperto e niente tocchi per 3 minuti; se cade, una seconda volta
+  for g in 1 2; do riapri
+    a=$(conta Weather); b=$(conta WeatherIntents); t=$(dall); apri; pid=; i=0
+    while [ $i -lt 180 ]; do sleep 3; i=$((i + 3)); qq=$(/usr/bin/pgrep -x Weather); [ -n "$pid" ] || pid=$qq; [ -z "$pid" ] || [ "$qq" = "$pid" ] || break; done
+    if [ -z "$pid" ] || [ "$(/usr/bin/pgrep -x Weather)" != "$pid" ] || [ "$(conta Weather)" -gt "$a" ]; then m="caduto SI (dopo circa $(($(dall) - t)) s)"; else m="caduto NO"; fi
+    [ "$g" = 2 ] || ordina LEGGI "fermo-3-minuti"; sleep 30
+    echo "HMLBN ESITO ricerca fermo 3 minuti, volta $g: Meteo $m, rapporti nuovi Weather $(($(conta Weather) - a)), WeatherIntents $(($(conta WeatherIntents) - b)), righe di ricerca $(cercato 5m), davanti: $(davanti)"
+    reg_meteo 5m 60 "fermo-$g"
+    case $m in *NO) break ;; esac
+  done
+  # 2) senza scrivere: un eventuale avviso, poi clic sulle righe della barra laterale (l'elenco delle località), 60 s ognuna
+  vivo Weather || { apri; sleep 60; }
   ordina PREMI 'Consenti|Allow|Continua|Continue'; sleep 30      # un eventuale avviso (posizione, benvenuto)
-  apri; sleep 15; ordina LEGGI meteo-aperto; sleep 40
+  apri; sleep 10; ordina LEGGI meteo-aperto; sleep 40
   echo "HMLBN ESITO ricerca Meteo aperto: $(vivo Weather && echo SI || echo NO), davanti: $(davanti)"
   reg_meteo 4m 80 meteo-avvio
+  for r in 1 2 3 4; do riapri
+    vivo Weather || { apri; sleep 60; }
+    pid=$(/usr/bin/pgrep -x Weather); a=$(conta Weather); b=$(conta WeatherIntents); t=$(dall)
+    ordina SINISTRA "$r"; i=0; while [ $i -lt 60 ]; do sleep 5; i=$((i + 5)); [ "$(/usr/bin/pgrep -x Weather)" = "$pid" ] || break; done
+    if [ "$(/usr/bin/pgrep -x Weather)" != "$pid" ] || [ "$(conta Weather)" -gt "$a" ]; then m="caduto SI (dopo circa $(($(dall) - t)) s)"; else m="caduto NO"; fi
+    echo "HMLBN ESITO ricerca clic a sinistra riga $r: Meteo $m, rapporti nuovi WeatherIntents $(($(conta WeatherIntents) - b)), righe di ricerca $(cercato 2m)"
+    reg_meteo 2m 20 "sinistra-$r"
+  done
+  ordina TASTI esc; sleep 5
   # il campo di ricerca: il clic come la persona, se no Cmd-F
   apri; sleep 5; ordina PREMI 'Cerca|Search'; sleep 40
   if [ "$(cercato 2m)" = 0 ]; then ordina TASTI meta_l-f; sleep 25; fi

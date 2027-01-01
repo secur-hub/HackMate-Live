@@ -7,6 +7,8 @@ Esegue, una volta per numero, quello che ricerca.sh scrive sulla seriale:
     HMLBN TASTI n tasto tasto ... .   i tasti (nomi di sendkey di QEMU) sulla tastiera USB finta
     HMLBN PREMI n regex .             legge le parole dello schermo e fa clic sulla più in basso uguale a regex (tavoletta USB)
     HMLBN LEGGI n nome .              scrive le righe di parole che legge sullo schermo
+    HMLBN SINISTRA n k .              clic sulla k-esima riga di parole della parte sinistra dello schermo (la barra laterale
+                                      di Meteo con l'elenco delle località), dall'alto, sotto la barra dei menu
 L'immagine dello schermo serve solo a leggere le parole (tesseract) e si cancella subito: qui escono solo parole.
 """
 import csv
@@ -21,7 +23,7 @@ import time
 from pathlib import Path
 
 FOTO = "/work/ricerca.ppm"
-ORDINE = re.compile(r"HMLBN (TASTI|PREMI|LEGGI) (\d+) ([\w|. -]+?) \.\r*(?:\n|$)")
+ORDINE = re.compile(r"HMLBN (TASTI|PREMI|LEGGI|SINISTRA) (\d+) ([\w|. -]+?) \.\r*(?:\n|$)")
 
 
 def ordini(testo):
@@ -117,6 +119,20 @@ def main():
                         y, x, t = buone[-1]
                         q.clic(x / w, y / h)
                     print(f"{k}: " + (f"clic su «{t}» a {x:.0f},{y:.0f}" if buone else "NON trovato"), flush=True)
+                if che == "SINISTRA":
+                    per = {}
+                    for t, riga, x, y in p:
+                        if x < w * 0.45 and y > h * 0.06:
+                            e = per.setdefault(riga, [y, x, []])
+                            e[2].append(t)
+                    lista = sorted(per.values())
+                    n = int(cosa.split()[0])
+                    if 0 < n <= len(lista):
+                        y, x, t = lista[n - 1]
+                        q.clic(x / w, y / h)
+                        print(f"{k}: clic sulla riga {n} a sinistra «{' '.join(t)[:80]}» a {x:.0f},{y:.0f}", flush=True)
+                    else:
+                        print(f"{k}: riga {n} a sinistra NON trovata ({len(lista)} righe)", flush=True)
             except Exception as e:  # noqa: BLE001
                 print(f"{k}: {type(e).__name__}: {e}", flush=True)
         if "HMLBN CHIUSO" in testo:
