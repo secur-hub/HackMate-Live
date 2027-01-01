@@ -1,0 +1,177 @@
+# Aiuto a distanza sul Mac di un amico
+
+Qui c'è come entrare nel Terminale del Mac di chi sta al PC, senza toccare il router e senza chiedergli la password
+del Mac, e i passi dei fix di adesso, uno per PC. Vale per tutte le sessioni e per chi aiuta a distanza.
+
+Regole:
+- Non si chiede mai una password in chat. Quando serve `sudo`, la scrive chi sta al PC nella sua finestra.
+- Nei file pubblici si scrive «PC di un amico», «PC B85», «PC con HD 530», «chi sta al PC»: mai nomi, numeri di serie o MAC.
+- Registri e rapporti che arrivano dai PC degli amici restano privati: non vanno nel repo né negli artifact.
+
+## 1. upterm: condividere il Terminale
+
+upterm condivide il Terminale di chi sta al PC attraverso un server pubblico (porta 443). Chi aiuta entra con una
+riga `ssh`. Basta l'approvazione di chi sta al PC: non serve la password del Mac e non serve aprire porte.
+
+### La prima volta (chi sta al PC, nel Terminale)
+
+```
+cd ~
+curl -LO https://github.com/owenthereal/upterm/releases/latest/download/upterm_darwin_amd64.tar.gz
+tar xzf upterm_darwin_amd64.tar.gz
+ssh-keygen -t ed25519
+```
+
+A `ssh-keygen` si preme Invio a tutte le domande. Su un Mac con Apple Silicon il file è `upterm_darwin_arm64.tar.gz`.
+
+### Ogni volta
+
+1. Chi sta al PC scrive:
+   ```
+   cd ~
+   ./upterm host
+   ```
+   La prima volta può chiedere «Are you sure you want to continue connecting (yes/no)?»: si scrive `yes`.
+2. Compare una schermata con «Session:» e una sezione **SSH**. Chi sta al PC seleziona la riga che comincia con
+   `ssh ` e contiene `@uptermd.upterm.dev`, la copia con Cmd+C e la manda **come testo** (Telegram, WhatsApp),
+   non come foto.
+3. Chi aiuta incolla quella riga nel proprio Terminale ed entra nel Terminale dell'amico.
+4. Se upterm chiede di approvare l'accesso, chi sta al PC accetta.
+5. Alla fine chi sta al PC scrive `exit` oppure chiude la finestra: la sessione finisce.
+
+Il codice cambia **ogni volta** che si lancia `./upterm host`. Dopo un riavvio del Mac la sessione si chiude: si
+rilancia `./upterm host` e si manda la riga nuova.
+
+### Errori già visti
+
+| Cosa si vede | Cosa fare |
+|---|---|
+| `no such file or directory: ./upterm` | prima `cd ~`, poi di nuovo `./upterm host` |
+| `-server` non trovato, o `upterm.de` | sono errori di battitura: due trattini `--server` e `upterm.dev` con la «v» |
+| il telefono cambia `--` in un trattino lungo, o le virgolette in virgolette curve | scrivere il comando a mano sulla tastiera del Mac, non incollarlo dal telefono |
+| `handshake failed: EOF` | server pubblico sovraccarico o rete che disturba: riprovare con `./upterm host --server wss://uptermd.upterm.dev` |
+| «Permission denied (publickey)» o chiede una password | manca la chiave di chi aiuta: anche lui fa `ssh-keygen -t ed25519` sul proprio computer e riprova |
+| «nessun computer collegato con quel codice» | la sessione è chiusa o il codice è vecchio: rilanciare `./upterm host` e usare la riga nuova |
+| `killed` o «cannot be opened» all'avvio di upterm | macOS non lo lascia partire: mandare la foto a chi aiuta |
+
+Da upterm non si trascinano file. I fix qui sotto si scaricano con `curl` direttamente sul Mac dell'amico, quindi
+non serve mandarglieli. Se `curl` non va, chi sta al PC li riceve su Telegram e li salva in Download.
+
+## 2. I fix di adesso
+
+Ogni fix si scarica da un commit preciso del repo: il file è sempre lo stesso. Dopo lo scaricamento si controlla
+l'impronta (`shasum -a 256`): deve essere uguale a quella scritta qui.
+
+### PC con HD 530 (grafica Intel): Meteo e anteprime del Finder che si chiudono
+
+Vale per la 1.12 e la 1.13 (la 1.14 ha già la correzione). Cambia un solo file nostro,
+`/usr/lib/HMLMetalAdattatore.dylib`; quello di prima va in `/Users/Shared/HackMate`.
+
+```
+cd ~/Downloads
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/03f447490a168a2da3787b4e3a5a13c3bb56b604/tools/ricerca-igpu/kit-meteo/ripara-meteo-mac.sh
+shasum -a 256 ripara-meteo-mac.sh
+```
+
+Impronta: `7249b213aee3098642aa7d1759612f4505fe1e50445eb063782c51fd04a9313b`.
+
+```
+sudo sh ~/Downloads/ripara-meteo-mac.sh
+```
+
+Chi sta al PC scrive la password, poi si riavvia il Mac. Dopo il riavvio:
+
+```
+sudo sh ~/Downloads/ripara-meteo-mac.sh stato
+```
+
+Per rimettere com'era: `sudo sh ~/Downloads/ripara-meteo-mac.sh ripristina`.
+Per spegnere solo i ripieghi senza togliere niente: `echo spento | sudo tee /usr/local/hackmate/metal-texture`.
+
+Se Meteo o le anteprime del Finder si chiudono ancora, si raccolgono i rapporti (vedi sotto, «Raccogli rapporti»),
+subito dopo aver fatto chiudere l'app.
+
+### PC B85 con RX 570: schermo nero sull'HDMI con i driver AMD
+
+Si lancia dal macOS 27 del disco USB della prova (quello che si vede con la Scrivania). Prova per un avvio solo:
+driver AMD senza l'acceleratore, diagnosi salvata da sola a 3, 8 e 15 minuti, poi torna tutto normale.
+
+```
+cd ~/Desktop
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/ffe3ebbe51a28588d51fdf5936c3b0325c6998f7/tools/ricerca-amd/pc-b85/kit/RX570-correzione.command
+shasum -a 256 RX570-correzione.command
+```
+
+Impronta: `d9150e22469cd3605ae0d281b27c32d56d5d49ec46a47390b853bcb4c890ca5b`.
+
+1. `sh ~/Desktop/RX570-correzione.command`: chi sta al PC scrive la password, poi `SI`.
+2. Il Mac si riavvia e **upterm si chiude**: è normale. Se serve, chi sta al PC sceglie di nuovo il disco USB con F11.
+3. Chi sta al PC non tocca niente per 25 minuti. Solo dopo 5 minuti stacca e riattacca il cavo HDMI dalla scheda
+   video. Se vede qualcosa sullo schermo, fa una foto.
+4. Dopo circa 20 minuti si riavvia da solo e torna la Scrivania. Se dopo 25 minuti non si è riavviato, preme una
+   volta il tasto reset.
+5. Chi sta al PC rilancia `./upterm host` e manda la riga nuova. Si aspettano 5 minuti, poi di nuovo
+   `sh ~/Desktop/RX570-correzione.command`: sulla Scrivania compare `RX570-risultati.zip`, che chi sta al PC manda a
+   chi aiuta (privato, non nel repo).
+6. Solo se serve togliere tutto: `sh ~/Desktop/RX570-correzione.command ripristina`.
+
+Si può lanciare anche con un doppio clic sul file, senza upterm: i passi sono gli stessi.
+
+### NUC8 BE: WindowServer che cade aprendo Suono (grafica)
+
+Prova delle opzioni che usano le configurazioni dei NUC8 con OpenCore (A53, `tools/ricerca-igpu/a53/RISULTATI.md` sul
+ramo `prova/a53`). Cambia pochi byte del driver dello schermo nella collezione dei driver (`\anathema\xkc.bin`). La
+prima volta la collezione com'era si salva anche nella chiavetta. **Si lancia dalla live** (chiavetta, F9 → shell, già
+root), non da macOS. Nel simulatore non rompe niente, ma il crash lì non si riproduce: non è sicuro che lo risolva.
+
+Nella live upterm si scarica per Linux: `upterm_linux_amd64.tar.gz` al posto di `upterm_darwin_amd64.tar.gz`, stessi
+passi (anche `ssh-keygen`, perché la live riparte pulita a ogni avvio).
+
+```
+cd /tmp
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/8e86a206bd8f2cb7ec517ead1103395aff1d86f0/tools/ricerca-igpu/a53/prova-nuc.sh
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/8e86a206bd8f2cb7ec517ead1103395aff1d86f0/tools/ricerca-igpu/a53/fb-nuc.py
+sha256sum prova-nuc.sh fb-nuc.py
+```
+
+Impronte: `prova-nuc.sh` `88ecfaefe1b36766d7cee187fae0e020d0629c1332deb064a4ef3b413556dfa2`,
+`fb-nuc.py` `bda0ca386bb907da4fac85df9379a8e8150da4aed225bbe2610ecb779296437d`.
+
+1. `sh /tmp/prova-nuc.sh stato`: che cosa c'è adesso.
+2. `sh /tmp/prova-nuc.sh online`, poi si riavvia in macOS e si apre Impostazioni → Suono.
+3. Se cade ancora: di nuovo dalla live `sh /tmp/prova-nuc.sh online,p3ea50009`, riavvio, Suono.
+4. Per tornare com'era: `sh /tmp/prova-nuc.sh togli`.
+
+Dopo ogni prova, da macOS «Raccogli rapporti» (qui sotto) per avere il rapporto d'arresto.
+
+### NUC8 BE: spegnere l'audio HDMI
+
+Vedi `tools/aiuto-remoto/nuc-audio-hdmi.sh` quando c'è (in preparazione, F44). L'audio HDMI sul NUC resta acceso di
+base: il crash di Suono è grafico (F41), quindi spegnerlo serve solo come prova.
+
+## 3. Raccolta di registri (non cambiano niente)
+
+### Raccogli rapporti (grafica Intel: Meteo, Finder, anteprime)
+
+Rapporti d'arresto, registro degli ultimi 30 minuti di Finder, anteprime, Meteo e WindowServer, impronta
+dell'adattatore Metal. Risultato: `rapporti.zip` sulla Scrivania.
+
+```
+cd ~/Desktop
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/prova/f44-aiuto-remoto/tools/aiuto-remoto/Raccogli-rapporti.command
+sh ~/Desktop/Raccogli-rapporti.command
+```
+
+### Registri RX 570 (PC B85)
+
+Registri della partizione di avvio del disco USB (`anathema/*.log`, `report.txt`), rapporti di macOS, righe AMD del
+registro e `system_profiler`. Risultato: `registri-rx570.zip` sulla Scrivania. Per la prova del kit qui sopra serve
+`RX570-risultati.zip`, non questo.
+
+```
+cd ~/Desktop
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/prova/f44-aiuto-remoto/tools/aiuto-remoto/RX570-registri.command
+sh ~/Desktop/RX570-registri.command
+```
+
+Tutti e due chiedono la password (la scrive chi sta al PC). Alla fine chiedono Invio per chiudere.
