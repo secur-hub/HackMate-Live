@@ -98,11 +98,11 @@ driver AMD senza l'acceleratore, diagnosi salvata da sola a 3, 8 e 15 minuti, po
 
 ```
 cd ~/Desktop
-curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/ffe3ebbe51a28588d51fdf5936c3b0325c6998f7/tools/ricerca-amd/pc-b85/kit/RX570-correzione.command
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/69e3dbdc2e43cb2fdb1fb48b67de75f5a4a5bab8/tools/ricerca-amd/pc-b85/kit/RX570-correzione.command
 shasum -a 256 RX570-correzione.command
 ```
 
-Impronta: `d9150e22469cd3605ae0d281b27c32d56d5d49ec46a47390b853bcb4c890ca5b`.
+Impronta: `09e8806dd18a28a481537dfffa57df420660fd9292b48ec30d8d85bf9689d1ca`.
 
 1. `sh ~/Desktop/RX570-correzione.command`: chi sta al PC scrive la password, poi `SI`.
 2. Il Mac si riavvia e **upterm si chiude**: è normale. Se serve, chi sta al PC sceglie di nuovo il disco USB con F11.
@@ -113,7 +113,16 @@ Impronta: `d9150e22469cd3605ae0d281b27c32d56d5d49ec46a47390b853bcb4c890ca5b`.
 5. Chi sta al PC rilancia `./upterm host` e manda la riga nuova. Si aspettano 5 minuti, poi di nuovo
    `sh ~/Desktop/RX570-correzione.command`: sulla Scrivania compare `RX570-risultati.zip`, che chi sta al PC manda a
    chi aiuta (privato, non nel repo).
-6. Solo se serve togliere tutto: `sh ~/Desktop/RX570-correzione.command ripristina`.
+6. **Rendere fisso il fix**, solo se nella prova si è vista la Scrivania (foto o `schermi.txt` nello zip con il
+   monitor acceso): `sh ~/Desktop/RX570-correzione.command fissa`, poi `SI`. La collezione di prima si salva in
+   `anathema/xkc-stabile.bin` nella partizione di avvio, e la variante provata diventa quella di tutti gli avvii. Poi
+   si riavvia. Per tornare indietro: `sh ~/Desktop/RX570-correzione.command togli-fissa`. Se dopo `fissa` il Mac non
+   si vede più: dalla chiavetta HackMate (live, F9 → shell) si rimette `anathema/xkc-stabile.bin` al posto di
+   `anathema/xkc.bin` nella partizione EFI del disco USB.
+7. Solo se serve togliere tutto (anche il fisso): `sh ~/Desktop/RX570-correzione.command ripristina`.
+
+Prima di tutto, per sapere a che punto è: `sh ~/Desktop/RX570-correzione.command stato` (versione del kit, prove
+fatte, se la correzione è fissa). Se la versione non è `2bca2633`, il file è vecchio: si riscarica.
 
 Si può lanciare anche con un doppio clic sul file, senza upterm: i passi sono gli stessi.
 
