@@ -248,9 +248,15 @@ KBL_DESKTOP = {"1912": "HD 530", "5912": "HD 630"}
 # GT3) c'è nell'elenco del driver di Tahoe; alla UHD 620 (3EA9, GT2, 24 EU) HMLGraficaIntel dà l'identità della UHD 630
 # GT2 dei Mac mini 2018 (3E9B, gli stessi 24 EU), come fanno WhateverGreen e Dortania per le UHD 620 dei Coffee Lake-U.
 CFL_NUC = {"3ea5": "Iris Plus 655", "3ea9": "UHD 620"}
+# Coffee Lake e Coffee Lake Refresh dei PC fissi (F30): la UHD 630 GT2 (3E92 i5/i7 di 8ª e 9ª generazione, 3E98 i9/i7 di
+# 9ª, 3E91 i3 di 8ª) è già nell'elenco dei driver di Tahoe (schermo CFL e acceleratore): nessuna identità finta. Niente
+# LSPCON: le prese DisplayPort vanno dirette alla grafica. Piattaforma da fisso 0x3E9B0007 (Dortania e WhateverGreen per
+# la UHD 630 da fisso che accende lo schermo): tre uscite DisplayPort, B (busid 5), C (4) e D (6), 58 MB riservati.
+CFL_DESKTOP = {"3e92": "UHD 630", "3e98": "UHD 630", "3e91": "UHD 630"}
+CFL_DESKTOP_PLATFORM = "3e9b0007"
 # Memoria riservata dal BIOS che vuole ogni piattaforma dei driver di Tahoe, in MB («TOTAL STOLEN» di WhateverGreen,
 # FAQ.IntelHD): se è meno, il driver dello schermo si ferma con un panic appena parte (visto nel simulatore, 0x59160000).
-PLATFORM_MB = {"": 58, "59120000": 39, "59160000": 35}
+PLATFORM_MB = {"": 58, "59120000": 39, "59160000": 35, CFL_DESKTOP_PLATFORM: 58}
 # Correzione del driver per la sola 0x59160000 (tools/ricerca-igpu/memoria-kbl.py): «stolen» e «fbmem» in MB, quelli di
 # WhateverGreen e Dortania per i portatili con 32 MB fissi. Con il cursore fanno al massimo 29.
 LESS_MEMORY = "19,9"
@@ -260,9 +266,10 @@ LESS_MEMORY_MB = 29
 # Metal (tools/ricerca-igpu/metal-pezzi.sh): tutte queste schede usano lo stesso driver Metal di Tahoe, quello Kaby Lake.
 # Fin dove è arrivato nel simulatore: «desktop» compone la scrivania (run 51424006639 per la 3ea5, 51638919697 e
 # 51651022935 per la 1912, 52042621690 e 52042632778 per la 5916 con 32 MB riservati e il driver corretto,
-# 52192661248 e 52192686715 per la 3ea9 presentata come 3e9b, con la copia d7a1104), «shaders» il dispositivo nasce e
+# 52192661248 e 52192686715 per la 3ea9 presentata come 3e9b, con la copia d7a1104; 52576468624 e 52589770433 per la
+# 3e92 dei PC fissi con la piattaforma 3e9b0007 e un monitor DisplayPort), «shaders» il dispositivo nasce e
 # compila (run 51217972424); per le altre «never».
-METAL_TESTED = {"3ea5": "desktop", "3ea9": "desktop", "1912": "desktop", "5916": "desktop"}
+METAL_TESTED = {"3ea5": "desktop", "3ea9": "desktop", "3e92": "desktop", "1912": "desktop", "5916": "desktop"}
 ETHERNET_EM = frozenset("""
     1533 1534 1535 157b 1539 1521 10c9 10e8 1526 150a 100e 10d3 10f6 10ea 10eb 10ef 10f0 1502 1503 153a 153b
     155a 1559 15a0 15a1 15a2 15a3 156f 1570 15b7 15b8 15b9 15d7 15d8 15e3 15d6 0d53 0d55 15bd 15be 15bb 15bc
@@ -391,12 +398,20 @@ def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD", stolen_mb: int | 
 
     {'model': 'cfl'|'skl', 'platform': ig-platform-id ('' = quella del driver), 'hdmi': uscite da dichiarare HDMI,
      'name', 'laptop', 'simulated': provata nel simulatore (STATO-DEI-LAVORI.md, 3.3), 'metal': METAL_TESTED}, più
-    driver_memory(). Nessuna su un PC vero."""
+    driver_memory(); per la UHD 630 dei PC fissi anche 'hdmi_native': le prese solo HDMI che restano spente ('' se
+    nessuna). Nessuna su un PC vero."""
     dev = (device or "").lower().removeprefix("0x")
     metal = METAL_TESTED.get(dev, "never")
     if dev in CFL_NUC and not laptop:            # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
         return {"model": "cfl", "platform": "", "hdmi": "no", "name": CFL_NUC[dev], "laptop": False,
                 "simulated": True, "metal": metal, **driver_memory("", stolen_mb)}
+    if dev in CFL_DESKTOP and not laptop:
+        # Il driver dello schermo CFL di Tahoe non accende più le prese HDMI native («System supports TypeC only»,
+        # tools/ricerca-igpu/RISULTATI.md): le uscite restano DisplayPort e quelle solo HDMI della tabella del BIOS
+        # ('hdmi_native', «BCD» se la tabella non si legge) vanno solo dette, perché il monitor va su una DisplayPort.
+        return {"model": "cfl", "platform": CFL_DESKTOP_PLATFORM, "hdmi": "no", "name": CFL_DESKTOP[dev],
+                "laptop": False, "simulated": dev == "3e92", "metal": metal,
+                "hdmi_native": "" if hdmi == "no" else hdmi or "BCD", **driver_memory(CFL_DESKTOP_PLATFORM, stolen_mb)}
     if dev in KBL_DESKTOP and not laptop:
         return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],
                 "laptop": False, "simulated": dev == "1912", "metal": metal, **driver_memory("59120000", stolen_mb)}
@@ -414,7 +429,7 @@ def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     if not gpu:
         return {}
     doc: dict = {"gpu": gpu, "errors": []}
-    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | CFL_NUC:
+    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | CFL_NUC | CFL_DESKTOP:
         cfg = read_config(root, gpu["bdf"])
         doc.update(stolen_memory(cfg))
         doc["registers"] = panel_registers(root, gpu["bdf"], cfg)

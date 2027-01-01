@@ -1,0 +1,6 @@
+prova 4 (F36c): 2026-12-30 11:01 pagina completa con il pilota, grafica NUC8 finta
+prova 5 (F36d): 2026-12-30 terminale di root, Strumenti → Terminale, disco di macOS, grafica NUC8 finta: terminale
+prova 6 (F36d): 2026-12-30 terminale di root dopo la correzione delle righe: terminale
+prova 7 (F36d): 2026-12-30 terminale di root, scorrimento in fondo: terminale
+prova 8 (F36d): 2026-12-30 terminale di root, scorrimento (2): terminale
+prova 9 (1.14): 2026-12-30 pagina completa con il pilota sul ramo rilascio/v1.14, grafica NUC8 finta

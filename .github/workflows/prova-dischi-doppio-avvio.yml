@@ -1,0 +1,286 @@
+# F33c: macOS 27 nello spazio libero di un disco che ha già altri sistemi (doppio avvio), provato da capo a fondo in QEMU.
+# Dischi finti, sparsi, con dentro solo file di prova (tools/prova-dischi/fai-dischi.sh): A vuoto senza tabella, B exFAT
+# appena formattato, C «con Windows» (EFI con un bootmgfw.efi finto, MSR, NTFS), D «con macOS» (EFI, APFS finto, HFS+),
+# E «con Linux» (EFI, ext4), F con tabella MBR; C, D ed E con 60 GB e più di spazio libero.
+# Per ogni disco scelto, su una macchina sua: si avvia la live vera (kernel e initramfs della chiavetta completa, con i file
+# della live di questo ramo copiati sopra) con tutti i dischi e la shell sulla seriale (hml.serial); tools/prova-dischi/
+# pilota.py fa quello che fa la guida («Installa su un disco»: elenco dei dischi, poi lo spazio libero del disco scelto)
+# senza persona. Poi: impronte delle partizioni che non andavano toccate (prima e dopo, devono essere identiche), voci
+# di avvio nella NVRAM di OVMF, il «Windows» finto che parte ancora dalla sua voce, e macOS 27 che parte dalla voce
+# «macOS 27 Golden Gate» fino alla scrivania e a Safari (servizio di controllo HMLDOPPIO, solo in quel disco).
+# Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
+# Si lancia da prova-desktop-a34.yml (input doppio_avvio), perché a mano si lancia solo un workflow che c'è già su main.
+name: prova-dischi-doppio-avvio
+
+on:
+  workflow_call:
+    inputs:
+      dischi: { type: string, default: "C D E" }
+      modo: { type: string, default: "libero" }
+      chiavetta_da: { type: string, default: "52591911176" }
+      minuti: { type: string, default: "45" }
+      smp: { type: string, default: "4,sockets=1,cores=2,threads=2" }
+      tentativo: { type: string, default: "1" }
+  workflow_dispatch:
+    inputs:
+      dischi:
+        description: "Dischi su cui installare, separati da spazi (C D E: spazio libero; F: MBR, solo il messaggio; A B: solo l elenco)"
+        type: string
+        default: "C D E"
+      modo:
+        description: "libero (spazio libero, F33b) oppure intero (tutto il disco, come prima)"
+        type: string
+        default: "libero"
+      chiavetta_da:
+        description: "Run di chiavetta-completa con PERSONALE-cifrato-chiavetta-completa (fatta con Anathema 070cf06)"
+        type: string
+        default: "52591911176"
+      minuti:
+        description: "Minuti al massimo per l avvio di macOS"
+        type: string
+        default: "45"
+      smp:
+        description: "Processori del PC finto"
+        type: string
+        default: "4,sockets=1,cores=2,threads=2"
+      tentativo:
+        description: "Lo usa la prova da sola quando la macchina non è Intel"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  scelta:
+    runs-on: ubuntu-24.04
+    outputs:
+      dischi: ${{ steps.s.outputs.dischi }}
+    steps:
+      - id: s
+        env: { DISCHI: "${{ inputs.dischi }}" }
+        run: |
+          for x in $DISCHI; do case $x in A|B|C|D|E|F) ;; *) echo "::error::disco sconosciuto: $x"; exit 1 ;; esac; done
+          echo "dischi=$(printf '%s\n' $DISCHI | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  disco:
+    needs: scelta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy: { fail-fast: false, matrix: { disco: "${{ fromJSON(needs.scelta.outputs.dischi) }}" } }
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # la chiavetta completa deve essere fatta con questa
+      H7: 9db35e0f73749c2f0a1147e61425f0ac93215f30                # prova/h7: i sorgenti del QEMU con la rete e l audio finti
+      CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
+      DISCO: ${{ matrix.disco }}
+      MODO: ${{ inputs.modo }}
+      MINUTI: ${{ inputs.minuti }}
+      SMP: ${{ inputs.smp }}
+    steps:
+      - name: Macchina giusta (Intel, per un Haswell simulato)
+        env: { GH_TOKEN: "${{ github.token }}", TENTATIVO: "${{ inputs.tentativo }}" }
+        run: |
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
+          grep -q GenuineIntel /proc/cpuinfo && exit 0
+          if [ "$TENTATIVO" -lt 8 ]; then
+            gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f doppio_avvio="$DISCO" -f doppio_modo="$MODO" \
+              -f chiavetta_da="$CHIAVETTA_DA" -f minuti="$MINUTI" -f smp="$SMP" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina AMD: la prova del disco $DISCO riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else echo "::error::Troppe macchine sbagliate di fila."; fi
+          exit 1
+      - uses: actions/checkout@v4
+      - name: Spazio di lavoro
+        env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 8 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          mkdir -p /work/tmp; df -h /work
+      - name: Attrezzi e QEMU (lo stesso della prova del PC B85)
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk ntfs-3g p7zip-full exfatprogs hfsprogs efi-shell-x64 >/dev/null
+          pip install -q virt-firmware >/dev/null 2>&1; virt-fw-vars --help >/dev/null
+          git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
+          sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools
+          sudo docker image prune -f >/dev/null; df -h / /work | cat
+      - name: Dischi finti e impronte di prima
+        run: |
+          sudo bash tools/prova-dischi/fai-dischi.sh /work/dischi A B C D E F
+          grep -v '^JSON' /work/dischi/impronte-prima.txt
+      - name: Chiavetta completa già fatta (cifrata), con il caricatore che la guida sceglierebbe
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
+        run: |
+          for t in 1 2 3; do
+            gh run download "$CHIAVETTA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D "/work/arc-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La chiavetta non si scarica."; exit 1; }; rm -rf "/work/arc-$t"; sleep 20
+          done
+          LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta "/work/arc-$t/hackmate-live-macos27.7z" hackmate-live-macos27.img >/dev/null
+          rm -rf /work/arc-*; ls -ls /work/chiavetta; df -h /work | tail -1
+          I=/work/chiavetta/hackmate-live-macos27.img
+          # kernel e initramfs della live, e le opzioni del suo menu di avvio
+          sudo mkdir -p /mnt/iso; sudo mount -o loop,ro -t iso9660 "$I" /mnt/iso
+          mkdir -p /work/live; sudo cp /mnt/iso/boot/vmlinuz /mnt/iso/boot/initramfs /work/live/; sudo chmod a+r /work/live/*
+          grep -o 'hml\.label=[^ "]*\|hml\.kbd=[^ "]*' /mnt/iso/boot/grub/grub.cfg | sort -u | tr '\n' ' ' > /work/live/opzioni; echo "opzioni della live: $(cat /work/live/opzioni)"
+          sudo umount /mnt/iso
+          L=$(sudo losetup -P --find --show "$I"); sudo udevadm settle || true
+          P=$(sudo blkid -L HML-MACOS27); echo "partizione $P"; sudo mkdir -p /mnt/m27 && sudo mount "$P" /mnt/m27
+          A=/mnt/m27/alpine
+          sudo grep -Eq "^$ANATHEMA_REV( |$)" "$A/work/m27/corredo/anathema" || { echo "::error::Questa chiavetta è fatta con un'altra versione di Anathema."; exit 1; }
+          sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
+          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+          mkdir -p /work/T; T=/work/T SRC=$PWD sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
+          sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
+          S=/work/sys; mkdir -p $S/class/dmi/id; echo "PC finto" > $S/class/dmi/id/board_name; sudo mkdir -p "$A/sys"; sudo mount --bind $S "$A/sys"
+          # come sul PC B85 finto (la macchina in cui poi parte macOS): il caricatore già pronto, senza Internet
+          set -o pipefail
+          sudo python3 tools/ricerca-desktop/b85/piano.py "$A" > /work/variabili; cat /work/variabili; mapfile -t V < /work/variabili
+          sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "${V[@]}" bash /hml/costruisci-in-alpine.sh intel > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }
+          tail -6 /work/fase.txt; sudo cat "$A/work/m27/intel.txt"
+          sudo rm -rf "$A/work/logs"; sudo umount "$A/sys" "$A/proc"; sudo umount -l "$A/dev"; sync; sudo umount /mnt/m27; sudo losetup -d "$L"
+      - name: Disco del pilota (i file della live di questo ramo e pilota.py)
+        run: |
+          set -e; F=tools/prova-dischi; Q=/work/pilota; rm -rf $Q; mkdir -p $Q/lib
+          cp -R rootfs-overlay/usr/local/lib/hackmate-live/. $Q/lib/; git log -1 --format='%h %s' > $Q/lib/.ramo
+          cp $F/pilota.py $F/pilota_f33b.py $F/via.sh $Q/
+          case $DISCO$MODO in [CDEF]*|[AB]intero) b=$DISCO ;; *) b= ;; esac
+          # su D la voce di macOS 27 va al primo posto (scelta «macOS 27» della guida); su C ed E l'ordine resta com'era
+          p=false; [ "$DISCO" != D ] || p=true
+          printf '{"bersaglio": "%s", "modo": "%s", "primo": %s, "finestre": true}\n' "$b" "$MODO" "$p" > $Q/compito.json; cat $Q/compito.json
+          truncate -s 256M /work/pilota.raw; mkfs.vfat -n PILOTA /work/pilota.raw >/dev/null
+          MTOOLS_SKIP_CHECK=1 mcopy -s -o -i /work/pilota.raw $Q/* ::/
+          MTOOLS_SKIP_CHECK=1 mcopy -o -i /work/pilota.raw $Q/lib/.ramo ::/lib/.ramo
+      - name: La live in QEMU con tutti i dischi, guidata da pilota.py
+        run: |
+          # NVRAM vera: senza «secure=on» sulla flash. Con quell opzione questo OVMF (senza SMM nelle variabili) non riesce a
+          # scrivere la flash e tiene le variabili in memoria (più il file NvVars nella prima FAT): le voci di avvio fatte
+          # da Linux si perdono allo spegnimento (visto nella prova: al riavvio Boot0002/0003 non c erano più)
+          cd /work; sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+          disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1,discard=unmap,detect-zeroes=unmap -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
+          DISCHI="$(disco A 0) $(disco B 1) $(disco C 2) $(disco D 3) $(disco E 4) $(disco F 5)"
+          APP="$(cat live/opzioni)hml.lang=it hml.text hml.serial hml.noupdate log_buf_len=4M console=tty0 console=ttyS0,115200"
+          touch serial-live.log; t0=$(date +%s)
+          sudo docker run -d --name live --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 6000 qemu-system-x86_64 \
+            -machine q35,accel=kvm,smm=on -cpu host -smp 4 -m 8G -display none -vga std -no-reboot -nic none \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+            -kernel live/vmlinuz -initrd live/initramfs -append "$APP" \
+            -chardev socket,id=s0,path=/work/seriale.sock,server=on,wait=off,logfile=/work/serial-live.log -serial chardev:s0 \
+            -device qemu-xhci,id=xhci -drive file=chiavetta/hackmate-live-macos27.img,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,drive=u0,removable=on \
+            $DISCHI -drive file=pilota.raw,format=raw,if=virtio
+          # la shell di root sulla seriale: si scrive il comando finché pilota.py non dice che è partito
+          RIGA='[ -e /run/hml-pilota ] || { mkdir -p /mnt/pilota && mount -t vfat /dev/vda /mnt/pilota && touch /run/hml-pilota && setsid sh /mnt/pilota/via.sh >/dev/ttyS0 2>&1 & }'
+          n=0; while ! sudo grep -aq 'PILOTA AVVIATO' serial-live.log; do
+            sleep 20; n=$((n + 1)); [ "$(sudo docker inspect -f '{{.State.Running}}' live)" = true ] || break
+            [ $n -lt 45 ] || { echo "::error::la shell della seriale non risponde"; break; }
+            printf '\n%s\n' "$RIGA" | sudo socat - UNIX-CONNECT:/work/seriale.sock >/dev/null 2>&1 || true
+          done
+          echo "pilota partito dopo $(( $(date +%s) - t0 )) s"
+          sudo docker wait live >/dev/null || true; sudo docker logs live 2>&1 | tail -5; sudo docker rm live >/dev/null || true
+          echo "live spenta dopo $(( $(date +%s) - t0 )) s"; sudo chmod a+r serial-live.log
+          if grep -aq 'PILOTA AVVIATO' serial-live.log; then tr -d '\r' < serial-live.log | sed -n '/PILOTA AVVIATO/,$p' | cut -c1-260 | head -900
+          else echo "== ultime righe della seriale"; tr -d '\r' < serial-live.log | tail -80 | cut -c1-200; fi
+          MTOOLS_SKIP_CHECK=1 mcopy -n -i pilota.raw ::/esito.json esito.json || { echo "::error::nessun esito dal pilota"; exit 1; }
+      - name: L'elenco dei dischi, l'installazione e la NVRAM
+        run: |
+          cd /work; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/esito.py" esito.json "$DISCO" "$MODO" | tee esito.txt
+          echo "== NVRAM di OVMF dopo la live, letta dal file delle variabili (solo per confronto con efibootmgr)"
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd | tee nvram-dopo.txt || true
+      - name: Impronte di dopo (devono essere identiche)
+        run: |
+          cd /work; sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi A B C D E F > impronte-dopo.txt
+          grep -v '^JSON' impronte-dopo.txt | grep "^$DISCO " || true
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta dischi/impronte-prima.txt impronte-dopo.txt "$DISCO" | tee confronto-live.txt
+      - name: Servizio di controllo e accesso automatico, solo in questo disco
+        if: contains('CDE', matrix.disco) || inputs.modo == 'intero'
+        run: |
+          [ "$(python3 -c 'import json; print(json.load(open("/work/esito.json")).get("finito"))')" = True ] || { echo "::error::macOS non è stato installato: niente avvio"; exit 1; }
+          I=/work/chiavetta/hackmate-live-macos27.img; LC=$(sudo losetup -P --find --show "$I"); sudo udevadm settle || true
+          sudo mount "$(sudo blkid -L HML-MACOS27)" /mnt/m27; A=/mnt/m27/alpine
+          sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
+          D=$(sudo losetup --find --show /work/dischi/$DISCO.raw); H=$A/work/hmlprova; sudo mkdir -p "$H"
+          F=tools/prova-dischi; sudo cp $F/prova-mac.sh $F/org.hackmate.doppio.plist tools/ricerca-desktop/b85/accesso.py "$H/"
+          sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+            set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
+            for n in 1 2 3 4 5 6 7 8 9; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+            [ -n "$dove" ] || { echo "volume M27 non trovato"; exit 1; }; echo "macOS 27 in $dove"; L=/Library/Preferences/com.apple.loginwindow.plist
+            $AM "$dove" --volume M27 get $L --out $H/vecchio.plist >/dev/null 2>&1 && v=$H/vecchio.plist || v=-
+            python3 -I $H/accesso.py /work/m27/credentials $v $H/kc $H/nuovo.plist
+            ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
+            $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-doppio --mode 755 --owner 0:0 \
+              put /usr/local/hml-doppio/prova-mac.sh --from $H/prova-mac.sh --mode 755 --owner 0:0 \
+              put /Library/LaunchDaemons/org.hackmate.doppio.plist --from $H/org.hackmate.doppio.plist --mode 644 --owner 0:0 \
+              put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0 | tail -3
+            rm -rf $H' "$D"
+          sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true
+          # quello che il servizio ha cambiato nel volume di macOS non conta: le impronte di riferimento per gli avvii sono queste
+          sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo /work/dischi A B C D E F > /work/impronte-servizio.txt
+          rm -rf /work/chiavetta; df -h /work | tail -1
+      - name: Avvii dalle voci del firmware («Windows» finto e macOS 27, nell'ordine scelto dal pilota con BootNext)
+        if: contains('CDE', matrix.disco) || inputs.modo == 'intero'
+        run: |
+          cd /work; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; rc=0
+          AVVII=$(python3 -c 'import json; e = json.load(open("esito.json")); print(" ".join(e.get("avvii", [])), "|", e.get("bootnext", ""))')
+          echo "avvii: $AVVII (il primo con BootNext, come dal menu F11 del PC; il secondo da solo, con l'ordine di avvio)"
+          disco() { echo "-drive file=dischi/$1.raw,format=raw,if=none,id=d$1,discard=unmap -device ide-hd,drive=d$1,bus=ide.$2,model=HMLDISCO-$1,serial=HMLDISCO$1"; }
+          # sulle stesse porte SATA della live (le voci hanno solo la partizione, ma così il PC finto è lo stesso)
+          if [ "$DISCO" = C ]; then DISCHI="$(disco C 2)"; else DISCHI="$(disco C 2) $(disco $DISCO $(( $(printf %d "'$DISCO") - 65 )))"; fi
+          win() {
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 240 qemu-system-x86_64 \
+              -machine q35,accel=kvm,smm=on -cpu host -m 2G -display none -no-reboot -nic none \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -serial file:/work/serial-windows.log $DISCHI || true
+            sudo chmod a+r serial-windows.log; tr -d '\r' < serial-windows.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -aE 'BdsDxe|HMLDOPPIO|Shell>' | cut -c1-200 | head -10
+            if grep -aq 'loading Boot[0-9A-F]* "Windows Boot Manager"' serial-windows.log && grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log; then
+              echo "WINDOWS FINTO: parte dalla sua voce «Windows Boot Manager»"
+            else echo "::error::il Windows finto non è partito dalla sua voce"; rc=1; fi
+          }
+          mac() {
+            local t0; t0=$(date +%s); touch serial-mac.log
+            ( fine=0; while sleep 30; do if sudo grep -aqE 'HMLDOPPIO CHIUSO|^panic\(cpu' serial-mac.log; then fine=$((fine + 1)); [ $fine -lt 4 ] || { echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; fi; done ) & g=$!
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout "$((MINUTI * 60))" qemu-system-x86_64 \
+              -machine q35,accel=kvm,smm=on -cpu "$CPU" -smp "$SMP" -m 8G -display none -no-reboot \
+              -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-mac.log -vga none \
+              -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
+              -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
+              -device qemu-xhci,id=xhci,addr=14.0 -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 $DISCHI 2> qemu-mac.log || true
+            kill $g 2>/dev/null || true; echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu-mac.log; sudo chmod a+r serial-mac.log
+            tr -d '\r' < serial-mac.log | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -a 'BdsDxe' | head -5
+            grep -a HMLDOPPIO serial-mac.log | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' | awk '!v[$0]++' | cut -c1-230 | head -150
+            echo "== arresti e panic"; grep -a -m1 -A20 'panic(cpu' serial-mac.log | cut -c1-200 || true
+            if grep -aqE 'loading Boot[0-9A-F]* "macOS 27 (Golden Gate|\(Anathema\))"' serial-mac.log; then echo "AVVIO: dalla voce «macOS 27 Golden Gate»"; else echo "::error::il firmware non è partito dalla voce «macOS 27 Golden Gate» (o «macOS 27 (Anathema)»)"; rc=1; fi
+            grep -aq 'HMLDOPPIO ESITO scrivania SI' serial-mac.log || { echo "::error::macOS 27 non è arrivato alla scrivania"; rc=1; }
+            grep -aq 'HMLDOPPIO ESITO Safari aperto' serial-mac.log || echo "::warning::Safari non si è aperto"
+          }
+          for a in ${AVVII%%|*}; do echo "################ avvio: $a"; "$a"; python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/nvram.py" stampa vars.fd 2>/dev/null | grep -E '^Boot(Order|Next)' || true; done
+          exit $rc
+      - name: Alla fine, gli altri dischi ancora come prima?
+        if: always() && (contains('CDE', matrix.disco) || inputs.modo == 'intero')
+        run: |
+          cd /work; [ -f impronte-servizio.txt ] || exit 0
+          sudo python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" dopo dischi A B C D E F > impronte-fine.txt
+          M=$(python3 -c 'import json; print("p" + str((json.load(open("esito.json")).get("accanto") or {}).get("apfs", "")))')
+          python3 -I "$GITHUB_WORKSPACE/tools/prova-dischi/impronte.py" confronta impronte-servizio.txt impronte-fine.txt "$DISCO" "$M" | tee confronto-fine.txt
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0; mkdir -p rapporto
+          for f in serial-live.log serial-windows.log serial-mac.log qemu-mac.log esito.json esito.txt nvram-dopo.txt confronto-live.txt confronto-fine.txt impronte-dopo.txt dischi/impronte-prima.txt; do
+            [ -f "$f" ] && sudo cp "$f" rapporto/ || true; done
+          sudo chmod -R a+r rapporto
+          { echo "### disco $DISCO ($MODO)"; echo '```'; grep -E '^(ESITO|ERR)' esito.txt 2>/dev/null || true; tail -1 confronto-live.txt 2>/dev/null || true
+            grep -ah 'HMLDOPPIO ESITO' serial-mac.log 2>/dev/null | tr -d '\r' | sed 's/.*HMLDOPPIO/HMLDOPPIO/' || true
+            if grep -aq 'HMLDOPPIO-WINDOWS-FINTO-AVVIATO' serial-windows.log 2>/dev/null; then echo "Windows finto: parte"; fi; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-doppio-avvio-${{ matrix.disco }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }

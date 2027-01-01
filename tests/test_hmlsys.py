@@ -370,7 +370,8 @@ class AnathemaHelpers(unittest.TestCase):
                 {"name": "sdc2", "label": "", "fstype": "vfat", "size": 512}]},
         ]
         parts = [t["part"] for t in hs.save_targets()]
-        self.assertEqual(parts, ["/dev/sdb1", "/dev/sdc1"])       # never the live stick, never NTFS
+        # mai la piccola parte di avvio della chiavetta della live; NTFS sì (ntfs3)
+        self.assertEqual(parts, ["/dev/sdb1", "/dev/sdb2", "/dev/sdc1"])
 
     def test_copy_files(self):
         src = self.tmp / "a.txt"
@@ -397,7 +398,7 @@ class AnathemaHelpers(unittest.TestCase):
         self.assertTrue(hs.copy_files_to_partition("/dev/sdb1", [str(src)], "Anathema-Rapporto", "exfat")[0])
         self.assertEqual(self.calls[0][:3], ["mount", "-t", "exfat"])
         for part, folder, kind in (("sdb1", "x", "vfat"), ("/dev/sdb1", "../x", "vfat"), ("/dev/sdb1", "", "vfat"),
-                                   ("/dev/sdb1", "x", "ntfs")):
+                                   ("/dev/sdb1", "x", "ext4")):
             self.assertFalse(hs.copy_files_to_partition(part, [str(src)], folder, kind)[0])
 
     def test_copy_reports_a_mount_failure(self):
@@ -405,6 +406,38 @@ class AnathemaHelpers(unittest.TestCase):
         ok, msg = hs.copy_files_to_partition("/dev/sdb1", ["/x"], "Anathema-Rapporto")
         self.assertFalse(ok)
         self.assertIn("chiavetta", msg)
+
+
+class LiveWifi(unittest.TestCase):
+    """La rete Wi-Fi della live, per darla anche a macOS 27 (installatore grafico, «stessa rete della live»)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-wifi-"))
+        self._saved = (hs.RUN, hs._wpa)
+        hs.RUN = self.tmp
+        self.status = "wpa_state=COMPLETED\nssid=Casa\n"
+        hs._wpa = lambda iface, *a, timeout=10: (0, self.status if a[0] == "status" else "")
+
+    def tearDown(self):
+        hs.RUN, hs._wpa = self._saved
+
+    def test_ricordata_solo_in_memoria(self):
+        hs._remember_live_wifi("wlan0", "Casa", "segretissima", "psk")
+        f = self.tmp / hs.LIVE_WIFI
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(hs.live_wifi(), {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"})
+        self.assertEqual(hs.wifi_current("wlan0"), "Casa")
+
+    def test_collegata_a_un_altra_rete(self):
+        hs._remember_live_wifi("wlan0", "Casa", "segretissima", "psk")
+        self.status = "wpa_state=COMPLETED\nssid=Vicino\n"
+        self.assertEqual(hs.live_wifi(), {})
+        self.status = "wpa_state=SCANNING\n"
+        self.assertEqual(hs.wifi_current("wlan0"), "")
+        self.assertEqual(hs.live_wifi(), {})
+
+    def test_niente_ricordato(self):
+        self.assertEqual(hs.live_wifi(), {})
 
 
 if __name__ == "__main__":

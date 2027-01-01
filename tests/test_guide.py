@@ -112,6 +112,46 @@ class GuideFlow(unittest.TestCase):
     def _run(self, coro):
         return asyncio.run(coro)
 
+    def test_f9_disco_di_macos(self):
+        """F9 → «Apri il disco di macOS»: apre in sola lettura (hmlmacosdisco, qui finto) e propone la shell di root."""
+        guide = self.guide
+        import hmlmacosdisco
+        risposte = [{"ok": False, "trovato": False, "volumi": [], "cartella": "", "problemi": [],
+                     "messaggio": "Nessun macOS trovato sui dischi (nessuna partizione APFS o HFS+)."},
+                    {"ok": True, "trovato": True, "cartella": "/mnt/macos/nvme0n1p2", "problemi": [], "messaggio": "Aperto.",
+                     "volumi": [{"tipo": "dati", "dove": "/mnt/macos/nvme0n1p2/Dati", "versione": "", "utenti": ["anathema"]}]}]
+
+        class Finto:
+            def apri(self):
+                return risposte.pop(0)
+        vero = hmlmacosdisco.Disco
+        hmlmacosdisco.Disco = Finto
+        visti = []
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                for _ in range(2):
+                    await pilot.press("f9")
+                    await pilot.pause(0.3)
+                    lst = app.screen.query_one("#choices")
+                    lst.highlighted = [lst.get_option_at_index(i).id for i in range(lst.option_count)].index("macos-disco")
+                    await pilot.press("enter")
+                    await pilot.pause(0.8)
+                    scelte = app.screen.query_one("#choices")
+                    voci = [str(scelte.get_option_at_index(i).prompt) for i in range(scelte.option_count)]
+                    visti.append(" ".join((self._texts(app.screen) + " " + " ".join(voci)).split()))
+                    await pilot.press("escape")
+                    await pilot.pause(0.3)
+        try:
+            self._run(go())
+        finally:
+            hmlmacosdisco.Disco = vero
+        self.assertIn("Nessun macOS trovato", visti[0])
+        self.assertIn("cd /mnt/macos/nvme0n1p2", visti[1])
+        self.assertIn("Apri la shell di root", visti[1])
+
     def test_full_path_starts_hackmate(self):
         guide, hs = self.guide, self.hs
 
@@ -178,6 +218,79 @@ class GuideFlow(unittest.TestCase):
                 small = next(d for d in app.screen._disks if d["name"] == "sdc")
                 self.assertFalse(app.screen._usable(small)[0])
         self._run(go())
+
+    def test_every_stick_is_listed_with_the_reason(self):
+        """Passo «Chiavetta»: una scheda SD nel lettore interno, un FAT32 sul disco intero, un'altra copia della live."""
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "mode").write_text("media")
+        whole = {"name": "sdd", "dev": "/dev/sdd", "size": 32 * 10**9, "model": "Superfloppy", "boot": False,
+                 "mounted": False, "parts": [], "fstype": "vfat", "label": "TUTTO", "usb": True, "kind": "usb"}
+        sd = {"name": "mmcblk0", "dev": "/dev/mmcblk0", "size": 64 * 10**9, "model": "Scheda SD", "boot": False,
+              "mounted": False, "parts": [{"name": "mmcblk0p1", "label": "", "fstype": "exfat", "size": 64 * 10**9}],
+              "usb": False, "kind": "sd"}
+        copy = {"name": "sde", "dev": "/dev/sde", "size": 16 * 10**9, "model": "Vecchia live", "boot": False,
+                "mounted": False, "live": True, "usb": True, "kind": "usb",
+                "parts": [{"name": "sde1", "label": "HACKMATE_LIVE", "fstype": "iso9660", "size": 4 * 10**8}]}
+        hs.usb_disks = lambda: DISKS + [whole, sd, copy]
+        boot = {"name": "sda"}
+        hs.boot_disk = lambda: boot["name"]
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                app.goto(3)
+                await pilot.pause(1.0)
+                screen = app.screen
+                usable = {d["name"]: screen._usable(d) for d in screen._disks}
+                seen["usable"] = usable
+                lst = screen.query_one("#usb-list")
+                seen["rows"] = " ".join(str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count))
+                i = next(i for i, d in enumerate(screen._disks) if d["name"] == "sdd")
+                screen._detail(i)
+                seen["whole"] = self._texts(screen)
+                boot["name"] = ""            # la live non si ritrova più per nome: la copia potrebbe essere lei
+                seen["lost"] = screen._usable(copy)
+        self._run(go())
+        u = seen["usable"]
+        self.assertEqual(u["sdd"], (True, ""))
+        self.assertFalse(u["mmcblk0"][0])
+        self.assertIn("solo con dispositivi USB", u["mmcblk0"][1])
+        self.assertTrue(u["sde"][0])                                  # un'altra copia: si può, con l'avviso
+        self.assertIn("scheda SD, non USB", seen["rows"])
+        self.assertIn("contiene HackMate-Live", seen["rows"])
+        self.assertIn("su tutto il disco (senza partizioni)", seen["whole"])
+        self.assertFalse(seen["lost"][0])
+        self.assertIn("potrebbe essere la chiavetta da cui sta funzionando", seen["lost"][1])
+
+    def test_report_without_a_prepared_stick_goes_to_any_stick(self):
+        """«Salva rapporto» quando HackMate non ha preparato la chiavetta: si sceglie una chiavetta qualsiasi."""
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.verify_stick = lambda: {"found": False, "part": "", "opencore": False, "config": False, "recovery": False}
+        hs.save_candidates = lambda: [
+            {"part": "/dev/sdc1", "disk": "sdc", "label": "", "fstype": "ntfs", "model": "Toshiba", "size": 32 * 10**9,
+             "ok": True},
+            {"part": "", "disk": "sdd", "label": "", "fstype": "", "model": "Nuova", "size": 8 * 10**9, "ok": False,
+             "why": "è vuota", "todo": ""}]
+        saved = []
+        hs.copy_report_to_stick = lambda report_dir, part="", fstype="vfat": (saved.append((part, fstype)), (True, "ok"))[1]
+        hs.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertIn("Non trovo una chiavetta preparata da HackMate", self._texts(app.screen))
+                report = app.screen.query_one("#report")
+                self.assertFalse(report.disabled)
+                report.press()
+                await pilot.pause(0.6)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+        self._run(go())
+        self.assertEqual(saved, [("/dev/sdc1", "ntfs")])
 
     def test_post_stage_and_poweroff(self):
         guide = self.guide
@@ -1127,7 +1240,7 @@ class GuideFlow(unittest.TestCase):
         hs.verify_stambha_stick = lambda preferred="": (asked.append(preferred), {
             "found": True, "part": "/dev/sdb1", "boot": True, "config": True})[1]
         saved = []
-        hs.copy_report_to_stick = lambda report_dir, part="": (saved.append(part), (True, "ok"))[1]
+        hs.copy_report_to_stick = lambda report_dir, part="", fstype="vfat": (saved.append(part), (True, "ok"))[1]
         hs.REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
         async def go():
@@ -1288,7 +1401,7 @@ class GuideFlow(unittest.TestCase):
         hs.anathema_report = lambda online=True: dict(self.ANATHEMA_DOC)
         saved = []
         targets = []
-        hs.save_targets = lambda: list(targets)
+        hs.save_candidates = lambda: list(targets)
         hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (
             saved.append((part, files, folder, fstype)), (True, "Salvato sulla chiavetta"))[1]
         seen = {}
@@ -1304,11 +1417,23 @@ class GuideFlow(unittest.TestCase):
                 self.assertFalse(save.disabled)
                 save.press()
                 await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)     # nessuna chiavetta: la finestra aspetta
                 seen["none"] = self._texts(app.screen)
-                targets.append({"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "SanDisk",
-                                "size": 64 * 10**9})
-                save.press()
+                # la chiavetta inserita dopo, prima una vuota: compare da sola, con il motivo
+                targets.append({"part": "", "disk": "sdc", "model": "Nuova", "size": 16 * 10**9, "ok": False,
+                                "why": "è vuota: non ha partizioni né un file system", "todo": "Formattala altrove."})
+                await pilot.pause(1.8)
+                seen["empty"] = self._texts(app.screen)
+                await pilot.press("enter")                                   # non si può usare: resta qui
+                await pilot.pause(0.3)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                targets.insert(0, {"part": "/dev/sdb1", "disk": "sdb", "label": "DATI", "fstype": "exfat",
+                                   "model": "SanDisk", "size": 64 * 10**9, "ok": True})
+                await pilot.pause(1.8)
+                seen["two"] = self._texts(app.screen)
+                await pilot.press("enter")
                 await pilot.pause(0.8)
+                self.assertIsInstance(app.screen, guide.AnathemaModal)
                 seen["saved"] = self._texts(app.screen)
                 await pilot.press("escape")
                 await pilot.pause(0.3)
@@ -1318,15 +1443,41 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("RAPPORTO HARDWARE PER ANATHEMA [x]", seen["text"])          # testo, non markup
         self.assertIn("niente numeri di serie", seen["text"])
         self.assertIn("Come inviarlo", seen["text"])
-        self.assertIn("FAT32 o exFAT", seen["none"])
+        self.assertIn("Nessuna chiavetta collegata", seen["none"])
+        self.assertIn("FAT32, exFAT o NTFS", seen["none"])
+        self.assertIn("compare qui da sola", seen["none"])
+        self.assertIn("/dev/sdc", seen["empty"])
+        self.assertIn("non si può usare", seen["empty"])
+        self.assertIn("è vuota", seen["empty"])
+        self.assertIn("/dev/sdb1", seen["two"])
         self.assertEqual(saved, [("/dev/sdb1", self.ANATHEMA_DOC["files"], "Anathema-Rapporto", "exfat")])
         self.assertIn("Salvato sulla chiavetta", seen["saved"])
+
+    def test_anathema_report_one_stick_saves_at_once(self):
+        guide, hs = self.guide, self.hs
+        hs.anathema_report = lambda online=True: dict(self.ANATHEMA_DOC)
+        saved = []
+        hs.save_candidates = lambda: [{"part": "/dev/sdb", "disk": "sdb", "label": "", "fstype": "ntfs",
+                                       "model": "Toshiba", "size": 32 * 10**9, "ok": True}]
+        hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (saved.append((part, fstype)),
+                                                                                (True, "ok"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_anathema(pilot)
+                app.screen.query_one("#save").press()
+                await pilot.pause(0.8)
+                self.assertIsInstance(app.screen, guide.AnathemaModal)
+        self._run(go())
+        self.assertEqual(saved, [("/dev/sdb", "ntfs")])      # NTFS sul disco intero
 
     def test_anathema_report_with_two_sticks_asks_which(self):
         guide, hs = self.guide, self.hs
         hs.anathema_report = lambda online=True: dict(self.ANATHEMA_DOC)
         saved = []
-        hs.save_targets = lambda: [
+        hs.save_candidates = lambda: [
             {"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "SanDisk", "size": 64 * 10**9},
             {"part": "/dev/sdc1", "label": "", "fstype": "vfat", "model": "Kingston", "size": 16 * 10**9}]
         hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (saved.append((part, fstype)),
@@ -1339,7 +1490,8 @@ class GuideFlow(unittest.TestCase):
                 await self._open_anathema(pilot)
                 app.screen.query_one("#save").press()
                 await pilot.pause(0.5)
-                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                await pilot.pause(0.3)
                 await pilot.press("down")
                 await pilot.press("enter")
                 await pilot.pause(0.8)
@@ -1369,9 +1521,13 @@ class GuideFlow(unittest.TestCase):
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
               ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False,
-              damaged=None, disk_login=None):
+              damaged=None, disk_login=None, places=None):
         hana = self.guide.hana
         calls = []
+        # dove mettere macOS 27 su un disco: di base solo tutto il disco (niente tabella GPT da leggere)
+        hana.install_places = lambda d: (places or {}).get(d["dev"], {
+            "gpt": False, "why": "", "table": "", "esp": None, "esp_why": "", "free": [], "parts": [],
+            "need_free": 0, "need_part": 0, "keep": [], "bitlocker": False, "raid": False})
         hana.stick_copy_part = lambda: stick_part
         hana.on_stick = lambda: stick
         hana.open_stick_copy = lambda part="": (calls.append(("open-stick",)), (True, ""))[1]
@@ -1584,6 +1740,25 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("driver di Anathema", seen["choice"])
         self.assertIn(("intel", "skl", "anawifi", False, False, ""), calls)
 
+    def test_intel_desktop_uhd630_says_to_use_displayport(self):
+        """F30: la UHD 630 di un PC fisso (3E92) con una presa HDMI nativa sull'uscita D: la guida dice di collegare il
+        monitor a una DisplayPort, perché il driver CFL di Tahoe non accende le HDMI native."""
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+        desk = dict(self.INTEL, model="cfl", platform="3e9b0007", hdmi="no", name="UHD 630", hdmi_native="D",
+                    network="1", network_id="8086:15bb", metal="never")
+        self._intel(steps, intel=desk, ready=True)
+        self.assertIn("Grafica Intel UHD 630", seen["state"])
+        self.assertIn("solo le uscite DisplayPort", seen["choice"])
+        self.assertIn("uscita D", seen["choice"])
+
     def _wifi_write(self, steps, rete="wifi", seen=None):
         """«Installa su un disco» with the Wi-Fi in the loader; steps(app, pilot) answers the Wi-Fi questions."""
         guide = self.guide
@@ -1647,6 +1822,23 @@ class GuideFlow(unittest.TestCase):
         self.assertEqual(self._wifi_write(self._wifi_answer("parola segreta"), rete="anawifi", seen=seen), [
             ("start", "scrivi", "/dev/sdc", False, {"HML_WIFI_SSID": "Casa & figli", "HML_WIFI_CHIAVE": "parola segreta", "HML_CPUS": "tutti"})])
         self.assertIn("sudo sysctl -w net.anxwifi.ssid=", seen["question"], "the network can also change from macOS")
+
+    def test_wifi_same_network_as_the_live(self):
+        """La rete a cui è collegata la live si offre per prima: nome e password non si riscrivono."""
+        hs = self.guide.hs
+        saved = hs.live_wifi
+        hs.live_wifi = lambda: {"iface": "wlan0", "ssid": "Casa", "password": "segretissima", "security": "psk"}
+        seen = {}
+
+        async def same(app, pilot):
+            await pilot.press("enter")
+            await pilot.pause(0.4)
+        try:
+            calls = self._wifi_write(same, seen=seen)
+        finally:
+            hs.live_wifi = saved
+        self.assertEqual(calls, [("start", "scrivi", "/dev/sdc", False,
+                                  {"HML_WIFI_SSID": "Casa", "HML_WIFI_CHIAVE": "segretissima", "HML_CPUS": "tutti"})])
 
     def test_wifi_wrong_password_writes_nothing(self):
         self.assertEqual(self._wifi_write(self._wifi_answer("corta")), [])
@@ -2192,7 +2384,7 @@ class GuideFlow(unittest.TestCase):
 
     def test_assistance_for_an_installed_macos_goes_to_a_stick(self):
         guide, hs, seen, copied, targets = self.guide, self.hs, [], [], []
-        hs.save_targets = lambda: list(targets)
+        hs.save_candidates = lambda: list(targets)
         guide.hana.copy_assist = lambda part, fstype: (copied.append((part, fstype)), (True, "Salvato"))[1]
 
         async def go():
@@ -2202,18 +2394,28 @@ class GuideFlow(unittest.TestCase):
                 if isinstance(app.screen, guide.LanguageScreen):
                     await pilot.press("enter")
                     await pilot.pause(0.3)
-                for keys in (["enter"], ["enter"], ["escape"]):
-                    await pilot.press("f9")
-                    await pilot.pause(0.3)
-                    await pilot.press("end", "enter")
-                    await pilot.pause(0.6)
-                    seen.append(" ".join(self._texts(app.screen).split()))
-                    await pilot.press(*keys)
-                    await pilot.pause(0.6)
-                    targets[:] = [{"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "Kingston", "size": 32 * 10**9}]
+                await pilot.press("f9")
+                await pilot.pause(0.3)
+                await pilot.press("end", "enter")
+                await pilot.pause(0.6)
+                seen.append(" ".join(self._texts(app.screen).split()))        # nessuna chiavetta: aspetta
+                targets[:] = [{"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "Kingston",
+                               "size": 32 * 10**9}]
+                await pilot.pause(1.8)                                       # compare da sola
+                seen.append(" ".join(self._texts(app.screen).split()))
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+                await pilot.press("f9")                                      # anche con una sola chiavetta chiede
+                await pilot.pause(0.3)
+                await pilot.press("end", "enter")
+                await pilot.pause(0.6)
+                self.assertIsInstance(app.screen, guide.SaveTargetModal)
+                await pilot.press("escape")
+                await pilot.pause(0.6)
         self._run(go())
-        self.assertIn("Inserisci una chiavetta USB formattata FAT32 o exFAT", seen[0])
-        self.assertIn("trascinala in Applicazioni", seen[1])
+        self.assertIn("Nessuna chiavetta collegata", seen[0])
+        self.assertIn("trascinala in Applicazioni", seen[0])
+        self.assertIn("/dev/sdb1", seen[1])
         self.assertIn("non viene cancellato nulla", seen[1])
         self.assertEqual(copied, [("/dev/sdb1", "exfat")], "only after choosing the stick")
 
@@ -2616,7 +2818,7 @@ class GuideFlow(unittest.TestCase):
                 lst = app.screen.query_one("#choices")
                 self.assertEqual(lst.option_count, 2, "the work area's disk is never offered")
                 note = self._texts(app.screen)
-                self.assertIn("anche un disco pieno o con Windows", note)
+                self.assertIn("anche un disco pieno, con Windows o con macOS", note)
                 self.assertIn("Non disponibili:", note)                 # but it is listed, with the reason
                 self.assertIn("/dev/nvme0n1 Samsung 980: qui c'è l'area di lavoro", note)
                 self.assertIn("interno NVMe", str(lst.get_option_at_index(1).prompt))
@@ -2636,6 +2838,173 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/nvme1n1", False, {"HML_CPUS": "tutti"}), calls)
+
+    def test_anathema_disk_with_open_partitions_and_empty_disks(self):
+        """Segnalazione di un utente: i dischi vuoti, quelli di un Mac e quelli con una partizione aperta devono
+        comparire. Una partizione aperta si chiude dopo un sì (release_disk), e poi si va avanti come sempre."""
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="importa", progress={"finished": True})
+        hana = guide.hana
+        released = []
+        self.addCleanup(setattr, hana, "release_disk", hana.release_disk)
+        hana.release_disk = lambda d: (released.append(d["dev"]), (True, ""))[1]
+        hana.install_targets = lambda: [
+            {"dev": "/dev/sdb", "name": "sdb", "model": "Nuovo", "size": 500 * 10**9, "usb": False, "kind": "sata",
+             "contents": [], "windows": False, "macos": False, "empty": True, "boots": [], "open": [], "ok": True,
+             "why": ""},
+            {"dev": "/dev/sdn", "name": "sdn", "model": "Casa", "size": 500 * 10**9, "usb": True, "kind": "usb",
+             "contents": ["Linux ext4 casa 492 GB"], "windows": False, "macos": False, "empty": False, "boots": [],
+             "open": ["/mnt/casa"], "ok": True, "why": ""},
+            {"dev": "/dev/mmcblk0", "name": "mmcblk0", "model": "", "size": 64 * 10**9, "usb": False, "kind": "mmc",
+             "contents": ["NTFS (Windows) 64 GB"], "windows": True, "macos": False, "empty": False, "boots": [],
+             "open": [], "ok": True, "why": ""},
+            {"dev": "/dev/sda", "name": "sda", "model": "Live", "size": 32 * 10**9, "usb": True, "kind": "usb",
+             "contents": [], "windows": False, "ok": False, "why": "è la chiavetta di HackMate-Live"}]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                await self._login_question(app, pilot)
+                lst = app.screen.query_one("#choices")
+                self.assertEqual(lst.option_count, 3)
+                self.assertIn("vuoto", str(lst.get_option_at_index(0).prompt))
+                self.assertIn("partizioni aperte", str(lst.get_option_at_index(1).prompt))
+                self.assertIn("scheda SD o eMMC", str(lst.get_option_at_index(2).prompt))
+                note = self._texts(app.screen)
+                self.assertIn("/dev/sda Live: è la chiavetta di HackMate-Live", note)
+                self.assertIn("Manca un disco?", note)
+                await pilot.press("down", "enter")
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                self.assertIn("/mnt/casa", self._texts(app.screen))
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+                self.assertEqual(released, ["/dev/sdn"])
+                self.assertIsInstance(app.screen, guide.TypeModal)      # USB: straight to typing its name
+        self._run(go())
+
+    def test_anathema_area_lists_the_disks_that_do_not_fit(self):
+        guide = self.guide
+        self._hana(cands=[
+            {"dev": "/dev/nvme0n1p3", "fstype": "ntfs", "label": "Windows", "model": "Samsung", "size": 800 * 10**9,
+             "free": 300 * 10**9, "ok": True, "why": "", "has_area": False, "usb": False},
+            {"dev": "/dev/sdb", "fstype": "", "label": "", "model": "Nuovo", "size": 500 * 10**9, "free": 0,
+             "ok": False, "why": "disco vuoto, senza partizioni", "has_area": False, "usb": False},
+            {"dev": "/dev/nvme1n1p2", "fstype": "apfs", "label": "", "model": "APPLE SSD", "size": 511 * 10**9,
+             "free": 0, "ok": False, "why": "partizione di un Mac", "has_area": False, "usb": False}])
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("/dev/sdb senza file system Nuovo 500 GB: disco vuoto", text)
+                self.assertIn("/dev/nvme1n1p2 APFS (macOS) APPLE SSD 511 GB: partizione di un Mac", text)
+                self.assertNotIn("Non trovo partizioni adatte", text)
+        self._run(go())
+
+    PLACES = {"/dev/nvme1n1": {
+        "gpt": True, "why": "", "table": "abcdef0123456789", "esp": {"n": 1, "dev": "/dev/nvme1n1p1", "free": 70 * 10**6},
+        "esp_why": "il caricatore di Anathema va nella partizione EFI che c'è già (/dev/nvme1n1p1)",
+        "free": [{"start": 400_000_000, "end": 976_773_134, "size": 295 * 10**9, "ok": True, "why": ""},
+                 {"start": 2048, "end": 4095, "size": 2 * 10**9, "ok": False, "why": "troppo piccolo"}],
+        "parts": [{"n": 1, "dev": "/dev/nvme1n1p1", "size": 100 * 10**6, "what": "EFI", "label": "", "ok": False,
+                   "why": "è la partizione di avvio (EFI): serve agli altri sistemi", "start": 2048, "end": 206847},
+                  {"n": 3, "dev": "/dev/nvme1n1p3", "size": 200 * 10**9, "what": "NTFS (Windows)", "label": "Dati",
+                   "ok": True, "why": "", "start": 206848, "end": 399_999_999}],
+        "need_free": 36 * 10**9, "need_part": 36 * 10**9, "keep": [], "bitlocker": True, "raid": False}}
+
+    def _install_alongside(self, keys_where, keys_order, part=False, side_only=False):
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="importa", progress={"finished": True}, places=self.PLACES)
+        if side_only:       # il disco con l'area di lavoro: non si cancella, ma macOS 27 può andare accanto
+            targets = guide.hana.install_targets()
+            targets[1].update(ok=False, why="qui c'è l'area di lavoro", side_only=True)
+            guide.hana.install_targets = lambda: targets
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                await self._login_question(app, pilot)
+                await pilot.press("down", "enter")                      # il disco interno con Windows
+                await pilot.pause(0.4)
+                lst = app.screen.query_one("#choices")
+                seen["where"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+                seen["where_text"] = " ".join(self._texts(app.screen).split())
+                await pilot.press(*keys_where)
+                await pilot.pause(0.4)
+                if part:
+                    lst = app.screen.query_one("#choices")
+                    seen["parts"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+                    seen["parts_text"] = " ".join(self._texts(app.screen).split())
+                    await pilot.press("enter")
+                    await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                seen["confirm"] = " ".join(self._texts(app.screen).split())
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+                seen["order"] = " ".join(self._texts(app.screen).split())
+                await pilot.press(*keys_order)
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.TypeModal)
+                seen["type"] = " ".join(self._texts(app.screen).split())
+                app.screen.query_one("#typed").value = "nvme1n1"
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+        self._run(go())
+        return calls, seen
+
+    def test_anathema_install_in_free_space(self):
+        calls, seen = self._install_alongside(("down", "enter"), ("enter",))
+        self.assertEqual(len(seen["where"]), 3)
+        self.assertIn("Tutto il disco", seen["where"][0])
+        self.assertIn("Spazio libero di 295", seen["where"][1])
+        self.assertIn("Una partizione che c'è già", seen["where"][2])
+        self.assertIn("/dev/nvme1n1p3 NTFS (Windows) «Dati»", seen["where_text"])
+        self.assertIn("Spazio libero troppo piccolo", seen["where_text"])
+        self.assertIn("Non si cancella niente", seen["confirm"])
+        self.assertIn("Restano come sono:", seen["confirm"])
+        self.assertIn("/dev/nvme1n1p1 EFI", seen["confirm"])
+        self.assertIn("BitLocker", seen["confirm"])
+        self.assertIn("copia nell'area di lavoro", seen["confirm"])
+        self.assertIn("L'ordine di avvio si cambia solo se lo scegli qui", seen["order"])
+        self.assertIn("nvme1n1", seen["type"])
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
+                       {"HML_DOVE": "libero", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_INIZIO": "400000000",
+                        "HML_DOVE_FINE": "976773134", "HML_CPUS": "tutti"}), calls)
+
+    def test_anathema_alongside_on_the_work_area_disk(self):
+        calls, seen = self._install_alongside(("enter",), ("enter",), side_only=True)
+        self.assertEqual(len(seen["where"]), 2)
+        self.assertFalse(any("Tutto il disco" in w for w in seen["where"]))
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
+                       {"HML_DOVE": "libero", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_INIZIO": "400000000",
+                        "HML_DOVE_FINE": "976773134", "HML_CPUS": "tutti"}), calls)
+
+    def test_anathema_install_in_a_partition(self):
+        calls, seen = self._install_alongside(("down", "down", "enter"), ("down", "enter"), part=True)
+        self.assertEqual(len(seen["parts"]), 1)                       # la EFI non si offre
+        self.assertIn("/dev/nvme1n1p3  NTFS (Windows)  «Dati»", seen["parts"][0])
+        self.assertIn("è la partizione di avvio (EFI)", seen["parts_text"])
+        self.assertIn("SI CANCELLA la partizione /dev/nvme1n1p3", seen["confirm"])
+        self.assertIn("SI CANCELLA", seen["type"])
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False,
+                       {"HML_DOVE": "partizione", "HML_DOVE_TABELLA": "abcdef0123456789", "HML_DOVE_PARTE": "3",
+                        "HML_AVVIO_PRIMO": "1", "HML_CPUS": "tutti"}), calls)
 
     def test_anathema_full_stick(self):
         guide = self.guide
@@ -2879,6 +3248,9 @@ class GuideFlow(unittest.TestCase):
         from textual.widgets import Button, Static
         out = [str(w.render()) for w in screen.query(Static)]
         out += [str(b.label) for b in screen.query(Button)]
+        if isinstance(screen, self.guide.SaveTargetModal):      # le righe dell'elenco delle chiavette
+            lst = screen.query_one("#save-list")
+            out += [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
         return "\n".join(out)
 
     def test_language_is_the_very_first_screen(self):

@@ -81,7 +81,17 @@ foot
 font-dejavu
 font-terminus
 kbd-bkeymaps
+# Installatore grafico di macOS 27 (tools/installatore-grafico): la pagina si apre con WebKitGTK dentro lo
+# stesso cage, disegnata via software. È il motore web più piccolo di Alpine che regge una pagina moderna
+# (cog/WPE non ci sono; chromium pesa il triplo, firefox-esr una volta e mezza): circa 100 MB in più di ISO.
+webkit2gtk-4.1
+py3-gobject3
 
 # --- Emergenza -------------------------------------------------------------
 nano
 htop
+# Terminale di root dell'installatore grafico (Strumenti → Terminale): bash, e il disco di macOS installato aperto in
+# sola lettura (apfs-fuse per APFS, circa 0,6 MB; fuse3 per fusermount3). HFS+ lo legge già il kernel.
+bash
+apfs-fuse
+fuse3

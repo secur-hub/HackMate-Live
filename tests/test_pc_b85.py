@@ -105,8 +105,9 @@ class UnsupportedIntel(ProbeCase):
         self.assertEqual((plan["network"], plan["audio"], plan["metal"]), ("re", "ioaudiohda", "no"))
 
     def test_cards_the_ready_drivers_would_grab_get_the_basic_loader(self):
-        """AppleIntelKBLGraphics e il framebuffer Coffee Lake conoscono 3E92: con quei caricatori partirebbero male."""
-        for dev in ("0x3e92", "0x9bc8", "0x87c0"):
+        """AppleIntelKBLGraphics e il framebuffer Coffee Lake conoscono 3E9B (senza una variante su un PC non portatile),
+        9BC8 e 87C0: con quei caricatori partirebbero male. La 3E92 dei PC fissi ha la sua variante (F30)."""
+        for dev in ("0x3e9b", "0x9bc8", "0x87c0"):
             plan = self.plan(dev)
             self.assertTrue(plan["clash"], dev)
             self.assertEqual((plan["network"], plan["audio"]), ("", ""), dev)
@@ -115,8 +116,8 @@ class UnsupportedIntel(ProbeCase):
             self.assertFalse(ok, dev)
 
     def test_the_text_says_why(self):
-        self.assertIn("8086:3e92", hana.clash_text({"intel_gpu": "3e92"}))
-        self.assertIn("scrivania senza accelerazione", hana.clash_text({"intel_gpu": "3e92"}))
+        self.assertIn("8086:3e9b", hana.clash_text({"intel_gpu": "3e9b"}))
+        self.assertIn("scrivania senza accelerazione", hana.clash_text({"intel_gpu": "3e9b"}))
 
 
 class OtherPc(unittest.TestCase):

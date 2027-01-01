@@ -280,6 +280,8 @@ static void trappole(void)
 static int pronto;
 
 extern int dladdr(const void *, void *);
+static void tx_installa(void); /* texture.c (F41d) */
+static void tx_immagine(const void *);
 static void prova(const void *mh, intptr_t slide)
 {
 	(void)slide;
@@ -292,6 +294,8 @@ static void prova(const void *mh, intptr_t slide)
 			scrivi("  caricata nel compilatore: ", info.fname, "");
 	}
 	trappole();
+	tx_immagine(mh);
+	tx_installa();
 	if (pronto)
 		return;
 	int r = aggiungi("_MTLRenderPipelineState", RENDER, 10);
@@ -2691,6 +2695,7 @@ INTERPONI(my_IOConnectTrap5, IOConnectTrap5)
 INTERPONI(my_IOConnectTrap6, IOConnectTrap6)
 
 #include "preferenze.c" /* metal=si-sw con hml_pref=1: preferenze lette e stato di CoreDisplay (A18) */
+#include "texture.c" /* F41d: il driver Intel non valida più i descrittori come in Tahoe (Meteo), e altri ripieghi */
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);

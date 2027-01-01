@@ -42,6 +42,55 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > creazione della sua chiavetta né l'avvio di macOS 27. I dettagli, senza
 > sconti, sono in [docs/limitazioni.md](docs/limitazioni.md).
 
+## Novità della 1.14
+
+Prima di installare macOS 27 leggi [i limiti](docs/limitazioni.md): l'interfaccia
+nuova non è ancora stata provata su un PC vero.
+
+- **Interfaccia grafica nuova per tutta la live, con l'installazione automatica.**
+  Dopo lingua e tastiera scegli **Automatica** o **Per esperti**. Con l'automatica
+  la live guarda il computer e propone le scelte giuste; tu confermi solo il disco
+  e la password. Rete e Wi-Fi, rapporto hardware, assistenza da remoto e strumenti
+  sono nella stessa grafica, in chiaro o scuro, in italiano o in inglese. La guida
+  testuale resta sempre a un clic.
+- **«Il tuo computer».** Una pagina mostra ogni pezzo del computer (processore,
+  grafica, rete, Wi-Fi, audio, dischi) e che cosa riceve: driver, e se va bene o
+  no. Poi scegli il sistema: **macOS 27 Golden Gate (Anatema)** o **macOS Tahoe 26**.
+- **«Impostazioni installazione».** Gli interruttori sono già accesi come
+  consigliato (driver Intel, Metal dove è stato visto andare, rete, audio,
+  processori); ognuno ha «Maggiori informazioni». Le licenze di Apple si accettano
+  con un clic e prima di cancellare un disco si scrive il suo nome.
+- **Installatore grafico di macOS 27.** Tutto il disco, **lo spazio libero** di un
+  disco oppure **una partizione** che c'è già: Windows, Linux o un altro macOS
+  restano e si sceglie all'accensione (doppio avvio). La tabella delle partizioni
+  di prima viene salvata. Nel menu di avvio del PC la voce si chiama
+  **«macOS 27 Golden Gate»**.
+- **Dischi che non comparivano.** Dischi vuoti, appena formattati, di un Mac o con
+  una partizione aperta ora compaiono, o dicono perché non si possono usare. Anche
+  le chiavette inserite dopo l'avvio si vedono, per salvare il rapporto.
+- **Terminale e disco di macOS.** In Strumenti c'è un **terminale** (fino a 4
+  schede). Il pulsante **«Apri il disco di macOS»** apre il macOS installato **in
+  sola lettura**, per prendere file o guardare i registri senza avviarlo; si può
+  scrivere solo con una conferma esplicita.
+- **UHD 630 dei PC fissi Coffee Lake (`3E92`, `3E98`, `3E91`)**, per esempio
+  i mini PC per ufficio come l'HP EliteDesk 800 G4 Mini: driver grafici Intel e
+  caricatore pronto nella chiavetta completa. Metal compone la scrivania nel
+  simulatore (`3E92`), mai provato su un PC vero. Il monitor va collegato a una
+  presa **DisplayPort**: le prese HDMI della scheda madre questi driver non le
+  accendono, e la guida lo ricorda.
+- **Cavo del monitor sulle NVIDIA (GTX 16, RTX 20).** Il rapporto hardware dice se
+  il monitor è collegato alla scheda NVIDIA con un cavo HDMI o DisplayPort (riga
+  «Monitor sulla NVIDIA»). È solo il riconoscimento: nella ISO non c'è un driver
+  NVIDIA per macOS 27.
+- **Correzioni.** Le scelte dell'automatica mettono «Resta com'è» giusto accanto a
+  Windows; se la pagina grafica non parte resta la guida testuale. Restano tutte le correzioni della 1.13: attesa
+  della grafica accorciata, tutti i processori, prese USB ricordate, chiavette e
+  `.dmg`, Cestino, macOS su tutto il disco, Safari, audio IOAudioHDA, rete Realtek
+  (AnathemaRE 1.0.1), avvisi sui driver.
+- **Chiavette complete da rifare.** I caricatori pronti di una chiavetta fatta
+  con la 1.13 non valgono più (ci sono quelli nuovi della UHD 630): la chiavetta
+  completa va rifatta con questa versione.
+
 ## Novità della 1.13
 
 Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una

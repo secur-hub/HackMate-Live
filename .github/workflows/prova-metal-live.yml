@@ -27,7 +27,8 @@ jobs:
         run: |
           mkdir -p /tmp/T /tmp/hml && cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /tmp/hml/
           # le stesse righe di scripts/03-configure-autostart.sh che copiano i file nella ISO
-          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /tmp/copia.sh
+          { echo 'log() { echo "$*"; }; warn() { echo "$*"; }'
+            sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d'; } > /tmp/copia.sh
           grep -q metal-pezzi.sh /tmp/copia.sh
           T=/tmp/T SRC=$PWD sh -eu /tmp/copia.sh
           cp -R /tmp/T/usr/local/lib/hackmate-live/anathema/intel /tmp/hml/intel; ls -R /tmp/hml/intel | head -40

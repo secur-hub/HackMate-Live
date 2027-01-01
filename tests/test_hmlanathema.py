@@ -271,9 +271,9 @@ class Build(Base):
         # il KDK si estrae una volta sola: a una ripresa «kdk extract» rifiuterebbe la cartella già piena
         self.assertIn("if fatto kdk; then", text)
         self.assertLess(text.index("segna() {"), text.index("passo kdk"))
-        # installazione su un disco interno: voce «macOS 27 (Anathema)» nel menu di avvio, non per le chiavette USB
-        self.assertIn('efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)"', text)
-        self.assertLess(text.index('!= usb ]'), text.index("efibootmgr -c"))
+        # installazione su un disco interno: voce «macOS 27 Golden Gate» nel menu di avvio, non per le chiavette USB
+        self.assertIn('efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 Golden Gate"', text)
+        self.assertLess(text.index('!= usb ]'), text.index('efibootmgr -c -d "$DEV" -p 1'))
         # la prova di avvio in QEMU: l'OVMF di Alpine richiede SMM (senza, schermo nero dall'inizio)
         self.assertIn('M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"', text)
         # programmi ricompilati della copia personale rimessi al loro posto prima del passo 40
@@ -288,7 +288,8 @@ class Build(Base):
     def test_install_targets_include_internal_disks(self):
         hana.save_state(dev="/dev/nvme0n1p3", fstype="ntfs")
         by = {d["dev"]: d for d in hana.install_targets()}
-        self.assertNotIn("/dev/sda", by, "never the live system's disk")
+        self.assertFalse(by["/dev/sda"]["ok"], "never the live system's disk...")
+        self.assertIn("HackMate-Live", by["/dev/sda"]["why"], "...but it is listed, with the reason")
         self.assertFalse(by["/dev/nvme0n1"]["ok"])
         self.assertIn("area di lavoro", by["/dev/nvme0n1"]["why"])
         self.assertTrue(by["/dev/nvme0n1"]["windows"])
@@ -320,13 +321,13 @@ class Build(Base):
         self.assertNotIn(cm, self.mounted)
         self.assertTrue(by["/dev/nvme0n1"]["ok"], by["/dev/nvme0n1"]["why"])
         self.assertTrue(by["/dev/nvme0n1"]["windows"])
-        # something else still open on it: not offered, and the reason says which mount
+        # something else still open on it: offered all the same, the guide closes it after asking (release_disk)
         disks["blockdevices"][1]["children"][2]["mountpoint"] = "/mnt/dati"
         hs.run = lambda cmd, timeout=15, input_text=None: (0, json.dumps(disks)) if cmd[0] == "lsblk" \
             else base_run(cmd, timeout, input_text)
         by = {d["dev"]: d for d in hana.install_targets()}
-        self.assertFalse(by["/dev/nvme0n1"]["ok"])
-        self.assertIn("/mnt/dati", by["/dev/nvme0n1"]["why"])
+        self.assertTrue(by["/dev/nvme0n1"]["ok"])
+        self.assertEqual(by["/dev/nvme0n1"]["open"], ["/mnt/dati"])
 
     def test_usb_targets(self):
         hs_usb = hs.usb_disks
@@ -687,7 +688,7 @@ class IntelDrivers(Build):
         outputs = re.search(r"for u in ([^;]+);", body).group(1).split()
         kit |= {f"skl|59120000|{u}|" for u in outputs}
         needed = set()
-        for dev in {*igpu.CFL_NUC, *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
+        for dev in {*igpu.CFL_NUC, *igpu.CFL_DESKTOP, *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
             for laptop in (True, False):
                 for hdmi in ("no", "B", "C", "D", "BC", "BD", "CD", "BCD"):
                     for mb in (None, 32, 64):
@@ -1063,8 +1064,8 @@ class IntelScript(unittest.TestCase):
         self.assertEqual(old.returncode, 3, "made before our fixes: not used, it needs the licenses")
 
     def test_complete_stick_has_the_extra_loaders(self):
-        """corredo with HML_CORREDO_PIU: the usual 24 loaders (22 plus Wi-Fi for the two laptop ones) and the friend's
-        ones, each with its own name."""
+        """corredo with HML_CORREDO_PIU: the usual 26 loaders (24 plus Wi-Fi for the two laptop ones; F30: two for the
+        desktop UHD 630) and the friend's ones, each with its own name."""
         body = 'echo "$HML_MODELLO $HML_HDMI $HML_RETE ${HML_AUDIO:-}" >>w/fatti; cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n'
         (self.tmp / "hml/attesa_grafica.py").write_text("print('corretta')\n")
         stand_in = self.tmp / "bin/mcopy"       # the images here are text: the same loader in all of them
@@ -1076,7 +1077,8 @@ class IntelScript(unittest.TestCase):
                              HML_CORREDO_PIU="skl|59120000|CD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||0|")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         names = sorted(p.name for p in (self.tmp / "w/m27/corredo").glob("*.zst"))
-        self.assertEqual(len(names), 26, names)
+        self.assertEqual(len(names), 28, names)
+        self.assertIn("cfl_3e9b0007_no_intera_rete1.img.zst", names)
         self.assertIn("skl_59160000_no_19,9_retewifi.img.zst", names)
         self.assertIn("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst", names)
         self.assertIn("skl_59120000_CD_intera_retere.img.zst", names)
@@ -1102,7 +1104,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((kit / "mancanti").read_text().splitlines(),
                          ["corredo-cfl_base_no_intera_reteanawifi_audio-ioaudiohda.img.zst cfl||no||anawifi|ioaudiohda", "metal-pezzi -"])
         names = sorted(p.name for p in kit.glob("*.zst"))
-        self.assertEqual(len(names), 25, names)
+        self.assertEqual(len(names), 27, names)          # 25 più le due varianti da fisso cfl_3e9b0007 (F30)
         self.assertIn("skl_59120000_CD_intera_retere.img.zst", names, "the one after the failed one")
         self.assertIn("corredo-mancante: metal-pezzi -", out.stdout)
         self.assertIn("\n12\n", out.stdout, "80 lines of the log, not 15")
@@ -1716,7 +1718,7 @@ class Processors(unittest.TestCase):
         self.assertLess(build.index("export M27_CPUS=0"), build.index("passo 70-stick ./70-stick-portable.sh"))
         self.assertLess(build.index("passo 70-stick ./70-stick-portable.sh"), build.index("passo 70-processori"))
         write = text[text.index('if [ "$FASE" = scrivi ]'):text.index('log "fatto: disco scritto su $DEV"')]
-        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@20480"'))
+        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@$ESP_OFF"'))
         self.assertIn('if [ -n "${HML_CPUS:-}" ]', write, "nothing changes unless the live asks")
 
     def test_hwprobe_decides(self):

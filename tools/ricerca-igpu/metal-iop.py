@@ -42,6 +42,13 @@ UUID_NOTA, DISTANZA_NOTA = "2faf0e8b-2109-3e8d-a587-e0885e369d8f", 127225696
 IMPRONTE = {1: ("sha1", 20), 2: ("sha256", 32), 3: ("sha256", 20), 4: ("sha384", 48)}
 
 
+def parti_m27():
+    """Le partizioni dove cercare il volume M27: quella detta dalla live (HML_M27_PARTE, macOS 27 accanto ad altri
+    sistemi: mai cercarlo nelle loro) o, di base, le prime cinque."""
+    n = os.environ.get("HML_M27_PARTE", "")
+    return [int(n)] if n.isdigit() and 1 <= int(n) <= 128 else range(1, 6)
+
+
 def ferma(testo):
     sys.exit(f"metal-iop: FERMO, {testo}")
 
@@ -120,7 +127,7 @@ def inizio_partizione(f, n):
 
 
 def dal_disco(am, img, scrive):
-    for n in range(1, 6):
+    for n in parti_m27():
         r = ae(am, f"{img}@p{n}")
         if r.returncode == 0 and re.search(r'volume "M27" .*(?<!not )editable', r.stdout):
             break
