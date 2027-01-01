@@ -372,15 +372,17 @@ static void hotplug_tick(void *opaque)
  * (seme perdita-seme: sempre la stessa sequenza), una perdita di uno di questi tipi (perdita-modo):
  *   corto  impulso HPD corto (IRQ_HPD, stato «short» in SHOTPLUG_CTL) e stato del collegamento DPCD 0x202-0x204 non allineato:
  *          il driver deve rifare il link training; se non lo fa entro 1 s lo stato torna buono da solo
- *   sink   IRQ_HPD con SINK_COUNT 0 (il monitor HDMI a valle «sparisce» per 1-2 s, DOWNSTREAM_PORT_STATUS_CHANGED) e EDID
+ *   sink   IRQ_HPD con SINK_COUNT 0 (il monitor HDMI a valle «sparisce» per 0,2-2 s, DOWNSTREAM_PORT_STATUS_CHANGED) e EDID
  *          che non risponde, poi un altro IRQ_HPD con SINK_COUNT 1: quello che fa l'LSPCON quando l'HDMI perde l'aggancio
  *   lungo  HPD basso per 100-600 ms (impulso lungo), poi di nuovo alto: il monitor sembra staccato e riattaccato
  *   edid   interruzione di hotplug «lunga» spuria con il monitor sempre presente e l'EDID che non risponde per 1,5 s
  *   spurio interruzione di hotplug «lunga» spuria con il monitor sempre presente, EDID buono
- *   misto  ogni volta uno a caso dei cinque
+ *   secondo  un secondo monitor (DisplayPort) sull'altra uscita, attaccato per 200-900 ms e poi staccato
+ *   misto  ogni volta uno a caso dei sei
  * Con perdita=N i bit di stato di SHOTPLUG_CTL si cancellano scrivendo 1, come sul chip vero. Senza l'opzione nulla cambia.
  * Su un'uscita HDMI senza convertitore (modello=skl) corto e sink restano solo impulsi corti: non c'è il canale AUX. */
-static const char *const pd_nomi[] = { "corto", "sink", "lungo", "edid", "spurio" };
+static const char *const pd_nomi[] = { "corto", "sink", "lungo", "edid", "spurio", "secondo" };
+#define PD_TIPI 6
 static uint32_t pd_caso(HmlIgd *s, uint32_t n)
 {
     s->pd_rng ^= s->pd_rng << 13; s->pd_rng ^= s->pd_rng >> 7; s->pd_rng ^= s->pd_rng << 17;
@@ -413,12 +415,12 @@ static void perdita_tick(void *opaque)
         }
         const char *m = s->perdita_modo ? s->perdita_modo : "misto";
         int t = -1;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < PD_TIPI; i++) {
             if (!strcmp(m, pd_nomi[i])) {
                 t = i;
             }
         }
-        s->pd_cur = t >= 0 ? t : (int)pd_caso(s, 5);
+        s->pd_cur = t >= 0 ? t : (int)pd_caso(s, PD_TIPI);
         s->perdita_n++;
         s->pd_stato0 = k->stato_n; s->pd_train0 = k->train_n; s->pd_edid0 = k->edid_n;
         switch (s->pd_cur) {
@@ -430,7 +432,7 @@ static void perdita_tick(void *opaque)
         case 1:                                              /* sink: il monitor a valle sparisce per 1-2 s */
             k->dpcd[0x200] = 0x00; k->dpcd[0x204] |= 0x40; k->edid_muto = true;
             pd_impulso(s, port, false);
-            ms = 1000 + pd_caso(s, 1000);
+            ms = 200 + pd_caso(s, 1800);
             break;
         case 2:                                              /* lungo: HPD basso 100-600 ms */
             k->connected = false;
@@ -442,6 +444,13 @@ static void perdita_tick(void *opaque)
             pd_impulso(s, port, true);
             ms = 1500;
             break;
+        case 5: {                                            /* secondo: un monitor sull'altra uscita per 200-900 ms */
+            int q = port == PORT_C ? PORT_D : PORT_C;
+            s->sink[q].connected = true;
+            pd_impulso(s, q, true);
+            ms = 200 + pd_caso(s, 700);
+            break;
+        }
         default:                                             /* spurio */
             pd_impulso(s, port, true);
             break;
@@ -474,6 +483,12 @@ static void perdita_tick(void *opaque)
         case 3:
             k->edid_muto = false;
             break;
+        case 5: {
+            int q = port == PORT_C ? PORT_D : PORT_C;
+            s->sink[q].connected = false;
+            pd_impulso(s, q, true);
+            break;
+        }
         }
         SAY("perdita %u: finita (%s)", s->perdita_n, pd_nomi[s->pd_cur]);
     }

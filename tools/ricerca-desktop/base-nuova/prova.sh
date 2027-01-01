@@ -174,6 +174,16 @@ suono)
   # F45b: il simulatore fa perdere il segnale all'uscita per un attimo (perdita=N), a caso; qui per 35 minuti si apre e chiude
   # Suono (barra laterale con vibrancy), ogni tanto Monitor, senza fermarsi se WindowServer cade: si contano le cadute e si
   # guarda se il display di CoreGraphics e il nodo IODisplayConnect restano gli stessi o si ricreano
+  if [ "$st" = perdita ] && [ -f $Q/inverti ]; then      # F45b/F45c: Accessibilità -> Inverti colori (il filtro 0x71 «display aware»)
+    u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+    /usr/bin/sudo -u "$u" /usr/bin/defaults write com.apple.universalaccess whiteOnBlack -bool true 2>&1 | p inverti
+    fermo 30 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); var r = [];
+      try { ObjC.bindFunction("CGDisplaySetInvertedPolarity", ["int", ["bool"]]); r.push("imposta " + $.CGDisplaySetInvertedPolarity(true)); } catch (e) { r.push("imposta: " + e); }
+      try { ObjC.bindFunction("CGDisplayUsesInvertedPolarity", ["bool", []]); r.push("ora " + $.CGDisplayUsesInvertedPolarity()); } catch (e) { r.push("lettura: " + e); }
+      r.join(", ")' 2>&1 | tail -2 | p inverti
+    /usr/bin/killall -u "$u" universalaccessd 2>/dev/null; sleep 5
+    echo "HMLBN ESITO inverti colori: $(/usr/bin/sudo -u "$u" /usr/bin/defaults read com.apple.universalaccess whiteOnBlack 2>&1 | head -1)"
+  fi
   if [ "$st" = perdita ]; then
     schermo() { # l'ID del display principale e quelli in linea, come l'utente (una riga)
       u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null); [ "$u" != root ] && [ -n "$n" ] || { command echo "nessuno"; return; }
