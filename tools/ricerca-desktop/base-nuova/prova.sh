@@ -168,8 +168,29 @@ suono)
   /bin/ls -la /private/var/db/diagnostics 2>&1 | head -12 | p registro; /usr/bin/du -sh /private/var/db/diagnostics /private/var/db/uuidtext 2>&1 | p registro
   fermo 30 /usr/bin/log config --status 2>&1 | head -5 | p registro
   /bin/launchctl print system/com.apple.logd 2>&1 | grep -E 'state|pid|last exit' | head -5 | p registro
-  # F41e: strade che ricreano il display di CA senza effetti visibili, ognuna seguita da Suono (vibrancy nella barra laterale)
+  # F45a: il colore dello schermo (profilo ICC, gamma, grigi, inversione, Night Shift, filtri e contrasto di Accessibilità,
+  # modo a 30 bit), un passo per volta, ognuno seguito da Suono e da una finestra con vibrancy e filtri colore sui livelli
   st=$(cat $Q/stress 2>/dev/null)
+  case " $st " in *" colore "*)
+    st=$(echo "$st" | sed 's/colore//; s/^ *//; s/ *$//')
+    col() { fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript $Q/colore.js "$@" 2>&1 | p "colore $1"; }
+    col stato; col modi
+    for x in "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" gamma "grigio 1" "grigio 0" "inverti 1" "inverti 0" "nightshift 1" "nightshift 0" \
+             "filtro 1" "filtro 16" "filtro 0" "contrasto 1" "contrasto 0" trenta "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" "grigio 1" "nightshift 1" \
+             "grigio 0" "nightshift 0" gamma; do riapri
+      u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+      [ "$u" != root ] && [ -n "$n" ] || { echo "HMLBN ESITO colore $x: nessuno alla scrivania"; break; }
+      c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); y=${x#profilo $Q/}
+      col $x
+      fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "x-apple.systempreferences:com.apple.Sound-Settings.extension" 2>&1 | p colore
+      sleep 8; col vibranza 20; sleep 3; /usr/bin/pkill -x 'System Settings'; sleep 4
+      if [ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ]; then echo "HMLBN ESITO colore $y: WindowServer caduto SI"; sleep 40
+      else echo "HMLBN ESITO colore $y: WindowServer caduto NO"; fi
+    done
+    col stato; /usr/sbin/system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Depth|Resolution' | sed 's/^ *//' | p colore
+    echo "HMLBN ESITO colore: rapporti di WindowServer $(ws_rapporti) (profilo del NUC e gamma restano per il resto della prova)" ;;
+  esac
+  # F41e: strade che ricreano il display di CA senza effetti visibili, ognuna seguita da Suono (vibrancy nella barra laterale)
   if [ -n "$st" ]; then
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do riapri
       u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
