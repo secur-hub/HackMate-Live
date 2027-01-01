@@ -446,8 +446,10 @@ static void perdita_tick(void *opaque)
             pd_impulso(s, port, true);
             break;
         }
-        SAY("perdita %u: %s sull'uscita %c a %" PRId64 " s, per %u ms", s->perdita_n, pd_nomi[s->pd_cur], 'A' + port,
-            ora / NANOSECONDS_PER_SECOND, ms);
+        SAY("perdita %u: %s sull'uscita %c a %" PRId64 " s, per %u ms (SDEIMR %08x SDEIER %08x SDEIIR %08x SHOTPLUG_CTL %08x "
+            "MASTER %08x: interruzione %s)", s->perdita_n, pd_nomi[s->pd_cur], 'A' + port, ora / NANOSECONDS_PER_SECOND, ms,
+            R(s, SDEIMR), R(s, SDEIER), R(s, SDEIIR), R(s, SHOTPLUG_CTL), R(s, MASTER_IRQ),
+            (R(s, SDEIIR) & sde_hpd_bit[port]) ? "consegnata" : "mascherata o spenta");
         if (ms) {
             s->pd_fase = 1;
             timer_mod(s->pd_timer, ora + (int64_t)ms * 1000000);

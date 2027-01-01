@@ -743,6 +743,8 @@ jobs:
             echo "== distacchi del monitor"; grep -ac 'hml-igd: hotplug' qemu-suono.log || true
             if [[ $PARTE = *-perdita* ]]; then      # F45b: le perdite del segnale e che cosa ha fatto il driver dopo ognuna
               echo "== perdite del segnale"; grep -a 'hml-igd: perdit' qemu-suono.log | cut -c1-260 | head -200
+              echo "== dentro macOS durante le perdite"; grep -a 'HMLBN perdita' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-230 | awk '!v[$0]++' | head -120
+              echo "== il driver dello schermo durante la prova (righe uguali contate)"; grep -a '\[IGFB\]' serial-suono.log | tr -d '\r' | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | cut -c1-200 | head -40
               echo "ESITO perdite del segnale: $(grep -ac 'hml-igd: perdita [0-9]*: [a-z]* sull' qemu-suono.log)" | tee -a prova.txt
               grep -a 'hml-igd: perdita [0-9]* (' qemu-suono.log | sed -E 's/.*\(([a-z]+)\): dopo, .* volte, ricominciato il link training ([0-9]+), cominciato a leggere l.EDID ([0-9]+)/\1 training \2 EDID \3/' | sort | uniq -c | sed 's/^ */ESITO driver dopo la perdita: /; s/\(ESITO driver dopo la perdita: \)\([0-9]*\) \(.*\)/\1\3 (\2 volte)/' | tee -a prova.txt || true
             fi
