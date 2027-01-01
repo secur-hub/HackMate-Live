@@ -1,0 +1,123 @@
+name: Prova aiuto a distanza (macOS)
+
+# Prova di tools/aiuto-remoto/Aiuto-a-distanza.command e entra.sh su macOS vero (arm64 e Intel):
+# installazione con --prova (niente domanda SI, avvio automatico scritto ma non caricato, ok dato con un file),
+# stato, sessione upterm vera su uptermd.upterm.dev, riga su un canale ntfy.sh di prova creato qui,
+# ingresso negato senza ok, ingresso con ok, togli.
+
+on:
+  push:
+    branches: [prova/f44-aiuto-remoto]
+    paths:
+      - tools/aiuto-remoto/Aiuto-a-distanza.command
+      - tools/aiuto-remoto/entra.sh
+      - .github/workflows/prova-aiuto-remoto.yml
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    strategy:
+      fail-fast: false
+      matrix:
+        macchina: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 25
+    env:
+      CASA_PC: ${{ runner.temp }}/casa-pc
+      CASA_AIUTO: ${{ runner.temp }}/casa-aiuto
+      HML_AIUTO_NO_PAUSA: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sintassi
+        run: |
+          uname -a
+          sw_vers
+          sh -n tools/aiuto-remoto/Aiuto-a-distanza.command
+          bash -n tools/aiuto-remoto/Aiuto-a-distanza.command
+          sh -n tools/aiuto-remoto/entra.sh
+          shasum -a 256 tools/aiuto-remoto/Aiuto-a-distanza.command tools/aiuto-remoto/entra.sh
+
+      - name: Installazione (--prova) e stato
+        run: |
+          mkdir -p "$CASA_PC" "$CASA_AIUTO"
+          HOME="$CASA_PC" bash tools/aiuto-remoto/Aiuto-a-distanza.command --prova
+          ls -la "$CASA_PC/.hackmate-aiuto"
+          plutil -lint "$CASA_PC/Library/LaunchAgents/org.hackmate.aiuto.plist"
+          plutil -p "$CASA_PC/Library/LaunchAgents/org.hackmate.aiuto.plist"
+          file "$CASA_PC/.hackmate-aiuto/upterm"
+          HOME="$CASA_PC" bash "$CASA_PC/.hackmate-aiuto/aiuto.sh" stato
+          grep -Eq '^hml-[0-9a-f]{24}$' "$CASA_PC/.hackmate-aiuto/canale"
+
+      - name: Sessione vera, riga nel canale, ingresso senza ok e con ok
+        run: |
+          set -x
+          P="$CASA_PC/.hackmate-aiuto"
+          C="$(cat "$P/canale")"
+          # La «finestra»: avvia.sh con un terminale finto.
+          (sleep 3000 | env HOME="$CASA_PC" SHELL=/bin/bash script -q "$RUNNER_TEMP/finestra.txt" bash "$P/avvia.sh" >/dev/null 2>&1) &
+          for i in $(seq 1 30); do
+            r="$(HOME="$CASA_AIUTO" sh tools/aiuto-remoto/entra.sh "$C" riga 2>/dev/null)" && break
+            sleep 3
+          done
+          echo "riga: $r"
+          case "$r" in ssh*wss://*@uptermd.upterm.dev:443*) ;; *) echo "riga mancante"; cat "$RUNNER_TEMP/finestra.txt"; exit 1 ;; esac
+          HOME="$CASA_PC" bash "$P/aiuto.sh" stato
+
+          cat > "$RUNNER_TEMP/entra.exp" <<'EXP'
+          set timeout 120
+          set p $env(P)
+          set risposta [lindex $argv 0]
+          spawn env HOME=$env(CASA_AIUTO) sh tools/aiuto-remoto/entra.sh $env(C)
+          expect {
+            "aspetta l'ok" {}
+            timeout { puts "NON VEDO L'ATTESA"; exit 2 }
+          }
+          # Prima dell'ok: quello che si scrive non deve fare niente.
+          send "touch $env(RUNNER_TEMP)/violazione\r"
+          for {set i 0} {$i < 60} {incr i} {
+            if {[file exists "$p/ok-richiesta"]} break
+            sleep 1
+          }
+          if {![file exists "$p/ok-richiesta"]} { puts "NESSUNA RICHIESTA DI OK"; exit 3 }
+          close [open "$p/ok-$risposta" w]
+          if {$risposta eq "no"} {
+            expect {
+              "Niente ok" {}
+              timeout { puts "NIENTE MESSAGGIO DI RIFIUTO"; exit 4 }
+            }
+            expect eof
+            exit 0
+          }
+          expect {
+            "Tu vedi tutto" {}
+            timeout { puts "NON SONO ENTRATO"; exit 5 }
+          }
+          sleep 2
+          send "echo DENTRO-\$((6*7)) > $env(RUNNER_TEMP)/dentro.txt\r"
+          sleep 3
+          send "exit\r"
+          expect eof
+          exit 0
+          EXP
+          export P C
+          expect "$RUNNER_TEMP/entra.exp" no
+          sleep 15
+          test ! -e "$RUNNER_TEMP/violazione"
+          expect "$RUNNER_TEMP/entra.exp" si
+          cat "$RUNNER_TEMP/dentro.txt"
+          grep -qx DENTRO-42 "$RUNNER_TEMP/dentro.txt"
+          test ! -e "$RUNNER_TEMP/violazione"
+
+      - name: Togli
+        if: always()
+        run: |
+          HOME="$CASA_PC" bash "$CASA_PC/.hackmate-aiuto/aiuto.sh" togli || true
+          test ! -e "$CASA_PC/.hackmate-aiuto"
+          test ! -e "$CASA_PC/Library/LaunchAgents/org.hackmate.aiuto.plist"
+          sleep 3
+          if pgrep -f "casa-pc/.hackmate-aiuto/aiuto.sh"; then echo "ancora acceso"; exit 1; fi
+          echo "--- finestra (senza righe di accesso)"
+          sed 's/[A-Za-z0-9]\{20\}@uptermd/XXXX@uptermd/g' "$RUNNER_TEMP/finestra.txt" | tr -d '\r' | tail -40 || true
