@@ -1,7 +1,6 @@
 # GTX 1660, Metal per i singoli programmi: la cartella «metal» per la chiavetta (NVClean/tools/metal di anathema-drivers 39f8921).
 #   nvk        il driver Vulkan per NVIDIA (Mesa), per macOS ma su Linux, senza SDK di Apple
 #   livello    il livello Metal sopra NVK, su un Mac Intel di GitHub con l'SDK di Xcode che c'è già sopra
-#   lavapipe   Vulkan disegnato dal processore (Mesa), SOLO per il simulatore: lì una scheda NVIDIA non c'è
 # Da Apple non scarica niente (Xcode è già su quella macchina) e da NVIDIA nemmeno: nessun firmware, nessuna copia di macOS. Negli
 # artifact ci sono solo programmi aperti costruiti qui (MIT, Apache), con le loro licenze. Ricavato da prova-metal-nvidia-a49.yml (A49).
 name: gtx1660-metal-livello
@@ -114,54 +113,3 @@ jobs:
           "$O/bin/mtldevs" | head -5; echo "mtldevs: $?"; exit 0
       - uses: actions/upload-artifact@v4
         with: { name: metal-gtx1660, path: /Users/runner/w/art, retention-days: 90, if-no-files-found: error }
-
-  lavapipe:
-    needs: nvk
-    runs-on: macos-15-intel
-    timeout-minutes: 120
-    steps:
-      - name: Attrezzi
-        run: |
-          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/mamba" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64; chmod +x "$RUNNER_TEMP/mamba"
-          E="$RUNNER_TEMP/attrezzi"; "$RUNNER_TEMP/mamba" create -y -q -r "$RUNNER_TEMP/mm" -p "$E" --override-channels -c conda-forge \
-            llvmdev=20 zstd-static meson ninja bison flex glslang pkg-config "python=3.12" mako pyyaml packaging setuptools
-          # nella libreria finita niente di conda: LLVM e zstd statici, il resto dal sistema
-          cd "$E/lib"; ls libLLVMCore.a libzstd.a; for l in libzstd libz libxml2 libc++ libiconv libLLVM; do rm -f "$l.dylib"; done; rm -rf "$E/include/c++"
-          echo "E=$E" >>"$GITHUB_ENV"
-      - name: Mesa, solo il Vulkan del processore
-        run: |
-          export PATH="$E/bin:$PATH" SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" CC=/usr/bin/clang CXX=/usr/bin/clang++
-          git init -q mesa; cd mesa; git fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$MESA" || git fetch -q --depth 1 https://github.com/chaotic-cx/mesa-mirror.git "$MESA"
-          git checkout -q FETCH_HEAD
-          # METAL-TU116.md di NVClean: macOS 27 rifiuta la memoria MAP_JIT con cui Mesa si chiede se può compilare, ma compilare si può.
-          # Solo per il simulatore: questo file non va mai su un disco vero
-          F=$(grep -rl 'os_probe_jit_allowed(void)' src/util --include=*.c | head -1); echo "$F"
-          python3 - "$F" <<'P'
-          import re, sys
-          s = open(sys.argv[1]).read(); t, n = re.subn(r"(os_probe_jit_allowed\(void\)\s*\{)", r"\1\n   return true;", s); assert n >= 1, n; open(sys.argv[1], "w").write(t)
-          P
-          printf '[binaries]\nllvm-config = "%s"\n' "$E/bin/llvm-config" >../n.ini
-          meson setup b --native-file ../n.ini -Dbuildtype=release -Dplatforms=macos -Dvulkan-drivers=swrast -Dgallium-drivers=llvmpipe -Dopengl=false \
-            -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled -Dshared-llvm=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dvideo-codecs= 2>&1 | tail -25
-          ninja -C b 2>&1 | tail -15; find b -name '*lvp*'
-      - if: failure()
-        run: tail -60 mesa/b/meson-logs/meson-log.txt
-      - name: Da sola si carica e vede un «GPU»
-        run: |
-          L=$(find mesa/b -name 'libvulkan_lvp.dylib' | head -1); mkdir -p art; cp "$L" art/; cp mesa/docs/license.rst art/lic-mesa.rst; otool -L art/libvulkan_lvp.dylib; ls -l art
-          ! otool -L art/libvulkan_lvp.dylib | tail -n +3 | grep -E '/usr/local|@rpath|/opt|attrezzi' || { echo "dipende da conda: nel simulatore non si caricherebbe"; exit 1; }
-          codesign -f -s - art/libvulkan_lvp.dylib
-          cat >v.c <<'C'
-          #include <dlfcn.h>
-          #include <stdio.h>
-          #include <stdint.h>
-          typedef void *(*gipa)(void *, const char *);
-          int main(int c, char **v) { void *h = dlopen(v[1], RTLD_NOW); if (!h) { puts(dlerror()); return 2; }
-            gipa g = (gipa)dlsym(h, "vk_icdGetInstanceProcAddr"); struct { int t; const void *p; uint32_t f; const void *a; uint32_t l; const void *ln; uint32_t e; const void *en; } i = { 1 };
-            void *in = 0; int r = ((int (*)(void *, void *, void **))g(0, "vkCreateInstance"))(&i, 0, &in); uint32_t n = 0;
-            if (!r) r = ((int (*)(void *, uint32_t *, void *))g(in, "vkEnumeratePhysicalDevices"))(in, &n, 0); printf("risultato %d, GPU %u\n", r, n); return n != 1; }
-          C
-          clang -o v v.c && ./v "$PWD/art/libvulkan_lvp.dylib"
-      - uses: actions/upload-artifact@v4
-        with: { name: lavapipe-solo-simulatore, path: art, retention-days: 90 }
