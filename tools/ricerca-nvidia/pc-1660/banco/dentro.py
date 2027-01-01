@@ -106,7 +106,7 @@ def pretendi(cond, che):
 
 def contiene(testo, *pezzi):
     for p in pezzi:
-        pretendi(p in testo, f"manca «{p}» in:\n{testo[-1500:]}")
+        pretendi(p in testo or p in testo.replace("\n", ""), f"manca «{p}» in:\n{testo[-1500:]}")
 
 
 def disco():

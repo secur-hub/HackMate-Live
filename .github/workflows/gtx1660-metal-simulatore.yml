@@ -26,6 +26,10 @@ on:
         description: "Prova gtx1660-metal-livello riuscita"
         type: string
         default: "53147328475"
+      lavapipe_da:
+        description: "Prova gtx1660-metal-lavapipe riuscita (il Vulkan del processore, solo per il simulatore)"
+        type: string
+        default: "53153129773"
   push:
     branches: [prova/gtx1660-metal]
     paths: [.github/workflows/gtx1660-metal-simulatore.yml]
@@ -67,12 +71,13 @@ jobs:
           COPIA_DA: ${{ inputs.copia_da }}
           COLLEZIONE: ${{ inputs.collezione_da }}
           LIVELLO: ${{ inputs.livello_da }}
+          LAVAPIPE: ${{ inputs.lavapipe_da }}
         run: |
           P=tools/ricerca-nvidia/pc-1660; bash $P/copia.sh "$COPIA_DA"
           gh run download "$COLLEZIONE" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-collezione-nvclean -D /work/coll
           7z x -y -p"$HML_CHIAVE" -o/work/nvidia /work/coll/collezione-nvclean.7z >/dev/null; rm -rf /work/coll
           gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n metal-gtx1660 -D /work/livello
-          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n lavapipe-solo-simulatore -D /work/lvp
+          gh run download "$LAVAPIPE" -R "$GITHUB_REPOSITORY" -n lavapipe-solo-simulatore -D /work/lvp
           (cd /work/livello/metal && sha256sum -c --quiet SHA256); mkdir -p /work/foglio; cp $P/comandi-metal/*.command /work/foglio/; sh $P/metal-lavapipe.sh /work/livello/metal /work/lvp/libvulkan_lvp.dylib /work/foglio/metal
       - name: Disco, con l'accesso automatico e il servizio della prova (solo qui)
         run: |

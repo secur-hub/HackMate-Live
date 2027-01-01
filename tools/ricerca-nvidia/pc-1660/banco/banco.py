@@ -146,6 +146,7 @@ def albero(img):
 def disco_mac(mac="mac", nome="mac.img"):
     apfs, img = W / "apfs.img", W / nome
     apfs.unlink(missing_ok=True)
+    img.unlink(missing_ok=True)
     print(sh("docker", "run", "--rm", "-v", f"{W}:/w", "banco-attrezzi", "/w/uscita/anathema-media", "apfs-mkfs", "/w/apfs.img",
              "--blocks", str(900 * MB // 4096), "--name", "M27", "--from-dir", f"/w/finti/{mac}").strip())
     sh("truncate", "-s", str(1104 * MB), img)
