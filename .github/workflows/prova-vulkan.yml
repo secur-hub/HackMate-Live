@@ -21,11 +21,13 @@ env:
   GH_TOKEN: "${{ github.token }}"
   MOTORE_DA: "53023330787"
   PRIMA_DA: "52749995713"      # il motore senza Vulkan, per confronto
+  APP_DA: "53135601665"       # «solo pacchetto»: l'app e i programmi già costruiti di quel giro
   APP_REV: 897830fa13ffbed8759a63b49c7ef0a109a48191      # prova/programmi-windows
   STEAM_REV: d183228139e441aac43041ac0860e2b43cf1789e                                    # prova/steam-app, solo le prove
 
 jobs:
   linux:
+    if: "!contains(github.event.head_commit.message, 'solo pacchetto')"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -80,24 +82,6 @@ jobs:
           bash app-sorgenti/tools/programmi-windows/costruisci.sh unito programmi/nostri/strumento.exe 1.0-vulkan uscita
       - uses: actions/upload-artifact@v4
         with: { name: programmi-windows-vulkan, path: uscita, retention-days: 30, compression-level: 0 }
-      - name: Il pacchetto «Prova Vulkan»
-        run: |
-          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1
-          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; cp motore/lib/libMoltenVK.dylib gcenx.dylib; bash unito/monta.sh motore
-          [ -f motore/lib/winbridge.dylib ] || { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" uscita/*.dmg; cp "$RUNNER_TEMP/dmg/Programmi Windows.app/Contents/Resources/motore/lib/winbridge.dylib" motore/lib/; }
-          bash tools/vulkan/pacco.sh motore programmi gcenx.dylib unito "Prova giochi HackMate"
-          mkdir -p "$HOME/Desktop"; HML_AUTO=1 bash "Prova giochi HackMate/Prova Vulkan.command"; cat "Prova giochi HackMate/Esito-prova-vulkan.txt"; grep -q '^FINE' "Prova giochi HackMate/Esito-prova-vulkan.txt"; ! grep -i "$(id -un)" "Prova giochi HackMate/Esito-prova-vulkan.txt"; rm "Prova giochi HackMate/Esito-prova-vulkan.txt"
-      - uses: actions/upload-artifact@v4
-        with: { name: Prova-Vulkan, path: "Prova giochi HackMate/", retention-days: 30, compression-level: 0 }
-      - name: Il gioco fotografato mentre si gioca
-        run: bash tools/vulkan/partita.sh motore programmi foto
-      - name: Le foto, cifrate
-        if: always()
-        run: |
-          [ -d foto ] || exit 0; tar cf foto.tar foto; mkdir -p registri; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 app-sorgenti/tools/programmi-windows/prove/foto-cifrate.pem; rm -rf foto foto.tar
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: registri-partita, path: registri, retention-days: 14, if-no-files-found: ignore }
 
   prove:
     needs: app
@@ -147,3 +131,32 @@ jobs:
           for d in prima nuovo mvk140; do WINEPREFIX="$PWD/m-$d/template" WINEDEBUG=-all m-$d/bin/wine regedit /S unito/office.reg; WINEPREFIX="$PWD/m-$d/template" m-$d/bin/wineserver -w; ls -d m-$d/lib/wine-wined3d; done
       - name: A turno per 70 minuti
         run: GRAFICA="$PWD/prove/opengl-processore.dylib" bash tools/vulkan/ripeti-confronto.sh 4200 prove/prove64.exe 21-sfumatura prima="$PWD/m-prima" nuovo="$PWD/m-nuovo" mvk140="$PWD/m-mvk140" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pacchetto:     # la cartella per il NUC e per il PC con HD 530, provata qui com'è, e vkQuake fotografato mentre si gioca con il motore del pacchetto
+    if: "contains(github.event.head_commit.message, 'solo pacchetto')"
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore, programmi e app già costruiti
+        run: |
+          bash tools/wine-unito/scarica.sh "$MOTORE_DA" wine-unito unito; (cd unito && shasum -a 256 -c SHA256.txt > /dev/null); bash tools/wine-unito/scarica.sh "$APP_DA" programmi-vulkan programmi; bash tools/wine-unito/scarica.sh "$APP_DA" programmi-windows-vulkan uscita
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; cp motore/lib/libMoltenVK.dylib gcenx.dylib; bash unito/monta.sh motore
+          [ -f motore/lib/winbridge.dylib ] || { hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" uscita/*.dmg; cp "$RUNNER_TEMP/dmg/Programmi Windows.app/Contents/Resources/motore/lib/winbridge.dylib" motore/lib/; }
+      - name: Il pacchetto
+        run: bash tools/vulkan/pacco.sh motore programmi gcenx.dylib unito "Prova giochi HackMate"
+      - name: Il pacchetto provato com'è
+        run: |
+          E="Prova giochi HackMate/Esito-prova-vulkan.txt"; mkdir -p "$HOME/Desktop"; HML_AUTO=1 bash "Prova giochi HackMate/Prova Vulkan.command"; cat "$E"; grep -q '^FINE' "$E"; ! grep -i "$(id -un)" "$E"; grep -q '^riuscite:.*cubo64-motore.*cubo32-motore.*gioco-motore' "$E"; rm "$E"
+      - uses: actions/upload-artifact@v4
+        with: { name: Prova-Vulkan, path: "Prova giochi HackMate/", retention-days: 30, compression-level: 0 }
+      - name: vkQuake fotografato mentre si gioca, con il motore del pacchetto
+        run: d=$(echo "$HOME"/HackMate-Giochi/vulkan-motore-*); bash tools/vulkan/partita.sh "$d/run" "$d" foto
+      - name: Le foto, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; curl -fsSL --retry 4 -o foto.pem "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$APP_REV/tools/programmi-windows/prove/foto-cifrate.pem"; tar cf foto.tar foto; mkdir -p registri; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 foto.pem; rm -rf foto foto.tar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-partita, path: registri, retention-days: 14, if-no-files-found: ignore }
