@@ -171,6 +171,8 @@ suono)
   # F45a: il colore dello schermo (profilo ICC, gamma, grigi, inversione, Night Shift, filtri e contrasto di Accessibilità,
   # modo a 30 bit), un passo per volta, ognuno seguito da Suono e da una finestra con vibrancy e filtri colore sui livelli
   st=$(cat $Q/stress 2>/dev/null)
+  # F45d: con -mac (kit da macOS con i riavvii) i passi di colore e di stress solo nell'ultima fase, con il kit applicato
+  if [ -f $Q/ripara-meteo-mac.sh ] && [ "$(cat $Q/fase-mac 2>/dev/null || echo 1)" -lt 4 ]; then st=; fi
   case " $st " in *" colore "*|*" da "*)
     # «da»: nessun cambio di colore, solo Suono e la finestra con i filtri (anche colorInvertDisplayAware), tre volte
     passi="profilo $Q/hml-matrice.icc|profilo $Q/hml-nuc.icc|gamma|grigio 1|grigio 0|inverti 1|inverti 0|nightshift 1|nightshift 0|filtro 1|filtro 16|filtro 0|contrasto 1|contrasto 0|trenta|profilo $Q/hml-matrice.icc|profilo $Q/hml-nuc.icc|grigio 1|nightshift 1|grigio 0|nightshift 0|smart 1|smart 0|classico 1|classico 0|profilo $Q/hml-matrice.icc|smart 1|smart 0|profilo $Q/hml-nuc.icc|inverti 1|inverti 0|gamma|smart 1"

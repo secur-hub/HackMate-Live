@@ -1,0 +1,53 @@
+#!/bin/sh
+# HackMate: ripara la grafica Intel con Metal, da dentro macOS. Due correzioni nell'adattatore Metal di HackMate:
+#   - Meteo (e le altre app con Metal) che si chiudono da sole;
+#   - lo schermo che si blocca e torna al login aprendo Impostazioni > Suono o Telegram (WindowServer che cade).
+# Metal resta acceso. Vale per macOS installato con la chiavetta 1.12, 1.13 o 1.14. Nel Terminale:
+#     sudo sh ripara-intel-mac.sh             applica le correzioni (poi si riavvia)
+#     sudo sh ripara-intel-mac.sh ripristina  rimette com'era
+#     sudo sh ripara-intel-mac.sh stato       dice che cosa c'è adesso
+# Cambia un solo file nostro, /usr/lib/HMLMetalAdattatore.dylib (l'adattatore Metal di HackMate). Quello di prima si
+# salva in /Users/Shared/HackMate (lo stesso posto del kit di Meteo). L'adattatore nuovo è in fondo a questo file
+# (base64), con la sua impronta qui sotto.
+set -u
+SHA=@SHA@
+METEO=@METEO@
+F=/usr/lib/HMLMetalAdattatore.dylib
+B=/Users/Shared/HackMate
+ok() { echo; echo "$*"; exit 0; }
+no() { echo; echo "NON FATTO: $*"; exit 1; }
+sha() { /usr/bin/shasum -a 256 "$1" 2>/dev/null | cut -c1-64; }
+[ "$(id -u)" = 0 ] || no "scrivi sudo prima del comando: sudo sh $0 $*"
+cosa=${1:-applica}
+case $cosa in applica|ripristina|stato) ;; *) no "uso: sudo sh $0 [ripristina|stato]" ;; esac
+echo "== Ripara grafica Intel: $cosa ($(/usr/bin/sw_vers -productVersion 2>/dev/null))"
+[ -f $F ] || no "in questo macOS non c'è l'adattatore Metal di HackMate (installato senza Metal?)."
+T=$(/usr/bin/mktemp -d /tmp/ripara-intel.XXXXXX) || no "non riesco a creare una cartella temporanea."; trap '/bin/rm -rf "$T"' EXIT
+/usr/bin/sed -n '/^__ADATTATORE__$/,$p' "$0" | /usr/bin/sed 1d | /usr/bin/base64 -D > "$T/nuovo" 2>/dev/null \
+	|| /usr/bin/sed -n '/^__ADATTATORE__$/,$p' "$0" | /usr/bin/sed 1d | /usr/bin/base64 -d > "$T/nuovo" 2>/dev/null
+[ "$(sha "$T/nuovo")" = "$SHA" ] || no "questo file è rovinato (impronta sbagliata): scaricalo di nuovo."
+adesso=$(sha $F)
+scrivi() { # scrivi FILE: /usr/lib si apre in scrittura (mount -uw /), il file si sostituisce in un colpo solo, si rilegge
+	/sbin/mount -uw / 2>/dev/null
+	/bin/cp "$1" /usr/lib/.HMLMetalAdattatore.nuovo 2>/dev/null || return 1
+	/usr/sbin/chown root:wheel /usr/lib/.HMLMetalAdattatore.nuovo; /bin/chmod 755 /usr/lib/.HMLMetalAdattatore.nuovo
+	/bin/mv -f /usr/lib/.HMLMetalAdattatore.nuovo $F || { /bin/rm -f /usr/lib/.HMLMetalAdattatore.nuovo; return 1; }
+	/bin/sync; [ "$(sha $F)" = "$(sha "$1")" ]
+}
+case $cosa in
+stato)
+	[ "$adesso" = "$SHA" ] && ok "Le correzioni ci sono (Meteo e Suono/Telegram)."
+	[ "$adesso" = "$METEO" ] && ok "C'è solo la correzione di Meteo (1.14 o kit di Meteo), non quella di Suono/Telegram."
+	ok "Le correzioni non ci sono." ;;
+applica)
+	[ "$adesso" = "$SHA" ] && ok "Fatto (c'era già): riavvia il Mac."
+	/bin/mkdir -p $B; [ -f $B/originale-HMLMetalAdattatore.dylib ] || /bin/cp $F $B/originale-HMLMetalAdattatore.dylib
+	scrivi "$T/nuovo" || no "macOS non lascia scrivere in /usr/lib ($(/usr/bin/csrutil status 2>/dev/null | head -1)). Usa il kit dalla chiavetta: ripara-intel.sh."
+	ok "Fatto: riavvia il Mac." ;;
+ripristina)
+	[ -f $B/originale-HMLMetalAdattatore.dylib ] || no "non c'è l'adattatore di prima in $B."
+	[ "$adesso" = "$(sha $B/originale-HMLMetalAdattatore.dylib)" ] && ok "Fatto (era già com'era prima)."
+	scrivi $B/originale-HMLMetalAdattatore.dylib || no "macOS non lascia scrivere in /usr/lib."
+	ok "Fatto: rimesso com'era prima. Riavvia macOS." ;;
+esac
+exit 0

@@ -44,6 +44,8 @@
 #            l'adattatore di questo ramo con il registro delle texture acceso anche in WindowServer; -ripiego anche il ripiego;
 #            -predefinito l'adattatore come nel ramo per la chiavetta (regole accese di base, nessun file, niente registro);
 #            -kit ripara-meteo.sh dalla «live» prima dell'avvio; -mac ripara-meteo-mac.sh dentro macOS, con tre riavvii;
+#            (F45d: -kit e -mac usano il kit-intel, ripara-intel*.sh, copiato nel disco con i nomi di prima; con -da i cambi
+#            di colore e la finestra col filtro solo dopo l'ultimo riavvio di -mac)
 #            -anteprime (dopo le altre) una cartella di immagini, PDF e video nel Finder e con qlmanage (F41f)
 #            F45d: -tex-predefinito-...-da con l'adattatore di questo ramo (anche «filtro»: WindowServer non cade col filtro 0x71);
 #            le righe «filtro:» dell'adattatore e i campioni della finestra con i filtri vanno in rapporto/filtro-windowserver.txt
@@ -518,12 +520,14 @@ jobs:
               sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
             fi
             if [[ $PARTE = *-kit* || $PARTE = *-mac* ]]; then      # il kit di Meteo com'è nel ramo: niente adattatore di ricerca, niente file
-              rm "$X/metal-texture" "$X/HMLMetalAdattatore.dylib"; sudo apt-get install -y -qq zip >/dev/null; sh tools/ricerca-igpu/kit-meteo/fai-kit.sh /work | tee -a /work/prova.txt
+              rm "$X/metal-texture" "$X/HMLMetalAdattatore.dylib"; sudo apt-get install -y -qq zip >/dev/null
+              # F45d: il kit della grafica Intel (Meteo e filtro), che prende il posto del kit di Meteo; nel disco con il nome di prima
+              sh tools/ricerca-igpu/kit-intel/fai-kit.sh /work | tee -a /work/prova.txt; cp /work/ripara-intel.sh /work/ripara-meteo.sh; cp /work/ripara-intel-mac.sh /work/ripara-meteo-mac.sh
             fi
             if [[ $PARTE = *-kit* ]]; then      # dalla live: ripara-meteo.sh lanciato come lo lancia la persona (root, nessuna variabile)
               m="kit di Meteo dalla live"; cp /work/ripara-meteo.sh /work/kit-ripara.sh
               for c in stato "" stato ripristina ""; do echo "== sh ripara-meteo.sh $c"; sudo sh /work/kit-ripara.sh $c 2>&1 | tail -8; done | tee /work/kit.txt
-              [ "$(grep -c '^Fatto' /work/kit.txt)" = 3 ] && echo "ESITO kit di Meteo dalla live: applica, ripristina, applica SI" | tee -a /work/prova.txt || { echo "::error::kit di Meteo"; exit 1; }
+              [ "$(grep -c '^Fatto' /work/kit.txt)" = 3 ] && echo "ESITO kit della grafica Intel dalla live: applica, ripristina, applica SI" | tee -a /work/prova.txt || { echo "::error::kit di Meteo"; exit 1; }
             fi
             if [[ $PARTE = *-mac* ]]; then      # da macOS: ripara-meteo-mac.sh nel disco, lo lancia texture.sh come root (come sudo), con i riavvii
               m="kit di Meteo da macOS"; cp /work/ripara-meteo-mac.sh "$X/"

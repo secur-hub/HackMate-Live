@@ -1,0 +1,11 @@
+Ripara grafica Intel (HackMate, Metal acceso) - vale per macOS installato con la chiavetta 1.12, 1.13 e 1.14
+Corregge: Meteo (e altre app con Metal) che si chiudono; lo schermo che si blocca e torna al login aprendo
+Impostazioni > Suono o Telegram. Contiene anche la correzione del kit di Meteo: non serve lanciare tutti e due.
+Da macOS (il modo più semplice):
+1. Copia ripara-intel-mac.sh nella cartella Download.
+2. Apri il Terminale e scrivi:   sudo sh ~/Downloads/ripara-intel-mac.sh   (poi la tua password)
+3. Alla scritta «Fatto: riavvia il Mac.», riavvia il Mac.
+Per vedere che cosa c'è:     sudo sh ~/Downloads/ripara-intel-mac.sh stato
+Per tornare come prima:      sudo sh ~/Downloads/ripara-intel-mac.sh ripristina
+Se dice «NON FATTO», dalla chiavetta: spegni macOS (Mela > Spegni), copia ripara-intel.sh su una chiavetta FAT,
+avvia la live di HackMate, F9, shell, e scrivi:  sh /media/*/ripara-intel.sh

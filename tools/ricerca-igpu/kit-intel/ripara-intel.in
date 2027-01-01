@@ -1,0 +1,82 @@
+#!/bin/sh
+# HackMate: ripara la grafica Intel con Metal (Meteo che si chiude; WindowServer che cade aprendo Suono o Telegram).
+# Riserva da usare se dentro macOS non si riesce (ripara-intel-mac.sh). Un solo file, da lanciare dalla shell della live
+# (F9 -> shell):
+#     sh ripara-intel.sh             applica le correzioni
+#     sh ripara-intel.sh ripristina  rimette com'era
+#     sh ripara-intel.sh stato       dice che cosa c'è adesso
+# Cambia nel disco di macOS un solo file nostro (/usr/lib/HMLMetalAdattatore.dylib, nel volume M27) con anathema-media
+# della chiavetta completa (1.12, 1.13 o 1.14). L'adattatore di prima si salva nella chiavetta (partizione HML-MACOS27).
+# L'adattatore nuovo è in fondo a questo file (base64), con la sua impronta qui sotto.
+set -u
+SHA=@SHA@
+METEO=@METEO@
+F=/usr/lib/HMLMetalAdattatore.dylib
+ok() { echo; echo "$*"; exit 0; }
+no() { echo; echo "NON FATTO: $*"; exit 1; }
+[ "$(id -u)" = 0 ] || no "lancialo dalla shell della live (F9), che è già root."
+cosa=${1:-applica}
+case $cosa in applica|ripristina|stato) ;; *) no "uso: sh $0 [ripristina|stato]" ;; esac
+echo "== Ripara grafica Intel: $cosa"
+P=$(blkid -L HML-MACOS27 2>/dev/null || findfs LABEL=HML-MACOS27 2>/dev/null || true)
+[ -n "$P" ] || no "non trovo la partizione HML-MACOS27: avvia la live dalla chiavetta completa con cui hai installato macOS."
+R=$(awk -v p="$P" '$1 == p {print $2; exit}' /proc/mounts)
+if [ -z "$R" ]; then R=/mnt/hml-ripara-intel; mkdir -p $R; mount -t ext4 "$P" $R || no "non riesco ad aprire la partizione HML-MACOS27."; fi
+A=$R/alpine
+[ -x $A/work/metal/anathema-media ] || no "nella chiavetta manca anathema-media (è una chiavetta completa con Metal?)."
+case $(head -n1 $A/work/m27/corredo/anathema 2>/dev/null | cut -c1-7) in
+	d7a1104) echo "chiavetta: HackMate 1.12" ;; 070cf06) echo "chiavetta: HackMate 1.13 o 1.14" ;; *) echo "chiavetta: versione non riconosciuta (provo lo stesso)" ;;
+esac
+grep -q " $A/dev " /proc/mounts || mount --rbind /dev $A/dev
+am() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chroot "$A" /work/metal/anathema-media apfs-edit "$@"; }
+T=$A/work/.ripara-intel; rm -rf "$T"; mkdir -p "$T"; trap 'rm -rf "$T"' EXIT
+# lo stesso posto del kit di Meteo: «ripristina» torna a prima di tutti e due
+B=$R/hackmate-meteo; mkdir -p "$B"
+sed -n '/^__ADATTATORE__$/,$p' "$0" | sed 1d | base64 -d > "$T/nuovo" 2>/dev/null
+[ "$(sha256sum < "$T/nuovo" | cut -c1-64)" = "$SHA" ] || no "questo file è rovinato (impronta sbagliata): scaricalo di nuovo."
+: > "$T/lista"; : > "$T/rotti"
+for d in $(lsblk -dnpo NAME,TYPE 2>/dev/null | awk '$2 == "disk" || $2 == "loop" {print $1}'); do
+	for n in 1 2 3 4 5 6; do
+		r=$(am "$d@p$n" 2>&1) || continue
+		echo "$r" | grep -q M27 || continue
+		if echo "$r" | grep -q 'not editable'; then echo "$d" >> "$T/rotti"; else echo "$d@p$n" >> "$T/lista"; fi
+	done
+done
+n=$(wc -l < "$T/lista" | tr -d ' ')
+if [ "$n" = 0 ]; then
+	[ -s "$T/rotti" ] && no "macOS c'è ($(tr '\n' ' ' < "$T/rotti")) ma non è stato spento bene: avvia macOS, poi Mela > Spegni (non Sospendi, non togliere la corrente), e rilancia."
+	no "non trovo nessun disco con macOS 27 installato da HackMate."
+fi
+if [ "$n" = 1 ]; then dove=$(cat "$T/lista")
+else
+	echo "Ho trovato macOS 27 su più dischi:"; i=0
+	while read -r x; do i=$((i + 1)); d=${x%@*}; echo "  $i) $d  $(lsblk -dno SIZE,MODEL "$d" 2>/dev/null | tr -s ' ')"; done < "$T/lista"
+	printf "Scrivi il numero del disco e premi Invio: "; read -r k < /dev/tty
+	dove=$(sed -n "${k}p" "$T/lista" 2>/dev/null); [ -n "$dove" ] || no "numero non valido."
+fi
+echo "disco di macOS: ${dove%@*}"
+am "$dove" --volume M27 get $F --out /work/.ripara-intel/adesso >/dev/null 2>&1 || no "in questo macOS non c'è l'adattatore Metal: era stato installato senza Metal."
+adesso=$(sha256sum < "$T/adesso" | cut -c1-64)
+scrivi() {
+	cp "$1" "$T/da-scrivere"
+	am "$dove" --volume M27 put $F --from /work/.ripara-intel/da-scrivere --mode 755 --owner 0:0 >/dev/null 2>&1 || return 1
+	am "$dove" --volume M27 get $F --out /work/.ripara-intel/riletto >/dev/null 2>&1 || return 1
+	[ "$(sha256sum < "$T/riletto" | cut -c1-64)" = "$(sha256sum < "$1" | cut -c1-64)" ]
+}
+case $cosa in
+stato)
+	[ "$adesso" = "$SHA" ] && ok "Le correzioni ci sono (Meteo e Suono/Telegram)."
+	[ "$adesso" = "$METEO" ] && ok "C'è solo la correzione di Meteo (1.14 o kit di Meteo), non quella di Suono/Telegram."
+	ok "Le correzioni non ci sono." ;;
+applica)
+	[ "$adesso" = "$SHA" ] && ok "Fatto (c'era già): riavvia macOS."
+	[ -f "$B/originale.dylib" ] || cp "$T/adesso" "$B/originale.dylib"
+	scrivi "$T/nuovo" || no "la scrittura non è riuscita. Rilancia lo stesso comando; se non va: sh $0 ripristina"
+	ok "Fatto: riavvia macOS." ;;
+ripristina)
+	[ -f "$B/originale.dylib" ] || no "non c'è l'adattatore di prima salvato su questa chiavetta."
+	[ "$adesso" = "$(sha256sum < "$B/originale.dylib" | cut -c1-64)" ] && ok "Fatto (era già com'era prima)."
+	scrivi "$B/originale.dylib" || no "la scrittura non è riuscita."
+	ok "Fatto: rimesso com'era prima. Riavvia macOS." ;;
+esac
+exit 0
