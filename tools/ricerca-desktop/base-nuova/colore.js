@@ -168,7 +168,7 @@ function vibranza(secondi) {
   var v = $.NSVisualEffectView.alloc.initWithFrame($.NSMakeRect(0, 0, 720, 480));
   v.material = 7; v.blendingMode = 0; v.state = 1;  // HUD, dietro la finestra, sempre attiva
   w.contentView = v;
-  var tipi = ['colorMatrix', 'vibrantColorMatrix', 'colorSaturate', 'colorMonochrome', 'colorInvert', 'colorHueRotate', 'gaussianBlur', 'vibrantDark', 'vibrantLight'];
+  var tipi = ['colorInvertDisplayAware', 'colorMatrix', 'vibrantColorMatrix', 'colorSaturate', 'colorMonochrome', 'colorInvert', 'colorHueRotate', 'gaussianBlur', 'vibrantDark', 'vibrantLight'];
   var fatti = [];
   tipi.forEach(function (t, i) {
     var s = $.NSView.alloc.initWithFrame($.NSMakeRect(20 + (i % 3) * 230, 20 + Math.floor(i / 3) * 150, 210, 130));

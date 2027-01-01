@@ -7,7 +7,9 @@
   costante:N          dove l'immagine confronta o scrive la costante N (cmp/mov/test), con funzione e chiamate vicine
   atomi:N:NOME,...    la tabella dei nomi degli atomi di Core Animation (trovata dai NOMI), e i nomi intorno all'indice N
   testi:P1,P2,...     le stringhe dell'immagine che contengono una delle parole (senza distinguere maiuscole)
-  riferimenti:TESTO   chi usa una stringa, un selettore o una CFString uguale a TESTO (funzioni f_OFFSET)
+  riferimenti:TESTO   chi usa una stringa, un selettore o una CFString uguale a TESTO (funzioni f_OFFSET); ~TESTO: che contiene
+                      TESTO; riferimenti+:... scrive anche le istruzioni della prima funzione trovata (al massimo 500)
+  atomi3:N/N/..:NOME,..  la tabella degli atomi di CA come offset (16 o 32 bit) nel blocco di nomi attaccati che contiene i NOMI
   nomi:N/N/..:NOME,.. i blocchi di nomi attaccati (stringhe separate da zero, come la tabella degli atomi di CA) che
                       contengono i NOMI: indice di ciascun nome e il nome all'indice N (contando da 0)
   salti:TABELLA:QUANTI:PRIMO  una tabella di salti (int32 relativi alla tabella): per ogni valore da PRIMO, dove salta
@@ -521,8 +523,11 @@ def main(argv):
                 atomi(cache, sim, img, int(n, 16), nomi.split(","))
             elif o.startswith("testi:"):
                 testi(cache, img, o.split(":", 1)[1].split(","))
-            elif o.startswith("riferimenti:"):
-                riferimenti(cache, sim, md, img, o.split(":", 1)[1])
+            elif o.startswith("riferimenti:") or o.startswith("riferimenti+:"):
+                riferimenti(cache, sim, md, img, o.split(":", 1)[1], mostra=o.startswith("riferimenti+"))
+            elif o.startswith("atomi3:"):
+                _, ns, nomi = o.split(":", 2)
+                atomi3(cache, img, [int(x, 16) for x in ns.split("/") if x], nomi.split(","))
             elif o.startswith("nomi:"):
                 _, ns, nomi = o.split(":", 2)
                 blocchi_nomi(cache, img, [int(x, 16) for x in ns.split("/") if x], nomi.split(","))
@@ -874,9 +879,13 @@ def testi(cache, img, parole):
         print("  " + t[:160].decode(errors="replace"))
 
 
-def riferimenti(cache, sim, md, img, testo):
+def riferimenti(cache, sim, md, img, testo, mostra=False):
     text = next(s for s in img.segments if s.name == "__TEXT")
-    bers = {a for a, t in testo_di(img) if t == testo.encode()}
+    if testo.startswith("~"):
+        testo = testo[1:]
+        bers = {a for a, t in testo_di(img) if testo.encode() in t}
+    else:
+        bers = {a for a, t in testo_di(img) if t == testo.encode()}
     punt = puntatori(cache, img)
     for a in list(bers):
         for p in punt.get(a, []):
@@ -906,7 +915,17 @@ def riferimenti(cache, sim, md, img, testo):
                 n += 1
                 if n <= 40:
                     print(f"  f_{f0 - text.vmaddr:x} (+{a - f0}) {m} {o}")
+                if n == 1 and mostra:
+                    prima = (f0, f1)
     print(f"  ({n} usi)")
+    if mostra and n:
+        f0, f1 = prima
+        print(f"  -- istruzioni di f_{f0 - text.vmaddr:x}:")
+        for k, ins in enumerate(md.disasm(cache.read(f0, f1 - f0), f0)):
+            if k >= 500:
+                print("   (troncato)")
+                break
+            print(riga(cache, sim, md, ins, f0))
 
 
 def blocchi_nomi(cache, img, indici, nomi):
@@ -950,6 +969,75 @@ def blocchi_nomi(cache, img, indici, nomi):
                 at = dati.find(chiave, at + 1)
     if not visti:
         print("  nessun blocco trovato")
+
+
+def atomi3(cache, img, indici, nomi):
+    """Il blocco di nomi attaccati (come blocchi_nomi), poi un vettore di offset a 16 o 32 bit che puntano agli inizi dei nomi."""
+    text = next(s for s in img.segments if s.name == "__TEXT")
+    print(f"\n==== atomi di CA come offset in un blocco di nomi; indici {', '.join(hex(i) for i in indici)}")
+    for sez in img.sections():
+        if sez.segment != "__TEXT" or sez.name == "__text" or sez.size > 64 << 20:
+            continue
+        dati = cache.read(sez.addr, sez.size)
+        at = dati.find(b"\0" + nomi[0].encode() + b"\0")
+        if at < 0:
+            continue
+        def buono(x):
+            return 0 < len(x) < 80 and all(32 < c < 127 for c in x)
+        ini = at + 1
+        while True:
+            j = dati.rfind(b"\0", 0, ini - 1)
+            if j < 0 or not buono(dati[j + 1:ini - 1]):
+                break
+            ini = j + 1
+        inizi, k = {}, ini
+        while True:
+            j = dati.find(b"\0", k)
+            if j < 0 or not buono(dati[k:j]):
+                break
+            inizi[k - ini] = dati[k:j].decode()
+            k = j + 1
+        if len(inizi) < 100:
+            continue
+        blocco = sez.addr + ini
+        print(f"  blocco in {sez.name} a {blocco - text.vmaddr:#x}, {len(inizi)} nomi")
+        # anche con un piccolo spostamento (il primo offset può non essere 0: blocco preceduto da un nome vuoto)
+        for cerca in img.sections():
+            if cerca.size > 64 << 20 or cerca.name == "__text" or cerca.segment == "__LINKEDIT":
+                continue
+            try:
+                d2 = cache.read(cerca.addr, cerca.size)
+            except Exception:  # noqa: BLE001
+                continue
+            for largo, fmt in ((2, "<H"), (4, "<I")):
+                for sp in (0, -1, 1):
+                    n = len(d2) // largo
+                    vals = struct.unpack(f"<{n}{fmt[1]}", d2[:n * largo])
+                    corsa, inizio = 0, None
+                    for i, v in enumerate(vals):
+                        if (v + sp) in inizi:
+                            if corsa == 0:
+                                inizio = i
+                            corsa += 1
+                            if corsa >= 300:
+                                break
+                        else:
+                            corsa = 0
+                    if corsa < 300:
+                        continue
+                    fine = inizio
+                    while fine < len(vals) and (vals[fine] + sp) in inizi:
+                        fine += 1
+                    tab = [inizi[vals[i] + sp] for i in range(inizio, fine)]
+                    print(f"  tabella in {cerca.segment},{cerca.name} a {cerca.addr + inizio * largo - text.vmaddr:#x}: {len(tab)} voci da {largo} byte (spostamento {sp}); prime {', '.join(tab[:4])}")
+                    for q in nomi:
+                        if q in tab:
+                            print(f"     «{q}» = {tab.index(q):#x} (o {tab.index(q) + 1:#x} contando da 1)")
+                    for i in indici:
+                        r = [f"{tab[i - dd]}" + (" (da 1)" if dd else "") for dd in (0, 1) if 0 <= i - dd < len(tab)]
+                        print(f"     indice {i:#x}: " + " | ".join(r))
+        return
+    print("  blocco non trovato")
 
 
 def salti(cache, sim, img, tabella, quanti, primo):

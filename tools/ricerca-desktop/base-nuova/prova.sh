@@ -175,6 +175,10 @@ suono)
     st=$(echo "$st" | sed 's/colore//; s/^ *//; s/ *$//')
     col() { fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript $Q/colore.js "$@" 2>&1 | p "colore $1"; }
     col stato; col modi
+    # la profondità scelta da CoreDisplay (force8BPC, ioModeDepth) e l'eventuale preferenza CGSDefaultDepth
+    fermo 120 /usr/bin/log show --last boot --style compact --predicate 'eventMessage CONTAINS "force8BPC" OR eventMessage CONTAINS "ioModeDepth" OR eventMessage CONTAINS "isSKL"' 2>&1 \
+      | cut -c25- | sed -E 's/0x[0-9a-f]{9,}/N/g' | awk '!v[$0]++' | head -24 | p colore-registro
+    /usr/bin/defaults read /Library/Preferences/com.apple.windowserver 2>&1 | grep -iE 'depth|bpc' | head -5 | p colore-registro
     for x in "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" gamma "grigio 1" "grigio 0" "inverti 1" "inverti 0" "nightshift 1" "nightshift 0" \
              "filtro 1" "filtro 16" "filtro 0" "contrasto 1" "contrasto 0" trenta "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" "grigio 1" "nightshift 1" \
              "grigio 0" "nightshift 0" gamma; do riapri
