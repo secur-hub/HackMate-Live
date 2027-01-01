@@ -2,7 +2,7 @@ name: prova-programmi-altre
 
 # L'app già costruita dal giro APP_DA con altri programmi: il cubo Vulkan a 64 e 32 bit (tools/vulkan) e Steam fino alla pagina di accesso.
 # Di Steam, scaricato da Valve dentro la corsa, non esce niente: solo esiti, diario dell'app e foto cifrate. Nessun account.
-# Nel messaggio del commit: «[altre]» per queste due, «[sfumatura]» per 21-sfumatura a turno con il motore MOTORE_DA e con quello di prima.
+# Nel messaggio del commit: «[altre]» per queste due, «[sfumatura]» per 21-sfumatura a turno con il motore MOTORE_DA e con quello di prima. Gli esiti restano nel riepilogo della corsa.
 on:
   push:
     branches: [prova/programmi-windows-2]

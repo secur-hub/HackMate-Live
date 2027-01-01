@@ -1,5 +1,6 @@
 name: prova-avvio-pronto
 
+# Su prova/programmi-windows-2 si confrontano l'app pubblicata con la 1.14 e quella del giro APP_DOPO.
 # F40b: quanto ci mette un programma di Windows ad aprirsi con l'app di prima e con quella nuova (Wine tenuto pronto,
 # preparazione all'apertura dell'app, ambienti nuovi copiati da un modello). Stesso Mac, stesso ambiente, stessi programmi.
 # Programmi: Prova Programma (nostro), 7-Zip, Notepad++, LibreOffice, scaricati dal sito ufficiale con l'impronta fissata in
