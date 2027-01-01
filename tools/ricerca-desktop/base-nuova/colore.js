@@ -123,9 +123,11 @@ function stato() {
 
 function nightshift(acceso) {
   if (!carica('/System/Library/PrivateFrameworks/CoreBrightness.framework')) return;
-  var c = $.CBBlueLightClient.alloc.init;
+  var K = $.NSClassFromString($('CBBlueLightClient'));
+  if (!K || K.isNil()) { console.log('CBBlueLightClient non trovato'); return; }
+  var c = K.alloc.init;
   if (!c || c.isNil()) { console.log('CBBlueLightClient non creato'); return; }
-  console.log('Night Shift supportato: ' + prova('supportato', function () { return $.CBBlueLightClient.supportsBlueLightReduction; }));
+  console.log('Night Shift supportato: ' + prova('supportato', function () { return K.supportsBlueLightReduction; }));
   prova('forza', function () { return c.setStrengthCommit(1.0, true); });
   var r = prova('acceso', function () { return c.setEnabled(acceso); });
   console.log('Night Shift ' + (acceso ? 'acceso' : 'spento') + ': ' + r);
