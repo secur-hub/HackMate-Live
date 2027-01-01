@@ -25,6 +25,8 @@ La chiavetta già consegnata (run `53015941838`, ramo `prova/gtx1660`) ha solo l
 
 - `gtx1660-metal-livello.yml` lo costruisce: NVK su Linux, il resto su un Mac Intel di GitHub con lo Xcode che ha già sopra. Niente da
   Apple, niente da NVIDIA, niente AGREE: sono file aperti (MIT, Apache).
+  Run `53151202131`, 1 ora: 86.600 KiB nella parte HML-PROVA (2 GiB, con 550 MB di pacchetto NVIDIA), 23,2 MB in macOS. Sul Mac di GitHub,
+  senza scheda NVIDIA, le tre librerie si caricano e NVK dice «0 schede» senza cadere.
 - `gtx1660-metal-lavapipe.yml` costruisce il Vulkan del processore, **solo per il simulatore**: su un disco vero non va mai.
 - Lo mette in macOS chi è al PC: `PROVA-METAL.command` sulla chiavetta lancia `i` (con `METAL_FOR=26C62`: da solo accetta soltanto
   26C5056a), poi `m state gate` e `m`.

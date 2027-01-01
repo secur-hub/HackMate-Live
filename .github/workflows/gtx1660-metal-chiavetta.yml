@@ -20,7 +20,7 @@ on:
       livello_da:
         description: "Prova gtx1660-metal-livello riuscita"
         type: string
-        default: "53147328475"
+        default: "53151202131"
   push:
     branches: [prova/gtx1660-metal]
     paths: [.github/workflows/gtx1660-metal-chiavetta.yml]

@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: prova-gtx1660-linux
@@ -37,6 +38,30 @@ env:
   ANA_METAL: 29f6075083112d06bd0f26b8421f3523b81fbfcf     # da qui «i» e «m» di NVClean, come in gtx1660-metal-livello.yml
 
 jobs:
+  # il livello Metal costruito davvero: intero, accettato dalla live e da «i», e quanto occupa in HML-PROVA (2 GiB) con il pacchetto NVIDIA
+  metal-vero:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env: { LIVELLO: "53151202131", LAVAPIPE: "53156594029", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          P=$PWD/tools/ricerca-nvidia/pc-1660; T=$RUNNER_TEMP; sudo apt-get install -y -q mtools dosfstools >/dev/null
+          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n metal-gtx1660 -D "$T/l"; gh run download "$LAVAPIPE" -R "$GITHUB_REPOSITORY" -n lavapipe-solo-simulatore -D "$T/v"
+          sh "$P/metal-lavapipe.sh" "$T/l/metal" "$T/v/libvulkan_lvp.dylib" "$T/metal-sim"; mkdir -p "$T/s"; mv "$T/metal-sim" "$T/s/metal"
+          for d in "$T/l" "$T/s"; do
+            (cd "$d/metal" && sha256sum -c --quiet SHA256)
+            python3 -c 'import sys, pathlib; sys.path.insert(0, "rootfs-overlay/usr/local/lib/hackmate-live"); import nvidia_metal as m; print("da installare in macOS:", m.controlla_cartella(pathlib.Path(sys.argv[1])), "byte")' "$d"
+            rm -rf "$T/mac"; mkdir -p "$T/mac"/{System/Library/Extensions,Library,private/var/db,usr/local/share}
+            for che in installa togli; do
+              docker run --rm -v "$T/mac/System:/System" -v "$T/mac/Library:/Library" -v "$T/mac/private:/private" -v "$T/mac/usr/local/share:/usr/local/share" \
+                -v "$d/metal:/Volumes/HML-PROVA/metal:ro" -v "$P/banco:/b:ro" ubuntu:24.04 bash /b/metal-finto.sh $che
+            done
+          done
+          truncate -s 2G "$T/p.img"; mkfs.vfat -F 32 "$T/p.img" >/dev/null; truncate -s 550M "$T/pacchetto.run"
+          a=$(mdir -i "$T/p.img" :: | tail -1); mcopy -s -i "$T/p.img" "$T/l/metal" "$T/pacchetto.run" "$P"/comandi-metal/*.command ::; echo "libero prima: $a"; echo "libero dopo: $(mdir -i "$T/p.img" :: | tail -1)"
+          du -sk "$T/l/metal" "$T/l/metal"/* | sort -n | tail -6
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -48,7 +73,7 @@ jobs:
       - run: pip install -q "textual>=8,<9"
       - name: Script di shell
         run: |
-          for f in rootfs-overlay/usr/local/bin/hml-session rootfs-overlay/usr/local/bin/hml-prova-nvidia tools/ricerca-nvidia/pc-1660/*.sh tools/ricerca-nvidia/pc-1660/banco/*.sh; do
+          for f in rootfs-overlay/usr/local/bin/hml-session rootfs-overlay/usr/local/bin/hml-prova-nvidia tools/ricerca-nvidia/pc-1660/*.sh tools/ricerca-nvidia/pc-1660/banco/*.sh tools/ricerca-nvidia/pc-1660/comandi-metal/*.command; do
             case $(head -1 "$f") in *bash) bash -n "$f" ;; *) sh -n "$f" ;; esac
           done
       - name: Prova NVIDIA e guida

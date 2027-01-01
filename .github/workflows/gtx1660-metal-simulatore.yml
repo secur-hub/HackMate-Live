@@ -25,7 +25,7 @@ on:
       livello_da:
         description: "Prova gtx1660-metal-livello riuscita"
         type: string
-        default: "53147328475"
+        default: "53151202131"
       lavapipe_da:
         description: "Prova gtx1660-metal-lavapipe riuscita (il Vulkan del processore, solo per il simulatore)"
         type: string
