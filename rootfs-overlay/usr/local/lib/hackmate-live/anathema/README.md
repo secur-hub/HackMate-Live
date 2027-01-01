@@ -129,6 +129,10 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   la lista). Il passo 70 di quella versione non fa una chiavetta senza `trustcache.bin` (o con `M27_TRUST_CACHE=0`):
   la copia personale «risultato» ora la contiene, e `importa` la rimette a posto. In `070cf06/` (installer-v0.1.5): la 03,
   uguale, e la 05 (Wi-Fi con gli spazi) rifatta sul sottomodulo; la 06 (Realtek 1.0.1) è già nel loro codice.
+  In `070cf06/` e in `d7a1104/` anche la 08 (`08-aot-optional-a14.patch`, uguale nelle due): il problema A14 di m27aot
+  (un Optional di un Optional vuoto, 1 per arm64 e 2 per il runtime Swift x86_64), per cui WeatherIntents cade sempre e
+  Meteo cade nella ricerca delle città (SIGSEGV a 0xfffffffffffffff9); è la richiesta #536 di Anathema, non ancora unita.
+  Cambia solo il runtime di m27aot, che è dentro ogni programma tradotto: vale per una copia di macOS fatta di nuovo.
   In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
