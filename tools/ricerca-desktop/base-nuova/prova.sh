@@ -171,6 +171,36 @@ suono)
   /bin/launchctl print system/com.apple.logd 2>&1 | grep -E 'state|pid|last exit' | head -5 | p registro
   # F41e: strade che ricreano il display di CA senza effetti visibili, ognuna seguita da Suono (vibrancy nella barra laterale)
   st=$(cat $Q/stress 2>/dev/null)
+  # F45b: il simulatore fa perdere il segnale all'uscita per un attimo (perdita=N), a caso; qui per 35 minuti si apre e chiude
+  # Suono (barra laterale con vibrancy), ogni tanto Monitor, senza fermarsi se WindowServer cade: si contano le cadute e si
+  # guarda se il display di CoreGraphics e il nodo IODisplayConnect restano gli stessi o si ricreano
+  if [ "$st" = perdita ]; then
+    schermo() { # l'ID del display principale e quelli in linea, come l'utente (una riga)
+      u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null); [ "$u" != root ] && [ -n "$n" ] || { command echo "nessuno"; return; }
+      fermo 20 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.bindFunction("CGMainDisplayID", ["unsigned int", []]); ObjC.bindFunction("CGDisplayIsOnline", ["int", ["unsigned int"]]); ObjC.bindFunction("CGDisplayPixelsWide", ["unsigned long", ["unsigned int"]]); var d = $.CGMainDisplayID(); "cg " + d + " online " + $.CGDisplayIsOnline(d) + " largo " + $.CGDisplayPixelsWide(d)' 2>&1 | tail -1; }
+    nodi() { /usr/sbin/ioreg -w0 -r -c IODisplayConnect -d 1 2>/dev/null | grep -o 'id 0x[0-9a-f]*' | tr '\n' ' '; }
+    t0=$(dall); fine=$((t0 + 2100)); i=0; cadute=0; w=$(/usr/bin/pgrep -x WindowServer); c0=$(ws_rapporti)
+    s0=$(schermo); n0=$(nodi); cambi_s=0; cambi_n=0; echo "HMLBN perdita inizio a $t0 s: $s0; IODisplayConnect $n0"
+    while [ "$(dall)" -lt $fine ]; do riapri; i=$((i + 1))
+      u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+      if [ "$u" != root ] && [ -n "$n" ]; then
+        case $((i % 4)) in 0) x=Displays ;; *) x=Sound ;; esac
+        fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "x-apple.systempreferences:com.apple.$x-Settings.extension" 2>&1 | p perdita
+        sleep $((8 + $(od -An -N1 -tu1 /dev/urandom | tr -d ' ') % 25)); /usr/bin/pkill -x 'System Settings'; sleep $((2 + i % 5))
+      else sleep 20; fi
+      w1=$(/usr/bin/pgrep -x WindowServer); c1=$(ws_rapporti)
+      if [ "$w1" != "$w" ] || [ "$c1" -gt "$c0" ]; then cadute=$((cadute + 1)); echo "HMLBN perdita giro $i a $(dall) s: WindowServer CADUTO (rapporti $c1)"; w=$w1; c0=$c1; sleep 30; fi
+      s1=$(schermo); n1=$(nodi)
+      [ "$s1" = "$s0" ] || { cambi_s=$((cambi_s + 1)); echo "HMLBN perdita giro $i a $(dall) s: display da «$s0» a «$s1»"; s0=$s1; }
+      [ "$n1" = "$n0" ] || { cambi_n=$((cambi_n + 1)); echo "HMLBN perdita giro $i a $(dall) s: IODisplayConnect da «$n0» a «$n1»"; n0=$n1; }
+    done
+    echo "HMLBN ESITO perdita: $i giri in $(($(dall) - t0)) s, WindowServer caduto $cadute volte, rapporti di WindowServer $(ws_rapporti), display di CG cambiato $cambi_s volte, IODisplayConnect cambiato $cambi_n volte"
+    fermo 120 /usr/bin/log show --last 40m --style compact --predicate '(process == "WindowServer" OR sender == "CoreDisplay" OR sender == "SkyLight") AND (eventMessage CONTAINS[c] "display" OR eventMessage CONTAINS[c] "hotplug" OR eventMessage CONTAINS[c] "reconfig")' 2>/dev/null \
+      | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40 | p perdita-registro
+    fermo 120 /usr/bin/log show --last 40m --style compact --predicate 'sender == "AppleIntelCFLGraphicsFramebuffer" OR sender == "AppleIntelSKLGraphicsFramebuffer" OR sender == "IOGraphicsFamily"' 2>/dev/null \
+      | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40 | p perdita-kernel
+    st=
+  fi
   if [ -n "$st" ]; then
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do riapri
       u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)

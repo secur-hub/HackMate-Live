@@ -91,8 +91,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-hotplug|-dormi|-modo][-xVARIANTI A53][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture", "nucfb") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-hotplug|-dormi|-modo)?(-x[a-z0-9.]+)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-hotplug|-dormi|-modo|-perdita[-TIPO]][-xVARIANTI A53][-vecchio]
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture", "nucfb") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-hotplug|-dormi|-modo|-perdita(-corto|-sink|-lungo|-edid|-spurio)?)?(-x[a-z0-9.]+)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -495,7 +495,7 @@ jobs:
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
           p="Displays Wallpaper ScreenSaver Sound"; [[ $PARTE != *-hotplug* ]] || p="$p Sound Wallpaper Sound Displays Sound Sound Sound Sound"      # -hotplug: una ventina di minuti col monitor che si stacca
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
-          case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac | sudo tee "$H/stress" >/dev/null
+          case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *-perdita*) echo perdita ;; *) echo ;; esac | sudo tee "$H/stress" >/dev/null
           sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
@@ -580,11 +580,12 @@ jobs:
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [[ $PARTE = metal* || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* || $PARTE = metal-4 ]] || smp=1; [[ $PARTE != attesa-lunga-2* ]] || smp=2; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom")
             elif [[ $PARTE = suono-skl* ]]; then      # F41 -skl: HD 530, HDMI diretta sull'uscita C, HDA della serie 100 con codec HDMI e ALC892
-              igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,audio=on,romfile=/work/hml-gop.rom"
+              local r=; [[ ! $PARTE =~ -perdita(-(corto|sink|lungo|edid|spurio))? ]] || r=,perdita=60,perdita-inizio=420,perdita-modo=${BASH_REMATCH[2]:-misto}      # F45b
+              igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C$r,audio=on,romfile=/work/hml-gop.rom"
                 -audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-a170,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0
                 -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892)
             elif [[ $PARTE = suono* ]]; then      # F41: UHD 620 3EA9 con la VBT del NUC8, HDMI via LSPCON (uscita B) o DisplayPort (C); HDA del NUC8 con ALC233 e codec HDMI
-              local mo=B r=; [[ $PARTE != *-dp* ]] || mo=C; [[ $PARTE != *-1600* ]] || r=,xres=1600,yres=900; [[ $PARTE != *-30bit* ]] || r=$r,edid-bpc=10; [[ $PARTE != *-hotplug* ]] || r=$r,hotplug=45,hotplug-inizio=420      # -1600: monitor finto 1600x900 come il 20M35 del NUC vero
+              local mo=B r=; [[ $PARTE != *-dp* ]] || mo=C; [[ $PARTE != *-1600* ]] || r=,xres=1600,yres=900; [[ $PARTE != *-30bit* ]] || r=$r,edid-bpc=10; [[ $PARTE != *-hotplug* ]] || r=$r,hotplug=45,hotplug-inizio=420; [[ ! $PARTE =~ -perdita(-(corto|sink|lungo|edid|spurio))? ]] || r=$r,perdita=60,perdita-inizio=420,perdita-modo=${BASH_REMATCH[2]:-misto}      # -1600: monitor finto 1600x900 come il 20M35 del NUC vero
               igd=(-device "hml-igd,id=igd,addr=02.0,modello=cfl-gt2,vbt=/work/vbt/vbt-nuc8.bin,lspcon=ls,monitor=$mo$r,audio=on,romfile=/work/hml-gop.rom"
                 -audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-9dc8-nuc8,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0
                 -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc233,muto-coef10=on)
@@ -735,10 +736,16 @@ jobs:
                 if grep -aq 'HMLBN RIACCENDIMI' serial-suono.log && ! grep -aq 'HMLBN CHIUSO' serial-suono.log; then mv serial-suono.log serial-suono-$i.log; continue; fi
                 [ $r = 0 ] || male=1; break; done
               cat serial-suono-*.log serial-suono.log > serial-tutto.log 2>/dev/null; mv serial-tutto.log serial-suono.log; rm -f serial-suono-*.log
+            elif [[ $PARTE = *-perdita* ]]; then avvia suono 130 4 || male=1      # F45b: 35 minuti di perdite in più
             else avvia suono 90 4 || male=1; fi
             echo "== il simulatore: schermo e audio"; grep -aE 'pronta|IMMAGINE|NESSUN SEGNALE|LSPCON|hml-igd: audio|hml-hda' qemu-suono.log | awk '!s[$0]++' | cut -c1-260 | head -80 || true
             ls -l hdmi.wav realtek.wav 2>/dev/null || true
             echo "== distacchi del monitor"; grep -ac 'hml-igd: hotplug' qemu-suono.log || true
+            if [[ $PARTE = *-perdita* ]]; then      # F45b: le perdite del segnale e che cosa ha fatto il driver dopo ognuna
+              echo "== perdite del segnale"; grep -a 'hml-igd: perdit' qemu-suono.log | cut -c1-260 | head -200
+              echo "ESITO perdite del segnale: $(grep -ac 'hml-igd: perdita [0-9]*: [a-z]* sull' qemu-suono.log)" | tee -a prova.txt
+              grep -a 'hml-igd: perdita [0-9]* (' qemu-suono.log | sed -E 's/.*\(([a-z]+)\): dopo, .* volte, ricominciato il link training ([0-9]+), cominciato a leggere l.EDID ([0-9]+)/\1 training \2 EDID \3/' | sort | uniq -c | sed 's/^ */ESITO driver dopo la perdita: /; s/\(ESITO driver dopo la perdita: \)\([0-9]*\) \(.*\)/\1\3 (\2 volte)/' | tee -a prova.txt || true
+            fi
             echo "== formati dello schermo scelti dal driver (PLANE_CTL, 2 = XRGB 2101010, 4 = XRGB 8888)"; grep -ao 'EDID: [^(]*\|formato [0-9]*' qemu-suono.log | sort | uniq -c | head || true
             am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null 2>&1 || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
@@ -824,6 +831,7 @@ jobs:
           sudo rm -rf /work/kdk
           python3 -m venv /tmp/v && /tmp/v/bin/pip install -q capstone
           /tmp/v/bin/python -I $GITHUB_WORKSPACE/tools/ricerca-igpu/a53/fb-nuc.py analizza /work/fb.bin /work/xkc.bin 2>&1 | c++filt -_ | tee /work/rapporto/fb-nuc.txt
+          python3 -I $GITHUB_WORKSPACE/tools/ricerca-igpu/f45b/hpd-driver.py /work/fb.bin 2>&1 | c++filt -_ | tee /work/rapporto/hpd-driver.txt || true      # F45b
           sudo rm -f /work/fb.bin /work/xkc.bin
       - name: "A53: AGDC, AGDP, schermo acceso/spento e convertitore nel registro del kernel (solo testo)"
         if: ${{ always() && startsWith(matrix.parte, 'suono') }}

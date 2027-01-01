@@ -185,6 +185,10 @@ typedef struct Sink {
     uint8_t lspcon_ptr;
     uint8_t edid_seg;
     uint8_t edid_ptr;
+    bool edid_muto;          /* F45b, perdita=N: l'EDID per un attimo non risponde (monitor sempre attaccato) */
+    uint32_t train_n;        /* F45b: quante volte il driver ha ricominciato il link training (TRAINING_PATTERN_SET = 1) */
+    uint32_t stato_n;        /* F45b: quante letture DPCD dello stato del collegamento (0x200-0x205) */
+    uint32_t edid_n;         /* F45b: quante volte il driver ha cominciato a leggere l'EDID */
 } Sink;
 
 #define NENGINES 5                     /* rcs, bcs, vcs, vcs2, vecs */
@@ -259,6 +263,12 @@ struct HmlIgd {
     QEMUTimer *gt_timer;
     QEMUTimer *hp_timer;       /* F41, hotplug=N: il monitor si stacca per 5 s ogni N s */
     uint32_t hotplug_s, hotplug_inizio, hotplug_n;
+    QEMUTimer *pd_timer;       /* F45b, perdita=N: l'LSPCON perde il segnale per un attimo, il monitor resta attaccato */
+    uint32_t perdita_s, perdita_inizio, perdita_seme, perdita_n;
+    char *perdita_modo;
+    int pd_fase, pd_cur;       /* 0 = in attesa della prossima, 1 = perdita in corso; tipo della perdita in corso */
+    uint64_t pd_rng;
+    uint32_t pd_train0, pd_stato0, pd_edid0;
     uint32_t gt_resets;
     /* audio dello schermo (audio=on): il buffer ELD di ogni transcoder e la sua posizione, chi ascolta i cambi */
     bool audio;
@@ -357,6 +367,119 @@ static void hotplug_tick(void *opaque)
               (int64_t)(k->connected ? s->hotplug_s : 5) * NANOSECONDS_PER_SECOND);
 }
 
+/* F45b, perdita=N (spento di base): l'uscita perde il segnale per un attimo SENZA che il monitor si stacchi, come un LSPCON
+ * vero che riaddestra il collegamento. Da perdita-inizio secondi dall'accensione, a intervalli casuali tra N/2 e 3N/2 secondi
+ * (seme perdita-seme: sempre la stessa sequenza), una perdita di uno di questi tipi (perdita-modo):
+ *   corto  impulso HPD corto (IRQ_HPD, stato «short» in SHOTPLUG_CTL) e stato del collegamento DPCD 0x202-0x204 non allineato:
+ *          il driver deve rifare il link training; se non lo fa entro 1 s lo stato torna buono da solo
+ *   sink   IRQ_HPD con SINK_COUNT 0 (il monitor HDMI a valle «sparisce» per 1-2 s, DOWNSTREAM_PORT_STATUS_CHANGED) e EDID
+ *          che non risponde, poi un altro IRQ_HPD con SINK_COUNT 1: quello che fa l'LSPCON quando l'HDMI perde l'aggancio
+ *   lungo  HPD basso per 100-600 ms (impulso lungo), poi di nuovo alto: il monitor sembra staccato e riattaccato
+ *   edid   interruzione di hotplug «lunga» spuria con il monitor sempre presente e l'EDID che non risponde per 1,5 s
+ *   spurio interruzione di hotplug «lunga» spuria con il monitor sempre presente, EDID buono
+ *   misto  ogni volta uno a caso dei cinque
+ * Con perdita=N i bit di stato di SHOTPLUG_CTL si cancellano scrivendo 1, come sul chip vero. Senza l'opzione nulla cambia.
+ * Su un'uscita HDMI senza convertitore (modello=skl) corto e sink restano solo impulsi corti: non c'è il canale AUX. */
+static const char *const pd_nomi[] = { "corto", "sink", "lungo", "edid", "spurio" };
+static uint32_t pd_caso(HmlIgd *s, uint32_t n)
+{
+    s->pd_rng ^= s->pd_rng << 13; s->pd_rng ^= s->pd_rng >> 7; s->pd_rng ^= s->pd_rng << 17;
+    return n ? (uint32_t)(s->pd_rng % n) : 0;
+}
+
+static void pd_impulso(HmlIgd *s, int port, bool lungo)
+{
+    static const uint32_t bit_lungo[NPORTS] = { 0, 2u << 0, 2u << 8, 2u << 16, 0 };
+    static const uint32_t bit_corto[NPORTS] = { 0, 1u << 0, 1u << 8, 1u << 16, 0 };
+    W(s, SHOTPLUG_CTL, R(s, SHOTPLUG_CTL) | (lungo ? bit_lungo[port] : bit_corto[port]));
+    raise_sde(s, sde_hpd_bit[port]);
+}
+
+static void perdita_tick(void *opaque)
+{
+    HmlIgd *s = opaque;
+    int port = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : (s->kbl ? PORT_A : PORT_B);
+    if (port < PORT_B || port > PORT_D) {
+        return;
+    }
+    Sink *k = &s->sink[port];
+    int64_t ora = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint32_t ms = 0;
+    if (s->pd_fase == 0) {                                  /* comincia una perdita */
+        if (s->perdita_n) {
+            SAY("perdita %u (%s): dopo, il driver ha letto lo stato del collegamento %u volte, ricominciato il link training %u, "
+                "cominciato a leggere l'EDID %u", s->perdita_n, pd_nomi[s->pd_cur], k->stato_n - s->pd_stato0,
+                k->train_n - s->pd_train0, k->edid_n - s->pd_edid0);
+        }
+        const char *m = s->perdita_modo ? s->perdita_modo : "misto";
+        int t = -1;
+        for (int i = 0; i < 5; i++) {
+            if (!strcmp(m, pd_nomi[i])) {
+                t = i;
+            }
+        }
+        s->pd_cur = t >= 0 ? t : (int)pd_caso(s, 5);
+        s->perdita_n++;
+        s->pd_stato0 = k->stato_n; s->pd_train0 = k->train_n; s->pd_edid0 = k->edid_n;
+        switch (s->pd_cur) {
+        case 0:                                              /* corto: collegamento non più allineato */
+            k->dpcd[0x202] = 0x11; k->dpcd[0x203] = 0x11; k->dpcd[0x204] = 0x80; k->trained = false;
+            pd_impulso(s, port, false);
+            ms = 1000;
+            break;
+        case 1:                                              /* sink: il monitor a valle sparisce per 1-2 s */
+            k->dpcd[0x200] = 0x00; k->dpcd[0x204] |= 0x40; k->edid_muto = true;
+            pd_impulso(s, port, false);
+            ms = 1000 + pd_caso(s, 1000);
+            break;
+        case 2:                                              /* lungo: HPD basso 100-600 ms */
+            k->connected = false;
+            pd_impulso(s, port, true);
+            ms = 100 + pd_caso(s, 500);
+            break;
+        case 3:                                              /* edid: hotplug spurio e EDID muto */
+            k->edid_muto = true;
+            pd_impulso(s, port, true);
+            ms = 1500;
+            break;
+        default:                                             /* spurio */
+            pd_impulso(s, port, true);
+            break;
+        }
+        SAY("perdita %u: %s sull'uscita %c a %" PRId64 " s, per %u ms", s->perdita_n, pd_nomi[s->pd_cur], 'A' + port,
+            ora / NANOSECONDS_PER_SECOND, ms);
+        if (ms) {
+            s->pd_fase = 1;
+            timer_mod(s->pd_timer, ora + (int64_t)ms * 1000000);
+            return;
+        }
+    } else {                                                 /* finisce la perdita */
+        switch (s->pd_cur) {
+        case 0:
+            if (k->train_n == s->pd_train0) {
+                k->dpcd[0x202] = 0x77; k->dpcd[0x203] = 0x77; k->dpcd[0x204] = 0x01; k->trained = true;
+                SAY("perdita %u: il driver non ha rifatto il link training in 1 s, il collegamento torna buono da solo", s->perdita_n);
+            }
+            break;
+        case 1:
+            k->dpcd[0x200] = 0x01; k->dpcd[0x204] |= 0x40; k->edid_muto = false;
+            pd_impulso(s, port, false);
+            break;
+        case 2:
+            k->connected = true;
+            pd_impulso(s, port, true);
+            break;
+        case 3:
+            k->edid_muto = false;
+            break;
+        }
+        SAY("perdita %u: finita (%s)", s->perdita_n, pd_nomi[s->pd_cur]);
+    }
+    s->pd_fase = 0;
+    ms = s->perdita_s * 500 + pd_caso(s, s->perdita_s * 1000 + 1);
+    timer_mod(s->pd_timer, ora + (int64_t)ms * 1000000);
+}
+
 /* --- il convertitore LSPCON e il monitor ------------------------------------------------------------- */
 static void lspcon_init(Sink *k, int mode, uint32_t vendor)
 {
@@ -407,13 +530,16 @@ static bool i2c_present(Sink *k, uint8_t addr)
         return k->lspcon;
     }
     if (addr == I2C_EDID || addr == I2C_SEGMENT) {
-        return k->connected;
+        return k->connected && !k->edid_muto;
     }
     return false;
 }
 
 static void i2c_start(Sink *k, uint8_t addr)
 {
+    if (addr == I2C_EDID) {
+        k->edid_n++;
+    }
     k->i2c_addr = addr;
     k->i2c_ptr_set = false;
 }
@@ -480,6 +606,7 @@ static void dpcd_write(Sink *k, unsigned addr, uint8_t v)
     if (addr == 0x102) {                         /* TRAINING_PATTERN_SET, come GVT-g */
         switch (v & 3) {
         case 1:
+            k->train_n++;
             k->dpcd[0x202] |= 0x11; k->dpcd[0x203] |= 0x11;
             break;
         case 2: case 3:
@@ -519,6 +646,9 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
         if (!native_aux_ok(k)) {
             timeout = true;
         } else if (cmd == 0x9) {
+            if (addr <= 0x205 && addr + len > 0x200) {
+                k->stato_n++;
+            }
             rx[0] = 0x00;
             for (int i = 0; i < len && i < 16; i++) {
                 rx[1 + i] = addr + i < sizeof(k->dpcd) ? k->dpcd[addr + i] : 0;
@@ -1226,6 +1356,10 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         update_irq(s);
         return;
     case SHOTPLUG_CTL:
+        if (s->perdita_s) {                    /* F45b: come il chip vero, i bit di stato (short/long) si cancellano scrivendo 1 */
+            W(s, off, (val & 0x00FC00FC) | (R(s, off) & ~val & 0x00030303));
+            return;
+        }
         W(s, off, val & 0x00FF00FF);           /* abilitazioni; i bit di stato si cancellano scrivendo 1 */
         return;
     case GMBUS1:
@@ -2869,6 +3003,13 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->vblank = timer_new_ns(QEMU_CLOCK_VIRTUAL, vblank_tick, s);
     s->gt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt_tick, s);
     s->hp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, hotplug_tick, s);
+    s->pd_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, perdita_tick, s);
+    if (s->perdita_s) {
+        s->pd_rng = 0x9E3779B97F4A7C15ull ^ ((uint64_t)s->perdita_seme * 0x2545F4914F6CDD1Dull);
+        timer_mod(s->pd_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)s->perdita_inizio * NANOSECONDS_PER_SECOND);
+        SAY("perdite del segnale (prova): da %u s, in media ogni %u s, tipo %s, seme %u", s->perdita_inizio, s->perdita_s,
+            s->perdita_modo ? s->perdita_modo : "misto", s->perdita_seme);
+    }
     if (s->hotplug_s) {
         timer_mod(s->hp_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)s->hotplug_inizio * NANOSECONDS_PER_SECOND);
     }
@@ -2900,6 +3041,7 @@ static void hml_igd_exit(PCIDevice *dev)
     timer_free(s->vblank);
     timer_free(s->gt_timer);
     timer_free(s->hp_timer);
+    timer_free(s->pd_timer);
     msi_uninit(dev);
     g_free(s->regs);
     g_free(s->gtt);
@@ -2924,7 +3066,11 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
     DEFINE_PROP_UINT32("edid-bpc", HmlIgd, edid_bpc, 0),
     DEFINE_PROP_UINT32("hotplug", HmlIgd, hotplug_s, 0),                /* F41: secondi tra un distacco e l'altro; 0 = mai */
-    DEFINE_PROP_UINT32("hotplug-inizio", HmlIgd, hotplug_inizio, 300),              /* F41: 6, 8, 10, 12 bit per colore nell'EDID; 0 = quella di QEMU */
+    DEFINE_PROP_UINT32("hotplug-inizio", HmlIgd, hotplug_inizio, 300),
+    DEFINE_PROP_UINT32("perdita", HmlIgd, perdita_s, 0),                /* F45b: secondi in media tra una perdita del segnale e l'altra; 0 = mai */
+    DEFINE_PROP_UINT32("perdita-inizio", HmlIgd, perdita_inizio, 420),
+    DEFINE_PROP_UINT32("perdita-seme", HmlIgd, perdita_seme, 1),
+    DEFINE_PROP_STRING("perdita-modo", HmlIgd, perdita_modo),            /* corto, sink, lungo, edid, spurio, misto */              /* F41: 6, 8, 10, 12 bit per colore nell'EDID; 0 = quella di QEMU */
     DEFINE_PROP_BOOL("audio", HmlIgd, audio, false),                   /* registri audio e codec HDMI (hml-hda.c) */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
