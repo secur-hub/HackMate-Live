@@ -1,15 +1,19 @@
 #!/bin/sh
-# HackMate: ripara Meteo (e il suo widget, WeatherIntents) su un macOS 27 già installato, senza reinstallare.
+# HackMate: ripara Meteo (e il suo widget, WeatherIntents) e la grafica Intel con Metal su un macOS 27 già installato
+# (1.12, 1.13 o 1.14), senza reinstallare. Fa due cose, tutte e due prese da questa chiavetta:
+#  1. A14: i programmi di Weather.app tradotti di nuovo (vedi sotto);
+#  2. l'adattatore Metal della chiavetta (/usr/lib/HMLMetalAdattatore.dylib: Meteo F41d, filtro e allineamento F45d, come
+#     il kit della grafica Intel), se quel macOS è stato installato con Metal.
 # Meteo e WeatherIntents cadono a 0xfffffffffffffff9 per il problema A14 del traduttore m27aot di Anathema: il runtime
 # del traduttore è dentro ogni programma tradotto, quindi servono i programmi di Meteo tradotti di nuovo. Questa chiavetta
 # li ha già, nella sua copia di macOS fatta con la correzione (patches/070cf06/08-aot-optional-a14.patch): qui si copiano
 # nel disco installato i programmi di Weather.app e si aggiungono i loro codici alla lista di fiducia del caricatore
 # (\anathema\xkc.bin nella partizione EFI), senza toccare niente altro (documenti, impostazioni, utenti restano).
 # Dalla shell della live della chiavetta completa nuova (F9 -> shell), che è già root:
-#     ripara-meteo              applica
+#     ripara-meteo              applica tutte e due
 #     ripara-meteo stato        dice che cosa c'è adesso
 #     ripara-meteo ripristina   rimette i programmi di prima e il caricatore di prima
-# Quello che c'era prima si salva nella chiavetta (partizione HML-MACOS27, cartella hackmate-meteo/a14-<volume>).
+# Quello che c'era prima (programmi, caricatore, adattatore) si salva nella chiavetta (partizione HML-MACOS27, cartella hackmate-meteo/a14-<volume>).
 # Variabile per le prove: HML_RIPARA_DISCO=/dev/xxx@pN (il volume di macOS, se ce n'è più d'uno; altrimenti si chiede).
 set -u
 ok() { echo; echo "$*"; exit 0; }
@@ -116,19 +120,36 @@ metti_xkc() {  # metti_xkc FILE: nella EFI, riletto
 	dentro env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$efi" ::/anathema/xkc.bin $t/xkc-riletto >/dev/null 2>&1 && cmp -s "$T/xkc-riletto" "$1"
 }
 n=$(quanti_nuovi); tot=$(echo "$PROGRAMMI" | wc -l | tr -d ' ')
+# l'adattatore Metal: quello della chiavetta (pezzi Metal della chiavetta completa) e quello nel disco, se c'è
+AD=/usr/lib/HMLMetalAdattatore.dylib; ADN=$A/work/metal/radice$AD; ad=
+if am "$dove" --volume M27 get $AD --out $t/ad-adesso >/dev/null 2>&1; then
+	[ -s "$ADN" ] || no "nella chiavetta manca l'adattatore Metal ($ADN)."
+	ad=$(sha256sum < "$T/ad-adesso" | cut -c1-64); adn=$(sha256sum < "$ADN" | cut -c1-64)
+	echo "adattatore Metal: nel disco $(echo "$ad" | cut -c1-16), della chiavetta $(echo "$adn" | cut -c1-16)"
+else echo "adattatore Metal: non c'è (macOS installato senza Metal): si correggono solo i programmi di Meteo"; fi
+ad_ok() { [ -z "$ad" ] || [ "$ad" = "$adn" ]; }
+metti_ad() {  # metti_ad FILE: nel disco, riletto
+	cp "$1" "$T/ad-da-scrivere"
+	am "$dove" --volume M27 put $AD --from $t/ad-da-scrivere --mode 755 --owner 0:0 >/dev/null 2>&1 || return 1
+	am "$dove" --volume M27 get $AD --out $t/ad-riletto >/dev/null 2>&1 && cmp -s "$T/ad-riletto" "$1"
+}
+ad_testo() { if [ -z "$ad" ]; then echo "adattatore Metal: non c'è"; elif ad_ok; then echo "adattatore Metal: quello della chiavetta"; else echo "adattatore Metal: un altro"; fi; }
 lista_ok() { python3 -I "$QUI/trustcache.py" contiene "$T/xkc.bin" $M/trustcache.bin >/dev/null 2>&1; }
 case $cosa in
 stato)
+	echo "$(ad_testo)"
 	if [ "$n" = "$tot" ] && lista_ok; then ok "La correzione di Meteo c'è ($n programmi su $tot, lista di fiducia aggiornata)."; fi
 	[ "$n" = 0 ] && ok "La correzione di Meteo non c'è (0 programmi su $tot)."
 	ok "La correzione di Meteo c'è solo in parte ($n programmi su $tot; lista di fiducia $(lista_ok && echo aggiornata || echo vecchia)): rilancia ripara-meteo." ;;
 applica)
-	[ "$n" = "$tot" ] && lista_ok && ok "Fatto (c'era già): riavvia macOS."
+	[ "$n" = "$tot" ] && lista_ok && ad_ok && ok "Fatto (c'era già): riavvia macOS."
 	# quello di prima, una volta sola: i programmi e il caricatore
 	if [ ! -f "$B/xkc.bin" ]; then
 		i=0; echo "$PROGRAMMI" | while read -r f; do i=$((i + 1)); cp "$T/adesso/$i" "$B/$i.nuovo" && mv "$B/$i.nuovo" "$B/$i"; done
-		cp "$T/xkc.bin" "$B/xkc.nuovo" && mv "$B/xkc.nuovo" "$B/xkc.bin" || no "non riesco a salvare quello di prima nella chiavetta."
+		{ [ -z "$ad" ] || { cp "$T/ad-adesso" "$B/ad.nuovo" && mv "$B/ad.nuovo" "$B/adattatore.dylib"; }; } &&
+			cp "$T/xkc.bin" "$B/xkc.nuovo" && mv "$B/xkc.nuovo" "$B/xkc.bin" || no "non riesco a salvare quello di prima nella chiavetta."
 	fi
+	ad_ok || metti_ad "$ADN" || no "la scrittura dell'adattatore Metal non è riuscita. Rilancia lo stesso comando; se non va: ripara-meteo ripristina"
 	# prima la lista di fiducia (vale anche per i programmi di prima), poi i programmi
 	if ! lista_ok; then
 		python3 -I "$QUI/trustcache.py" unisci "$T/xkc.bin" $M/trustcache.bin "$T/lista-nuova" || no "la lista di fiducia nuova non si fa."
@@ -140,11 +161,12 @@ applica)
 		cp "$T/xkc-nuovo" "$T/xkc.bin"
 	fi
 	scrivi "$T/nuovo" || no "la scrittura dei programmi non è riuscita. Rilancia lo stesso comando; se non va: ripara-meteo ripristina"
-	ok "Fatto: $tot programmi di Meteo corretti e lista di fiducia aggiornata. Riavvia macOS." ;;
+	ok "Fatto: $tot programmi di Meteo corretti, lista di fiducia aggiornata, $(ad_testo). Riavvia macOS." ;;
 ripristina)
 	[ -f "$B/xkc.bin" ] || no "non c'è niente di prima salvato su questa chiavetta per questo disco."
 	if ! uguali "$B"; then scrivi "$B" || no "la scrittura dei programmi non è riuscita."; fi
 	cmp -s "$T/xkc.bin" "$B/xkc.bin" || metti_xkc "$B/xkc.bin" || no "la scrittura del caricatore non è riuscita."
+	[ -z "$ad" ] || [ ! -f "$B/adattatore.dylib" ] || cmp -s "$T/ad-adesso" "$B/adattatore.dylib" || metti_ad "$B/adattatore.dylib" || no "la scrittura dell'adattatore Metal non è riuscita."
 	ok "Fatto: rimesso com'era prima. Riavvia macOS." ;;
 esac
 exit 0
