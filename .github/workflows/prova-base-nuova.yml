@@ -407,8 +407,13 @@ jobs:
           fi
           echo "A=$A" >> "$GITHUB_ENV"
           # gli script della live: quella di oggi, o quella che ha scritto il disco vecchio
+          # F45f: nelle parti suono (non -vecchio) gli script della live sono quelli del commit che ha fatto la chiavetta (chiavetta_da):
+          # l'impronta delle correzioni del corredo deve essere la sua, se no la fase intel rifà i caricatori senza rete
+          LS=; if [[ $PARTE = suono* && $LIVE_USATA = oggi && -n "$CHIAVETTA" ]]; then LS=$(GH_TOKEN=${{ github.token }} gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CHIAVETTA" --jq .head_sha); echo "ESITO live della chiavetta $CHIAVETTA: $LS" | tee -a /work/prova.txt; fi
           if [ "$LIVE_USATA" = vecchia ]; then
             git fetch -q --depth 1 origin "$LIVE_VECCHIA"; mkdir -p /work/live; git archive "$LIVE_VECCHIA" rootfs-overlay scripts tools/ricerca-igpu | tar -x -C /work/live
+          elif [ -n "$LS" ]; then
+            git fetch -q --depth 1 origin "$LS"; mkdir -p /work/live; git archive "$LS" rootfs-overlay scripts tools/ricerca-igpu | tar -x -C /work/live
           else ln -s "$PWD" /work/live; fi
           sudo mkdir -p "$A/hml"; sudo cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
           sed -n '/^I="\$T/,/^log "Compilo la libreria/p' /work/live/scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
