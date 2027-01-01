@@ -684,7 +684,7 @@ jobs:
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
             for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\|colore\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
-            echo "== F45a: colore dello schermo"; grep -a 'HMLBN colore' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true
+            echo "== F45a: colore dello schermo"; grep -a 'HMLBN \(colore\|virtual-display\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true
             echo "== dispositivo Metal, schermi e registro unificato"; grep -a 'HMLBN \(metal-caps\|schermi\|registro\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-220 | head -90
             echo "== WindowServer: rapporti d'arresto (testo)"; grep -a 'HMLBN \(rapporto\|ws-arresto\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-260 | head -200
             [ -z "${male:-}" ] ;;

@@ -1,6 +1,6 @@
 // HackMate (F45a): il colore dello schermo principale, un passo per volta, per vedere se WindowServer cade nel filtro colore.
 //   osascript -l JavaScript colore.js PASSO [ARGOMENTO]
-// Passi: stato, modi, trenta (un modo a 30 bit della stessa risoluzione, se c'è), profilo FILE.icc, profilo-via,
+// Passi: stato, modi, smart 1|0 e classico 1|0 (Accessibilità -> Inverti colori), trenta (un modo a 30 bit della stessa risoluzione, se c'è), profilo FILE.icc, profilo-via,
 // gamma, gamma-via, grigio 1|0, inverti 1|0, nightshift 1|0, filtro N|0 (filtri colore di Accessibilità), contrasto 1|0,
 // vibranza SECONDI (una finestra con vibrancy e filtri colore di Core Animation sui livelli).
 // Scrive solo testo. Si lancia come l'utente della scrivania.
@@ -160,6 +160,22 @@ function contrasto(acceso) {
   console.log('aumenta contrasto ' + (acceso ? 'acceso' : 'spento') + ': ' + (fatto ? 'chiesto' : 'nessuna funzione trovata'));
 }
 
+function inverti_ua(acceso, classico) {
+  // Accessibilità -> Inverti colori: «classico» (tutto invertito) o «smart» (immagini e video esclusi, cioè con il filtro
+  // colorInvertDisplayAware sui loro livelli). La preferenza classicInvert sceglie tra i due.
+  var d1 = $.NSUserDefaults.alloc.initWithSuiteName($('com.apple.universalaccess'));
+  prova('classicInvert', function () { d1.setBoolForKey(classico, $('classicInvert')); d1.synchronize; });
+  var fatto = false;
+  if (carica('/System/Library/PrivateFrameworks/UniversalAccess.framework')) {
+    if (lega('UAWhiteOnBlackSetEnabled', ['void', ['bool']])) { $.UAWhiteOnBlackSetEnabled(acceso); fatto = true; }
+    delay(3);
+    if (lega('UAWhiteOnBlackIsEnabled', ['bool', []])) console.log('Inverti colori (Accessibilità): ' + $.UAWhiteOnBlackIsEnabled());
+  }
+  console.log('inverti colori ' + (classico ? 'classico' : 'smart') + ' ' + (acceso ? 'acceso' : 'spento') + ': ' + (fatto ? 'chiesto' : 'funzione non trovata') +
+    ', classicInvert letto ' + prova('lettura', function () { return d1.boolForKey($('classicInvert')); }));
+  stato();
+}
+
 function vibranza(secondi) {
   ObjC.import('Cocoa');
   ObjC.import('QuartzCore');
@@ -239,6 +255,8 @@ function run(argv) {
     if (lega('CGDisplaySetInvertedPolarity', ['void', ['bool']])) { $.CGDisplaySetInvertedPolarity(arg === '1'); delay(2); stato(); }
     break;
   case 'nightshift': nightshift(arg === '1'); break;
+  case 'smart': inverti_ua(arg === '1', false); break;
+  case 'classico': inverti_ua(arg === '1', true); break;
   case 'filtro': filtro(parseInt(arg || '0', 10)); break;
   case 'contrasto': contrasto(arg === '1'); break;
   case 'vibranza': vibranza(parseInt(arg || '20', 10)); break;

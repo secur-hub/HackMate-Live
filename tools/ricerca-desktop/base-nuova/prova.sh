@@ -181,7 +181,8 @@ suono)
     /usr/bin/defaults read /Library/Preferences/com.apple.windowserver 2>&1 | grep -iE 'depth|bpc' | head -5 | p colore-registro
     for x in "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" gamma "grigio 1" "grigio 0" "inverti 1" "inverti 0" "nightshift 1" "nightshift 0" \
              "filtro 1" "filtro 16" "filtro 0" "contrasto 1" "contrasto 0" trenta "profilo $Q/hml-matrice.icc" "profilo $Q/hml-nuc.icc" "grigio 1" "nightshift 1" \
-             "grigio 0" "nightshift 0" gamma; do riapri
+             "grigio 0" "nightshift 0" "smart 1" "smart 0" "classico 1" "classico 0" "profilo $Q/hml-matrice.icc" "smart 1" "smart 0" \
+             "profilo $Q/hml-nuc.icc" "inverti 1" "inverti 0" gamma "smart 1"; do riapri
       u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
       [ "$u" != root ] && [ -n "$n" ] || { echo "HMLBN ESITO colore $x: nessuno alla scrivania"; break; }
       c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer); y=${x#profilo $Q/}
@@ -192,7 +193,7 @@ suono)
       else echo "HMLBN ESITO colore $y: WindowServer caduto NO"; fi
     done
     col stato; /usr/sbin/system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Depth|Resolution' | sed 's/^ *//' | p colore
-    echo "HMLBN ESITO colore: rapporti di WindowServer $(ws_rapporti) (profilo del NUC e gamma restano per il resto della prova)" ;;
+    echo "HMLBN ESITO colore: rapporti di WindowServer $(ws_rapporti) (profilo del NUC, gamma e Inverti colori smart restano per il resto della prova)" ;;
   esac
   # F41e: strade che ricreano il display di CA senza effetti visibili, ognuna seguita da Suono (vibrancy nella barra laterale)
   if [ -n "$st" ]; then
@@ -244,7 +245,12 @@ suono)
     echo "HMLBN altro rapporto ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'; fermo 60 /usr/bin/osascript -l JavaScript $Q/arresto.js "$f" 2>&1 | head -30 | p altro-arresto; done
   fermo 120 /usr/bin/log show --last 30m --style compact --predicate '(process == "WindowServer" AND (messageType == error OR messageType == fault)) OR (process == "coreaudiod" AND messageType == fault) OR (sender == "IOAudioHDA")' 2>/dev/null \
     | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40 | p ws-registro
-  /usr/bin/log show --last boot --style compact --predicate 'senderImagePath CONTAINS "IOAudioHDA"' 2>/dev/null | cut -c25- | head -60 | p ioaudiohda ;;
+  /usr/bin/log show --last boot --style compact --predicate 'senderImagePath CONTAINS "IOAudioHDA"' 2>/dev/null | cut -c25- | head -60 | p ioaudiohda
+  # F45a: il display di CA (VirtualDisplay su Intel) cambia id? E quanti bit per colore sceglie CoreDisplay?
+  fermo 120 /usr/bin/log show --last boot --style compact --predicate 'process == "WindowServer" AND (eventMessage CONTAINS "VirtualDisplay" OR eventMessage CONTAINS "force8BPC" OR eventMessage CONTAINS "Display id 0x")' 2>/dev/null \
+    | cut -c25- > /tmp/hml-vd.txt
+  echo "righe $(wc -l </tmp/hml-vd.txt | tr -d ' '), display_id diversi: $(grep -o 'display_id=[0-9a-fx]*' /tmp/hml-vd.txt | sort -u | tr '\n' ' ')" | p virtual-display
+  sed -E 's/0x[0-9a-f]{9,}/N/g' /tmp/hml-vd.txt | awk '!v[$0]++' | head -40 | p virtual-display ;;
 accesso) dopo_accesso ;;
 accesso-italiano|accesso-inglese) dopo_accesso; lingua ;;
 breve) finestre; webkit ;;
