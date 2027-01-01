@@ -6,12 +6,13 @@ name: prova-gtx1660-linux
 on:
   workflow_dispatch:
   push:
-    branches: [prova/gtx1660]
+    branches: [prova/gtx1660, prova/gtx1660-metal]
     paths:
       - ".github/workflows/prova-gtx1660-linux.yml"
       - "tools/ricerca-nvidia/pc-1660/**"
       - "rootfs-overlay/usr/local/lib/hackmate-live/hmlnvidia.py"
       - "rootfs-overlay/usr/local/lib/hackmate-live/prova_nvidia.py"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/nvidia_metal.py"
       - "rootfs-overlay/usr/local/lib/hackmate-live/guide.py"
       - "rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/**"
       - "rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**"
@@ -33,6 +34,7 @@ concurrency:
 
 env:
   ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+  ANA_METAL: 29f6075083112d06bd0f26b8421f3523b81fbfcf     # da qui «i» e «m» di NVClean, come in gtx1660-metal-livello.yml
 
 jobs:
   test:
@@ -115,7 +117,10 @@ jobs:
           git apply /banco/uscita/type8.patch; make -s -C apfsck
           ls -l /banco/uscita
       - name: File finti
-        run: python3 tools/ricerca-nvidia/pc-1660/banco/finti.py /banco/finti
+        run: |
+          git init -q /banco/ana; git -C /banco/ana fetch -q --depth 1 https://github.com/summythq/anathema "$ANA_METAL"
+          mkdir -p /banco/nvclean; for f in install.sh run.sh; do git -C /banco/ana show "FETCH_HEAD:tools/m27/kext/NVClean/tools/metal/$f" >/banco/nvclean/$f; done
+          python3 tools/ricerca-nvidia/pc-1660/banco/finti.py /banco/finti /banco/nvclean
       - name: Banco
         run: sudo -E PYTHONUNBUFFERED=1 python3 tools/ricerca-nvidia/pc-1660/banco/banco.py /banco
       - name: Seriali dell'ultima macchina

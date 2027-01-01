@@ -22,6 +22,7 @@ LIB = "/usr/local/lib/hackmate-live"
 sys.path.insert(0, LIB)
 import hmlnvidia as nv  # noqa: E402
 import hmlsys as hs  # noqa: E402
+import nvidia_metal as metal  # noqa: E402
 import prova_nvidia as ui  # noqa: E402
 
 RIGA = Path("/proc/cmdline").read_text()
@@ -370,7 +371,7 @@ def altro_disco():
     contiene(tastiera("3"), "Non trovo il disco con il macOS 27", "dati di altri")
 
 
-def mac_finito(state=b"", presa=True):
+def mac_finito(state=b"", gpu=b""):
     """Al posto di macOS: i registri che il caricatore e NVClean lasciano (il caricatore vero lo prova il banco con OVMF)."""
     d, _, _ = disco()
     with nv.montata(d["efi"], "vfat", scrivi=True) as m:      # come farebbe macOS: senza le protezioni della live
@@ -382,35 +383,110 @@ def mac_finito(state=b"", presa=True):
         (a / "boot-try.log").write_text(log)
         (a / "boot.log").write_text("anathema-xboot boot log\ncommand line: boot-uuid=11111111-2222-4333-8444-555555555555\n")
         (a / "report.txt").write_text("panic(cpu 0 caller 0xffffff8012345678): watchdog, serial C02XXXXXXXX\n")
-    if state:
+    for n, b in (("nvclean.state", state), ("nvclean.gpu", gpu)):
+        if not b:
+            continue
         with nv.in_memoria() as (qui, dentro):
-            (qui / "s").write_bytes(state)
-            rc, out = nv.am("apfs-edit", d["volume"], "--volume", "M27", "put", "/private/var/db/nvclean.state", "--from", f"{dentro}/s")
+            (qui / "s").write_bytes(b)
+            rc, out = nv.am("apfs-edit", d["volume"], "--volume", "M27", "put", f"/private/var/db/{n}", "--from", f"{dentro}/s")
             pretendi(rc == 0, out)
 
 
+def gpu(tipo, esito, passi, fermo=0):
+    """nvclean.gpu come lo scrive NVClean (README, «The GPU test»): 24 righe da 160, l'ultimo passo cominciato è RUNNING."""
+    righe = [f"nvclean GPU test{tipo}  build e8c5e9b21160  2027-01-03 10:00:00 UTC", f"RESULT {esito}", "NVIDIA TU116 (10de:2184), 6144 MiB, compute 0xc5c0, copy 0xc5b5", ""]
+    righe += [f"{n:2} {'passo numero ' + str(n):<18} " + ("RUNNING  " if n == fermo else "-" if fermo and n > fermo else f"PASS {n:6} ms  token 0x10001") for n in range(1, passi + 1)]
+    return "".join(r.ljust(159) + "\n" for r in righe + [""] * (24 - len(righe))).encode()
+
+
 def giro():
-    """Le quattro fasi, una dopo l'altra, con un macOS che risponde sempre bene; in mezzo una che non finisce."""
+    """Le fasi dello schermo, della scheda e di Metal, una dopo l'altra, con un macOS che risponde quasi sempre bene."""
     s = "nvclean 2\nbuild e8c5e9b21160\nresult {}\nattempts 0\nstage {}\nboot_ms {}\npinned:\n BARs usable: BAR0 yes, BAR1 yes, BAR3 yes\n BAR1 test: PASSED: 0 of 4\n{}errors:\ntrace:\n"
     lit = " display: lit 2560x1440 on head 0, DP-1\n"
-    stabile, args = efi()["xargs.txt"], None
-    for fase, state, risposte, esito in ((1, "", ("s",), "riuscita"), (2, s.format("running", "GSP boot", 1, ""), ("n",), "non riuscita"),
-                                         (2, s.format("gsp-only", "idle", 2, ""), ("s",), "riuscita"), (3, s.format("ok", "display up", 3, lit), ("s", "s"), "riuscita"),
-                                         (4, s.format("ok", "display up", 4, lit), ("s", "s"), "riuscita")):
-        presa({3: 0x101, 4: 0x801}.get(fase))               # fase 3 con l'HDMI, fase 4 con il DisplayPort
-        contiene(tastiera("3", ""), f"Fase {fase} di 4", *{3: ["Monitor: HDMI", "1920x1080 a 60 Hz"], 4: ["Monitor: DisplayPort"]}.get(fase, []))
+    ok = lambda ms: s.format("ok", "display up", ms, lit)           # noqa: E731
+    stabile, hdmi, prima_volta = efi()["xargs.txt"], (3, 6), True
+    for fase, state, prova, registro, risposte, esito, dice in (
+            (1, "", b"", "", ("s",), "riuscita", []),
+            (2, s.format("running", "GSP boot", 1, ""), b"", "", ("n",), "non riuscita", []),
+            (2, s.format("gsp-only", "idle", 2, ""), b"", "", ("s",), "riuscita", []),
+            (3, ok(3), b"", "", ("s", "s"), "riuscita", []),
+            (4, ok(4), b"", "", ("s", "s"), "riuscita", []),
+            (5, ok(5), gpu("", "RUNNING", 9, 7), "", ("n", "n"), "non riuscita", ["al passo 7, passo numero 7"]),       # il PC si ferma lì; poi si rifà
+            (5, ok(6), gpu("", "PASS  9 of 9 steps", 9), "", ("s", "s"), "riuscita", ["9 passi riusciti su 9"]),
+            (6, ok(7), gpu(" (nvc_gputest=3)", "PASS  11 of 11 steps", 11), "", ("s", "s"), "riuscita", ["11 passi riusciti su 11"]),
+            (7, ok(8), b"", "errore", ("s", "s"), "non riuscita", ["render, disegno: NON RIUSCITA, 23 su 54 (sbagliate: tex)", "(Xid): 31"]),
+            (7, ok(9), b"", "fermo", ("n", "n"), "non riuscita", ["nella parte «memoria, eventi, errori»", "runtime, memoria, eventi, errori: INTERROTTA"]),
+            (7, ok(10), b"", "bene", ("s", "s"), "riuscita", ["NVIDIA GeForce GTX 1660 (NVK TU116), macOS 26C62", "150 prove riuscite su 150", "(Xid): nessuno"])):
+        presa(None if fase < 3 else 0x101 if fase in hdmi else 0x801)
+        minuti = 45 if fase == nv.FASE_METAL else 20
+        contiene(tastiera("3", ""), f"Fase {fase} di {4 if fase < 5 else 7}", f"Dopo {minuti} minuti", *(["Monitor: HDMI", "1920x1080 a 60 Hz"] if fase in hdmi else
+                 ["Monitor: DisplayPort"] if fase > 2 else []), *(["lascia il PC acceso 5 minuti"] if fase in (5, 6) else []))
         prepara()
         with nv._efi(disco()[0]) as m:
             args = (m / "anathema" / nv.ARGS_TRY).read_text().split()
-        pretendi(("nvc_60hz=1" in args) == (fase == 3) and efi()["xargs.txt"] == stabile, args)
+            pretendi((m / "anathema/xwatchdog-try").read_text() == f"{minuti * 60}\n", "guardiano")
+        pretendi(("nvc_60hz=1" in args) == (fase in hdmi) and efi()["xargs.txt"] == stabile, args)
+        pretendi(("anametal=1" in args) == (fase == 7) and ("nvc_gpuclient=0" in args) == (3 <= fase <= 6), args)
+        if fase == 5:
+            pretendi(f"nvc_gputest={1 if prima_volta else 2}" in args, args)
+            prima_volta = False
         contiene(tastiera("4"), "non è ancora partita")
-        mac_finito(state.encode())
+        mac_finito(state.encode(), prova)
+        if registro:                                        # l'ha scritto «m», quello vero, nel banco (metal-finto.sh)
+            with nv.montata(nv.partizione_prova(), "vfat", scrivi=True) as m:
+                (m / f"metal/metal-0103-1015{len(list((m / 'metal').glob('metal-*.txt'))):02}.txt").write_bytes(Path(f"/banco/registri/{registro}.txt").read_bytes())
         out = tastiera("4", *risposte)
-        contiene(out, f"fase {fase}", f"Esito: {esito}\n", "a posto" if state else "non si sa")
-        for segreto in ("12345678", "C02XXXX", "11111111-2222"):
+        contiene(out, f"fase {fase}", f"Esito: {esito}\n", "a posto" if state else "non si sa", *dice)
+        for segreto in ("12345678", "C02XXXX", "11111111-2222", "4242", "/Users/prova"):
             pretendi(segreto not in out, f"nel riassunto c'è {segreto}")
-    contiene(tastiera("3"), "Le quattro fasi sono riuscite")
+        if fase == nv.FASI_SCHERMO:
+            contiene(tastiera("3", ""), "Le quattro fasi dello schermo sono riuscite", "foglio su METAL")
+    contiene(tastiera("3"), "Tutte le fasi sono riuscite")
     dico(out)
+
+
+def metal_c_e():
+    pretendi(metal.stato(disco()[0]) == "sì", metal.stato(disco()[0]))
+    contiene(tastiera("1"), "File di Metal in macOS 27: presenti e giusti")
+
+
+def metal_a_meta():
+    pretendi(metal.stato(disco()[0]) == "a metà", metal.stato(disco()[0]))
+
+
+def metal_togli():
+    """Dalla voce 5, come chi sta al PC."""
+    contiene(tastiera("5", "TOGLI", "n", "s"), "Tolti: il disco è com'era prima di Metal")
+    metal_tolto()
+
+
+def metal_tolto():
+    pretendi(metal.stato(disco()[0]) == "no", metal.stato(disco()[0]))
+    pretendi("File di Metal" not in tastiera("1"), "la voce 1 parla ancora di Metal")
+
+
+def metal_tutto_o_niente():
+    """Dopo una corrente tolta mentre si toglie: o i file ci sono ancora tutti, o non ce n'è più nessuno."""
+    s = metal.stato(disco()[0])
+    dico("BANCO dopo il taglio:", s)
+    pretendi(s in ("sì", "no"), s)
+
+
+def metal_togli_se_c_e():
+    if metal.stato(disco()[0]) != "no":
+        metal_togli()
+
+
+def taglio_metal():
+    vero = nv.am
+
+    def am(*a, **k):
+        if "rm" in a:
+            dico("SCRIVO")
+        return vero(*a, **k)
+    nv.am = am
+    metal.togli(disco()[0])
+    dico("FINITO")
 
 
 def monitor_da_chiedere():

@@ -5,7 +5,7 @@
 #   chiavetta-prova.sh ISO DATI PER-LA-PROVA IMMAGINE
 #     ISO           la ISO della live di questo ramo (ibrida: si scrive com'è all'inizio dell'immagine)
 #     DATI          DATI/alpine con gli attrezzi, DATI/alpine/work/metal/anathema-media, DATI/alpine/work/nvidia (manifesto e collezione)
-#     PER-LA-PROVA  file da mettere nella partizione che si vede da Windows (istruzioni)
+#     PER-LA-PROVA  file da mettere nella partizione che si vede da Windows (istruzioni; per la fase di Metal anche la cartella «metal»)
 #     IMMAGINE      il file .img da creare
 #
 #   HML-PROVA   FAT32, 2 GiB: cartella NVIDIA per il pacchetto (550 MB), cartella Registri per i risultati

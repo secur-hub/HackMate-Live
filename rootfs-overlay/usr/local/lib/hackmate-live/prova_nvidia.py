@@ -12,6 +12,7 @@ import textwrap
 import hmlanathema as hana
 import hmlmacosdisco
 import hmlnvidia as nv
+import nvidia_metal
 
 SEPARA = "-" * 60
 
@@ -109,25 +110,31 @@ def voce_prepara(d: dict, cartella, man: dict) -> None:
     s = nv.stato(d)
     fase = nv.prossima(s)
     if fase not in nv.FASI:
-        print("\nLe quattro fasi sono riuscite: non c'è altro da provare da qui.")
+        print("\nTutte le fasi sono riuscite: non c'è altro da provare da qui.")
         return
+    if fase == nv.FASI_SCHERMO + 1 and not s["esiti"].get(str(fase)):
+        print("\nLe quattro fasi dello schermo sono riuscite. Da qui in poi vale il foglio su METAL: non andare avanti se non ce l'hai.")
     ultimo = s["esiti"].get(str(fase))
-    print(f"\nFase {fase} di {max(nv.FASI)}: {nv.FASI[fase][0]}." + (f" (L'ultima volta: {ultimo}.)" if ultimo else ""))
+    print(f"\nFase {fase} di {nv.FASI_SCHERMO if fase <= nv.FASI_SCHERMO else max(nv.FASI)}: {nv.FASI[fase][0]}." + (f" (L'ultima volta: {ultimo}.)" if ultimo else ""))
     print("macOS 27 parte UNA volta con il driver NVIDIA di prova. Alla partenza dopo torna da solo quello normale.")
-    print(f"Dopo {nv.GUARDIANO // 60} minuti il PC si riavvia da solo, anche se va tutto bene.")
+    print(f"Dopo {nv.guardiano(fase) // 60} minuti il PC si riavvia da solo, anche se va tutto bene.")
     dove = voce_monitor(fase)
     if altri := nv.altri_interni(d):
         print(f"ATTENZIONE: nel PC ci sono altri dischi interni ({altri}). La live non li tocca, ma macOS 27 quando è acceso li vede:")
         print("prima di accendere macOS 27 stacca il cavo di Windows e dell'altro macOS, a PC spento.")
     if fase == 4:
         print("Questa si fa da freddo: dopo aver preparato, spegni, togli la spina per 30 secondi e riaccendi.")
+    if fase in nv.PASSI_GPU:
+        print("La prova la fa il driver da solo, dopo l'immagine: lascia il PC acceso 5 minuti prima di spegnere.")
+    if fase == nv.FASE_METAL:
+        print("In questa la chiavetta si rimette quando vedi la Scrivania: i comandi da scrivere sono nel foglio.")
     if chiedi("Scrivi PREPARA per continuare, o premi solo Invio per tornare indietro: ").upper() != "PREPARA":
         print("Non ho cambiato niente.")
         return
     print("Preparo e rileggo tutto (un minuto o due): non staccare niente.")
     nv.prepara(d, fase, cartella, man, nv.impronte_registri(d), dove)
     print(f"\nPronta: fase {fase}. Adesso torna alla guida, spegni il computer, togli la chiavetta della live e accendi dal")
-    print("disco di macOS 27. Che cosa guardare è nel foglio PER CHI STA AL PC.")
+    print("disco di macOS 27. Che cosa guardare è nel foglio PER CHI STA AL PC" + (", quello su METAL." if fase > nv.FASI_SCHERMO else "."))
 
 
 def voce_registri(d: dict) -> None:
@@ -159,6 +166,9 @@ def voce_annulla(d: dict) -> None:
     print("Fatto: parte il macOS normale.")
     if si_no("Vuoi togliere anche i file di NVIDIA da macOS 27?") is True:
         print("Tolti." if nv.togli_firmware(d) else "Non c'erano.")
+    if nvidia_metal.stato(d) != "no" and si_no("In macOS 27 ci sono i file di Metal. Vuoi toglierli e rimettere il disco com'era prima?") is True:
+        lasciati = nvidia_metal.togli(d) or []
+        print("Tolti: il disco è com'era prima di Metal." if not lasciati else "Tolti, tranne questi, cambiati da qualcun altro: " + ", ".join(lasciati))
 
 
 def voce_scheda() -> None:
@@ -181,6 +191,10 @@ def voce_controlla(d: dict) -> None:
     s = nv.stato(d)
     print(f"Disco di macOS 27 della prova: {d['nome'] or d['disco']} ({'INTERNO' if d['interno'] else 'USB'})")
     print("File di NVIDIA in macOS 27: " + ("presenti e giusti" if nv.firmware_pronto(d) else "non ci sono ancora"))
+    metal = nvidia_metal.stato(d)
+    if metal != "no" or nv.prossima(s) > nv.FASI_SCHERMO:
+        print("File di Metal in macOS 27: " + {"no": "non ci sono", "sì": "presenti e giusti", "a metà": "messi a metà, si tolgono con la voce 5",
+                                              "cambiati": "presenti, ma qualcuno è cambiato"}[metal])
     for f, (nome, _) in nv.FASI.items():
         print(f"  Fase {f}, {nome}: {s['esiti'].get(str(f), 'da fare')}")
     if s["in_attesa"]:

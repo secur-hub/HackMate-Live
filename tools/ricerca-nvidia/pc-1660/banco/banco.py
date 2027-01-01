@@ -62,6 +62,7 @@ def macchina():
     shutil.copytree(RADICE / "rootfs-overlay/usr/local", d / "local")
     shutil.copytree(QUI, d / "banco")
     shutil.copy(F / "finti.json", d / "banco/")
+    shutil.copytree(F / "registri", d / "banco/registri")
     (d / "Dockerfile").write_text(
         "FROM alpine:3.25\nRUN apk add --no-cache " + " ".join(pac) + "\nCOPY local /usr/local\nCOPY banco /banco\n"
         "RUN chmod +x /banco/*.sh && mkinitfs -F 'base ext4 virtio' -o /boot/banco.img $(ls /lib/modules)\n")
@@ -90,6 +91,7 @@ def chiavetta():
     iso, foglio = W / "finta.iso", W / "foglio"
     foglio.mkdir()
     shutil.copy(QUI.parent / "PER-CHI-STA-AL-PC.md", foglio / "LEGGIMI-PROVA.txt")
+    shutil.copytree(F / "metal", foglio / "metal")
     sh("truncate", "-s", "20M", iso)
     sh("sgdisk", "-n", "1:2048:20000", "-t", "1:ef00", iso)
     print(sh("sh", QUI.parent / "chiavetta-prova.sh", iso, dati, foglio, W / "chiavetta.img"))
@@ -101,16 +103,50 @@ def chiavetta():
     # quello che fa il proprietario da Windows: copia il pacchetto nella cartella NVIDIA
     off = parte(W / "chiavetta.img", 2)
     sh("mcopy", "-i", f"{W}/chiavetta.img@@{off}", F / "pacchetto.run", f"::/NVIDIA/{json.loads((F / 'finti.json').read_text())['pacchetto'][0]}")
+    print("HML-PROVA con il pacchetto e la cartella metal:", sh("mdir", "-i", f"{W}/chiavetta.img@@{off}", "::/").strip().splitlines()[-1].strip())
+
+
+def chiavetta_da_consegnata():
+    """chiavetta-metal.sh: dalla chiavetta senza Metal, già consegnata, a quella con Metal, senza rifare il disco di macOS."""
+    vecchia, senza = W / "consegnata.img", W / "foglio-senza"
+    senza.mkdir()
+    sh("sh", QUI.parent / "chiavetta-prova.sh", W / "finta.iso", W / "dati", senza, vecchia)
+    sh("bash", QUI.parent / "chiavetta-metal.sh", vecchia, W / "finta.iso", F / "metal", senza, W / "nuova.img")
+    a, b = (sh("debugfs", "-R", "cat /alpine/work/nvidia/manifesto.json", f"{W}/{x}?offset={parte(W / x, 3)}").rpartition("}")[0] for x in ("consegnata.img", "nuova.img"))
+    off = parte(W / "nuova.img", 2)
+    esito("dalla chiavetta consegnata a quella con Metal: stesso manifesto, cartella metal intera", a == b and '"gpt"' in a and
+          sh("mcopy", "-n", "-i", f"{W}/nuova.img@@{off}", "::/metal/SHA256", "-") == (F / "metal/SHA256").read_text() and not sh("losetup", "-j", vecchia).strip())
+    (F / "metal/m").rename(F / "m.via")
+    r = subprocess.run(["bash", QUI.parent / "chiavetta-metal.sh", vecchia, W / "finta.iso", F / "metal", senza, W / "no.img"], capture_output=True, text=True)
+    esito("  e non si fa se alla cartella metal manca un file", r.returncode == 2 and not (W / "no.img").exists())
+    (F / "m.via").rename(F / "metal/m")
+    for x in (vecchia, W / "nuova.img"):
+        x.unlink()
 
 
 def parte(img, n):
     return int(re.search(rf"First sector: (\d+)", sh("sgdisk", "-i", str(n), img)).group(1)) * 512
 
 
-def disco_mac():
-    apfs, img = W / "apfs.img", W / "mac.img"
+def metal_finto(*che, mac=None):
+    """«i» e «m» veri di NVClean in un contenitore; mac: l'albero di macOS su cui lavorano."""
+    dove = [x for n in ("System", "Library", "private", "usr/local/share") for x in ("-v", f"{mac}/{n}:/{n}")] if mac else []
+    return sh("docker", "run", "--rm", *dove, "-v", f"{F}/metal:/Volumes/HML-PROVA/metal:ro", "-v", f"{QUI}:/b:ro", "-v", f"{F}/registri:/registri", "ubuntu:24.04",
+              "bash", "/b/metal-finto.sh", *che)
+
+
+def albero(img):
+    """{percorso: tipo, permessi, grandezza, impronta} di tutto il volume, come lo legge anathema-media."""
+    f = W / "parte.img"
+    sh("dd", f"if={img}", f"of={f}", "bs=4M", f"skip={202 * MB}", f"count={900 * MB}", "iflag=skip_bytes,count_bytes", "conv=sparse")
+    return {r.split("\t", 1)[0]: r.split("\t", 1)[1] for r in sh("docker", "run", "--rm", "-v", f"{W}:/w", "banco-attrezzi", "/w/uscita/anathema-media", "fsmanifest", "/w/parte.img").splitlines()[1:]}
+
+
+def disco_mac(mac="mac", nome="mac.img"):
+    apfs, img = W / "apfs.img", W / nome
+    apfs.unlink(missing_ok=True)
     print(sh("docker", "run", "--rm", "-v", f"{W}:/w", "banco-attrezzi", "/w/uscita/anathema-media", "apfs-mkfs", "/w/apfs.img",
-             "--blocks", str(900 * MB // 4096), "--name", "M27", "--from-dir", "/w/finti/mac").strip())
+             "--blocks", str(900 * MB // 4096), "--name", "M27", "--from-dir", f"/w/finti/{mac}").strip())
     sh("truncate", "-s", str(1104 * MB), img)
     sh("sgdisk", "-U", GPT, "-a", "8", "-n", f"1:40:{40 + 200 * 2048 - 1}", "-t", "1:ef00", "-n", f"2:{202 * 2048}:{202 * 2048 + 900 * 2048 - 1}", "-t", "2:af0a", img)
     esp = W / "esp.img"
@@ -244,7 +280,10 @@ def testo_seriale():
 def main():
     # Alpine degli attrezzi, come nella chiavetta vera
     sh("docker", "build", "-q", "-t", "banco-attrezzi", "-", input="FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc\n")
+    (F / "registri").mkdir()
+    print(metal_finto("registri", "/registri"))
     macchina(), chiavetta(), disco_mac(), disco_windows()
+    chiavetta_da_consegnata()
     chi, win = (W / "chiavetta.img", "usb"), (W / "windows.img", "sata")
     altro = (copia(W / "mac.img", W / "altro-macos.img"), "sata")        # l'altro macOS, uguale in tutto ma non nel codice GPT: il caso più difficile
     sh("sgdisk", "-U", "R", altro[0])
@@ -296,11 +335,46 @@ def main():
     # le quattro fasi con i registri, e quello che resta sulla chiavetta
     g = copia(con_prova, W / "g.img")
     ch2 = (copia(chi[0], W / "chiavetta2.img"), "usb")
-    passo("le quattro fasi, una non finita, i registri salvati", "annulla,giro", ch2, (g, "usb"), win, altro)
+    passo("le sette fasi, tre non riuscite, i registri salvati", "annulla,giro", ch2, (g, "usb"), win, altro)
     print(sh("mdir", "-/", "-b", "-i", f"{ch2[0]}@@{parte(ch2[0], 2)}", "::/Registri"))
     s, nota = apfs_sano(g)
     esito("dopo il giro il volume è sano e la collezione stabile è intatta", s and stabile(g), nota)
     passo("i file di NVIDIA si tolgono", "firmware_tolto", ch2, (g, "usb"))
+
+    # il livello Metal: lo mette «i», quello vero; lo toglie la chiavetta, e il volume torna quello di prima
+    pulito = albero(vergine)
+    for nome, che in (("installato", []), *((f"installazione uccisa alla mossa {n}", [str(n)]) for n in (1, 2, 3, 7, 11, 12)), ("sopra dei file che c'erano già", ["prima"])):
+        mac = F / "mac-metal"
+        sh("rm", "-rf", mac)
+        sh("cp", "-a", F / "mac", mac)
+        atteso = pulito
+        if che == ["prima"]:
+            che = []
+            for f in ("Library/Anathema/Vulkan/lib/libvulkan_nouveau.dylib", "System/Library/Extensions/AnathemaMetal.bundle/Contents/Info.plist"):
+                (mac / f).parent.mkdir(parents=True)
+                (mac / f).write_bytes(f.encode() * 999)
+                os.chmod(mac / f, 0o755 if f.endswith("dylib") else 0o644)
+            disco_mac("mac-metal", "x.img")
+            atteso = albero(W / "x.img")
+        print(metal_finto("installa", *che, mac=mac).strip())
+        disco_mac("mac-metal", "metal.img")
+        x = W / "metal.img"
+        con = albero(x)
+        e = {n: leggi(x, n) for n in efi(x)}
+        passo(f"Metal {nome}: la chiavetta lo toglie", ("metal_a_meta," if che else "metal_c_e,") + "metal_togli", chi, (x, "usb"), win, altro)
+        dopo, (s, nota) = albero(x), apfs_sano(x)
+        diversi = sorted(p for p in {*dopo, *atteso} if dopo.get(p) != atteso.get(p))
+        esito(f"  e il disco è quello di prima ({len(con) - len(atteso)} voci in più tolte), sano, con la stessa partizione di avvio",
+              not diversi and s and {n: leggi(x, n) for n in efi(x)} == e, f"{diversi[:5]} {nota}")
+        if not che and atteso is pulito:
+            sh("rm", "-rf", F / "mac-undo")
+            sh("cp", "-a", mac, F / "mac-undo")
+            print(metal_finto("togli", mac=F / "mac-undo").strip())
+            disco_mac("mac-undo", "x.img")
+            esito("  e «i undo», in macOS, avrebbe dato lo stesso disco", albero(W / "x.img") == dopo)
+            disco_mac("mac-metal", "col-metal.img")
+    print("con Metal installato occupa", sum(int(v.split("\t")[2]) for v in albero(W / "col-metal.img").values()) - sum(int(v.split("\t")[2]) for v in pulito.values()), "byte in più")
+    passo("Metal installato: la prova dello schermo si prepara lo stesso", "metal_c_e,firmware,prepara,annulla,metal_togli", chi, (copia(W / "col-metal.img", W / "m2.img"), "usb"))
 
     # due schede, e l'uscita del monitor
     k = copia(con_prova, W / "k.img")
@@ -322,7 +396,7 @@ def main():
     esito("SSD interno: volume sano e collezione stabile intatta", s and stabile(si[0]), nota)
     pronto_int = copia(si[0], W / "interno-pronto.img")
     esito("SSD interno: il caricatore dal disco SATA usa la prova una volta", caricatore(si[0], lambda: "xkc-tried.bin" in efi(si[0]) and not {"xkc-try.bin", "xargs-try.txt"} & efi(si[0]), come="sata") and stabile(si[0]))
-    passo("SSD interno: le quattro fasi", "interno,annulla,giro", (copia(chi[0], W / "chiavetta3.img"), "usb"), (pronto_int, *si[1:]), win, altro)
+    passo("SSD interno: le sette fasi", "interno,annulla,giro", (copia(chi[0], W / "chiavetta3.img"), "usb"), (pronto_int, *si[1:]), win, altro)
     esito("SSD interno: collezione stabile intatta dopo il giro", stabile(pronto_int))
     diverso = (copia(vergine, W / "diverso.img"), *si[1:])
     sh("sgdisk", "-U", "R", diverso[0])
@@ -361,6 +435,16 @@ def main():
         v = passo(f"corrente tolta {t} s dopo l'inizio della scrittura del firmware", "firmware_tutto_o_niente,firmware", chi, (d, "usb"))
         print("  ", [r for r in v.splitlines() if r.startswith("BANCO dopo") or r.startswith("BANCO il cont")], "FINITO" if "FINITO" in out else "")
         esito(f"  e il volume è sano per apfsck ({t} s)", s, nota)
+
+    tagli["Metal tolto"] = []
+    for t in (0.0, 0.05, 0.15, 0.3, 0.6, 1.0):
+        d = copia(W / "col-metal.img", W / "d.img")
+        out = live("taglio_metal", chi, (d, "usb"), taglio=t, lento=MB // 2)
+        tagli["Metal tolto"].append("SCRIVO" in out and "FINITO" not in out)
+        s, nota = apfs_sano(d)
+        v = passo(f"corrente tolta {t} s dopo l'inizio del ritorno indietro di Metal", "metal_tutto_o_niente,metal_togli_se_c_e", chi, (d, "usb"))
+        print("  ", [r for r in v.splitlines() if r.startswith("BANCO dopo")], "FINITO" if "FINITO" in out else "")
+        esito(f"  e il volume è sano, e alla fine è quello di prima ({t} s)", s and stabile(d) and albero(d) == pulito, nota)
 
     # e sull'SSD interno
     pronto = copia(vergine, W / "interno-p.img")

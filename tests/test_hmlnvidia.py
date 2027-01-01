@@ -23,6 +23,7 @@ sys.path.insert(0, str(LIB))
 import hmlanathema as hana  # noqa: E402
 import hmlnvidia as nv  # noqa: E402
 import hmlsys as hs  # noqa: E402
+import nvidia_metal as metal  # noqa: E402
 import prova_nvidia as ui  # noqa: E402
 
 UUID = "11111111-2222-4333-8444-555555555555"
@@ -93,6 +94,7 @@ class Mondo(unittest.TestCase):
         self.run = self.prova / "NVIDIA" / nv.PACCHETTO[0]
         self.volume, self.modi, self.pulito, self.libero = {}, {}, True, 10**9
         self.montaggi, self.edit_rotto, self.stacca = [], False, None
+        self.cartelle, self.collegamenti = set(), {}
         self.uuid, self.parti_in_piu, self.altri = UUID, [], []
         self.metti(pacchetto())
         for ogg, nome, val in ((nv, "montata", self._montata), (nv, "am", self._am), (nv, "in_memoria", self._in_memoria),
@@ -191,7 +193,7 @@ class Mondo(unittest.TestCase):
         yield self.prova if nome == "sda1" else self.efi
 
     @contextlib.contextmanager
-    def _in_memoria(self):
+    def _in_memoria(self, mb=96):
         d = self.dir / "mem"
         d.mkdir(exist_ok=True)
         try:
@@ -212,13 +214,23 @@ class Mondo(unittest.TestCase):
             return 0, f'container: transaction 9, 100 blocks of 1 bytes, {self.libero} free\n{stato}\n  volume "Preboot" role preboot editable\n' \
                       + "".join(f'  volume "{n}" role {"none" if n == "M27" else "system"} editable\n' for n in self.sistemi).rstrip("\n")
         self.assertEqual(r[:2], ["--volume", "M27"])
-        r, nuovo = r[2:], dict(self.volume)
+        r, nuovo, cartelle, coll = r[2:], dict(self.volume), set(self.cartelle), dict(self.collegamenti)
+
+        def figli(c):
+            return {x[len(c) + 1:].split("/")[0] for x in (*nuovo, *cartelle, *coll) if x.startswith(c + "/")}
         while r:
             op, p = r.pop(0), r.pop(0)
             if op == "stat":
                 return (0, f"{p}: inode 1 parent 2 private 1 mode {self.modi.get(p, '100644')} uid 0 gid 0 nlink 1") if p in self.volume else (1, "")
+            if op == "ls":
+                if p not in cartelle and not figli(p):
+                    return 1, f"Error: {p}: not found"
+                return 0, "\n".join(f"{'l' if f'{p}/{n}' in coll else '-' if f'{p}/{n}' in nuovo else 'd'} {7:>10} {n}" for n in sorted(figli(p)))
             if op == "rm":
-                del nuovo[p]
+                self.assertFalse(figli(p), f"{p} non è vuota")
+                for dove in (nuovo, coll):
+                    dove.pop(p, None)
+                cartelle.discard(p)
                 continue
             if op == "put":
                 self.assertEqual(r.pop(0), "--from")
@@ -226,11 +238,11 @@ class Mondo(unittest.TestCase):
             else:
                 self.assertEqual(op, "mkdir")
                 nuovo[p] = b""
-            self.assertEqual(r[:4], ["--mode", "755" if op == "mkdir" else "644", "--owner", "0:0"])
+            self.assertEqual(r[:4], ["--mode", "755" if op == "mkdir" or "/Vulkan/lib/" in p or "/MacOS/" in p else "644", "--owner", "0:0"])
             r = r[4:]
         if self.edit_rotto or "sdc" in self.ro:
             return 1, "error: write"
-        self.volume = nuovo
+        self.volume, self.cartelle, self.collegamenti = nuovo, cartelle, coll
         return 0, "written"
 
     # -- comodità
@@ -841,6 +853,258 @@ class Registri(Mondo):
             for pezzo in ("1a2b3c4d", "aa:bb", "12345678", "C02ABC", "192.168", "tizio", "0123456789"):
                 self.assertNotIn(pezzo, p)
         self.assertEqual(nv.pulita("stage: head 0, 0x1f, link up"), "stage: head 0, 0x1f, link up")
+
+
+GPU = """nvclean GPU test{}  build e8c5e9b21160  2027-01-03 10:00:00 UTC
+RESULT {}
+NVIDIA TU116 (10de:2184), 6144 MiB, compute 0xc5c0, copy 0xc5b5
+
+"""
+NOMI_GPU = ("open the GPU", "memory", "channel", "semaphore", "copy RAM-RAM", "copy RAM-VRAM-RAM", "compute inline", "compute program", "clean up", "first test again", "fault")
+
+
+def registro_gpu(tipo="", esito="PASS  9 of 9 steps", passi=9, fermo=("", 0)) -> bytes:
+    righe = [f"{n:2} {NOMI_GPU[n - 1]:<18} {fermo[0]}  " if n == fermo[1] else f"{n:2} {NOMI_GPU[n - 1]:<18} -" if fermo[1] and n > fermo[1]
+             else f"{n:2} {NOMI_GPU[n - 1]:<18} PASS {1:6} ms  token 0x10001" for n in range(1, passi + 1)]
+    return "\n".join(x.ljust(160) for x in (GPU.format(tipo, esito) + "\n".join(righe)).split("\n")).encode()
+
+
+def registro_metal(male=None, fino="desktop", fine=True) -> bytes:
+    """Come lo scrive NVClean/tools/metal/run.sh. male: {parte: «3 passed, 1 failed: nomi»}; fino: l'ultima parte cominciata."""
+    t = ["", "Metal on NVK on NVClean, 2027-01-03 10:00:00 UTC, macOS 26C62, as the logged-in user", "driver: 7 ok build e8c5e9b21160", "files: 0123456789ab libanametal.dylib"]
+    for p, (_, n) in metal.PARTI.items():
+        t += ["", f"===== {p}: RUNNING", "uno: ok   PASS /Users/tizio/x"]
+        if p == fino and not fine:
+            return "\n".join(t).encode()
+        if male and p in male:
+            t += [f"===== {p}: FAIL  {male[p]}", "nvclean: NVRM: Xid (PCI:0000:01:00): 31, pid=123, name=tizio, at 0xffffff8012345678"]
+        else:
+            t.append(f"===== {p}: PASS  {n} passed, 0 failed" + (" (NVIDIA GeForce GTX 1660 (NVK TU116))" if p == "gate" else ""))
+    return "\n".join([*t, "", f"RESULT {'FAIL' if male else 'PASS'}", "state    PASS  4 passed, 0 failed"]).encode()
+
+
+class ProvaDellaScheda(Mondo):
+    """Le fasi 5 e 6: nvc_gputest."""
+
+    def setUp(self):
+        super().setUp()
+        self.firmware()
+        self.passate(1, 2, 3, 4)
+
+    def gira(self, fase, gpu):
+        self.prepara(fase)
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode() + b" %d" % len(gpu))
+        self.volume["/private/var/db/nvclean.gpu"] = gpu
+        r = nv.raccogli(self.disco())
+        return r, nv.giudizio(fase, {**r, "scrivania": True, "immagine": True})
+
+    def riga(self):
+        return (self.a / nv.ARGS_TRY).read_text().split()[len(ARGS.split()):]
+
+    def test_the_other_sheet_is_announced(self):
+        out = self.parla("3", "", "0")
+        self.assertIn("foglio su METAL", out)
+        self.assertIn("Fase 5 di 7", out)
+
+    def test_passed_then_the_longer_one(self):
+        self.prepara(5)
+        self.assertEqual(self.riga(), ["nvc_gpuclient=0", "nvc_gputest=1", "nvc_60hz=1"])
+        self.assertEqual((self.a / "xwatchdog-try").read_text(), "1200\n")
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode())
+        self.volume["/private/var/db/nvclean.gpu"] = registro_gpu()
+        out = self.parla("4", "s", "s", "0")
+        self.assertIn("Esito: riuscita", out)
+        self.assertIn("Prova della scheda: PASS, 9 passi riusciti su 9", out)
+        self.prepara(6)
+        self.assertEqual(self.riga(), ["nvc_gpuclient=0", "nvc_gputest=3", "nvc_gputest_fault=1", "nvc_60hz=1"])
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode() + b" 2")
+        self.assertEqual(nv.raccogli(self.disco())["gpu"], {}, "il registro della fase 5 non vale per la 6")
+        self.volume["/private/var/db/nvclean.gpu"] = registro_gpu(" (nvc_gputest=3)", "PASS  11 of 11 steps", 11)
+        out = self.parla("4", "s", "s", "0")
+        self.assertIn("su 11", out)
+        self.assertIn("Xid 31 è voluto", out)
+        self.assertEqual(nv.prossima(nv.stato(self.disco())), 7)
+
+    def test_wrong_step_stuck_step_and_nothing(self):
+        r, (esito, perche) = self.gira(5, registro_gpu("", "FAIL  at step 5 of 9, copy RAM-RAM", 9, ("FAIL", 5)))
+        self.assertEqual(esito, nv.FALLITA)
+        self.assertIn("passo 5, copy RAM-RAM", perche)
+        for gpu, esito in ((registro_gpu("", "PASS  8 of 8 steps", 8), nv.FALLITA), (registro_gpu(" (nvc_gputest=3)", "PASS  11 of 11 steps", 11), nv.FALLITA),
+                           (b"", nv.NON_CHIARA), (registro_gpu("", "SKIPPED  the PC went down in this test", 9, ("DIED", 8)), nv.NON_CHIARA),
+                           (registro_gpu("", "RUNNING", 9, ("RUNNING", 8)), nv.FALLITA), (registro_gpu("", "RUNNING  starts 40 s after the display came up", 0), nv.FALLITA)):
+            self.assertEqual(nv.giudizio(5, {**r, "gpu": nv.campi_gpu(gpu.decode()), "scrivania": True, "immagine": True})[0], esito, gpu[:200])
+        self.assertEqual(nv.giudizio(5, {**r, "gpu": nv.campi_gpu(registro_gpu().decode()), "scrivania": True, "immagine": False})[0], nv.FALLITA)
+
+    def test_a_test_that_stopped_the_pc_is_asked_again_by_its_other_name(self):
+        """Con nvc_gputest=1 NVClean salterebbe la prova in cui il PC si è fermato; 2 la rifà."""
+        self.gira(5, registro_gpu("", "RUNNING", 9, ("RUNNING", 8)))
+        self.parla("4", "s", "s", "0")
+        self.prepara(5)
+        self.assertIn("nvc_gputest=2", self.riga())
+        self.assertIn("nvc_gputest=2", nv.stato(self.disco())["argomenti"])
+        self.assertEqual(nv.della_fase(6, [nv.RIPETI])[1:], ["nvc_gputest=4", "nvc_gputest_fault=1"])
+
+    def test_closed_until_the_phase_before_passed(self):
+        for fatte, no in (((1, 2, 3), 5), ((1, 2, 3, 4), 6), ((1, 2, 3, 4, 5), 7)):
+            self.passate(*fatte)
+            self.rifiuta("Adesso tocca alla fase", self.prepara, no)
+
+
+class Metal(Mondo):
+    """La fase 7 e i file di Metal nel disco di macOS 27."""
+    FILE = {t: b"finto " + t.encode() * 50 for t in (
+        "/Library/Anathema/Vulkan/lib/libvulkan.1.4.363.dylib", "/Library/Anathema/Vulkan/lib/libvulkan_nouveau.dylib",
+        "/usr/local/share/vulkan/icd.d/anathema_nvk_icd.x86_64.json", "/System/Library/Extensions/AnathemaMetal.bundle/Contents/Info.plist",
+        "/System/Library/Extensions/AnathemaMetal.bundle/Contents/MacOS/AnathemaMetal")}
+    NUOVE = ("/Library/Anathema", "/Library/Anathema/Vulkan", "/Library/Anathema/Vulkan/lib", "/usr/local/share/vulkan", "/usr/local/share/vulkan/icd.d",
+             "/System/Library/Extensions/AnathemaMetal.bundle", "/System/Library/Extensions/AnathemaMetal.bundle/Contents", "/System/Library/Extensions/AnathemaMetal.bundle/Contents/MacOS")
+
+    def setUp(self):
+        super().setUp()
+        self.firmware()
+        self.passate(1, 2, 3, 4, 5, 6)
+        c = self.prova / "metal"
+        (c / "files").mkdir(parents=True)
+        for n, b in (("i", b"installa"), ("m", b"prova"), ("sums", b"x"), ("files/libanametal.dylib", b"lib" * 999)):
+            (c / n).write_bytes(b)
+        (c / "SHA256").write_text("".join(f"{sha((c / n).read_bytes())}  ./{n}\n" for n in ("files/libanametal.dylib", "i", "m", "sums")))
+        self.volume.update({"/Library/altro.txt": b"di macOS", "/System/Library/Extensions/Altro.kext/Contents/Info.plist": b"di macOS", "/usr/local/share/man/x": b"di macOS"})
+        self.cartelle |= {"/private/var/root"}
+
+    def foto(self):
+        return dict(self.volume), set(self.cartelle), dict(self.collegamenti)
+
+    def installa(self, fino=99, prima=None, link=""):
+        """Quello che fa install.sh, fermato dopo «fino» file. prima: file che c'erano già."""
+        self.volume.update(prima or {})
+        K = metal.K
+        self.cartelle |= {K, f"{K}/old"}
+        self.volume.update({f"{K}/sums": "".join(f"{sha(b)}  files/x {t}\n" for t, b in self.FILE.items()).encode(), f"{K}/i": b"installa", f"{K}/link": link.encode(),
+                            **{f"{K}/old/{t.replace('/', '_')}": b for t, b in (prima or {}).items()}})
+        for t, b in list(self.FILE.items())[:fino]:
+            self.volume[t] = b
+        fatte = [c for c in self.NUOVE if any(t.startswith(c + "/") for t in list(self.FILE)[:fino + 1])]
+        self.cartelle |= set(fatte)
+        self.volume[f"{K}/dirs"] = "".join(c + "\n" for c in fatte).encode()
+        if fino >= len(self.FILE):
+            self.collegamenti[metal.COLLEGAMENTO] = metal.NOSTRO
+        elif fino:
+            self.volume[list(self.FILE)[fino] + ".new"] = b"a met"
+
+    def test_phase_seven(self):
+        self.prepara(7)
+        self.assertEqual((self.a / nv.ARGS_TRY).read_text(), ARGS + " anametal=1 kernel_stack_pages=8 nvc_clientlog=1 nvc_60hz=1")
+        self.assertEqual((self.a / "xwatchdog-try").read_text(), "2700\n")
+        self.assertNotIn("nvc_60hz", nv.argomenti(ARGS + " anametal=1 kernel_stack_pages=4", 7))
+        self.assertEqual(nv.argomenti(ARGS + " anametal=1 kernel_stack_pages=4", 7), ARGS + " anametal=1 kernel_stack_pages=8 nvc_clientlog=1")
+        self.assertEqual(nv.argomenti(ARGS + " anametal=1", 3), ARGS + " nvc_gpuclient=0", "Metal resta spento nelle altre fasi")
+
+    def test_needs_the_whole_folder_and_room(self):
+        prima = self.foto(), {f.name for f in self.a.iterdir()}
+        (self.prova / "metal/m").write_bytes(b"prov4")
+        self.rifiuta("rovinata o copiata a metà", self.prepara, 7)
+        (self.prova / "metal/m").unlink()
+        self.rifiuta("rovinata o copiata a metà", self.prepara, 7)
+        (self.prova / "metal/SHA256").write_text(f"{'0' * 64}  ../../etc/x\n")
+        self.rifiuta("rovinata o copiata a metà", self.prepara, 7)
+        (self.prova / "metal/SHA256").unlink()
+        self.rifiuta("serve la chiavetta con Metal", self.prepara, 7)
+        self.assertEqual((self.foto(), {f.name for f in self.a.iterdir()}), prima)
+
+    def test_no_room(self):
+        self.libero = nv.MARGINE_APFS
+        self.rifiuta("non c'è posto per Metal", self.prepara, 7)
+
+    def test_logs_in_the_summary(self):
+        (self.prova / "metal/metal-0101-000000.txt").write_bytes(registro_metal({"state": "1 passed, 3 failed: bootline service files"}))
+        self.prepara(7)
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode())
+        r = nv.raccogli(self.disco())
+        self.assertEqual(nv.giudizio(7, {**r, "scrivania": True, "immagine": True})[0], nv.NON_CHIARA, "il registro vecchio non conta")
+        (self.prova / "metal/metal-0103-101500.txt").write_bytes(registro_metal())
+        out = self.parla("4", "s", "s", "0")
+        for pezzo in ("Esito: riuscita", "NVIDIA GeForce GTX 1660 (NVK TU116), macOS 26C62", "render, disegno: riuscita, 54 su 54", "150 prove riuscite su 150", "(Xid): nessuno"):
+            self.assertIn(pezzo, out)
+        c = self.prova / "Registri/prova-07-fase7"
+        self.assertEqual((c / "privati/metal-0103-101500.txt").read_bytes(), registro_metal())
+        self.assertFalse((c / "privati/metal-0101-000000.txt").exists())
+
+    def test_wrong_stopped_and_written_in_macos(self):
+        self.prepara(7)
+        self.caricatore(state=STATO_OK.format("ok", "PASSED").encode())
+        self.volume["/private/var/root/metal-0103-101500.txt"] = registro_metal({"render": "52 passed, 2 failed: tex linked; STOPPED: tex: the card reported an error (Xid)"})
+        r = nv.raccogli(self.disco())
+        esito, perche = nv.giudizio(7, {**r, "scrivania": True, "immagine": True})
+        testo = nv.riassunto(r, esito, perche, [], True, True)
+        self.assertEqual(esito, nv.FALLITA)
+        self.assertIn("render, disegno: NON RIUSCITA, 52 su 54 (sbagliate: tex linked)", testo)
+        self.assertIn("(Xid): 31", testo)
+        for segreto in ("tizio", "12345678", "pid"):
+            self.assertNotIn(segreto, testo)
+        fermo = metal.leggi({"a": registro_metal(), "b": registro_metal(fino="render", fine=False)})
+        self.assertEqual((fermo["morta"], metal.giudizio(fermo)[0]), ("render", nv.FALLITA))
+        self.assertIn("«disegno»", metal.giudizio(fermo)[1])
+        self.assertEqual(metal.giudizio(metal.leggi({"a": registro_metal(fino="render", fine=False), "b": registro_metal()}))[0], nv.RIUSCITA)
+        solo = metal.leggi({"a": b"\n===== state: RUNNING\n===== state: PASS  4 passed, 0 failed\nRESULT PASS\n"})
+        self.assertEqual(metal.giudizio(solo)[0], nv.NON_CHIARA)
+
+    def test_taken_back_from_the_stick(self):
+        for fino in (*range(len(self.FILE)), 99):
+            with self.subTest(fino=fino):
+                prima = self.foto()
+                self.installa(fino)
+                self.assertEqual(metal.stato(self.disco()), "sì" if fino == 99 else "a metà")
+                self.assertEqual(metal.togli(self.disco()), [])
+                self.assertEqual(self.foto(), prima)
+        self.assertIsNone(metal.togli(self.disco()))
+        self.assertEqual(metal.stato(self.disco()), "no")
+
+    def test_what_was_there_before_comes_back(self):
+        vecchi = {t: b"vecchio " + t.encode() for t in list(self.FILE)[:2]}
+        self.installa(prima=vecchi)
+        self.volume.update({f"{metal.K}/dirs": b"/usr/local/share/vulkan\n/usr/local/share/vulkan/icd.d\n"})
+        self.assertEqual(metal.togli(self.disco()), [])
+        self.assertEqual({t: self.volume.get(t) for t in self.FILE}, {**dict.fromkeys(self.FILE), **vecchi})
+        self.assertIn("/Library/Anathema/Vulkan/lib", self.cartelle)
+        self.assertNotIn("/usr/local/share/vulkan", self.cartelle)
+
+    def test_changed_by_somebody_else(self):
+        self.installa()
+        mio = "/usr/local/share/vulkan/icd.d/anathema_nvk_icd.x86_64.json"
+        self.volume[mio] = b"cambiato dopo"
+        self.assertEqual(metal.stato(self.disco()), "cambiati")
+        out = self.parla("5", "TOGLI", "n", "s", "0")
+        self.assertIn("Tolti, tranne questi", out)
+        self.assertEqual(self.volume[mio], b"cambiato dopo")
+        self.assertFalse([p for p in self.volume if p.startswith((metal.K, "/Library/Anathema", "/System/Library/Extensions/AnathemaMetal"))])
+
+    def test_interrupted_before_and_after_the_work(self):
+        prima = self.foto()
+        self.cartelle |= {metal.K, f"{metal.K}/part"}                # ucciso mentre faceva le copie: niente era cambiato
+        self.volume[f"{metal.K}/sums"] = b"a met"
+        self.assertEqual(metal.stato(self.disco()), "a metà")
+        self.assertEqual(metal.togli(self.disco()), [])
+        self.assertEqual(self.foto(), prima)
+        self.cartelle |= {metal.K, f"{metal.K}/old"}                 # ucciso mentre cancellava la sua cartella, a lavoro finito
+        self.assertEqual(metal.togli(self.disco()), [])
+        self.assertEqual(self.foto(), prima)
+
+    def test_refuses_and_changes_nothing(self):
+        self.installa()
+        prima = self.foto()
+        self.pulito = False
+        self.rifiuta("non è stato spento bene", metal.togli, self.disco())
+        self.pulito, self.edit_rotto = True, True
+        self.rifiuta("rimasto com'era", metal.togli, self.disco())
+        self.edit_rotto = False
+        for brutto in (f"{'0' * 64}  files/x /System/Library/CoreServices/boot.efi\n", f"{'0' * 64}  files/x /Library/Anathema/Vulkan/../../x\n", "x\n"):
+            self.volume[f"{metal.K}/sums"] = brutto.encode()
+            self.rifiuta("non è quello che mi aspetto", metal.togli, self.disco())
+        self.volume[f"{metal.K}/sums"] = prima[0][f"{metal.K}/sums"]
+        self.volume[f"{metal.K}/link"] = b"libvulkan.altro.dylib\n"
+        self.rifiuta("un altro Vulkan", metal.togli, self.disco())
+        self.volume[f"{metal.K}/link"] = b""
+        self.assertEqual(self.foto(), prima)
 
 
 if __name__ == "__main__":

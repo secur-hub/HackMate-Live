@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """I file inventati del banco: un «pacchetto NVIDIA» grande come quello vero e un macOS 27 che non è macOS.
 
-  finti.py CARTELLA      Python 3 con il programma zstd; scrive CARTELLA/{pacchetto.run,finti.json,xkc.bin,xkc-nvclean.bin,mac/}
+  finti.py CARTELLA [NVCLEAN]     Python 3 con il programma zstd; scrive CARTELLA/{pacchetto.run,finti.json,xkc.bin,xkc-nvclean.bin,mac/,metal/}
+                                  NVCLEAN: la cartella tools/metal di NVClean, per «i» e «m» veri nella cartella metal finta
 
 Il pacchetto finto ha le misure di quello vero (due firmware da 16,7 e 12,5 MB, finestra zstd da 128 MB, il secondo quasi in
 fondo a un tar da oltre 1 GB): così memoria e tempo misurati nell'Alpine della live valgono anche per il vero, che non esce mai dal PC
@@ -69,6 +70,30 @@ mac = W / "mac"
 (mac / "Users/prova").mkdir(parents=True)
 (mac / "private/var/db/altro.txt").write_text("un file di macOS che non deve cambiare\n")
 (mac / "Users/prova/documento.bin").write_bytes(R.randbytes(8 * MB))
+for n in ("Library/altro.txt", "System/Library/Extensions/Altro.kext/Contents/Info.plist", "usr/local/share/man/man1/x.1", "private/var/root/.profilo"):
+    (mac / n).parent.mkdir(parents=True, exist_ok=True)
+    (mac / n).write_text("un file di macOS che non deve cambiare\n")
+# la cartella «metal», con i nomi, i posti e le misure di quella vera (tools/metal/build.sh); dentro non c'è niente che funzioni
+if len(sys.argv) > 2:
+    P, X = "/Library/Anathema/Vulkan", "/System/Library/Extensions/AnathemaMetal.bundle/Contents"
+    me = W / "metal"
+    (me / "files").mkdir(parents=True)
+    (me / "bin").mkdir()
+    sums = []
+    for n, dove, grande in (("libvulkan.1.4.363.dylib", f"{P}/lib/libvulkan.1.4.363.dylib", 700_000), ("libvulkan_nouveau.dylib", f"{P}/lib/libvulkan_nouveau.dylib", 20 * MB),
+                            ("nvk-icd.json", "/usr/local/share/vulkan/icd.d/anathema_nvk_icd.x86_64.json", 200), ("lic-loader.txt", f"{P}/LICENSES/Vulkan-Loader-LICENSE.txt", 11_000),
+                            ("lic-mesa.rst", f"{P}/LICENSES/mesa-license.rst", 5_000), ("lic-llvm.txt", f"{X}/Resources/LICENSES/LLVM-LICENSE.TXT", 15_000),
+                            ("lic-spirv.txt", f"{X}/Resources/LICENSES/SPIRV-Headers-LICENSE", 1_500), ("Info.plist", f"{X}/Info.plist", 800),
+                            ("libanametal.dylib", f"{X}/Frameworks/libanametal.dylib", 60 * MB), ("AnathemaMetal", f"{X}/MacOS/AnathemaMetal", 60_000)):
+        (me / "files" / n).write_bytes(misto(grande))
+        sums.append(f"{sha(me / 'files' / n)}  files/{n} {dove}\n")
+    (me / "sums").write_text("".join(sums))
+    for n in ("mtldevs", "mtltest", "rttest"):
+        (me / "bin" / n).write_bytes(misto(90_000))
+    (me / "cases.tgz").write_bytes(misto(50_000))
+    for n, da in (("i", "install.sh"), ("m", "run.sh")):
+        (me / n).write_bytes((Path(sys.argv[2]) / da).read_bytes())
+    (me / "SHA256").write_text("".join(f"{sha(f)}  ./{f.relative_to(me).as_posix()}\n" for f in sorted(me.rglob("*")) if f.is_file()))
 for i in range(300):
     (mac / f"private/var/db/riempi{i:03d}").write_bytes(R.randbytes(700 * (i % 9 + 1)))
 b = (W / "pacchetto.run").stat().st_size

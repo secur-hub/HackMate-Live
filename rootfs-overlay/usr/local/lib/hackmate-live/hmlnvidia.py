@@ -60,6 +60,7 @@ RADICE = Path("/")                   # le prove la cambiano: sotto ci sono sys/b
 SCHEDE = range(0x1E00, 0x2200)       # Turing: TU102..TU117
 
 GUARDIANO = 1200                     # secondi: poi macOS si riavvia SEMPRE, anche se va tutto bene (xwatchdog-try)
+GUARDIANO_METAL = 2700               # solo nella fase di Metal: chi è al PC scrive i comandi a mano
 MARGINE_EFI = 8 << 20
 MARGINE_APFS = 64 << 20
 
@@ -74,7 +75,14 @@ FASI = {
     2: ("solo il processore della scheda, senza toccare lo schermo", ("nvc_gsponly=1", "nvc_sync=1")),
     3: ("lo schermo, senza Metal", ("nvc_gpuclient=0",)),
     4: ("lo schermo, da PC freddo", ("nvc_gpuclient=0",)),
+    # da qui in poi serve il foglio PER-CHI-STA-AL-PC-METAL.md
+    5: ("la scheda fa i primi lavori, da sola", ("nvc_gpuclient=0", "nvc_gputest=1")),
+    6: ("la scheda lavora più a lungo, con un errore fatto apposta", ("nvc_gpuclient=0", "nvc_gputest=3", "nvc_gputest_fault=1")),
+    7: ("Metal per i singoli programmi", ("anametal=1", "kernel_stack_pages=8", "nvc_clientlog=1")),
 }
+FASI_SCHERMO = 4                     # le prime, quelle del foglio PER-CHI-STA-AL-PC.md
+PASSI_GPU = {5: 9, 6: 11}            # quanti passi deve avere nvclean.gpu (README di NVClean, «The GPU test»)
+FASE_METAL = 7
 RIUSCITA, FALLITA, NON_PARTITA, NON_CHIARA = "riuscita", "non riuscita", "non partita", "non chiara"
 
 
@@ -439,12 +447,12 @@ def am(*args: str, timeout: float = 600) -> tuple[int, str]:
 
 
 @contextlib.contextmanager
-def in_memoria():
+def in_memoria(mb: int = 96):
     """Una cartella in memoria visibile dall'Alpine della chiavetta: i file di NVIDIA non toccano mai la chiavetta."""
     dentro = "/work/nvidia-memoria"
     qui = hana.chroot_dir() / dentro[1:]
     qui.mkdir(parents=True, exist_ok=True)
-    rc, out = hs.run(["mount", "-t", "tmpfs", "-o", "size=96m,mode=700", "hml-nvidia", str(qui)], timeout=20)
+    rc, out = hs.run(["mount", "-t", "tmpfs", "-o", f"size={mb}m,mode=700", "hml-nvidia", str(qui)], timeout=20)
     if rc != 0:
         raise Errore("Non c'è abbastanza memoria libera. macOS resta com'era.")
     try:
@@ -720,7 +728,7 @@ def stato(d: dict) -> dict:
 
 
 def prossima(s: dict) -> int:
-    """La prima fase non ancora riuscita; 5 = finite."""
+    """La prima fase non ancora riuscita; dopo l'ultima = finite."""
     return next((f for f in FASI if s["esiti"].get(str(f)) != RIUSCITA), max(FASI) + 1)
 
 
@@ -747,11 +755,22 @@ def uscita(doc: dict, risposta: str = "") -> dict:
 def argomenti(stabili: str, fase: int, piu: list[str] = ()) -> str:
     """La riga di xargs.txt com'è, senza vecchi argomenti di NVClean, con quelli della fase. Via anche anfb=: il framebuffer
     generico di Anathema prenderebbe ogni scheda video, compresa una AMD rimasta nello slot. piu (nvc_60hz=1) solo con lo schermo."""
-    return " ".join([*[t for t in stabili.split() if not re.match(r"nvc(_|=)|anfb=", t)], *della_fase(fase, piu)])
+    nostri = della_fase(fase, piu)
+    via = {"nvc", "anfb", "anametal", *(x.partition("=")[0] for x in nostri)}
+    return " ".join([*[t for t in stabili.split() if not (t.startswith("nvc_") or "=" in t and t.partition("=")[0] in via)], *nostri])
+
+
+RIPETI = "ripeti"
 
 
 def della_fase(fase: int, piu: list[str] = ()) -> list[str]:
-    return [*FASI[fase][1], *(x for x in piu if fase >= 3 and x == "nvc_60hz=1")]
+    """RIPETI: la prova della scheda si era fermata a metà. Con 1 e 3 NVClean la salterebbe; 2 e 4 sono le stesse prove, rifatte."""
+    args = [re.sub(r"(?<=^nvc_gputest=)[13]$", lambda m: str(int(m[0]) + 1), x) if RIPETI in piu else x for x in FASI[fase][1]]
+    return [*args, *(x for x in piu if fase >= 3 and x == "nvc_60hz=1")]
+
+
+def guardiano(fase: int) -> int:
+    return GUARDIANO_METAL if fase == FASE_METAL else GUARDIANO
 
 
 def _schermata_mac(registro: str) -> int:
@@ -810,9 +829,16 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
         if (altra := di_chi(_schermata_mac(_leggi(a / "boot.log")), q["schermi"])) and not altra["turing"]:
             raise Errore("L'ultima volta macOS 27 è partito con la schermata su un'altra scheda.\n" + spiega(altra) + "\nSe l'hai già sistemato, "
                          "fai partire una volta il macOS 27 normale, spegni dal menu Apple e riprova. Non ho scritto niente.")
-        riga = argomenti(args, fase, (dove or {}).get("piu", ()))
     if fase > 1 and not firmware_pronto(d):
         raise Errore("Prima servono i file di NVIDIA (voce «Licenza e file di NVIDIA»). Non ho scritto niente.")
+    piu, metal_prima = list((dove or {}).get("piu", ())), []
+    if fase in PASSI_GPU and gpu_a_meta(d):
+        piu.append(RIPETI)
+    if fase == FASE_METAL:
+        import nvidia_metal
+        nvidia_metal.pronta(d)
+        metal_prima = list(nvidia_metal.registri(d))
+    riga, secondi = argomenti(args, fase, piu), guardiano(fase)
 
     try:
         with _efi(d, scrivi=True) as m:
@@ -820,7 +846,7 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
             era = s.get("xreport_c_era") if s.get("stato") == "in preparazione" else (a / "xreport").exists()
             s = {"formato": FORMATO, "prova": int(s.get("prova") or 0) + 1, "fase": fase, "stato": "in preparazione",
                  "esiti": s["esiti"], "xreport_c_era": bool(era), "stabili": impronte, "collezione": sha, "prima": prima or {},
-                 "monitor": (dove or {}).get("testo", ""), "argomenti": " ".join(della_fase(fase, (dove or {}).get("piu", ())))}
+                 "monitor": (dove or {}).get("testo", ""), "argomenti": " ".join(della_fase(fase, piu)), "metal_prima": metal_prima}
             _scrivi(a / STATO, json.dumps(s, indent=1).encode())
             _pulisci(a, s)
             st = os.statvfs(a)
@@ -830,7 +856,7 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
                              f"{hs.human_size(libero)}. Al prossimo avvio parte il macOS normale.")
             if not era:
                 _scrivi(a / "xreport", b"1\n")
-            _scrivi(a / "xwatchdog-try", b"%d\n" % GUARDIANO)
+            _scrivi(a / "xwatchdog-try", b"%d\n" % secondi)
             _scrivi(a / ARGS_TRY, riga.encode())
             with open(col, "rb") as da, open(a / TRY_TMP, "wb") as fh:
                 while b := da.read(4 << 20):
@@ -840,7 +866,7 @@ def prepara(d: dict, fase: int, cartella: Path, man: dict, prima: dict | None = 
         hs.run(["blockdev", "--flushbufs", d["efi"]], timeout=60)
         with _efi(d) as m:                      # si rilegge dal disco, non dalla memoria
             a = _apri(m)
-            if _sha(a / TRY_TMP) != sha or _leggi(a / ARGS_TRY) != riga or _leggi(a / "xwatchdog-try").strip() != str(GUARDIANO) \
+            if _sha(a / TRY_TMP) != sha or _leggi(a / ARGS_TRY) != riga or _leggi(a / "xwatchdog-try").strip() != str(secondi) \
                     or not (a / "xreport").is_file() or _impronte(a) != impronte:
                 raise Errore("Riletto, quello che ho scritto non è uguale: il disco può essere rovinato.")
         with _efi(d, scrivi=True) as m:
@@ -963,10 +989,53 @@ def giudizio(fase: int, f: dict) -> tuple[str, str]:
         return RIUSCITA, "il processore della scheda è partito e la prova della memoria è riuscita"
     if r != "ok" or not c.get("acceso"):
         return FALLITA, "NVClean non ha acceso lo schermo"
+    if fase in PASSI_GPU or fase == FASE_METAL:
+        if fase == FASE_METAL:
+            import nvidia_metal
+            esito, perche = nvidia_metal.giudizio(f["metal"])
+        else:
+            esito, perche = giudizio_gpu(fase, f["gpu"])
+        if esito == RIUSCITA and f["immagine"] is False:
+            return FALLITA, perche + ", ma l'immagine sul monitor non era giusta"
+        return esito, perche
     if f["immagine"]:
         return RIUSCITA, "lo schermo è acceso e chi era al PC ha visto l'immagine"
     return (NON_CHIARA, "NVClean dice di aver acceso lo schermo, ma non si sa se l'immagine si vedeva") if f["immagine"] is None else \
         (FALLITA, "NVClean dice di aver acceso lo schermo, ma l'immagine non si vedeva")
+
+
+def campi_gpu(testo: str) -> dict:
+    """nvclean.gpu: {'tipo': 1 o 3, 'esito', 'passi': [(numero, nome, stato)]}, {} se non è quel file."""
+    r = testo.splitlines()
+    if len(r) < 2 or not r[0].startswith("nvclean GPU test") or not (e := re.match(r"RESULT (\w+)", r[1])):
+        return {}
+    t = re.search(r"\(nvc_gputest=(\d)\)", r[0])
+    passi = [(int(m[1]), m[2].strip(), m[3]) for x in r[2:] if (m := re.match(r" ?(\d{1,2}) (.{18}) (PASS|FAIL|RUNNING|DIED|-)(?:\s|$)", x))]
+    return {"tipo": 3 if t and t[1] in "34" else 1, "esito": e[1], "passi": passi}
+
+
+def giudizio_gpu(fase: int, g: dict) -> tuple[str, str]:
+    if not g:
+        return NON_CHIARA, "lo schermo è acceso, ma la prova della scheda non è partita: bisogna restare accesi almeno 5 minuti"
+    tutti, passi = PASSI_GPU[fase], g["passi"]
+    if g["tipo"] != (3 if fase == 6 else 1):
+        return FALLITA, "il registro della prova della scheda è di un'altra prova"
+    fermo = next((f"{n}, {nome}" for n, nome, s in passi if s in ("RUNNING", "DIED", "FAIL")), "")
+    if g["esito"] == "PASS":
+        return (RIUSCITA, f"la scheda ha fatto bene tutti i lavori ({tutti} su {tutti})") if [s for *_, s in passi] == ["PASS"] * tutti else \
+            (FALLITA, f"la prova della scheda dice riuscita, ma i passi giusti non sono {tutti}")
+    if g["esito"] == "SKIPPED":
+        return NON_CHIARA, "NVClean ha saltato la prova della scheda: si ripete la stessa fase"
+    if g["esito"] == "RUNNING" or not fermo:
+        return FALLITA, "il PC si è fermato o è stato spento durante la prova della scheda" + (f", al passo {fermo}" if fermo else "")
+    return FALLITA, f"la scheda ha sbagliato al passo {fermo}"
+
+
+def gpu_a_meta(d: dict) -> bool:
+    """L'ultima prova della scheda non era finita."""
+    with in_memoria() as (qui, dentro):
+        g = campi_gpu((estrai(d, "/private/var/db/nvclean.gpu", dentro, qui) or b"").decode("utf-8", "replace"))
+    return bool(g) and (g["esito"] == "SKIPPED" or any(s == "RUNNING" for *_, s in g["passi"]))
 
 
 # le righe di A48 § 4.2: (gruppo, che cosa cercare, in parole semplici)
@@ -1026,7 +1095,7 @@ def impronte_registri(d: dict) -> dict[str, str]:
 
 
 def raccogli(d: dict) -> dict:
-    """Legge tutto senza cambiare niente: {'stato','grezzi','presa','rifiuto','nuovo','campi','tornato','intatti'}."""
+    """Legge tutto senza cambiare niente: {'stato','grezzi','presa','rifiuto','nuovo','campi','gpu','metal','tornato','intatti'}."""
     with _efi(d) as m:
         a = _apri(m)
         s = _json(a / STATO)
@@ -1042,9 +1111,16 @@ def raccogli(d: dict) -> dict:
                 grezzi[n] = b
     testo = lambda n: grezzi.get(n, b"").decode("utf-8", "replace").rstrip("\0")       # noqa: E731
     presa, rifiuto = _presa(testo("boot-try.log"), testo("boot.log"))
-    ora, prima = grezzi.get("nvclean.state"), (s.get("prima") or {}).get("nvclean.state")
+    prima = s.get("prima") or {}
+    nuovo = lambda n: n in grezzi and hashlib.sha256(grezzi[n]).hexdigest() != prima.get(n)        # noqa: E731
+    metal = None
+    if s["fase"] == FASE_METAL:
+        import nvidia_metal
+        letti = nvidia_metal.registri(d, s.get("metal_prima") or ())
+        grezzi.update(letti)
+        metal = nvidia_metal.leggi(letti)
     return {"stato": s, "grezzi": grezzi, "presa": presa, "rifiuto": rifiuto, "campi": campi(testo("nvclean.state")),
-            "nuovo": bool(ora) and hashlib.sha256(ora).hexdigest() != prima, "storia": testo("nvclean.history").splitlines()[-3:],
+            "nuovo": nuovo("nvclean.state"), "gpu": campi_gpu(testo("nvclean.gpu")) if nuovo("nvclean.gpu") else {}, "metal": metal, "storia": testo("nvclean.history").splitlines()[-3:],
             # boot.log è della partenza più recente. Lo spegnimento ci aggiunge solo una riga: non basta che sia cambiato
             "tornato": not presa or "TEST BOOT" not in testo("boot.log"), "intatti": intatti}
 
@@ -1068,6 +1144,16 @@ def riassunto(r: dict, esito: str, perche: str, scheda: list[str], scrivania, im
         righe += ["Errori:"] + [f"  {pulita(e)}" for e in c["errori"][:12]] if c["errori"] else ["Errori: nessuno"]
     else:
         righe.append("NVClean non ha scritto niente in questa prova.")
+    if s["fase"] == 6 and c.get("errori"):
+        righe.append("Nota: in questa fase un errore Xid 31 è voluto.")
+    if s["fase"] in PASSI_GPU:
+        g = r["gpu"]
+        righe.append(f"Prova della scheda: {pulita(g['esito'])}, {sum(x == 'PASS' for *_, x in g['passi'])} passi riusciti su {PASSI_GPU[s['fase']]}" if g
+                     else "Prova della scheda: nessun registro nuovo")
+        righe += [f"  passo {n}, {pulita(nome)}: {x}" for n, nome, x in g.get("passi", ()) if x != "PASS"]
+    if r["metal"]:
+        import nvidia_metal
+        righe += nvidia_metal.righe(r["metal"])
     righe += _in_parole(r) if r["presa"] else []
     if r["nuovo"] and r["storia"]:
         righe.append("Ultime partenze di NVClean: " + " / ".join(pulita(x)[:80] for x in r["storia"]))
