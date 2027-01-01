@@ -20,7 +20,7 @@
 # Tutto il resto come prova-rx570.sh: \anathema\xkc.bin (la stabile) non si tocca, xkc-try.bin si usa una volta sola, dopo
 # 20 minuti il guardiano riavvia sempre e torna macOS normale.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
-VERSIONE=2bca2633
+VERSIONE=73141d85
 Q=${HML_RX570:-/usr/local/hackmate/rx570}; K=/usr/local/hackmate/rx570-kit; L=/Library/Logs/HackMate/rx570-kit
 PL=/Library/LaunchDaemons/org.hackmate.rx570-diagnosi.plist; SECONDI=1200
 SHA_AMD=e2591bd210e31892822dc5ee68272a0c5a6f75a24bac1550413a54dda27ace05
@@ -37,6 +37,7 @@ fi
 UTENTE=${SUDO_USER:-}; [ -n "$UTENTE" ] && [ "$UTENTE" != root ] || UTENTE=$(stat -f %Su /dev/console 2>/dev/null)
 CASA=$(dscl . -read "/Users/$UTENTE" NFSHomeDirectory 2>/dev/null | awk '{print $2}'); [ -d "$CASA" ] || CASA=/Users/$UTENTE
 ZIP=$CASA/Desktop/RX570-risultati.zip
+IO=$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")
 
 m=
 ferma() { echo "$*"; chiudi; exit 1; }
@@ -216,6 +217,18 @@ togli_fissa() {
 	chiudi; rm -f "$K/fissa"
 	echo "Fatto: al prossimo avvio macOS parte come prima della correzione."; }
 
+pulisci() { # toglie da Scrivania e Download i file vecchi della prova RX 570 (zip di registri e risultati, script vecchi), tranne questo
+	for d in "$CASA/Desktop" "$CASA/Downloads"; do
+		[ -d "$d" ] || continue
+		find "$d" -maxdepth 2 \( -iname 'registri-rx570*' -o -iname 'RX570-risultati*' -o -iname 'RX570-registri*' \
+			-o -iname 'RX570-rendi-fissa*' -o -iname 'RX570-correzione*' \) 2>/dev/null
+	done | sort -r | while IFS= read -r f; do
+		[ "$f" = "$IO" ] && continue
+		case $IO in "$f"/*) continue ;; esac
+		[ -e "$f" ] || continue
+		rm -rf "$f" && echo "Tolto il file vecchio: ${f#"$CASA"/}"
+	done; }
+
 stato() {
 	echo "Correzione RX 570, versione $VERSIONE"
 	if [ -f "$K/attesa" ]; then echo "Prova pronta per il prossimo avvio: $(cat "$K/attesa")"
@@ -242,13 +255,14 @@ case ${1:-} in
 	elif [ -f "$K/corso" ]; then echo "Sei nell'avvio di prova: aspetta che il PC si riavvii da solo, poi riapri questo file."
 	elif [ -f "$K/attesa" ]; then echo "La prova è già pronta: parte al prossimo riavvio."
 	elif [ -s "$K/numero" ]; then raccogli; echo "La prova è già stata fatta: aspetta chi ti aiuta prima di rifarla."
-	else chiedi; prova 1; riavvia; fi ;;
+	else chiedi; pulisci; prova 1; riavvia; fi ;;
 raccogli) raccogli ;;
 stato) stato ;;
 ripristina) ripristina ;;
-ancora) chiedi; prova 1; riavvia ;;
-variante) chiedi; prova "${2:?quale variante: 1 o 2}"; riavvia ;;
+ancora) chiedi; pulisci; prova 1; riavvia ;;
+variante) chiedi; pulisci; prova "${2:?quale variante: 1 o 2}"; riavvia ;;
+pulisci) pulisci ;;
 fissa) fissa "${2:-1}" ;;
 togli-fissa) togli_fissa ;;
-*) echo "Non conosco «$1»: lascia vuoto, oppure raccogli, stato, ripristina, fissa, togli-fissa."; exit 1 ;;
+*) echo "Non conosco «$1»: lascia vuoto, oppure raccogli, stato, ripristina, fissa, togli-fissa, pulisci."; exit 1 ;;
 esac
