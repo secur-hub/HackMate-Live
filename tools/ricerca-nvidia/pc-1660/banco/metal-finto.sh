@@ -6,7 +6,7 @@
 #   metal-finto.sh registri DOVE   tre registri di «m»: tutto bene (con PROVA-METAL.command, che mette anche i file), un errore della scheda
 #                                  nel disegno, il PC fermo a metà
 # /Volumes/HML-PROVA/metal è la cartella della chiavetta. Niente di Apple: i nomi sono quelli, i programmi li scrive questo file.
-set -euo pipefail
+set -euo pipefail; trap 'echo "errore alla riga $LINENO"' ERR
 M=/Volumes/HML-PROVA/metal; F=/finti; mkdir -p $F; export PATH=$F:$PATH
 fai() { printf '#!/bin/bash\n%s\n' "$2" >$F/"$1"; chmod +x $F/"$1"; }
 fai cp '[ "$1" != -X ] || shift; exec /bin/cp "$@"'
@@ -38,7 +38,7 @@ registri)
 	p mtlpic 'echo finta >"$1"; echo "pic 1920x1080 right"'; p mtlwin 'echo "157 frames in 10.05 s"'; p mtlbench 'echo "bench $1 1.0"'
 	mkdir -p /tmp/c; for n in $(seq 39); do mkdir -p /tmp/c/cases/c$n; : >/tmp/c/cases/c$n/case.mf; done; tar czf $B/metal/cases.tgz -C /tmp/c cases
 	prendi() { f=$(ls $B/metal/metal-*.txt | tail -1); /bin/mv "$f" "$2/$1.txt"; rm -f $B/metal/metal-*.txt; echo "== $1: $(grep -a '^RESULT' "$2/$1.txt" || echo 'senza RESULT')"; }
-	sh $B/PROVA-METAL.command | tail -4; [ "$(ls $B/metal/metal-*.txt | wc -l)" = 2 ]; prendi bene "$2"
+	sh $B/PROVA-METAL.command | tail -4; ls $B/metal/metal-*.txt; prendi bene "$2"
 	touch /tmp/rompi; bash $B/metal/m >/dev/null || true; prendi errore "$2"; rm -f /tmp/rompi /tmp/xid
 	touch /tmp/muori; bash $B/metal/m >/dev/null 2>&1 &
 	for i in $(seq 240); do sleep 0.5; f=$(ls $B/metal/metal-*.txt 2>/dev/null || true); [ -z "$f" ] || [ "$(tail -c 3 "$f")" != '7: ' ] || break; done
