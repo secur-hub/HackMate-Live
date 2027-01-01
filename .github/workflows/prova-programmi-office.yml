@@ -23,7 +23,8 @@ env:
 
 jobs:
   office:
-    strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\",\"tempi\"]' || contains(github.event.head_commit.message, 'solo tempi') && '[\"tempi\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || contains(github.event.head_commit.message, 'con la rete') && '[\"rete\"]' || '[\"avvii\",\"documenti\",\"tempi\"]') }}" } }
+    if: "github.ref_name != 'prova/programmi-windows-2' || contains(github.event.head_commit.message, '[office]')"      # nel ramo nuovo solo a richiesta
+    strategy: { fail-fast: false, max-parallel: 2, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\",\"tempi\"]' || contains(github.event.head_commit.message, 'solo tempi') && '[\"tempi\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || contains(github.event.head_commit.message, 'con la rete') && '[\"rete\"]' || '[\"avvii\",\"documenti\",\"tempi\"]') }}" } }
     name: office ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 150

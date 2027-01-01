@@ -38,7 +38,7 @@ env:
 
 jobs:
   attrezzi:
-    if: contains(github.event.head_commit.message, 'con attrezzi') || github.event_name == 'workflow_dispatch'
+    if: contains(github.event.head_commit.message, 'con attrezzi') && (github.ref_name != 'prova/programmi-windows-2' || contains(github.event.head_commit.message, '[m27]')) || github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -69,7 +69,7 @@ jobs:
 
   macos27:
     needs: [attrezzi, programmi-componenti]
-    if: "!cancelled() && needs.attrezzi.result != 'failure' && needs.programmi-componenti.result != 'failure'"
+    if: "!cancelled() && (github.ref_name != 'prova/programmi-windows-2' || contains(github.event.head_commit.message, '[m27]') || github.event_name == 'workflow_dispatch') && needs.attrezzi.result != 'failure' && needs.programmi-componenti.result != 'failure'"
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.licenze_microsoft == 'AGREE' && 330 || 200 }}
     env:

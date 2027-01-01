@@ -2,7 +2,7 @@ name: prova-programmi-altre
 
 # L'app già costruita dal giro APP_DA con altri programmi: il cubo Vulkan a 64 e 32 bit (tools/vulkan) e Steam fino alla pagina di accesso.
 # Di Steam, scaricato da Valve dentro la corsa, non esce niente: solo esiti, diario dell'app e foto cifrate. Nessun account.
-# Nel messaggio del commit: «solo sfumatura» prova a turno 21-sfumatura con il motore MOTORE_DA e con quello di prima, e niente altro.
+# Nel messaggio del commit: «[altre]» per queste due, «[sfumatura]» per 21-sfumatura a turno con il motore MOTORE_DA e con quello di prima.
 on:
   push:
     branches: [prova/programmi-windows-2]
@@ -25,7 +25,7 @@ env:
 
 jobs:
   programmi:
-    if: "!contains(github.event.head_commit.message, 'solo sfumatura')"
+    if: "contains(github.event.head_commit.message, '[altre]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -70,7 +70,7 @@ jobs:
         with: { name: "registri-altre-${{ matrix.gruppo }}", path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 14, if-no-files-found: ignore }
 
   sfumatura:     # una volta su 119 ha sbagliato con Vulkan, mai più su 667: si conta ancora, a turno con il motore di prima
-    if: "contains(github.event.head_commit.message, 'solo sfumatura')"
+    if: "contains(github.event.head_commit.message, '[sfumatura]')"
     runs-on: macos-15-intel
     timeout-minutes: 110
     steps:
