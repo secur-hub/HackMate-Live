@@ -1,0 +1,119 @@
+# La fase di Metal (7) nel simulatore, SENZA una scheda NVIDIA: macOS 27 con la collezione di NVClean arriva alla Scrivania, apre la
+# chiavetta, installa il livello Metal con «i», fa le prove «m» sul processore (lavapipe al posto di NVK), riparte normale, la chiavetta
+# toglie i file, e riparte ancora normale. NVK sulla GTX 1660, nvc_gputest e lo schermo NVIDIA da qui NON si vedono.
+#
+# DA APPLE non scarica niente: macOS viene dalla copia personale cifrata, la collezione da gtx1660-collezione, Metal da
+# gtx1660-metal-livello. Da NVIDIA nemmeno. Si ferma lo stesso senza licenze_apple=AGREE, perché fa girare software Apple. Le schermate
+# e i registri interi escono solo cifrati. Parte solo a mano: il push serve a GitHub per conoscerla.
+name: gtx1660-metal-simulatore
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se il proprietario è d'accordo a far girare la sua copia di macOS 27 nel simulatore (non scarica niente da Apple)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Prova anathema-prova con la copia personale (la stessa usata per la collezione)"
+        type: string
+        default: "52402174656"
+      collezione_da:
+        description: "Prova gtx1660-collezione riuscita"
+        type: string
+        default: "52964579448"
+      livello_da:
+        description: "Prova gtx1660-metal-livello riuscita"
+        type: string
+        default: "53147328475"
+  push:
+    branches: [prova/gtx1660-metal]
+    paths: [.github/workflows/gtx1660-metal-simulatore.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  simulatore:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+    steps:
+      - name: Consenso e password
+        env:
+          LICENZE: ${{ inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Serve licenze_apple=AGREE."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+      - uses: actions/checkout@v4
+      # la live vera: la chiavetta deve avere le stesse partizioni di quella da consegnare, perché macOS 27 la deve aprire
+      - name: La live di questo ramo
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HML_ASSIST_URL: ${{ vars.HML_ASSIST_URL }}
+        run: |
+          sudo --preserve-env=GITHUB_TOKEN,HML_ASSIST_URL ./build.sh >"$RUNNER_TEMP/iso.log" 2>&1 || { tail -40 "$RUNNER_TEMP/iso.log"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/iso"; sudo mv iso/*.iso "$RUNNER_TEMP/iso/live.iso"
+      - name: Spazio di lavoro
+        run: bash tools/ricerca-nvidia/pc-1660/spazio.sh qemu-system-x86 ovmf tesseract-ocr tesseract-ocr-ita python3-pil
+      - name: Copia, collezione e Metal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          COPIA_DA: ${{ inputs.copia_da }}
+          COLLEZIONE: ${{ inputs.collezione_da }}
+          LIVELLO: ${{ inputs.livello_da }}
+        run: |
+          P=tools/ricerca-nvidia/pc-1660; bash $P/copia.sh "$COPIA_DA"
+          gh run download "$COLLEZIONE" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-collezione-nvclean -D /work/coll
+          7z x -y -p"$HML_CHIAVE" -o/work/nvidia /work/coll/collezione-nvclean.7z >/dev/null; rm -rf /work/coll
+          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n metal-gtx1660 -D /work/livello
+          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n lavapipe-solo-simulatore -D /work/lvp
+          (cd /work/livello/metal && sha256sum -c --quiet SHA256); mkdir -p /work/foglio; cp $P/comandi-metal/*.command /work/foglio/; sh $P/metal-lavapipe.sh /work/livello/metal /work/lvp/libvulkan_lvp.dylib /work/foglio/metal
+      - name: Disco, con l'accesso automatico e il servizio della prova (solo qui)
+        run: |
+          P=$PWD/tools/ricerca-nvidia/pc-1660; B=$PWD/tools/ricerca-desktop/b85; H=$PWD/rootfs-overlay/usr/local/lib/hackmate-live
+          sudo env ANATHEMA_REV="$ANATHEMA_REV" bash $P/disco.sh /work/mac.img
+          python3 -I $P/manifesto.py finale /work/nvidia/collezione.json "$(cat /work/gpt.txt)" /work/stabile.bin >/work/nvidia/manifesto.json
+          L=$(sudo losetup --find --show -P /work/mac.img); D=$L@p2; L1=/Library/Preferences/com.apple.loginwindow.plist
+          am() { sudo /work/metal/anathema-media apfs-edit "$D" --volume M27 "$@"; }
+          mkdir -p /work/acc; sudo cat /work/m27/credentials/user >/work/acc/user; sed -n 's/^LOGIN_BASE = "\(.*\)"$/\1/p' $H/hmlanathema.py >/work/acc/password
+          v=-; ! am get $L1 --out /work/acc/vecchio.plist >/dev/null 2>&1 || v=/work/acc/vecchio.plist; sudo chmod -R a+r /work/acc
+          python3 -I $B/accesso.py /work/acc "$v" /work/acc/kc /work/acc/nuovo.plist
+          sed 's|org.hackmate.b85|org.hackmate.metal|; s|/usr/local/hml-b85/prova.sh|/usr/local/hml-metal/prova.sh|' $B/org.hackmate.b85.plist >/work/acc/servizio.plist
+          ops=(); am stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
+          am "${ops[@]}" mkdir /usr/local/hml-metal --mode 755 --owner 0:0 put /usr/local/hml-metal/prova.sh --from $P/prova-metal-mac.sh --mode 755 --owner 0:0 \
+            put /Library/LaunchDaemons/org.hackmate.metal.plist --from /work/acc/servizio.plist --mode 644 --owner 0:0 \
+            put /etc/kcpassword --from /work/acc/kc --mode 600 --owner 0:0 put $L1 --from /work/acc/nuovo.plist --mode 644 --owner 0:0 | tail -2
+          sudo losetup -d "$L"; sudo rm -rf /work/acc
+      - name: Chiavetta, come quella da consegnare ma con lavapipe
+        run: |
+          D=/work/dati/alpine; mkdir -p "$D"
+          printf 'FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc\n' | docker build -q -t attrezzi -
+          docker export "$(docker create attrezzi true)" | sudo tar -x -C "$D"; sudo mkdir -p "$D/work/metal" "$D/work/nvidia"
+          sudo cp /work/metal/anathema-media "$D/work/metal/"; sudo cp /work/nvidia/manifesto.json "$D/work/nvidia/"
+          sudo sh tools/ricerca-nvidia/pc-1660/chiavetta-prova.sh "$RUNNER_TEMP/iso/live.iso" /work/dati /work/foglio /work/chiavetta.img; sudo rm -rf /work/dati
+      - name: Partenze
+        shell: bash -eo pipefail {0}
+        run: |
+          rc=0; sudo python3 -I tools/ricerca-nvidia/pc-1660/simulatore_metal.py /work/mac.img /work/nvidia /work/sim /work/chiavetta.img /work/metal | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?
+          sudo chown -R "$(id -u)" /work/sim; exit $rc
+      - name: Schermate, seriali e registri (solo cifrati)
+        if: always()
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna; [ -d /work/sim ] || exit 0; cd /work/sim; rm -f ./*.fd
+          LC_ALL=C.UTF-8 7z a -t7z -mx=3 -mhe=on -p"$CHIAVE" /work/consegna/simulatore-metal.7z . >/dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PERSONALE-cifrato-simulatore-metal
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: ignore

@@ -115,7 +115,8 @@ def chiavetta_da_consegnata():
     a, b = (sh("debugfs", "-R", "cat /alpine/work/nvidia/manifesto.json", f"{W}/{x}?offset={parte(W / x, 3)}").rpartition("}")[0] for x in ("consegnata.img", "nuova.img"))
     off = parte(W / "nuova.img", 2)
     esito("dalla chiavetta consegnata a quella con Metal: stesso manifesto, cartella metal intera", a == b and '"gpt"' in a and
-          sh("mcopy", "-n", "-i", f"{W}/nuova.img@@{off}", "::/metal/SHA256", "-") == (F / "metal/SHA256").read_text() and not sh("losetup", "-j", vecchia).strip())
+          sh("mcopy", "-n", "-i", f"{W}/nuova.img@@{off}", "::/metal/SHA256", "-") == (F / "metal/SHA256").read_text() and
+          "metal/i" in sh("mcopy", "-n", "-i", f"{W}/nuova.img@@{off}", "::/TOGLI-METAL.command", "-").replace('M/i', 'metal/i') and not sh("losetup", "-j", vecchia).strip())
     (F / "metal/m").rename(F / "m.via")
     r = subprocess.run(["bash", QUI.parent / "chiavetta-metal.sh", vecchia, W / "finta.iso", F / "metal", senza, W / "no.img"], capture_output=True, text=True)
     esito("  e non si fa se alla cartella metal manca un file", r.returncode == 2 and not (W / "no.img").exists())
@@ -131,7 +132,7 @@ def parte(img, n):
 def metal_finto(*che, mac=None):
     """«i» e «m» veri di NVClean in un contenitore; mac: l'albero di macOS su cui lavorano."""
     dove = [x for n in ("System", "Library", "private", "usr/local/share") for x in ("-v", f"{mac}/{n}:/{n}")] if mac else []
-    return sh("docker", "run", "--rm", *dove, "-v", f"{F}/metal:/Volumes/HML-PROVA/metal:ro", "-v", f"{QUI}:/b:ro", "-v", f"{F}/registri:/registri", "ubuntu:24.04",
+    return sh("docker", "run", "--rm", *dove, "-v", f"{F}/metal:/Volumes/HML-PROVA/metal:ro", "-v", f"{QUI}:/b:ro", "-v", f"{QUI.parent}/comandi-metal:/comandi:ro", "-v", f"{F}/registri:/registri", "ubuntu:24.04",
               "bash", "/b/metal-finto.sh", *che)
 
 

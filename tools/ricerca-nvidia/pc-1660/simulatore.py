@@ -38,10 +38,10 @@ def elenco():
     return {r.rsplit("/", 1)[1].strip().lower() for r in m("mdir", "-b", "-i", EFI, "::/anathema").decode().splitlines() if "/anathema/" in r}
 
 
-def metti(argomenti):
+def metti(argomenti, secondi=1200):
     """Come hmlnvidia.prepara (che qui non può girare: vuole la live e una scheda): la collezione per ultima."""
     riga = " ".join([*leggi("xargs.txt").decode().split(), *argomenti])
-    for n, b in (("xreport", b"1\n"), ("xwatchdog-try", b"1200\n"), ("xargs-try.txt", riga.encode())):
+    for n, b in (("xreport", b"1\n"), ("xwatchdog-try", b"%d\n" % secondi), ("xargs-try.txt", riga.encode())):
         (OUT / "t").write_bytes(b)
         m("mcopy", "-o", "-i", EFI, OUT / "t", f"::/anathema/{n}")
     (OUT / "t").unlink()
@@ -88,18 +88,23 @@ def guarda(foto):
     return "scrivania" if len(s) >= 3 else "accesso" if a else "", colori, s + a
 
 
-def parti(nome, minuti):
-    """Una partenza. Finita bene quando nella schermata si leggono la scrivania o la pagina di accesso, e un minuto dopo ci sono ancora, senza panic."""
-    intel = "GenuineIntel" in Path("/proc/cpuinfo").read_text()
-    ser, qmp, var = OUT / f"{nome}.txt", OUT / "qmp", OUT / "vars.fd"
+def accendi(ser, qmp, piu=()):
+    """QEMU con il disco della prova; piu: altri argomenti (un'altra chiavetta)."""
+    intel, var = "GenuineIntel" in Path("/proc/cpuinfo").read_text(), OUT / "vars.fd"
     var.write_bytes(Path("/usr/share/OVMF/OVMF_VARS_4M.fd").read_bytes())
     qmp.unlink(missing_ok=True)
-    p = subprocess.Popen([
+    return subprocess.Popen([
         "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" if intel else "EPYC-Rome,kvm=on",
         "-m", "8G", "-smp", "4,sockets=1,cores=2,threads=2", "-vga", "std", "-display", "none", "-nic", "none", "-serial", f"file:{ser}", "-qmp", f"unix:{qmp},server,nowait",
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={var}",
         "-device", "qemu-xhci,id=x", "-device", "usb-kbd,bus=x.0", "-drive", f"file={DISCO},format=raw,if=none,id=u,cache=unsafe",
-        "-device", "usb-storage,bus=x.0,drive=u,bootindex=0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        "-device", "usb-storage,bus=x.0,drive=u,bootindex=0", *piu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def parti(nome, minuti):
+    """Una partenza. Finita bene quando nella schermata si leggono la scrivania o la pagina di accesso, e un minuto dopo ci sono ancora, senza panic."""
+    ser, qmp = OUT / f"{nome}.txt", OUT / "qmp"
+    p = accendi(ser, qmp)
     t0, visto, panico, che, colori, parole, tappe = time.time(), 0.0, False, "", 0, [], []
     foto = OUT / f"{nome}.ppm"
     while p.poll() is None and time.time() - t0 < minuti * 60:
@@ -149,4 +154,5 @@ def main():
     sys.exit(1 if male else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

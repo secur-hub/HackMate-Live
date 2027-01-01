@@ -1,0 +1,88 @@
+# La chiavetta con le fasi 5, 6 e 7 (scheda e Metal) per il PC vero. Parte da quella già consegnata: stessa collezione, stesso manifesto,
+# quindi il disco di macOS 27 della prova NON si rifà e le fasi già riuscite restano (sono scritte nel disco). Cambiano la live e la parte
+# HML-PROVA, dove c'è in più la cartella «metal». Il pacchetto di NVIDIA qui NON c'è: il proprietario lo copia da Windows, come prima.
+#
+# DA APPLE non scarica niente. Si ferma lo stesso senza licenze_apple=AGREE, perché nella chiavetta c'è la collezione fatta con software
+# Apple. Esce solo cifrata con CHIAVE_PERSONALE, 14 giorni, uso personale. Parte solo a mano: il push serve a GitHub per conoscerla, dopo gtx1660-metal-simulatore.
+name: gtx1660-metal-chiavetta
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se il proprietario accetta le licenze Apple PER QUESTA CHIAVETTA (non scarica niente da Apple)"
+        type: string
+        default: ""
+      consegnata_da:
+        description: "Prova gtx1660-disco-usb con la chiavetta già consegnata (scade il 14 gennaio 2027)"
+        type: string
+        default: "53015941838"
+      livello_da:
+        description: "Prova gtx1660-metal-livello riuscita"
+        type: string
+        default: "53147328475"
+  push:
+    branches: [prova/gtx1660-metal]
+    paths: [.github/workflows/gtx1660-metal-chiavetta.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  chiavetta:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Consenso e password
+        env:
+          LICENZE: ${{ inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Serve licenze_apple=AGREE."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+      - uses: actions/checkout@v4
+      - name: La live di questo ramo
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HML_ASSIST_URL: ${{ vars.HML_ASSIST_URL }}
+        run: |
+          sudo --preserve-env=GITHUB_TOKEN,HML_ASSIST_URL ./build.sh >"$RUNNER_TEMP/iso.log" 2>&1 || { tail -40 "$RUNNER_TEMP/iso.log"; exit 1; }
+          (cd iso && sha256sum -c ./*.sha256); mkdir -p "$RUNNER_TEMP/iso"; sudo mv iso/*.iso "$RUNNER_TEMP/iso/live.iso"
+      - name: Spazio di lavoro
+        run: bash tools/ricerca-nvidia/pc-1660/spazio.sh
+      - name: Chiavetta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          CONSEGNATA: ${{ inputs.consegnata_da }}
+          LIVELLO: ${{ inputs.livello_da }}
+        run: |
+          P=tools/ricerca-nvidia/pc-1660; mkdir -p /work/uscita /work/foglio
+          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n metal-gtx1660 -D /work/livello
+          gh run download "$CONSEGNATA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-gtx1660 -D /work/vecchia
+          7z x -y -p"$HML_CHIAVE" -o/work /work/vecchia/gtx1660.7z chiavetta-gtx1660.img >/dev/null; rm -rf /work/vecchia
+          [ ! -e /work/livello/metal/SOLO-SIMULATORE ]
+          cp $P/PER-CHI-STA-AL-PC.md /work/foglio/LEGGIMI-PROVA.txt; cp $P/PER-CHI-STA-AL-PC-METAL.md /work/foglio/LEGGIMI-METAL.txt
+          sudo bash $P/chiavetta-metal.sh /work/chiavetta-gtx1660.img "$RUNNER_TEMP/iso/live.iso" /work/livello/metal /work/foglio /work/uscita/chiavetta-gtx1660-metal.img
+      - name: Archivio cifrato
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna; cp tools/ricerca-nvidia/pc-1660/PER-CHI-STA-AL-PC-METAL.md /work/uscita/PER-CHI-STA-AL-PC-METAL.txt; cd /work/uscita; sudo chown "$(id -u)" ./*
+          { echo "Prova di Metal sulla GTX 1660 con macOS 27 (progetto di ricerca). Uso personale, da non condividere."; echo
+            echo "Serve solo quando le 4 fasi dello schermo sono riuscite. Il disco di macOS 27 resta quello che hai."
+            echo "1. Dalla chiavetta che hai, copia sul PC la cartella Registri della parte HML-PROVA: sta per essere cancellata."
+            echo "2. Con balenaEtcher scrivi chiavetta-gtx1660-metal.img su una chiavetta da 8 GB o più (va bene la stessa)."
+            echo "3. Togli e rimetti la chiavetta e copia di nuovo nella cartella NVIDIA il file NVIDIA-Linux-x86_64-620.70.06.run."
+            echo "   Se Windows chiede di formattare altre parti della chiavetta, rispondi di no."
+            echo "4. Leggi PER-CHI-STA-AL-PC-METAL.txt, tutto, prima di accendere."; } >LEGGIMI.txt
+          LC_ALL=C.UTF-8 7z a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/gtx1660-metal.7z ./*.img ./*.txt >/dev/null
+          LC_ALL=C.UTF-8 7z t -p"$CHIAVE" /work/consegna/gtx1660-metal.7z | tail -3; ls -lh /work/consegna
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-gtx1660-metal
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 14
