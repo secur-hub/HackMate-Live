@@ -19,7 +19,8 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  MOTORE_DA: "0"
+  MOTORE_DA: "53023330787"
+  PRIMA_DA: "52749995713"      # il motore senza Vulkan, per confronto
   APP_REV: 897830fa13ffbed8759a63b49c7ef0a109a48191      # prova/programmi-windows
   STEAM_REV: d183228139e441aac43041ac0860e2b43cf1789e                                    # prova/steam-app, solo le prove
 
@@ -120,3 +121,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-app-${{ matrix.gruppo }}", path: "registri/esiti.txt\nregistri/prova/diario.txt\nregistri/foto.p7", retention-days: 14, if-no-files-found: ignore }
+
+  sfumatura:     # 21-sfumatura a 64 bit: motore di prima, nuovo, e nuovo con il MoltenVK 1.4.0 di Gcenx, a turno sullo stesso Mac
+    if: "contains(github.event.head_commit.message, 'sui Mac')"
+    runs-on: macos-15-intel
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - name: I tre motori
+        run: |
+          bash tools/wine-unito/scarica.sh "$MOTORE_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima; bash tools/wine-unito/scarica.sh "$MOTORE_DA" programmi-prove p; tar xzf p/prove.tgz
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q cdfc9b1
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run m-nuovo; cp -cR m-nuovo m-prima; cp m-nuovo/lib/libMoltenVK.dylib gcenx.dylib
+          bash unito/monta.sh m-nuovo; bash prima/monta.sh m-prima; cp -cR m-nuovo m-mvk140; cp gcenx.dylib m-mvk140/lib/x.dylib; mv -f m-mvk140/lib/x.dylib m-mvk140/lib/libMoltenVK.dylib; shasum -a 256 m-*/lib/libMoltenVK.dylib m-*/lib/wine/x86_64-unix/win32u.so
+          for d in prima nuovo mvk140; do WINEPREFIX="$PWD/m-$d/template" WINEDEBUG=-all m-$d/bin/wine regedit /S unito/office.reg; WINEPREFIX="$PWD/m-$d/template" m-$d/bin/wineserver -w; ls -d m-$d/lib/wine-wined3d; done
+      - name: A turno per 70 minuti
+        run: GRAFICA="$PWD/prove/opengl-processore.dylib" bash tools/vulkan/ripeti-confronto.sh 4200 prove/prove64.exe 21-sfumatura prima="$PWD/m-prima" nuovo="$PWD/m-nuovo" mvk140="$PWD/m-mvk140" | tee -a "$GITHUB_STEP_SUMMARY"
