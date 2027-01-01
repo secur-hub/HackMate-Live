@@ -13,6 +13,66 @@ Regole:
 upterm condivide il Terminale di chi sta al PC attraverso un server pubblico (porta 443). Chi aiuta entra con una
 riga `ssh`. Basta l'approvazione di chi sta al PC: non serve la password del Mac e non serve aprire porte.
 
+### Modo automatico (consigliato)
+
+Si installa **una volta sola**. Chi sta al PC manda **una volta** il codice del canale (`hml-` e 24 lettere e
+numeri). Poi, a ogni accensione del Mac, si apre da sola una finestra del Terminale «Aiuto a distanza acceso» e
+chi sta al PC deve solo dare l'ok quando chi aiuta chiede di entrare. macOS 26/27, Mac Intel e Apple Silicon.
+
+**Chi sta al PC, una volta sola** (nel Terminale):
+
+```
+cd ~/Downloads
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/01ac9bce489b04bbaa279c1347bebf595dd0d8b5/tools/aiuto-remoto/Aiuto-a-distanza.command
+shasum -a 256 Aiuto-a-distanza.command
+sh Aiuto-a-distanza.command
+```
+
+Impronta: `1772bf441f1aed66230b62c55da931f8dbe38c734f7f3b3e08ec63bc106f9182`.
+
+Il programma spiega a schermo cosa fa e installa solo se chi sta al PC scrive `SI`. Alla fine mostra grande
+«Manda questo codice a chi ti aiuta: hml-…» e lo copia già negli appunti (Cmd+V in Telegram o WhatsApp). Il codice
+resta sempre lo stesso. La finestra «Aiuto a distanza acceso» si apre subito e poi a ogni accesso al Mac.
+Se macOS chiede se `osascript` può controllare «Terminal», si risponde OK (serve ad aprire la finestra; se si
+risponde no, la finestra si apre lo stesso in un altro modo).
+
+- `sh ~/.hackmate-aiuto/aiuto.sh stato`: dice se è installato e se adesso è acceso.
+- `sh ~/.hackmate-aiuto/aiuto.sh togli`: toglie tutto (avvio automatico, cartella `~/.hackmate-aiuto`, upterm acceso).
+- Rilanciare `sh Aiuto-a-distanza.command` aggiorna upterm e tiene lo stesso codice.
+
+**Chi aiuta** (Linux o macOS), con il codice ricevuto:
+
+```
+curl -LO https://raw.githubusercontent.com/secur-hub/HackMate-Live/01ac9bce489b04bbaa279c1347bebf595dd0d8b5/tools/aiuto-remoto/entra.sh
+shasum -a 256 entra.sh        # su Linux: sha256sum entra.sh
+sh entra.sh hml-...
+```
+
+Impronta: `5cf4f22b0484a5eb2492f46d31cdc23fe3f2879d8a381ddd831eed86a37aa6a5`.
+
+- `sh entra.sh hml-...`: legge l'ultima riga di accesso dal canale, scarica upterm in `~/.cache/hackmate-aiuto` se
+  manca (con una chiave ssh sua) e chiede di entrare. Mostra un codice di 6 lettere: è lo stesso che chi sta al PC
+  vede nella finestra dell'ok, così al telefono si controlla che sia la persona giusta.
+- `sh entra.sh hml-... aspetta`: resta in ascolto finché arriva una riga nuova (per esempio il Mac si sta
+  accendendo), la stampa ed esce.
+- `sh entra.sh hml-... riga`: stampa solo l'ultima riga di accesso.
+
+Come funziona l'ok: chi aiuta entra prima in una sessione dove vede solo «aspetta l'ok» e non può scrivere comandi.
+Sul Mac compare una finestra «Chi ti aiuta chiede di entrare… (codice XXXXXX). Lo fai entrare?» con «Non entrare» e
+«Fai entrare». Con «Fai entrare» si apre una seconda sessione dove può entrare solo la chiave di chi ha chiesto, ed
+`entra.sh` ci entra da solo: lì c'è il Terminale condiviso, e chi sta al PC vede tutto nella sua finestra. Ogni
+ingresso in più vuole un altro ok, se no la sessione si chiude. Chi entra non può mai lanciare comandi a parte,
+copiare file o aprire porte (upterm con `--no-exec --no-sftp --no-forwarding`).
+
+Da sapere:
+- Senza l'ok di chi sta al PC nessuno entra. «Non entrare», oppure nessuna risposta in 2 minuti, vuol dire no.
+- La finestra «Aiuto a distanza acceso» mostra sempre quando è acceso. Chiudendola si spegne fino al prossimo
+  accesso al Mac. Se la rete cade, riprova ogni 30 secondi per al massimo 2 ore.
+- Il codice del canale è segreto, ma ntfy.sh è un servizio pubblico: dentro passano solo la riga ssh, la chiave
+  pubblica di chi aiuta e l'ok, mai password. Il codice non va scritto nel repo né in chat pubbliche.
+- `togli` spegne e toglie tutto.
+- Chi sta al PC deve sapere e volere che sia installato: lo installa lui, dopo aver letto la spiegazione.
+
 ### La prima volta (chi sta al PC, nel Terminale)
 
 ```
