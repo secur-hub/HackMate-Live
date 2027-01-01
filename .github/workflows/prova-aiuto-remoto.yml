@@ -25,14 +25,14 @@ jobs:
     runs-on: ${{ matrix.macchina }}
     timeout-minutes: 25
     env:
-      CASA_PC: ${{ runner.temp }}/casa-pc
-      CASA_AIUTO: ${{ runner.temp }}/casa-aiuto
       HML_AIUTO_NO_PAUSA: "1"
     steps:
       - uses: actions/checkout@v4
 
       - name: Sintassi
         run: |
+          echo "CASA_PC=$RUNNER_TEMP/casa-pc" >> "$GITHUB_ENV"
+          echo "CASA_AIUTO=$RUNNER_TEMP/casa-aiuto" >> "$GITHUB_ENV"
           uname -a
           sw_vers
           sh -n tools/aiuto-remoto/Aiuto-a-distanza.command
