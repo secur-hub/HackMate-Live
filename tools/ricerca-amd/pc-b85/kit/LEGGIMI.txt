@@ -3,3 +3,4 @@
 3. Dopo circa 20 minuti si riavvia da solo e torna macOS normale. Se dopo 25 minuti non si è riavviato, premi una volta il tasto reset.
 4. Tornato alla Scrivania aspetta 5 minuti, poi doppio clic di nuovo sullo stesso file: sulla Scrivania compare RX570-risultati.zip. Mandalo a chi ti aiuta.
 5. Per togliere tutto, solo se te lo chiedono: Terminale,  sh ~/Desktop/RX570-correzione.command ripristina
+6. Solo se nella prova hai visto la Scrivania e chi ti aiuta te lo dice: Terminale,  sh ~/Desktop/RX570-correzione.command fissa  (poi SI). Per tornare indietro:  sh ~/Desktop/RX570-correzione.command togli-fissa
