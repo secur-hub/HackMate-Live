@@ -28,7 +28,7 @@ env:
   # services.exe a 64 bit (servizi-dopo), la scheda di MoltenVK e MoltenVK 1.4.2
   CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/crypt32.dll lib/wine/i386-windows/crypt32.dll lib/wine/x86_64-windows/services.exe lib/wine/x86_64-unix/vulkan/icd.d/MoltenVK_icd.json lib/libMoltenVK.dylib"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
-  UNITO_DA: "52997557930"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  UNITO_DA: "53147498309"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
