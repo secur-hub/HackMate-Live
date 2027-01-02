@@ -19,7 +19,7 @@ env:
   ARRACK_REV: cdfc9b1
   PRIMA_DA: "52749995713"      # il motore della 1.14
   ADESSO_DA: "53147498309"     # avvio veloce e Vulkan, con il blocco
-  NUOVO_DA: ""                 # con la correzione
+  NUOVO_DA: "53234573287"            # con la correzione
   GH_TOKEN: "${{ github.token }}"
 
 jobs:
@@ -44,9 +44,10 @@ jobs:
       - name: Il motore nuovo non si deve fermare mai
         if: contains(github.event.head_commit.message, 'motore nuovo')
         run: |
-          FORME=60 bash tools/serrature/prova.sh registri 3 60 "misura figlie strati nasce" adesso="$PWD/motore-adesso" nuovo="$PWD/motore-nuovo" 2>&1 | tee esito.txt
+          bash tools/serrature/prova.sh registri-adesso 1 60 "misura figlie strati nasce" adesso="$PWD/motore-adesso" 2>&1 | tee esito.txt
+          FORME=60 bash tools/serrature/prova.sh registri 4 90 "misura figlie strati nasce" nuovo="$PWD/motore-nuovo" 2>&1 | tee -a esito.txt
           { echo '```'; grep CONTA esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^CONTA adesso .*bloccate [1-9]' esito.txt > /dev/null && ! grep -E '^CONTA nuovo .*(bloccate|cadute|sbagliate) [1-9]' esito.txt && [ "$(grep -c '^CONTA nuovo forma .*giuste 60,' esito.txt)" = 2 ]
+          [ "$(grep -cE '^CONTA adesso .*bloccate [1-9]' esito.txt)" = 8 ] && [ "$(grep -cE '^CONTA nuovo .*prove 4, bloccate 0, cadute 0' esito.txt)" = 8 ] && [ "$(grep -c '^CONTA nuovo forma .*giuste 60, sbagliate 0' esito.txt)" = 2 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-serrature, path: registri, retention-days: 14, if-no-files-found: ignore }
