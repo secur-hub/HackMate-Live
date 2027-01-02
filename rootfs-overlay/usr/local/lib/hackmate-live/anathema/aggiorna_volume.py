@@ -31,18 +31,30 @@ from pathlib import Path
 DEPOSITO = "/private/var/db/hackmate-aggiorna"
 NUOVI, TOLTI, STATO, LISTA = (DEPOSITO + x for x in ("/nuovi", "/tolti", "/stato", "/lista"))
 # le cartelle che sono solo del sistema. Il resto (/Users, /Applications, /Library, /usr/local, /private/var, /opt) è di chi usa il PC
-SISTEMA = ("/System", "/usr/bin", "/usr/lib", "/usr/libexec", "/usr/sbin", "/usr/share", "/usr/standalone", "/bin", "/sbin")
+SISTEMA = ("/System", "/Library/Apple/System", "/usr/bin", "/usr/lib", "/usr/libexec", "/usr/sbin", "/usr/share", "/usr/standalone", "/bin", "/sbin")
+# quello che Anathema 0.1.5 mette fuori da lì (confronto dei volumi veri, prova 53299892890): si aggiunge solo se manca
+ALTRI = ("/Library/Preferences/FeatureFlags/Domain/GenerativeLearningPlatform.plist",
+         "/private/var/root/Library/Preferences/com.apple.duetactivityscheduler.plist")
+# quello che la versione nuova non ha più (stessa prova). Un file in più che non è qui non si toglie mai: può essere di altri
+VECCHI = ("/System/Library/LaunchAgents/com.apple.siriactionsd.plist.off",
+          "/System/Library/LaunchDaemons/com.apple.mobileassetd.plist.off")
+CACHE = "/System/Library/dyld"
+FINESTRE = "/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
 MB = 1 << 20
 BLOCCO = 256 * MB                   # quanto si copia in una transazione
-MARGINE = 2048 * MB                 # spazio che deve restare libero nel contenitore di macOS
+MARGINE = int(os.environ.get("HML_MARGINE_MB", "2048")) * MB      # spazio che deve restare libero nel contenitore di macOS
 
 
 class Rifiuto(Exception):
     """Non si fa, e il testo dice perché. Il macOS del disco è come prima."""
 
 
+def programma():
+    return os.environ.get("ANATHEMA_MEDIA", "/work/metal/anathema-media")
+
+
 def am(*args, controlla=True):
-    r = subprocess.run([os.environ.get("ANATHEMA_MEDIA", "/work/metal/anathema-media"), *args], capture_output=True, text=True, errors="replace")
+    r = subprocess.run([programma(), *args], capture_output=True, text=True, errors="replace")
     if controlla and r.returncode:
         raise OSError(f"{' '.join(args[:1])}: {(r.stderr or r.stdout).strip()[-400:]}")
     return r
@@ -130,7 +142,7 @@ def piano(disco, nuovo, togli=()):
             continue                        # una cartella che c'è già: proprietario e permessi restano i suoi
         elif n[0] == "d" or d[0] == "d":
             raise Rifiuto(f"{p} sul disco è di un altro tipo")
-        elif not stesso(n, d):
+        elif n[:4] != d[:4]:                # il contenuto; gli attributi li può aver aggiunti macOS, e da soli non contano
             out.append(("scambia", p))
     return out + [("togli", p) for p in togli if p in disco]
 
@@ -147,22 +159,30 @@ def cartelle_sopra(path):
 
 
 # -- i passi ------------------------------------------------------------------------------------------------------------
-def prepara(v, elenco, sorgente, metal=None, intel=None, togli=()):
+def prepara(v, elenco, sorgente, metal=None, intel=None):
     libero, s = v.libero(), v.stato()
     if s["fase"] not in ("normale", "preparo", "pronto"):
         raise Rifiuto("su quel disco c'è già un aggiornamento da confermare o da togliere")
     nuovo = {p: x for p, x in elenco.items() if p.startswith(tuple(c + "/" for c in SISTEMA))}
     print("confronto i file di sistema del disco con quelli della chiavetta...", flush=True)
     disco = elenco_del_volume(v, *SISTEMA)
-    if len(disco) < 1000 and len(nuovo) > 10000:
-        raise Rifiuto("i file di sistema di quel disco non si leggono")
-    fare = piano(disco, nuovo, togli)
-    serve = [x for a, p in fare if a != "togli" for x in (dentro(p, nuovo) if a == "aggiungi" else [p])]
+    if len(disco) < len(nuovo) // 2:
+        raise Rifiuto("i file di sistema di quel disco non sono quelli che mi aspettavo")
+    cartella = ("d", "755", 0, "", ("0:0", "0", "1", ""))
+    for p in ALTRI:
+        if p in elenco:
+            nuovo[p] = elenco[p]
+            disco.update({q: cartella if q != p else elenco[p] for q in [*cartelle_sopra(p), p] if v.c_e(q)})
+            nuovo.update({q: elenco[q] for q in cartelle_sopra(p) if q in elenco})
+    fare = piano(disco, nuovo)
+    if metal:                               # questi li cambiano gli attrezzi di Metal: servono nuovi, anche se sono uguali
+        fare = sorted({*fare, *(("scambia", p) for p in nuovo if p == FINESTRE or p.startswith(CACHE + "/"))})
+    serve = [x for a, p in fare for x in (dentro(p, nuovo) if a == "aggiungi" else [p])]
     gia = {p[len(NUOVI):]: x for p, x in elenco_del_volume(v, NUOVI).items()} if v.c_e(NUOVI) else {}
     buoni = {p for p in serve if p in gia and stesso(gia[p], nuovo[p])}
     peso = sum(nuovo[p][2] for p in serve if p not in buoni)
     print(f"da cambiare: {sum(a == 'scambia' for a, _ in fare)} file, da aggiungere {sum(a == 'aggiungi' for a, _ in fare)}, "
-          f"da togliere {sum(a == 'togli' for a, _ in fare)}; da copiare {peso / MB:.0f} MB, liberi {libero / MB:.0f} MB", flush=True)
+          f"da togliere {sum(p in disco for p in VECCHI)}; da copiare {peso / MB:.0f} MB, liberi {libero / MB:.0f} MB", flush=True)
     if peso + MARGINE > libero:
         raise Rifiuto(f"su quel disco servono {(peso + MARGINE) / 1e9:.1f} GB liberi, ce ne sono {libero / 1e9:.1f}")
     if s["fase"] != "preparo":
@@ -191,7 +211,14 @@ def prepara(v, elenco, sorgente, metal=None, intel=None, togli=()):
     if male:
         raise OSError(f"riletti dal disco, {len(male)} file non sono quelli della chiavetta: {male[0]}")
     if metal:
-        fare = metti_metal(v, disco, fare, metal, intel)
+        metti_metal(v, metal, intel)
+        ora = {p[len(NUOVI):]: x for p, x in elenco_del_volume(v, NUOVI).items()}
+    # il piano vero: quello che c'è nel deposito, rispetto al disco
+    fare = piano(disco, ora, VECCHI)
+    if not fare:
+        print("il volume di macOS è già quello di questa chiavetta")
+        pulisci(v)
+        return
     v.fai(scambi(fare) + scrivi_file(STATO, {"fase": "scambiato"}), "--dry-run")      # si può fare? si sa adesso, non dopo
     v.fai(scrivi_file(LISTA, [list(x) for x in fare]) + scrivi_file(STATO, {"fase": "pronto"}))
     print(f"pronto: {len(fare)} nomi da cambiare", flush=True)
@@ -209,10 +236,25 @@ def scrivi_file(path, dati):
     return [["put", path, "--from", f.name, "--mode", "600", "--owner", "0:0"]]
 
 
-def metti_metal(v, disco, fare, metal, intel):
-    """La grafica Metal Intel sopra i file nuovi, con gli stessi attrezzi di un'installazione, nel deposito. I file che tocca e che
-    prima erano uguali entrano nel piano."""
-    raise Rifiuto("Metal: non ancora")
+def metti_metal(v, metal, intel):
+    """La grafica Metal Intel sopra i file nuovi, con gli stessi attrezzi e le stesse opzioni di metal_disco()
+    (costruisci-in-alpine.sh), ma nel deposito. Le preferenze di CoreDisplay sul disco ci sono già."""
+    disco, _, parte = v.dove.rpartition("@p")
+    metal, env = Path(metal), dict(os.environ, HML_M27_PARTE=parte)
+    dati = metal / ".adattatore"
+    inserito = [] if dati.is_file() and dati.read_text().strip() == "driver" else ["--inserisci", "/usr/lib/HMLMetalAdattatore.dylib"]
+    comune = ["--am", programma(), "--img", disco]
+    cache = ["--dove", NUOVI + CACHE]
+    for passo, buoni in (
+            (["metal-iop.py", *comune, *cache, "--verifica"], (0, 3)),
+            (["metal-installa.py", *comune, "--radice", str(metal / "radice"), "--base", NUOVI, "--togli-fix65", "--tieni-ca",
+              "OCCLUSION_CULLING", *inserito, "--ambiente", "HML_METAL_TRACCIA=1",
+              "--ambiente", "HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log"], (0,)),
+            (["metal-iop.py", *comune, *cache], (0,))):
+        r = subprocess.run([sys.executable, "-I", str(Path(intel, passo[0])), *passo[1:]], capture_output=True, text=True, errors="replace", env=env)
+        if r.returncode not in buoni:
+            raise OSError(f"{passo[0]}: {(r.stderr.strip() or r.stdout.strip())[-400:]}")
+    print("messa la grafica Metal nei file nuovi", flush=True)
 
 
 def scambi(fare):

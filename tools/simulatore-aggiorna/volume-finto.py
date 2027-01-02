@@ -15,6 +15,7 @@ from pathlib import Path
 QUI = Path(__file__).resolve()
 PROG = QUI.parents[2] / "rootfs-overlay/usr/local/lib/hackmate-live/anathema/aggiorna_volume.py"
 sys.path.insert(0, str(PROG.parent))
+os.environ["HML_MARGINE_MB"] = "50"          # i volumi finti sono piccoli
 import aggiorna_volume as av  # noqa: E402
 
 AM = os.environ["ANATHEMA_MEDIA"]
@@ -38,7 +39,7 @@ def albero(cart, nuovo):
         p.write_bytes(dati[::-1] + b"x" if nuovo and i % 7 == 0 else dati)
     (cart / "System/Library/dyld").mkdir()
     (cart / "System/Library/dyld/cache").write_bytes(random.Random(2 + nuovo).randbytes(80 << 20))
-    for d in ("Users/mario", "private/var/db", "Library/Preferences", "usr/local", "bin", "Applications"):
+    for d in ("Users/mario", "private/var/db", "private/var/root/Library", "Library/Preferences", "usr/local", "bin", "Applications"):
         (cart / d).mkdir(parents=True, exist_ok=True)
     (cart / "etc").symlink_to("private/etc")
     (cart / "usr/lib/legame").symlink_to("f2" if nuovo else "f6")
@@ -47,9 +48,13 @@ def albero(cart, nuovo):
         (cart / "System/Library/Nuovo.framework/Dentro").mkdir(parents=True)
         (cart / "System/Library/Nuovo.framework/Dentro/uno").write_bytes(b"1" * 9000)
         (cart / "usr/libexec/aggiunto").write_bytes(b"agg")
+        for p in av.ALTRI:
+            (cart / p[1:]).parent.mkdir(parents=True, exist_ok=True)
+            (cart / p[1:]).write_bytes(b"impostazione")
         os.chmod(cart / "bin/sh", 0o555)
     else:
-        (cart / "usr/libexec/vecchio").write_bytes(b"v" * 5000)
+        (cart / "System/Library/LaunchDaemons").mkdir()
+        (cart / av.VECCHI[1][1:]).write_bytes(b"v" * 5000)
         (cart / "Users/mario/lettera.txt").write_bytes(b"cara mamma")
         (cart / "Library/Preferences/mie.plist").write_bytes(b"mie")
         (cart / "System/Library/mio-in-piu").write_bytes(b"messo da altri")
@@ -113,6 +118,8 @@ def main():
         durata = time.time() - t
         print(testo)
         ok(rc == 0, f"prepara ({durata:.1f} s)")
+        ok(subprocess.run([sys.executable, str(PROG), *prepara], env=dict(os.environ, HML_MARGINE_MB="9000"), capture_output=True).returncode == 3,
+           "senza abbastanza spazio libero si rifiuta")
         ok(foto(vecchio) == prima, "dopo «prepara» macOS è identico: cambia solo il deposito")
         ok(comando("stato", vecchio)[1].strip() == "pronto", "stato pronto")
         rc, testo = comando("scambia", vecchio)
@@ -120,7 +127,8 @@ def main():
         dopo = foto(vecchio)
         sistema = {p for p in di_la if p.startswith(tuple(c + "/" for c in av.SISTEMA))}
         ok(all(av.stesso(dopo[p], di_la[p]) for p in sistema if di_la[p][0] != "d"), f"i {len(sistema)} nomi di sistema sono quelli nuovi")
-        altri = {p for p in prima if p not in di_la or not p.startswith(tuple(c + "/" for c in av.SISTEMA))}
+        ok(all(p in dopo for p in av.ALTRI) and av.VECCHI[1] in prima and av.VECCHI[1] not in dopo, "aggiunti e tolti i file previsti")
+        altri = {p for p in prima if p not in av.VECCHI and p not in di_la or not p.startswith(tuple(c + "/" for c in av.SISTEMA))}
         ok(all(dopo.get(p) == prima[p] for p in altri), f"{len(altri)} file dell'utente o messi da altri: come prima")
         ok(comando("scambia", vecchio)[1].strip() == "già fatto" and foto(vecchio) == dopo, "scambia due volte non fa niente")
         ok(comando(*prepara)[0] == 3, "con uno scambio da confermare non si prepara di nuovo")
@@ -129,7 +137,7 @@ def main():
         ok(comando("pulisci", vecchio)[0] == 0 and foto(vecchio) == dopo, "pulisci: restano i file nuovi")
         ok(av.Volume(vecchio).c_e(av.DEPOSITO) is False, "il deposito non c'è più")
         rc, testo = comando(*prepara)
-        ok(rc == 0 and "da cambiare: 0 file, da aggiungere 0" in testo, "un disco già aggiornato non ha niente da cambiare")
+        ok(rc == 0 and "è già quello" in testo and not av.Volume(vecchio).c_e(av.DEPOSITO), "un disco già aggiornato non ha niente da cambiare")
         # interrotto a caso: o il macOS di prima o quello nuovo, mai un misto, e si riprende
         stati = []
         for giro in range(int(os.environ.get("GIRI", "25"))):
