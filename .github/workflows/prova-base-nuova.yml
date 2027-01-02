@@ -534,10 +534,12 @@ jobs:
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
             rm -rf $H' "$D" "$QUALE"
           if [[ $PARTE = *-chrome* ]]; then      # F45h: Google Chrome dal sito di Google (gratuito, solo per la prova, mai negli artefatti), a pezzi nel disco
-            X=/work/chrome; mkdir -p $X/pezzi; 7z 2>&1 | grep -m1 "7-Zip" || { echo "::error::manca 7z"; exit 1; }      # in Ubuntu 24.04 «7z» è già 7-Zip 23
+            X=/work/chrome; mkdir -p $X/pezzi $X/7z
+            # il 7z di Ubuntu (dfsg) non apre i blocchi compressi del .dmg di Chrome: 7-Zip ufficiale per Linux, solo sul runner
+            curl -fsSL --retry 3 https://github.com/ip7z/7zip/releases/download/24.09/7z2409-linux-x64.tar.xz | tar -xJ -C $X/7z 7zz; $X/7z/7zz 2>&1 | grep -m1 "7-Zip" || { echo "::error::manca 7zz"; exit 1; }
             curl -fsSL --retry 3 -o $X/gc.dmg https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg
             echo "ESITO Chrome scaricato: $(stat -c %s $X/gc.dmg) byte, sha256 $(sha256sum < $X/gc.dmg | cut -c1-16)" | tee -a /work/prova.txt
-            7z x -y -o$X/x $X/gc.dmg > $X/7z.txt 2>&1 || tail -15 $X/7z.txt
+            $X/7z/7zz x -y -o$X/x $X/gc.dmg > $X/7z.txt 2>&1 || tail -15 $X/7z.txt
             app=$(find $X/x -maxdepth 4 -type d -name 'Google Chrome.app' | head -1)
             [ -n "$app" ] || { tail -15 $X/7z.txt; find $X/x -maxdepth 3 | head -30; echo "::error::Google Chrome.app non c'è nel .dmg aperto"; exit 1; }
             # i file eseguibili (Mach-O e script) devono restare eseguibili anche se l'HFS+ letto da 7-Zip non lo dice
