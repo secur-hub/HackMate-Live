@@ -27,7 +27,7 @@ env:
   PRECEDENTE_DA: "53147498309"    # il motore con l'avvio veloce e Vulkan, prima della correzione delle serrature: da questo può cambiare solo winemac.so
   CAMBIANO: "lib/wine/x86_64-unix/winemac.so"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
-  UNITO_DA: "53147498309"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  UNITO_DA: "53241683170"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
