@@ -60,6 +60,9 @@
 #            la finestra con i filtri, anche colorInvertDisplayAware), -hotplug (il monitor si stacca
 #            per 5 s ogni 45 s dal settimo minuto, mentre si riapre Suono per una ventina di minuti), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
 #            dopo suono (HD 530 come il PC fisso con la 1.12, al posto del NUC8). Rapporti d'arresto solo in testo
+#   suono-...-chrome[-vecchio]   F45h (anche -skl): niente pannelli; Google Chrome scaricato qui dal sito di Google (gratuito, solo per
+#            la prova, mai negli artefatti), messo a pezzi nel disco e aperto da chrome.sh: open -a, dal Terminale, con
+#            --disable-gpu-sandbox e con --no-sandbox; finestre, processi aiutanti, pagina di prova, rapporti e registro in testo
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -99,7 +102,7 @@ jobs:
           import json, os
           parti = os.environ["PARTI"].split()
           import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-colore|-da][-hotplug|-dormi|-modo][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag|-spento)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-ricerca)?(-ripara)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag|-spento)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-ricerca)?(-ripara)?(-chrome)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -505,11 +508,13 @@ jobs:
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
           p="Displays Wallpaper ScreenSaver Sound"; [[ $PARTE != *-hotplug* ]] || p="$p Sound Wallpaper Sound Displays Sound Sound Sound Sound"      # -hotplug: una ventina di minuti col monitor che si stacca
           [[ $PARTE != *-ricerca* ]] || p=      # F45e: solo Meteo e la sua ricerca
+          [[ $PARTE != *-chrome* ]] || p=      # F45h: solo Google Chrome
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
           { case $PARTE in *-colore*) printf 'colore ' ;; *-da|*-da-*) printf 'da ' ;; esac; case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac; } | sudo tee "$H/stress" >/dev/null
           python3 -I $B/icc-finto.py /work/icc && sudo cp /work/icc/hml-matrice.icc /work/icc/hml-nuc.icc "$H/"      # F45a: profili ICC finti (-colore)
           sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh $B/meteo-arresto.js $B/meteo-finestra.js tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           [[ $PARTE != *-ricerca* ]] || sudo cp $B/ricerca.sh "$H/"      # F45e: con questo file prova.sh fa la ricerca delle città in Meteo
+          [[ $PARTE != *-chrome* ]] || sudo cp $B/chrome.sh $B/chrome-finestre.js "$H/"      # F45h: con questo file prova.sh apre Google Chrome
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -519,7 +524,7 @@ jobs:
             ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
             [ -n "$1" ] || ops+=(put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0)
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
-            for f in $H/ricerca.sh $H/meteo-arresto.js $H/meteo-finestra.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+            for f in $H/ricerca.sh $H/meteo-arresto.js $H/meteo-finestra.js $H/chrome.sh $H/chrome-finestre.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
@@ -528,6 +533,26 @@ jobs:
               put /usr/local/hml-b85/arresto.js --from $H/arresto.js --mode 644 --owner 0:0 put /usr/local/hml-b85/metal-caps.js --from $H/metal-caps.js --mode 644 --owner 0:0 put /usr/local/hml-b85/modo-schermo.js --from $H/modo-schermo.js --mode 644 --owner 0:0 put /usr/local/hml-b85/colore.js --from $H/colore.js --mode 644 --owner 0:0 put /usr/local/hml-b85/hml-matrice.icc --from $H/hml-matrice.icc --mode 644 --owner 0:0 put /usr/local/hml-b85/hml-nuc.icc --from $H/hml-nuc.icc --mode 644 --owner 0:0 put /usr/local/hml-b85/stress --from $H/stress --mode 644 --owner 0:0 put /usr/local/hml-b85/pannelli --from $H/pannelli --mode 644 --owner 0:0 \
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
             rm -rf $H' "$D" "$QUALE"
+          if [[ $PARTE = *-chrome* ]]; then      # F45h: Google Chrome dal sito di Google (gratuito, solo per la prova, mai negli artefatti), a pezzi nel disco
+            X=/work/chrome; mkdir -p $X/pezzi; sudo apt-get install -y -qq 7zip >/dev/null || true; command -v 7zz >/dev/null || { echo "::error::manca 7zz"; exit 1; }
+            curl -fsSL --retry 3 -o $X/gc.dmg https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg
+            echo "ESITO Chrome scaricato: $(stat -c %s $X/gc.dmg) byte, sha256 $(sha256sum < $X/gc.dmg | cut -c1-16)" | tee -a /work/prova.txt
+            7zz x -y -o$X/x $X/gc.dmg > $X/7z.txt 2>&1 || tail -15 $X/7z.txt
+            app=$(find $X/x -maxdepth 4 -type d -name 'Google Chrome.app' | head -1)
+            [ -n "$app" ] || { tail -15 $X/7z.txt; find $X/x -maxdepth 3 | head -30; echo "::error::Google Chrome.app non c'è nel .dmg aperto"; exit 1; }
+            # i file eseguibili (Mach-O e script) devono restare eseguibili anche se l'HFS+ letto da 7-Zip non lo dice
+            n=0; while IFS= read -r -d '' f; do case $(head -c4 "$f" | od -An -tx1 | tr -d ' \n') in cffaedfe|cafebabe|cefaedfe|2321*) chmod a+x "$f"; n=$((n + 1)) ;; esac; done < <(find "$app" -type f ! -perm -111 -print0); echo "eseguibili corretti: $n"
+            echo "ESITO Chrome aperto dal .dmg: $(du -sm "$app" | cut -f1) MB, collegamenti $(find "$app" -type l | wc -l), Versions/Current $(readlink "$app/Contents/Frameworks/Google Chrome Framework.framework/Versions/Current" || echo 'NON è un collegamento')" | tee -a /work/prova.txt
+            tar -C "$(dirname "$app")" --owner=0 --group=80 -czf - "Google Chrome.app" | split -b 64m -d -a 2 - $X/pezzi/chrome.tgz.; rm -rf $X/x $X/gc.dmg; ls -l $X/pezzi
+            sudo mkdir -p "$A/work/chrome-pezzi"; sudo mount --bind $X/pezzi "$A/work/chrome-pezzi"
+            sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
+              set -e; AM="/work/metal/anathema-media apfs-edit"; dove=
+              for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
+              [ -n "$dove" ]; ops=(); for f in /work/chrome-pezzi/chrome.tgz.*; do ops+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+              $AM "$dove" --volume M27 "${ops[@]}" | tail -3' "$D"
+            sudo umount "$A/work/chrome-pezzi"; sudo rmdir "$A/work/chrome-pezzi"; rm -rf $X
+            echo "ESITO Chrome nel disco a pezzi SI" | tee -a /work/prova.txt
+          fi
           if [[ $PARTE = suono*-tex* ]]; then      # F41d: il programma delle texture e l'adattatore di questo ramo, con il registro (e il ripiego)
             sudo apt-get install -y -qq clang lld >/dev/null; X=$A/work/f41d; sudo mkdir -p "$X"; sudo chmod 777 "$X"
             sh tools/ricerca-igpu/HMLProvaTexture/build.sh "$X"; sh tools/ricerca-igpu/HMLMetalAdattatore/build.sh "$X" | head -1
@@ -805,7 +830,7 @@ jobs:
             am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null 2>&1 || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
-            [[ $PARTE = *-ricerca* ]] || for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
+            [[ $PARTE = *-ricerca* || $PARTE = *-chrome* ]] || for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
             if [[ $PARTE = *-ricerca* ]]; then mkdir -p rapporto      # F45e: tutto quello che serve della ricerca in Meteo, in testo
               { echo "== esiti"; grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'
                 echo "== rete, lingua, posizione"; grep -a 'HMLBN \(rete\|lingua\|posizione\|finestra\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -60
@@ -817,6 +842,15 @@ jobs:
               grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
               grep -a 'HMLBN ESITO siriactionsd' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
               grep -aqE 'HMLBN ESITO ricerca "?Palermo"?:' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
+            fi
+            if [[ $PARTE = *-chrome* ]]; then mkdir -p rapporto      # F45h: Google Chrome, tutto in testo
+              { echo "== esiti"; grep -a 'HMLBN ESITO chrome' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'
+                echo "== righe di Chrome"; grep -a 'HMLBN chrome' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-300 | awk '!v[$0]++' | head -900
+                echo "== il kernel sulla console: sandbox, AMFI e Chrome"; grep -aE 'AnathemaSandbox|Sandbox:|AMFI|Chrome|chrome' serial-suono.log | grep -av HMLBN | tr -d '\r' | sed -E 's/[0-9]{4,}/N/g' | cut -c1-260 | sort | uniq -c | sort -rn | head -80; } > rapporto/chrome.txt 2>&1
+              cat rapporto/chrome.txt
+              grep -a 'HMLBN ESITO chrome' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
+              grep -aq 'HMLBN ESITO chrome installato SI' serial-suono.log || { echo "::error::Chrome non installato nel disco"; male=1; }
+              grep -aq 'HMLBN ESITO chrome nosandbox:' serial-suono.log || { echo "::error::la prova di Chrome non è arrivata in fondo"; male=1; }
             fi
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\|colore\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== F45a: colore dello schermo"; grep -a 'HMLBN \(colore\|virtual-display\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true
