@@ -19,24 +19,32 @@ from pathlib import Path
 QUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(QUI), str(QUI.parents[2] / "rootfs-overlay/usr/local/lib/hackmate-live")]
 import hmlnvidia as nv  # noqa: E402
+import innesto  # noqa: E402
 import nvidia_metal  # noqa: E402
 import simulatore as sim  # noqa: E402
 
 CHIAVETTA, AM = Path(sys.argv[4]), Path(sys.argv[5]) / "anathema-media"
-CON_CHIAVETTA = ("-drive", f"file={CHIAVETTA},format=raw,if=none,id=c,cache=unsafe", "-device", "usb-storage,bus=x.0,drive=c,removable=on")
 
 
 def partenza(nome, minuti, chiavetta):
-    """Una partenza che si spegne da sola (prova-metal-mac.sh). Torna {scritta: True/False} dalle righe ESITO."""
+    """Una partenza che si spegne da sola (prova-metal-mac.sh). Torna {scritta: True/False} dalle righe ESITO.
+    La chiavetta non c'è all'accensione: si infila e si toglie quando la macchina lo chiede (HMLMETAL METTI/TOGLI n)."""
     ser, qmp = sim.OUT / f"{nome}.txt", sim.OUT / "qmp"
-    p, t0, finita = sim.accendi(ser, qmp, CON_CHIAVETTA if chiavetta else ()), time.time(), 0.0
+    p, t0, finita = sim.accendi(ser, qmp), time.time(), 0.0
     testo = lambda: ser.read_text(errors="replace") if ser.exists() else ""         # noqa: E731
-    n = 0
+    n, fatti = 0, set()
     while p.poll() is None and time.time() - t0 < minuti * 60:
-        time.sleep(15)
+        time.sleep(5)
         n += 1
-        if n % 8 == 0 and qmp.exists():
-            sim.fotografa(qmp, sim.OUT / f"{nome}-{n // 8:02d}.ppm")
+        for m in re.finditer(r"HMLMETAL (METTI|TOGLI) ([1-3])\b", testo()) if chiavetta else ():
+            if m[0] not in fatti:
+                fatti.add(m[0])
+                try:
+                    innesto.metti(qmp, CHIAVETTA, int(m[2])) if m[1] == "METTI" else innesto.togli(qmp, int(m[2]))
+                except (OSError, ValueError, RuntimeError) as exc:
+                    print(f"{m[0]}: non riuscito, {type(exc).__name__} {exc}", flush=True)
+        if n % 24 == 0 and qmp.exists():
+            sim.fotografa(qmp, sim.OUT / f"{nome}-{n // 24:02d}.ppm")
         if not finita and re.search(r"HMLMETAL FINE|^panic\(", testo(), re.M):
             finita = time.time()
         if finita and time.time() - finita > 240:
@@ -50,6 +58,9 @@ def partenza(nome, minuti, chiavetta):
     print(f"\n### {nome}: {round((time.time() - t0) / 60)} minuti, {'spento da solo' if spento else 'NON spento da solo'}, panic {'SÌ' if 'panic(' in t else 'no'}", flush=True)
     for k, v in esiti.items():
         print(f"- {k}: {'sì' if v else 'NO'}")
+    # nomi di dischi e di partizioni nostre, e numeri: niente altro passa
+    for m in dict.fromkeys(re.findall(r"HMLMETAL NOTA ([\w ,.:=-]{3,160})", t)):
+        print(f"  ({m})")
     return esiti, spento and "panic(" not in t and "HMLMETAL FINE" in t
 
 

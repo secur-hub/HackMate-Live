@@ -1,0 +1,26 @@
+name: gtx1660-metal-esamina
+
+# Rilegge i registri cifrati di una prova gtx1660-metal-simulatore già fatta. Non scarica niente da Apple e non avvia macOS.
+on:
+  push:
+    branches: [prova/gtx1660-metal]
+    paths: [".github/workflows/gtx1660-metal-esamina.yml", "tools/ricerca-nvidia/pc-1660/esamina_metal.py"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  esamina:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PROVA_DA: "53297622531"
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ita python3-pil p7zip-full >/dev/null
+          bash tools/ricerca-nvidia/pc-1660/scarica.sh "$PROVA_DA" PERSONALE-cifrato-simulatore-metal arc
+          mkdir "$RUNNER_TEMP/v"; LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o"$RUNNER_TEMP/v" arc/simulatore-metal.7z >/dev/null
+          python3 -I tools/ricerca-nvidia/pc-1660/esamina_metal.py "$RUNNER_TEMP/v"
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }

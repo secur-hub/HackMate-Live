@@ -77,6 +77,14 @@ jobs:
           printf 'FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc && rm -f /usr/local/bin/apk\n' | docker build -q -t attrezzi -
           docker run --rm attrezzi sh -c '[ ! -e /usr/local/bin/apk ] && [ "$(command -v apk)" = /sbin/apk ] && python3 -V && mtools --version | head -1'
 
+  # la chiavetta infilata e tolta a macchina accesa nel simulatore di Metal, senza nessun sistema
+  innesto:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 >/dev/null; python3 -I tools/ricerca-nvidia/pc-1660/innesto.py prova
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
