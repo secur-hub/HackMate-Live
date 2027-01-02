@@ -746,6 +746,46 @@ downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
 
+## Updating Anathema in an installed macOS 27
+
+If you installed macOS 27 with an earlier stick (1.11 or later), you can bring it to the version of a newer stick **without
+reinstalling**. Files, programs, password, settings and Wi-Fi stay. Windows and other systems on the same disk are not touched.
+
+You need the **complete stick** of the latest version (the one with macOS 27 inside), used on the computer that has that macOS 27.
+Back up your important files first, as before any update.
+
+**Step 1: the start files (a few minutes, plus a test)**
+
+1. In macOS 27 choose **Shut Down** from the Apple menu. Then start the computer from the stick.
+2. Press **F9** → "Update Anathema in an installed macOS 27". In the graphical installer the entry is under **Tools**.
+3. Choose the disk. The stick tells you which version is there, what changes, or why it cannot be done.
+4. Choose "Update, with one test start". A copy is saved on the stick first.
+5. Restart and leave the stick connected. In its menu choose **"Test the updated macOS 27"**. If that entry is not there, start
+   macOS 27 from the disk.
+6. Check that you reach the desktop and that screen, network and sound work. Then choose **Restart** from the Apple menu, start from
+   the stick again and go back to the same entry.
+7. All well? Choose "Yes, keep the new version". Something wrong? Choose "Go back to the previous version".
+
+If macOS hangs during the test, hold the power button until the computer turns off, and turn it on again **without** the stick: it
+goes back to the previous version by itself.
+
+**Step 2: the files inside macOS (5-20 minutes)**
+
+Needed only if that macOS 27 comes from a different Anathema version, or if the Metal graphics pieces change: then the same entry
+offers it after step 1. About 8 GB free are needed on the disk.
+
+1. In the same entry choose "Update the files inside macOS" and wait. Do not power off and do not unplug the stick.
+2. Restart, unplug the stick and use macOS 27.
+3. The previous files are kept aside on the disk. If something is wrong, the same entry takes you back. If after a few days all is well,
+   choose "All is well: free the space": you get about 6 GB back, but then there is no way back.
+
+**What if the power goes, or the stick is unplugged?** macOS 27 still starts, with the previous files or the new ones, never a mix.
+Start from the stick again and open the same entry: it tells you where you are and goes on from there.
+
+**When it cannot be done:** macOS 27 installed with HackMate-Live 1.10 or earlier, a macOS version different from the stick's, a disk
+that was not shut down properly (start macOS, choose Shut Down and try again), a stick without the drivers of that computer. In all
+these cases the stick says so and writes nothing.
+
 ## Putting the boot partition back as it was
 
 When F9 → "macOS 27 does not start? Go back to one processor" finds the boot

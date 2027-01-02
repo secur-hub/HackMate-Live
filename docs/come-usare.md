@@ -788,6 +788,47 @@ della tabella: la guida propone da sola quello del PC, senza scaricare niente.
 La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
 
+## Aggiornare Anathema in un macOS 27 già installato
+
+Se hai installato macOS 27 con una chiavetta di prima (dalla 1.11 in poi), puoi portarlo alla versione di una chiavetta più nuova
+**senza reinstallare**. File, programmi, password, impostazioni e Wi-Fi restano. Windows e gli altri sistemi sullo stesso disco
+non vengono toccati.
+
+Ti serve la **chiavetta completa** dell'ultima versione (quella con macOS 27 dentro), e devi usarla sul computer dove c'è quel
+macOS 27. Prima fai una copia dei tuoi file importanti, come prima di ogni aggiornamento.
+
+**Passo 1: i file di avvio (pochi minuti, più una prova)**
+
+1. In macOS 27 scegli **Spegni** dal menu Apple. Poi accendi il computer dalla chiavetta.
+2. Premi **F9** → «Aggiorna Anathema in un macOS 27 già installato». Nell'installatore grafico la voce è in **Strumenti**.
+3. Scegli il disco. La chiavetta ti dice che versione c'è, che cosa cambia, oppure perché non si può fare.
+4. Scegli «Aggiorna, con una partenza di prova». Prima viene salvata una copia sulla chiavetta.
+5. Riavvia e lascia la chiavetta attaccata. Nel suo menu scegli **«Prova macOS 27 aggiornato»**. Se quella voce non c'è, fai
+   partire macOS 27 dal disco.
+6. Guarda se arrivi alla scrivania e se schermo, rete e audio vanno bene. Poi scegli **Riavvia** dal menu Apple, parti di nuovo
+   dalla chiavetta e torna nella stessa voce.
+7. Va tutto bene? Scegli «Sì, tieni la versione nuova». Qualcosa non va? Scegli «Torna alla versione di prima».
+
+Se macOS si blocca durante la prova, tieni premuto il tasto di accensione finché il computer si spegne, e riaccendilo **senza**
+chiavetta: torna da solo alla versione di prima.
+
+**Passo 2: i file dentro macOS (5-20 minuti)**
+
+Serve solo se quel macOS 27 viene da una versione diversa di Anathema, o se cambiano i pezzi della grafica Metal: in quel caso la
+stessa voce te lo propone dopo il passo 1. Servono circa 8 GB liberi sul disco.
+
+1. Nella stessa voce scegli «Aggiorna i file dentro macOS» e aspetta. Non spegnere e non staccare la chiavetta.
+2. Riavvia, togli la chiavetta e usa macOS 27.
+3. I file di prima restano da parte sul disco. Se qualcosa non va, dalla stessa voce torni indietro. Se dopo qualche giorno va tutto
+   bene, scegli «Va tutto bene: libera lo spazio»: recuperi circa 6 GB, ma dopo non si torna più indietro.
+
+**E se manca la corrente, o si stacca la chiavetta?** macOS 27 continua a partire, con i file di prima o con quelli nuovi, mai con
+un miscuglio. Riparti dalla chiavetta e torna nella stessa voce: ti dice a che punto sei e continua da lì.
+
+**Quando non si può fare:** macOS 27 installato con HackMate-Live 1.10 o prima, una versione di macOS diversa da quella della
+chiavetta, un disco non spento bene (fai partire macOS, scegli Spegni e riprova), una chiavetta senza i driver di quel computer.
+In tutti questi casi la chiavetta te lo dice e non scrive niente.
+
 ## Rimettere la partizione di avvio com'era
 
 Quando F9 → «macOS 27 non parte? Torna a un processore» trova la partizione di

@@ -1341,8 +1341,8 @@ class IntelScript(unittest.TestCase):
         subprocess.run(["bash", "-n", (repo / "tools/ricerca-igpu/metal-pezzi.sh").as_posix()], check=True)
         # what metal-pezzi.sh takes from $RIC (in the live /hml/intel) is copied into the ISO too
         pezzi = (repo / "tools/ricerca-igpu/metal-pezzi.sh").read_text(encoding="utf-8")
-        for name in set(re.findall(r"\$RIC/([\w.-]+)", pezzi)):
-            self.assertTrue((repo / "tools/ricerca-igpu" / name).exists(), name)
+        for name in set(re.findall(r"\$RIC/(\w[\w.-]*)", pezzi)):
+            self.assertTrue(any((repo / d / name).exists() for d in ("tools/ricerca-igpu", "tools/attrezzo-volume")), name)
             self.assertIn(name, phase3)
 
     def test_opengl_script(self):
