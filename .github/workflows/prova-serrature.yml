@@ -1,0 +1,52 @@
+name: prova-serrature
+
+# Il blocco fra le due serrature delle finestre (win32u e winemac): quante volte si ferma ogni motore con tools/serrature/serrature.c.
+# Parte solo con «[serrature]» nel messaggio del commit. «motore nuovo» aggiunge il motore di NUOVO_DA e pretende che non si fermi mai.
+on:
+  push:
+    branches: [prova/programmi-windows-2]
+    paths: [".github/workflows/prova-serrature.yml", "tools/serrature/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-serrature
+  cancel-in-progress: false
+
+env:
+  ARRACK_REV: cdfc9b1
+  PRIMA_DA: "52749995713"      # il motore della 1.14
+  ADESSO_DA: "53147498309"     # avvio veloce e Vulkan, con il blocco
+  NUOVO_DA: ""                 # con la correzione
+  GH_TOKEN: "${{ github.token }}"
+
+jobs:
+  serrature:
+    if: contains(github.event.head_commit.message, '[serrature]')
+    runs-on: macos-15-intel
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motori e programma
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mkdir programmi; M=arrack/engine/mingw/bin
+          for a in x86_64:64 i686:32; do $M/${a%:*}-w64-mingw32-clang -O1 -Wall -o programmi/serrature${a#*:}.exe tools/serrature/serrature.c -luser32 -lgdi32; done
+          for x in prima:$PRIMA_DA adesso:$ADESSO_DA nuovo:$NUOVO_DA; do [ -n "${x#*:}" ] || continue
+            bash tools/wine-unito/scarica.sh "${x#*:}" wine-unito "pezzi-${x%:*}"; cp -cR arrack/engine/run "motore-${x%:*}"; bash "pezzi-${x%:*}/monta.sh" "motore-${x%:*}"; done; ls
+      - name: Il motore di adesso si deve fermare
+        if: "!contains(github.event.head_commit.message, 'motore nuovo')"
+        run: |
+          FORME=10 bash tools/serrature/prova.sh registri 2 60 "misura figlie strati nasce" prima="$PWD/motore-prima" adesso="$PWD/motore-adesso" 2>&1 | tee esito.txt
+          { echo '```'; grep CONTA esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -E '^CONTA adesso .*bloccate [1-9]' esito.txt
+      - name: Il motore nuovo non si deve fermare mai
+        if: contains(github.event.head_commit.message, 'motore nuovo')
+        run: |
+          FORME=60 bash tools/serrature/prova.sh registri 3 60 "misura figlie strati nasce" adesso="$PWD/motore-adesso" nuovo="$PWD/motore-nuovo" 2>&1 | tee esito.txt
+          { echo '```'; grep CONTA esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^CONTA adesso .*bloccate [1-9]' esito.txt > /dev/null && ! grep -E '^CONTA nuovo .*(bloccate|cadute|sbagliate) [1-9]' esito.txt && [ "$(grep -c '^CONTA nuovo forma .*giuste 60,' esito.txt)" = 2 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-serrature, path: registri, retention-days: 14, if-no-files-found: ignore }
