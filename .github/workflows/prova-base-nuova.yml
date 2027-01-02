@@ -909,6 +909,18 @@ jobs:
             n=$(grep -a 'gt lavori schermo' qemu-metal.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
             [ "${n:-0}" -ge 10 ] || { echo "::error::lo schermo non cambia"; exit 1; }; [ -z "${male:-}" ] ;;
           esac
+      - name: "F45h: fix273m nella cache di dyld del disco (i 4 byte di payload.rs di Anathema, 26C62)"
+        if: ${{ always() && contains(matrix.parte, '-chrome') }}
+        run: |
+          cd /work 2>/dev/null || exit 0; [ -f mac.raw ] && [ -x /work/strumenti-015/bin/anathema-media ] || exit 0
+          am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
+          b() { sudo dd if="$1" bs=1 skip="$2" count=4 status=none | od -An -tx1 | tr -d ' \n'; }
+          am get /System/Library/dyld/dyld_shared_cache_x86_64 --out /work/dsc-main >/dev/null; am get /System/Library/dyld/dyld_shared_cache_x86_64.06 --out /work/dsc-06 >/dev/null
+          # come Apple: 554889e5 (le due funzioni di libsystem_sandbox) e 84c0741c (libsecinit); con fix273m: 31c0c390 e 84c0eb1c
+          s1=$(b /work/dsc-main 355342340); s2=$(b /work/dsc-main 355353202); s3=$(b /work/dsc-06 546241127)
+          m=di-Apple; [ "$s1$s2" = 554889e5554889e5 ] || m=fix273m; [ "$s1$s2" = 31c0c39031c0c390 ] || [ $m = di-Apple ] || m=sconosciuto
+          echo "ESITO fix273m nella cache: sandbox_init_with_parameters $s1, sandbox_apply_bytecode $s2, libsecinit $s3 ($m)" | tee -a prova.txt
+          sudo rm -f /work/dsc-main /work/dsc-06
       - name: "F41: che cosa chiama QuartzCore in prepare_one_filter+2040 (cache della copia, solo testo)"
         if: ${{ always() && (matrix.parte == 'filtro' || matrix.parte == 'suono') }}
         run: |

@@ -90,11 +90,13 @@ SERVER
   /usr/bin/perl $W/server.pl $W 2>&1 | p chrome-server & sleep 2
   /usr/bin/curl -s -m 10 -o /dev/null http://127.0.0.1:8099/controllo && echo "HMLBN chrome: il server della pagina risponde" || echo "HMLBN chrome: il server della pagina NON risponde"
   r=$(fermo 40 /usr/bin/curl -s -o /dev/null -m 25 -w '%{http_code}' https://example.com/ 2>/dev/null | tail -1); echo "HMLBN chrome: example.com da curl ${r:-nessuna risposta}"
-  # 2) come la persona: open -a, primo avvio, nessun argomento; poi una pagina nello stesso Chrome
+  # 2) come la persona: doppio clic (open), primo avvio, nessun argomento; poi una pagina nello stesso Chrome
   r0=$(cr_conta); t=$(dall)
-  fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "Google Chrome" 2>&1 | p chrome-open
+  # subito dopo la copia LaunchServices può non conoscerlo ancora («Unable to find application»): si registra e si apre per percorso, come il doppio clic
+  fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister -f "$C" 2>&1 | p chrome-open
+  fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "$C" 2>&1 | p chrome-open
   cr_guarda open 90
-  fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "Google Chrome" http://127.0.0.1:8099/open2 2>&1 | p chrome-open
+  fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$C" http://127.0.0.1:8099/open2 2>&1 | p chrome-open
   cr_guarda open2 60
   cr_registro open 5; cr_via
   # 3) dal Terminale, con i messaggi; 4) la sola GPU senza sandbox; 5) tutto senza sandbox (solo per confronto)
