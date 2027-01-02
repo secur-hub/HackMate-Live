@@ -29,6 +29,10 @@ if [ ! -x "$R/anathema/target/release/anathema-media" ]; then
 	# i driver di Anathema (da installer-v0.1.3 un sottomodulo): qui servono solo al controllo dei diritti, in fondo
 	[ ! -f /hml/sottomodulo.sh ] || sh /hml/sottomodulo.sh "$R/anathema" || echo "  driver di Anathema non scaricati: niente controllo dei diritti"
 	git -C "$R/anathema" apply "$RIC/anathema-media-x86.patch"
+	# scambiare e copiare file nel volume, per «Aggiorna Anathema» (nella live sta accanto, nel repository in tools/attrezzo-volume)
+	for p in "$RIC/apfs-edit-scambio.patch" "$RIC/../attrezzo-volume/apfs-edit-scambio.patch"; do
+		[ ! -f "$p" ] || { git -C "$R/anathema" apply "$p"; break; }
+	done
 	(cd "$R/anathema" && cargo build -q --release --locked -p anathema-media)
 fi
 AM=$R/anathema/target/release/anathema-media

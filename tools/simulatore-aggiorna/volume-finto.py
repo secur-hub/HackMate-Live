@@ -121,7 +121,7 @@ def main():
         ok(subprocess.run([sys.executable, str(PROG), *prepara], env=dict(os.environ, HML_MARGINE_MB="9000"), capture_output=True).returncode == 3,
            "senza abbastanza spazio libero si rifiuta")
         ok(foto(vecchio) == prima, "dopo «prepara» macOS è identico: cambia solo il deposito")
-        ok(comando("stato", vecchio)[1].strip() == "pronto", "stato pronto")
+        ok(comando("stato", vecchio)[1].strip() == "stato: pronto", "stato pronto")
         rc, testo = comando("scambia", vecchio)
         ok(rc == 0, "scambia: " + testo.strip())
         dopo = foto(vecchio)
@@ -154,12 +154,12 @@ def main():
                 assert rc == 0, testo
                 comando("scambia", vecchio, muori=CASO.uniform(0.0, 1.5))
                 adesso = foto(vecchio)
-                stato = comando("stato", vecchio)[1].strip()
+                stato = comando("stato", vecchio)[1].strip().removeprefix("stato: ")
                 assert (adesso, stato) in ((prima, "pronto"), (dopo, "scambiato")), stato
                 stati.append(stato)
                 if stato == "scambiato":
                     comando("torna", vecchio, muori=CASO.uniform(0.0, 1.5))
-                    adesso, stato = foto(vecchio), comando("stato", vecchio)[1].strip()
+                    adesso, stato = foto(vecchio), comando("stato", vecchio)[1].strip().removeprefix("stato: ")
                     assert (adesso, stato) in ((prima, "pronto"), (dopo, "scambiato")), stato
                     stati.append("torna:" + stato)
         ok(True, f"interruzioni a caso: {json.dumps({s: stati.count(s) for s in sorted(set(stati))})}")

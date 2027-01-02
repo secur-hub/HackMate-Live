@@ -1,10 +1,12 @@
-"""Aggiornare dalla chiavetta un macOS 27 già installato, senza reinstallare: solo la partizione EFI.
+"""Aggiornare dalla chiavetta un macOS 27 già installato, senza reinstallare. Due passi, ognuno con la sua strada per tornare.
 
-Cambiano i file che macOS usa per partire (collezione dei driver, kernel e simili, argomenti di avvio se servono); il volume
-di macOS non si apre nemmeno. Restano com'erano: le scelte dell'installazione, i processori, usbmap.txt, il Wi-Fi, la lista
-di fiducia dei programmi di quel disco, i file che non sono nostri e il caricatore (EFI/BOOT/BOOTX64.EFI).
+Primo passo, qui: la partizione EFI. Cambiano i file che macOS usa per partire (caricatore, collezione dei driver, kernel e simili,
+argomenti di avvio se servono). Restano com'erano: le scelte dell'installazione, i processori, usbmap.txt, il Wi-Fi e i file che non
+sono nostri. La lista di fiducia dei programmi diventa quella del disco più quella nuova: partono i programmi di prima e quelli
+del secondo passo.
 
-Come va (il lavoro lo fa il caricatore di Anathema 0.1.5, crates/anathema-xboot/src/update.rs, letto e non cambiato):
+Come va (il lavoro lo fa il caricatore di Anathema, crates/anathema-xboot/src/update.rs, letto e non cambiato; è lo stesso in
+d7a1104 e nella 0.1.5):
 
 * i file nuovi si scrivono accanto (X.new) e quelli di adesso si copiano in X.prev;
 * anathema/update-pending dice al caricatore che cosa rimettere. Finché si scambiano i file dice tries=3: se manca la
@@ -13,11 +15,16 @@ Come va (il lavoro lo fa il caricatore di Anathema 0.1.5, crates/anathema-xboot/
 * l'aggiornamento resta solo se poi lo si conferma da qui: update-pending diventa update-undo e i X.prev restano, così
   «torna alla versione di prima» si può sempre fare.
 
-Si aggiornano i dischi che hanno la nostra scheda (hackmate-installato.json, dalla 1.13), con lo stesso macOS e la stessa
-Anathema. Gli altri si riconoscono, si spiega perché, e non si scrive niente.
+Il caricatore: se quello della chiavetta è diverso, nella prova parte da un file a parte (PROVA, dal menu della chiavetta) e quello
+del disco resta al suo posto. Così, se il nuovo su quel computer non va, il disco parte ancora col vecchio, che rimette tutto. Solo
+con la conferma prende il suo posto.
 
-Il caricatore resta quello del disco: non ha una partenza di prova, e uno sbagliato non fa partire più niente. Se quello della
-chiavetta è diverso si dice, e se la versione nuova ne ha bisogno (FACOLTATIVE) non si aggiorna.
+Secondo passo, volume_*(): i file di sistema dentro macOS (anathema/aggiorna_volume.py), solo dopo la conferma del primo. I file di
+avvio nuovi vanno d'accordo con i file di macOS vecchi e con quelli nuovi; quelli vecchi no: perciò prima di cambiare il volume il
+ritorno automatico della EFI si mette da parte (MESSO), e si torna indietro nell'ordine contrario.
+
+Si aggiornano i dischi con la nostra scheda (hackmate-installato.json, dalla 1.13) e quelli di HackMate-Live 1.11 e 1.12, che non
+l'hanno: la scheda si ricava dai file e dal computer. Gli altri si riconoscono, si spiega perché, e non si scrive niente.
 """
 
 from __future__ import annotations
@@ -30,6 +37,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -45,13 +53,14 @@ from hmli18n import L
 A = "anathema/"
 PENDING, UNDO, BACK = A + "update-pending", A + "update-undo", A + "update-rolled-back"
 SCHEDA, XKC, XARGS = A + "hackmate-installato.json", A + "xkc.bin", A + "xargs.txt"
-LOADERS = ("EFI/BOOT/BOOTX64.EFI", "EFI/Anathema/BOOTX64.EFI")
+# il terzo è quello di «accanto ad altri sistemi» (dalla 1.14)
+LOADERS = ("EFI/BOOT/BOOTX64.EFI", "EFI/Anathema/BOOTX64.EFI", A + "BOOTX64.EFI")
+PROVA = A + "hml-prova.efi"         # il caricatore nuovo, per la sola partenza di prova: lo fa partire il menu della chiavetta (grub.cfg)
+MESSO = A + "hml-undo"              # update-undo messo da parte: con il volume nuovo i file di avvio di prima non devono tornare
+D7 = "d7a1104c9a0aab6875da7c0f14e9742f0544db77"     # l'Anathema di HackMate-Live 1.11 e 1.12
 # le porte USB: usbmap.txt può essere scritto a mano, usbseen.txt lo scrive il caricatore quando trova una porta nuova. Non si
 # toccano mai, e se cambiano il disco non è «modificato»
 PORTE = (A + "usbmap.txt", A + "usbseen.txt")
-# Le nostre correzioni al caricatore (patches/<versione>/*.patch che toccano anathema-xboot) di cui kernel e driver nuovi NON
-# hanno bisogno: con il caricatore di prima partono lo stesso. Una che non è qui vale come necessaria e ferma l'aggiornamento
-FACOLTATIVE = ("07-porte-usb-ricordate.patch",)     # ricorda le porte usate; senza, le sceglie come prima
 MAX_TRIES = 3                       # update.rs: a 3 il caricatore rimette i file di prima
 FORMATO, BUILD = 1, "26C62"         # come in anathema/installato.py
 MB = 1 << 20
@@ -84,9 +93,19 @@ def lista(xkc: bytes) -> tuple[int, int, bytes]:
 
 
 def porta_lista(old: bytes, new: bytes) -> bytes:
-    """new con la lista di old: è fatta per i programmi di quel disco (update.rs, trustlist.rs carry)."""
-    data = lista(old)[2]
-    at, room, _ = lista(new)
+    """new con la lista di old più la sua: i programmi che quel disco ha adesso e quelli di questa chiavetta. Il volume scritto
+    nella lista resta quello del disco."""
+    tc = _di_anathema("trustcache")
+    at, room, data = lista(new)
+    try:
+        uuid, voci = tc.decode(lista(old)[2])
+        for c, (kind, flags) in tc.decode(data)[1].items():
+            if c in voci and voci[c][0] != kind:
+                raise ValueError("lo stesso programma con due tipi di impronta")
+            voci[c] = (kind, voci.get(c, (kind, 0))[1] | flags)
+    except ValueError as exc:
+        raise Rifiuto("lista") from exc
+    data = tc.encode(uuid, voci)
     if len(data) > room:
         raise Rifiuto("lista")
     return new[:at - 4] + struct.pack("<I", len(data)) + data.ljust(room, b"\0") + new[at + room:]
@@ -170,16 +189,26 @@ def _pending(raw: bytes | None) -> dict | None:
     text = (raw or b"").decode("utf-8", "replace")
     if not text.endswith("end\n"):
         return None
-    out: dict = {"target": [], "text": text}
+    out: dict = {"target": [], "loader": [], "text": text}
     for line in text[:-4].splitlines():
         key, sep, value = line.partition("=")
         if not sep:
             return None
-        if key == "target":
-            out["target"].append(value)
+        if key in ("target", "loader"):
+            out[key].append(value)
         else:
             out[key] = value
     return out if out["target"] and str(out.get("tries", "")).isdigit() and "version" in out and "previous" in out else None
+
+
+def _posti(p: dict) -> list[str]:
+    """I file di un update-pending con il loro nome vero: «EFI/BOOT/BOOTX64.EFI» vuol dire il caricatore, e le righe loader= dicono
+    dove sta (update.rs). Il caricatore per ultimo."""
+    rest = [t for t in p["target"] if t not in LOADERS]
+    here = [t for t in p["target"] if t in LOADERS[2:]]
+    if LOADERS[0] in p["target"]:
+        here += p["loader"] or [LOADERS[0]]
+    return rest + here
 
 
 def _scambi(raw: bytes | None) -> list[Scambio]:
@@ -224,7 +253,7 @@ def _scheda(fat: Fat) -> dict | None:
 
 def riconosci(fat: Fat) -> dict:
     """Che cosa c'è in quella partizione EFI. Legge soltanto.
-    {'stato', 'scheda', 'prima', 'dopo'}; stato:
+    {'stato', 'scheda', 'prima', 'dopo', 'messo': il ritorno è messo da parte, perché il volume è (o stava per essere) cambiato}; stato:
       normale     nessun aggiornamento in corso
       pronta      aggiornata, la partenza di prova non c'è ancora stata
       provata     la partenza di prova c'è stata: confermare o tornare indietro
@@ -233,7 +262,9 @@ def riconosci(fat: Fat) -> dict:
       meta        un cambio è rimasto a metà: il caricatore, o noi, rimettiamo la versione di prima
       altra       un aggiornamento fatto da un altro programma (quello di Anathema): non si tocca"""
     pending, undo, back = _pending(fat.read(PENDING)), _pending(fat.read(UNDO)), fat.read(BACK)
-    out: dict = {"stato": "normale", "scheda": _scheda(fat), "prima": "", "dopo": ""}
+    aside = _pending(fat.read(MESSO))
+    undo = undo or aside
+    out: dict = {"stato": "normale", "scheda": _scheda(fat), "prima": "", "dopo": "", "messo": bool(aside)}
 
     def names(p: dict) -> None:
         out.update(prima=p.get("previous", ""), dopo=p.get("version", ""))
@@ -275,26 +306,41 @@ def _reinstalla(why: str) -> Rifiuto:
                                  "To get what is new, macOS 27 has to be installed again. I wrote nothing on that disk."))
 
 
-def controlla_scheda(fat: Fat, live: str, commit: str) -> dict:
-    """La scheda del disco se si può aggiornare con questa chiavetta, altrimenti Rifiuto con il perché."""
+def scheda_ricavata(fat: Fat, files: dict[str, bytes], choices: dict) -> dict:
+    """La scheda di un disco di HackMate-Live 1.11 o 1.12, che non l'ha. files: i file di avvio nuovi; choices: le scelte per il
+    computer. Che macOS sia lo stesso lo dice il kernel, uguale byte per byte."""
+    line = (fat.read(XARGS) or b"").decode("utf-8", "replace")
+    names = {n.lower() for n in files if n.startswith(A)} | {XKC, XARGS, PORTE[0]}
+    same = fat.read(A + "xkernel") == next((d for n, d in files.items() if n.lower() == A + "xkernel"), None)
+    return {"formato": FORMATO, "hackmate_live": "1.12", "ricavata": True,
+            "anathema": {"commit": D7, "certo": True, "versione": "", "driver": "", "correzioni": "", "patch": None,
+                         "patch_caricatore": None},
+            "attesa_grafica": "sconosciuta", "caricatore": "", "macos": {"versione": "27.3", "build": BUILD if same else "?"},
+            "scelte": choices, "argomenti": _di_anathema("installato").argomenti(line, ""),
+            "efi": [{"file": n, "personale": True} if re.fullmatch(r"anathema/(xargs.*|xkc\.bin)", n) else
+                    {"file": n, "byte": len(d), "sha256": hashlib.sha256(d).hexdigest()}
+                    for n in sorted(names) for d in [fat.read(n)] if d is not None], "volume": []}
+
+
+def controlla_scheda(fat: Fat, live: str, commit: str, ricavata: dict | None = None) -> dict:
+    """La scheda del disco se si può aggiornare con questa chiavetta, altrimenti Rifiuto con il perché. ricavata: quella da usare
+    per un disco della 1.11 o 1.12, che non ce l'ha (senza, basta sapere che si può)."""
     data = _scheda(fat)
     if data is None:
         found = versione_dai_file(fat)
         if found == "0.1.0":
-            raise _reinstalla(L("Questo macOS 27 è stato installato con Anathema 0.1.0 (HackMate-Live 1.12). Le versioni "
-                                "nuove cambiano anche i file dentro macOS, non solo quelli di avvio: aggiornare solo l'avvio lo "
-                                "fermerebbe.",
-                                "This macOS 27 was installed with Anathema 0.1.0 (HackMate-Live 1.12). The new versions also "
-                                "change files inside macOS, not only the start files: updating only those would stop it."))
-        if found:
-            raise _reinstalla(L("Questo macOS 27 è stato installato con una versione di prova di Anathema (d7a1104), prima della "
-                                "0.1.5: i suoi file dentro macOS non vanno d'accordo con quelli di avvio nuovi.",
-                                "This macOS 27 was installed with a test version of Anathema (d7a1104), before 0.1.5: its files "
-                                "inside macOS do not match the new start files."))
-        raise _reinstalla(L("Su questo disco non c'è la scheda di HackMate-Live, che dice con che cosa è stato installato: "
-                            "non posso sapere che cosa cambiare.",
-                            "This disk does not have HackMate-Live's record of what it was installed with: I cannot know what to "
-                            "change."))
+            raise _reinstalla(L("Questo macOS 27 è stato installato con Anathema 0.1.0 (HackMate-Live 1.10 o prima): da così "
+                                "indietro non si aggiorna.",
+                                "This macOS 27 was installed with Anathema 0.1.0 (HackMate-Live 1.10 or earlier): it is too old "
+                                "to update."))
+        if not found:
+            raise _reinstalla(L("Su questo disco non c'è la scheda di HackMate-Live, che dice con che cosa è stato installato: "
+                                "non posso sapere che cosa cambiare.",
+                                "This disk does not have HackMate-Live's record of what it was installed with: I cannot know what to "
+                                "change."))
+        if ricavata is None:
+            return {}
+        data = ricavata
     if data.get("formato", 0) > FORMATO or (data and _numeri(str(data["hackmate_live"])) > _numeri(live)):
         raise Rifiuto(L("Questo macOS 27 viene da una HackMate-Live più nuova di questa chiavetta: serve una chiavetta "
                         "aggiornata. Non ho scritto niente.",
@@ -309,12 +355,9 @@ def controlla_scheda(fat: Fat, live: str, commit: str) -> dict:
     if data["macos"]["build"] != BUILD:
         raise _reinstalla(L(f"Il macOS su questo disco è un'altra versione (build {data['macos']['build']}, qui {BUILD}).",
                             f"The macOS on this disk is another version (build {data['macos']['build']}, here {BUILD})."))
-    if data["anathema"]["commit"] != commit:
-        # il caricatore, il kernel e i driver di Anathema vanno insieme: cambiare anche il caricatore non si fa ancora
-        raise _reinstalla(L("Su quel disco c'è un'altra versione di Anathema. Questa voce aggiorna le correzioni e i driver di "
-                            "HackMate-Live, non Anathema.",
-                            "That disk has another version of Anathema. This entry updates HackMate-Live's fixes and drivers, not "
-                            "Anathema."))
+    if data["anathema"]["commit"] not in (commit, D7):
+        raise _reinstalla(L("Su quel disco c'è una versione di Anathema che questa chiavetta non sa aggiornare.",
+                            "That disk has a version of Anathema that this stick cannot update."))
     return data
 
 
@@ -325,7 +368,9 @@ class Piano:
     version: str
     previous: str
     driver: list[str] = field(default_factory=list)     # che cosa cambia nei driver, letto dai file
-    caricatore: bool = False            # quello della chiavetta è diverso, e sul disco resta il suo
+    caricatore: bytes = b""             # quello nuovo, se è diverso da quello del disco
+    posti: list[str] = field(default_factory=list)      # dove va: i caricatori nostri che ci sono sul disco
+    volume: bool = False                # i file dentro macOS sono di un'altra versione: serve anche il secondo passo
 
 
 def _nome(live: str, commit: str, fixes: str) -> str:
@@ -347,26 +392,26 @@ def _argomenti(line: str, before: list[str], after: list[str]) -> str:
 
 def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: str,
             metal: Callable[[str], str] = lambda _path: "", ammessi: Callable[[str], list] | None = None,
-            correzioni: list[Correzione] | None = None, caricatore: tuple[str, ...] = ()) -> Piano:
+            correzioni: list[Correzione] | None = None, scelte: dict | None = None) -> Piano:
     """Che cosa cambiare. nuovi: i file del caricatore pronto con le stesse scelte ({percorso: byte}); metal: lo SHA-256 del
     pezzo di questa chiavetta che va in quel punto del volume, "" se non c'è; ammessi: le parole note degli argomenti
-    (installato.argomenti); correzioni: quelle che la collezione nuova deve avere se il disco le ha; caricatore: le correzioni al
-    caricatore senza cui i file nuovi non vanno. Rifiuto se qualcosa non torna. Non scrive."""
+    (installato.argomenti); correzioni: quelle che la collezione nuova deve avere se il disco le ha; scelte: quelle per il
+    computer, per un disco senza scheda. Rifiuto se qualcosa non torna. Non scrive."""
     correzioni = correzioni or []
-    data = controlla_scheda(fat, live, commit)
-    choices = data["scelte"]
+    data = controlla_scheda(fat, live, commit, None if scelte is None else scheda_ricavata(fat, nuovi, scelte))
+    if not data:
+        raise ValueError("scelte")
+    choices, old_commit = data["scelte"], data["anathema"]["commit"]
     if not any(_nostro(fat.read(p)) for p in LOADERS):
         raise Rifiuto(L("Il caricatore di macOS 27 su quel disco non è il nostro o non sa tornare indietro da solo: senza, un "
                         "aggiornamento non sarebbe sicuro. Non ho scritto niente.",
                         "macOS 27's loader on that disk is not ours or cannot go back by itself: without that an update would "
                         "not be safe. I wrote nothing."))
     ours = next((d for n, d in nuovi.items() if n.lower() == LOADERS[0].lower()), b"")
-    other = bool(ours) and any(d != ours for d in map(fat.read, LOADERS) if _nostro(d))
-    if other and caricatore:
-        raise _reinstalla(L(f"La versione nuova ha bisogno anche del caricatore nuovo ({caricatore[0]}), e questa funzione non lo "
-                            "cambia: con quello di prima macOS 27 potrebbe non partire.",
-                            f"The new version also needs the new loader ({caricatore[0]}), and this function does not change it: "
-                            "with the old one macOS 27 might not start."))
+    places = [p for p in LOADERS for d in [fat.read(p)] if _nostro(d) and d != ours] if _nostro(ours) else []
+    if not places and old_commit != commit and not any(fat.read(p) == ours for p in LOADERS):
+        raise Rifiuto(L("Su questa chiavetta manca il caricatore nuovo, che serve per quell'aggiornamento. Non ho scritto niente.",
+                        "This stick lacks the new loader, which that update needs. I wrote nothing."))
     if fat.find(A + "xargs-try.txt"):
         raise Rifiuto(L("C'è già una prova dei processori pronta su quel disco: falla, o toglila da «Processori», poi riprova.",
                         "A processor test is already waiting on that disk: do it, or remove it from \"Processors\", then try "
@@ -384,19 +429,16 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                             "aggiornando andrebbe perso. Non ho scritto niente.",
                             f"The file {name} on that disk is no longer the one HackMate-Live put there: somebody changed it, "
                             "and updating would lose it. I wrote nothing."))
-    for v in data["volume"]:
-        if v.get("pezzo") == "metal" and v.get("come") == "messo" and (not v.get("sha256") or metal(v["percorso"]) != v["sha256"]):
-            raise _reinstalla(L("La grafica Metal dentro quel macOS 27 è diversa da quella di questa chiavetta, e deve andare "
-                                "d'accordo con i driver nuovi.",
-                                "The Metal graphics inside that macOS 27 differ from this stick's, and they must match the new "
-                                "drivers."))
+    # i file dentro macOS: un'altra Anathema, o la grafica Metal di un'altra versione, che il secondo passo rifà
+    volume = old_commit != commit or bool(data.get("volume_vecchio")) or any(v.get("pezzo") == "metal" and v.get("come") == "messo"
+                                         and (not v.get("sha256") or metal(v["percorso"]) != v["sha256"]) for v in data["volume"])
     old, extra = fat.read(XKC) or b"", _avanzi(fat)
     change: dict[str, bytes] = {}
     news: list[str] = []
     for name, new in sorted(nuovi.items()):
         if not name.startswith(A) or name.lower() in PORTE \
-                or re.fullmatch(r"anathema/(xargs.*|hackmate-installato\.json)", name, re.I):
-            continue                                # caricatore, argomenti e porte USB: restano quelli del disco
+                or re.fullmatch(r"anathema/(xargs.*|hackmate-installato\.json|bootx64\.efi)", name, re.I):
+            continue                                # il caricatore va a parte; argomenti e porte USB restano quelli del disco
         now = None if name in extra else fat.read(name)      # un avanzo lo toglie _pulisci()
         if now is not None and name not in known:
             raise Rifiuto(L(f"Su quel disco c'è già un file {name} che non è nostro. Non ho scritto niente.",
@@ -404,7 +446,7 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
         if name == XKC:
             try:
                 new = porta_lista(old, new)
-                if choices["rete"] == "wifi":
+                if choices["rete"] == "wifi" and not (data.get("ricavata") and not _RETE.search(old)):
                     new = porta_rete(old, new)
                 had, has = driver(old), driver(new)
             except Rifiuto as exc:
@@ -413,8 +455,9 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                               "I cannot find where the Wi-Fi name and password are in that disk's drivers.")}.get(
                     str(exc), L("La raccolta dei driver su quel disco non è come me l'aspettavo.",
                                 "The driver collection on that disk is not as I expected."))) from None
-            gone = [k for k, v in had.items() if k not in has or (has[k] != v if k.startswith("com.apple.")
-                                                                  else _numeri(has[k]) < _numeri(v))]
+            # con un'altra Anathema i numeri non si confrontano: i driver suoi li cambia anche all'indietro
+            gone = [k for k, v in had.items() if k not in has or old_commit == commit and (
+                has[k] != v if k.startswith("com.apple.") else _numeri(has[k]) < _numeri(v))]
             if gone:
                 raise _reinstalla(L(f"Nella versione nuova manca, o è più vecchio, un driver che quel macOS 27 usa: {gone[0]}.",
                                     f"The new version lacks, or has an older copy of, a driver that macOS 27 uses: {gone[0]}."))
@@ -442,12 +485,22 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
         new_line = _argomenti(line, data["argomenti"], words)
         if new_line != line:
             change[XARGS] = new_line.encode("utf-8", "surrogateescape")
-    if not change:
+    if not change and not places:
         raise Rifiuto(L("Quel macOS 27 ha già i file di avvio di questa chiavetta: non c'è niente da aggiornare.",
                         "That macOS 27 already has this stick's start files: there is nothing to update."))
-    before = _nome(str(data["hackmate_live"]), data["anathema"]["commit"], str(data["anathema"].get("correzioni") or ""))
+    if data.get("volume_prima") or fat.find(MESSO):
+        raise Rifiuto(L("Su quel disco ci sono ancora da parte i file di macOS dell'aggiornamento di prima: toglili da questa voce, poi "
+                        "aggiorna. Non ho scritto niente.",
+                        "That disk still keeps the macOS files from before the last update: remove them from this entry, then update. I "
+                        "wrote nothing."))
+    before = _nome(str(data["hackmate_live"]), old_commit, str(data["anathema"].get("correzioni") or ""))
+    if volume and not data.get("volume_vecchio"):   # fino al secondo passo
+        data["volume_vecchio"] = f"{data['hackmate_live']} ({old_commit[:7]})"
     data["hackmate_live"], data["anathema"]["correzioni"] = live, fixes
-    data["anathema"]["patch"] = None                # quelle dei file nuovi la chiavetta non le dice; caricatore: resta il suo
+    data["anathema"].update(commit=commit, versione=_di_anathema("installato").VERSIONI.get(commit, ""))
+    data["anathema"]["patch"] = None                # quelle dei file nuovi la chiavetta non le dice
+    if places:
+        data["anathema"]["patch_caricatore"] = None
     if XKC in change:
         data.update({c.chiave: c.stato(change[XKC]) for c in correzioni})
     if XARGS in change:
@@ -459,9 +512,11 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
         if name == XKC and entry.get("personale"):
             entry["sha256_senza_rete"] = _di_anathema("installato").senza_rete(new)
         known[name] = entry
+    for p in places:
+        known[p] = {"file": p, "byte": len(ours), "sha256": hashlib.sha256(ours).hexdigest()}
     data["efi"] = [known[n] for n in sorted(known)]
     change[SCHEDA] = (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode()
-    return Piano(change, _nome(live, commit, fixes), before, news, other)
+    return Piano(change, _nome(live, commit, fixes), before, news, ours if places else b"", places, volume)
 
 
 # -- scrivere ----------------------------------------------------------------------------------------------------------
@@ -469,20 +524,22 @@ def _testo(p: Piano, tries: int, phase: str) -> bytes:
     """phase è lunga cinque lettere: da «metto» a «prova» si passa riscrivendo un settore solo. La riga hackmate= il
     caricatore la ignora e la conserva."""
     return (f"version={p.version}\nprevious={p.previous}\ntries={tries}\nhackmate={phase}\n"
-            + "".join(f"target={t}\n" for t in sorted(p.nuovi)) + "end\n").encode()
+            + "".join(f"target={t}\n" for t in sorted({*p.nuovi, *(LOADERS[0] if x in LOADERS[:2] else x for x in p.posti)}))
+            + "".join(f"loader={x}\n" for x in p.posti if x in LOADERS[:2]) + "end\n").encode()
 
 
 def _resti(fat: Fat, *more: str) -> list[str]:
     """Quello che resta di un aggiornamento finito, nell'ordine in cui si toglie: i file aggiunti e non più voluti, ciò che
     dice che cosa rimettere, poi le copie. Solo i nomi che facciamo noi."""
     names = {f["file"].lower() for f in (_scheda(fat) or {}).get("efi", [])} | {SCHEDA, XARGS, *more}
-    for f in (UNDO, BACK):
+    for f in (UNDO, MESSO, BACK):
         p = _pending(fat.read(f))
-        names |= {t.lower() for t in (p or {}).get("target", [])} | {s.path.lower() for s in _scambi(fat.read(f))}
+        names |= {t.lower() for t in (_posti(p) if p else [])} | {s.path.lower() for s in _scambi(fat.read(f))}
     extra = _avanzi(fat)
     names |= {t.lower() for t in extra}
-    return extra + [BACK, UNDO] + [A + n for n in fat.names(A[:-1]) for end in (".prev-absent", ".prev", ".new")
-                                   if n.lower().endswith(end) and A + n.lower()[:-len(end)] in names]
+    return extra + [BACK, UNDO, MESSO] + [A + n for n in fat.names(A[:-1]) for end in (".prev-absent", ".prev", ".new")
+                                          if n.lower().endswith(end) and A + n.lower()[:-len(end)] in names] \
+        + [x + end for x in LOADERS[:2] if x.lower() in names for end in (".prev", ".new") if fat.find(x + end)] + [PROVA]
 
 
 def _pulisci(fat: Fat, *more: str) -> None:
@@ -497,13 +554,19 @@ def applica(fat: Fat, p: Piano, prova: bool = True) -> None:
     if riconosci(fat)["stato"] not in ("normale", "tornata", "confermata"):
         raise Rifiuto(L("Su quel disco c'è già un aggiornamento da confermare o da togliere.",
                         "That disk already has an update to confirm or to remove."))
-    gone = _resti(fat, *p.nuovi)
+    gone = _resti(fat, *p.nuovi, *p.posti)
     old = {t: None if t in gone else fat.read(t) for t in p.nuovi}
     need = sum(fat.need(len(new)) + fat.need(len(old[t] or b"")) for t, new in p.nuovi.items()) + 64 * 1024
+    # il caricatore: per la prova, la copia di prima e, alla conferma, quello nuovo accanto
+    need += sum(fat.need(len(p.caricatore)) + fat.need(len(fat.read(x) or b"")) for x in p.posti) + (fat.need(len(p.caricatore)) if p.posti else 0)
     room = fat.free() + sum(e.size // fat.cluster * fat.cluster for e in map(fat.find, gone) if e)
     if room < need:                     # si guarda prima di togliere le copie dell'aggiornamento precedente
         raise SenzaSpazio(f"servono {need // MB + 1} MB, liberi {room // MB}")
-    _pulisci(fat, *p.nuovi)
+    _pulisci(fat, *p.nuovi, *p.posti)
+    if p.posti:
+        fat.create(PROVA, p.caricatore)
+        for x in p.posti:
+            fat.create(x + ".prev", fat.read(x) or b"")
     for t, new in p.nuovi.items():
         if old[t] is not None:
             fat.create(t + ".new", new)
@@ -519,7 +582,7 @@ def applica(fat: Fat, p: Piano, prova: bool = True) -> None:
         else:
             fat.finish(fat.swap(t, t + ".new"))
             fat.remove(t + ".new")
-    for t, new in p.nuovi.items():
+    for t, new in {**p.nuovi, **({PROVA: p.caricatore} if p.posti else {})}.items():
         if fat.read(t) != new:
             raise OSError(f"{t} riletto diverso")
     fat.check()
@@ -536,20 +599,66 @@ def conferma(fat: Fat, subito: bool = False) -> None:
         raise Rifiuto(L("Su quel disco non c'è un aggiornamento provato da confermare.",
                         "There is no tested update to confirm on that disk."))
     known = {f["file"]: f for f in (_scheda(fat) or {}).get("efi", [])}
-    for t in p["target"]:
-        data, want = fat.read(t), (known.get(t) or {}).get("sha256")
+    places = [x for x in _posti(p) if x in LOADERS]
+    for t in _posti(p):
+        data, want = fat.read(PROVA if t in LOADERS else t), (known.get(t) or {}).get("sha256")
         if data is None or (want and hashlib.sha256(data).hexdigest() != want):
             raise Rifiuto(L(f"Il file {t} non è quello dell'aggiornamento: non confermo. Torna alla versione di prima.",
                             f"The file {t} is not the update's: I do not confirm it. Go back to the previous version."))
-    for f in (UNDO, BACK):
+    # il caricatore nuovo al suo posto, con un settore solo. Se ci si ferma prima di togliere update-pending, alla partenza dopo
+    # quello che c'è, vecchio o nuovo, rimette tutto: se stesso compreso
+    for x in places:
+        new = fat.read(PROVA)
+        if fat.read(x) != new:
+            fat.remove(x + ".new")
+            fat.create(x + ".new", new)
+            fat.finish(fat.swap(x, x + ".new"))
+        fat.remove(x + ".new")
+    for f in (UNDO, MESSO, BACK):
         fat.remove(f)
     fat.create(UNDO, p["text"].encode())
     fat.remove(PENDING)
+    fat.remove(PROVA)
+
+
+def metti_da_parte(fat: Fat, via: bool = True) -> None:
+    """Prima di cambiare il volume: il caricatore non deve più poter rimettere da solo i file di avvio di prima, che con il volume
+    nuovo non vanno. Le copie restano. via=False: il contrario, quando il volume è tornato quello di prima."""
+    fat.prepare()
+    if riconosci(fat)["stato"] not in ("normale", "confermata"):
+        raise Rifiuto(L("Prima finisci il primo passo: la partenza di prova e la conferma.",
+                        "First finish the first step: the test start and the confirmation."))
+    here, there = (UNDO, MESSO) if via else (MESSO, UNDO)
+    raw = fat.read(here)
+    if raw and _pending(raw):
+        fat.remove(there)
+        fat.create(there, raw)
+        fat.remove(here)
+
+
+def volume_fatto(fat: Fat, metal: Callable[[str], str] = lambda _path: "", fatto: bool = True, prima: str = "") -> None:
+    """Scrive nella scheda che i file dentro macOS sono quelli nuovi (o, fatto=False, di nuovo quelli di prima)."""
+    data = _scheda(fat)
+    if not data or data.get("formato") != FORMATO or bool(data.get("volume_vecchio")) != fatto:
+        return
+    if fatto:
+        data["volume_prima"] = data.pop("volume_vecchio")
+        for v in data["volume"]:
+            if v.get("pezzo") == "metal" and v.get("come") == "messo" and metal(v["percorso"]):
+                v["sha256"] = metal(v["percorso"])
+    else:
+        data["volume_vecchio"] = data.pop("volume_prima", "") or prima or "?"
+    fat.create(SCHEDA + ".new", (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode())
+    fat.finish(fat.swap(SCHEDA, SCHEDA + ".new"))
+    fat.remove(SCHEDA + ".new")
 
 
 def torna(fat: Fat) -> None:
     """Rimette la versione di prima, come farebbe il caricatore: se ci si ferma a metà, finisce lui."""
     fat.prepare()
+    if _pending(fat.read(MESSO)):
+        raise Rifiuto(L("I file dentro macOS sono quelli nuovi: prima vanno rimessi quelli di prima.",
+                        "The files inside macOS are the new ones: the previous ones have to be put back first."))
     swaps: list[Scambio] = []
     raw = fat.read(PENDING) if _pending(fat.read(PENDING)) else fat.read(UNDO)
     p = _pending(raw)
@@ -562,7 +671,7 @@ def torna(fat: Fat) -> None:
         _pulisci(fat)
         return
     absent = []
-    for t in p["target"]:
+    for t in _posti(p):
         if fat.find(t + ".prev"):
             if not fat.find(t):
                 fat.create(t, b"")
@@ -607,8 +716,10 @@ def dischi() -> list[dict]:
                 hs.log(f"aggiorna {d['dev']}: {exc}")
                 continue
             card = st.pop("scheda") or {}
+            # il secondo passo: "serve", "fatto" (si può tornare), "" se non c'entra; quello che c'è nel volume lo dice volume_stato()
+            volume = "serve" if card.get("volume_vecchio") else "fatto" if st["messo"] or card.get("volume_prima") else ""
             out.append({**{k: d.get(k) for k in ("dev", "model", "size", "usb")}, **st, "chi": hana.part_about(d["dev"]),
-                        "installato": str(card.get("hackmate_live") or "")})
+                        "installato": str(card.get("hackmate_live") or ""), "volume": volume})
     return out
 
 
@@ -681,13 +792,6 @@ def _correzioni() -> list[Correzione]:
                         "shorter graphics wait (10-second screen freezes)"), "attesa_grafica", stato, m.originale)]
 
 
-def _caricatore() -> tuple[str, ...]:
-    """Le correzioni al caricatore di questa versione di cui i file nuovi hanno bisogno."""
-    folder = hana.script_dir() / "patches" / hana.ANATHEMA_REV[:7]
-    return tuple(p.name for p in sorted(folder.glob("*.patch"))
-                 if p.name not in FACOLTATIVE and "\n+++ b/crates/anathema-xboot/src/" in p.read_text(encoding="utf-8"))
-
-
 def _metal(path: str) -> str:
     try:
         return hashlib.sha256((hana.work_dir() / "metal/radice" / path.lstrip("/")).read_bytes()).hexdigest()
@@ -695,15 +799,44 @@ def _metal(path: str) -> str:
         return ""
 
 
+GRAFICA = "com.apple.driver.AppleIntelKBLGraphics"     # c'è in ogni caricatore con i driver Intel, in nessuno di quelli di base
+
+
+def scelte_del_computer(xkc: bytes, plan: dict) -> dict:
+    """Le scelte per un disco senza scheda: quelle che la live farebbe installando adesso su questo computer. plan: intel_plan(). Se il
+    disco non ha i driver Intel non li aggiungiamo noi. Che non si perda nessun driver lo controlla prepara()."""
+    none = {"modello": "", "piattaforma": "", "hdmi": "", "memoria": "", "rete": "0", "audio": "", "metal": False, "opengl": False,
+            "portatile": False, "senza_intel": False, "processori": "", "aggiunte": []}
+    had = driver(xkc)
+    if not any(k.startswith(GRAFICA) for k in had):
+        return none
+    if not plan or plan.get("clash") or plan.get("needs_mb"):
+        raise Rifiuto(L("Quel macOS 27 ha i driver per un altro computer: aggiornalo collegato al computer che lo usa. Non ho scritto "
+                        "niente.",
+                        "That macOS 27 has the drivers for another computer: update it while connected to the computer that uses it. I "
+                        "wrote nothing."))
+    return {**none, "modello": plan["model"], "piattaforma": plan.get("platform") or "", "hdmi": plan.get("hdmi") or "no",
+            "memoria": plan.get("memory") or "", "rete": str(plan.get("network") or "0"), "audio": plan.get("audio") or "",
+            "portatile": plan.get("platform") == "59160000", "senza_intel": bool(plan.get("without_intel"))}
+
+
 def _piano(dev: str) -> Piano:
-    live, commit = hana.live_version(), hana.ANATHEMA_REV
+    live, commit, mine = hana.live_version(), hana.ANATHEMA_REV, None
     with Fat(dev) as fat:
-        choices = controlla_scheda(fat, live, commit)["scelte"]     # prima il disco: il rifiuto più chiaro è il suo
-    files = nuovi_file(choices)
+        card = controlla_scheda(fat, live, commit)      # prima il disco: il rifiuto più chiaro è il suo
+        xkc = b"" if card else fat.read(XKC) or b""
+    if not card:
+        try:
+            mine = scelte_del_computer(xkc, hana.intel_plan())
+        except Rifiuto as exc:
+            raise exc if str(exc) != "collezione" else _reinstalla(
+                L("La raccolta dei driver su quel disco non è come me l'aspettavo.",
+                  "The driver collection on that disk is not as I expected.")) from None
+    files = nuovi_file(mine or card["scelte"])
     with Fat(dev) as fat:
         fat.check()
         return prepara(fat, files, live, commit, hana.patch_mark(), _metal,
-                       lambda line: _di_anathema("installato").argomenti(line, ""), _correzioni(), _caricatore())
+                       lambda line: _di_anathema("installato").argomenti(line, ""), _correzioni(), mine)
 
 
 @contextmanager
@@ -783,12 +916,13 @@ def anteprima(d: dict) -> tuple[bool, str]:
             text += ["", L("Driver che cambiano:", "Drivers that change:"), *("  " + x for x in p.driver[:12])]
             if len(p.driver) > 12:
                 text.append(L(f"  e altri {len(p.driver) - 12}", f"  and {len(p.driver) - 12} more"))
-        text += ["", L("Cambiano driver, kernel e impostazioni di avvio. Il caricatore resta quello che c'è già su quel disco"
-                       + (": quello di questa chiavetta è più nuovo, ma le sue novità arrivano solo reinstallando." if p.caricatore
-                          else ", uguale a quello di questa chiavetta."),
-                       "Drivers, kernel and start settings change. The loader stays the one already on that disk"
-                       + (": this stick's is newer, but what is new in it only comes by reinstalling." if p.caricatore
-                          else ", the same as this stick's."))]
+        text += ["", L("Cambiano driver, kernel e impostazioni di avvio" + (", e il caricatore." if p.posti else ". Il caricatore è già questo."),
+                       "Drivers, kernel and start settings change" + (", and the loader." if p.posti else ". The loader is already this one."))]
+        if p.volume:
+            text.append(L("Sono due passi: prima questi file di avvio, con una prova; poi, quando va bene, i file di sistema dentro macOS "
+                          "(servono circa 8 GB liberi su quel disco).",
+                          "There are two steps: first these start files, with a test; then, once it works, the system files inside macOS "
+                          "(about 8 GB free are needed on that disk)."))
         return "\n".join(text)
     return _fai(d, do)
 
@@ -812,6 +946,15 @@ def aggiorna(d: dict, prova: bool = True) -> tuple[bool, str]:
         if not prova:
             return L("Fatto: macOS 27 è aggiornato. Se dà problemi, da qui torni alla versione di prima.",
                      "Done: macOS 27 is updated. If it gives trouble, from here you can go back to the previous version.")
+        if p.posti:
+            return L("Pronto per la prova. Riavvia, lascia attaccata la chiavetta e falla partire: nel suo menu scegli "
+                     "«Prova macOS 27 aggiornato». macOS parte UNA volta con la versione nuova. Poi, da macOS, scegli Riavvia, parti di "
+                     "nuovo da questa chiavetta e torna qui per dire se va bene. Se non lo fai, o se macOS si blocca, alla partenza "
+                     "dopo dal disco torna da solo alla versione di prima.",
+                     "Ready for the test. Restart, leave the stick connected and start from it: in its menu choose \"Test the "
+                     "updated macOS 27\". macOS starts ONCE with the new version. Then, in macOS, choose Restart, start from this stick "
+                     "again and come back here to say whether it works. If you do not, or if macOS hangs, at the next start from the "
+                     "disk it goes back to the previous version by itself.")
         return L("Pronto per la prova. Riavvia e fai partire macOS 27 da quel disco: parte UNA volta con la versione nuova. Poi, "
                  "da macOS, scegli Riavvia, parti di nuovo da questa chiavetta e torna qui per dire se va bene. Se non lo fai, "
                  "o se macOS si blocca, alla partenza dopo torna da solo alla versione di prima.",
@@ -842,3 +985,138 @@ def indietro(d: dict) -> tuple[bool, str]:
             "" if cpus[0] == cpus[1] else " " + L("Anche i processori sono quelli di allora: controlla «Processori».",
                                                   "The processors are those of then too: check \"Processors\"."))
     return _fai(d, do)
+
+
+# -- il secondo passo: i file dentro macOS ------------------------------------------------------------------------------
+def _disco_di(dev: str) -> str:
+    """Il disco intero di una partizione (/dev/sda1 → /dev/sda, /dev/nvme0n1p1 → /dev/nvme0n1)."""
+    return re.sub(r"(?<=\d)p\d+$|(?<=[a-z])\d+$", "", dev)
+
+
+def _volume(action: str, dev: str, say: Callable[[str], None]) -> str:
+    """Lancia «volume ACTION DISCO» di costruisci-in-alpine.sh e aspetta. Dà le righe di aggiorna_volume.py; Rifiuto se ha rifiutato."""
+    # il registro è uno solo per tutte le volte: si leggono solo le righe di questa
+    log = hana.log_file("volume")
+    start = log.stat().st_size if log.exists() else 0
+    ok, why = hana.start("volume", action, _disco_di(dev))
+    if not ok:
+        raise Rifiuto(why)
+    shown = ""
+    while True:
+        alive = hana.running()
+        try:
+            with open(log, "rb") as f:
+                f.seek(start)
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        last = re.findall(r"copiati (\d+) MB su (\d+)", text)
+        now = L(f"Copio i file nuovi: {last[-1][0]} MB su {last[-1][1]}", f"Copying the new files: {last[-1][0]} MB of {last[-1][1]}") if last else ""
+        if now and now != shown:
+            shown = now
+            say(now)
+        if not alive:
+            break
+        time.sleep(1)
+    refused = re.findall(r"^NO: (.+)$", text, re.M)
+    if refused:
+        raise Rifiuto(L("I file dentro macOS non si possono cambiare: ", "The files inside macOS cannot be changed: ") + refused[-1])
+    if not re.search(rf"^FATTO: {action}$", text, re.M):
+        hs.log(f"aggiorna, volume {action}: " + " / ".join(text.strip().splitlines()[-4:]))
+        raise OSError((re.findall(r"^ERRORE: (.+)$", text, re.M) or ["?"])[-1])
+    return text
+
+
+def volume_stato(dev: str) -> str:
+    """normale, preparo, pronto, scambiato o tolgo: lo dice il volume stesso."""
+    return (re.findall(r"^stato: (\w+)$", _volume("stato", dev, lambda _t: None), re.M) or ["normale"])[-1]
+
+
+def _fai_volume(d: dict, do, say) -> tuple[bool, str]:
+    """Come _fai(), ma senza tenere ferma la partizione EFI per tutto il tempo: do(dev) la apre quando serve."""
+    dev = d["dev"]
+    if hana.running():
+        return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                        "A build or an installation is running: wait until it is done.")
+    if not d.get("chi") or hana.part_about(dev) != d["chi"]:
+        return False, L("Quel disco non è più collegato, o è cambiato: torna indietro e scegli di nuovo. Non ho scritto niente.",
+                        "That disk is no longer connected, or it changed: go back and choose again. I wrote nothing.")
+    try:
+        return True, do(dev)
+    except Rifiuto as exc:
+        return False, str(exc)
+    except (OSError, Rovinata, SenzaSpazio, subprocess.SubprocessError) as exc:
+        hs.log(f"aggiorna volume {dev}: {exc}")
+        return False, L("Qualcosa è andato storto. I file dentro macOS si cambiano tutti insieme o per niente: macOS 27 parte lo stesso. "
+                        "Rilancia questa voce: riprende da dove era.",
+                        "Something went wrong. The files inside macOS change all together or not at all: macOS 27 still starts. Run "
+                        "this entry again: it goes on from where it was.")
+
+
+def _efi(dev: str, do) -> None:
+    with hana._ESP_LOCK, _scrivi(dev) as fat:
+        do(fat)
+
+
+def volume_aggiorna(d: dict, say: Callable[[str], None] = lambda _t: None) -> tuple[bool, str]:
+    """Il secondo passo: prepara i file nuovi nel disco (macOS non li guarda ancora), poi li scambia tutti insieme."""
+    def do(dev: str) -> str:
+        with Fat(dev) as fat:
+            st = riconosci(fat)
+            if st["stato"] not in ("normale", "confermata") or not ((st["scheda"] or {}).get("volume_vecchio")):
+                raise Rifiuto(L("Prima finisci il primo passo: la partenza di prova e la conferma.",
+                                "First finish the first step: the test start and the confirmation."))
+        ok, msg = (True, "") if hana._mounted(hana.area_mnt()) else hana.open_stick_copy()
+        if not ok:
+            raise Rifiuto(msg)
+        if volume_stato(dev) != "scambiato":        # scambiato: ci si era fermati subito dopo, resta da scriverlo nella scheda
+            say(L("Confronto i file di macOS…", "Comparing the macOS files…"))
+            text = _volume("prepara", dev, say)
+            if "è già quello di questa chiavetta" not in text:
+                # da qui i file di avvio di prima non possono più tornare da soli: con il volume nuovo non partirebbero
+                _efi(dev, metti_da_parte)
+                say(L("Metto i file nuovi al loro posto…", "Putting the new files in their place…"))
+                _volume("scambia", dev, say)
+        _efi(dev, lambda fat: volume_fatto(fat, _metal))
+        hs.log(f"aggiorna {dev}: cambiati i file dentro macOS")
+        return L("Fatto: anche i file dentro macOS sono quelli nuovi. I tuoi file e i programmi non sono cambiati. Riavvia, togli la chiavetta e "
+                 "usa macOS 27. I file di prima restano da parte: se qualcosa non va, da qui torni indietro; se dopo qualche giorno "
+                 "va tutto bene, da qui li togli e liberi circa 6 GB.",
+                 "Done: the files inside macOS are the new ones too. Your files and programs did not change. Restart, unplug the stick and use "
+                 "macOS 27. The previous files are kept aside: if something is wrong, from here you go back; if after a few days all "
+                 "is well, from here you remove them and free about 6 GB.")
+    return _fai_volume(d, do, say)
+
+
+def volume_indietro(d: dict, say: Callable[[str], None] = lambda _t: None) -> tuple[bool, str]:
+    """I file dentro macOS di prima. I file di avvio restano quelli nuovi, che vanno d'accordo con tutti e due."""
+    def do(dev: str) -> str:
+        if volume_stato(dev) == "scambiato":
+            say(L("Rimetto i file di prima…", "Putting the previous files back…"))
+            _volume("torna", dev, say)
+        _efi(dev, lambda fat: (volume_fatto(fat, fatto=False), metti_da_parte(fat, via=False)))
+        hs.log(f"aggiorna {dev}: tornati i file di prima dentro macOS")
+        return L("Fatto: i file dentro macOS sono quelli di prima. I file di avvio sono ancora quelli nuovi, che funzionano anche così; se vuoi "
+                 "togliere anche quelli, torna in questa voce.",
+                 "Done: the files inside macOS are the previous ones. The start files are still the new ones, which work this way too; if you want "
+                 "to remove those as well, come back to this entry.")
+    return _fai_volume(d, do, say)
+
+
+def volume_pulisci(d: dict, say: Callable[[str], None] = lambda _t: None) -> tuple[bool, str]:
+    """Toglie i file di prima messi da parte: poi non si torna più indietro."""
+    def do(dev: str) -> str:
+        _volume("pulisci", dev, say)
+
+        def via(fat: Fat) -> None:
+            fat.prepare()
+            data = _scheda(fat) or {}
+            if not data.get("volume_vecchio"):          # con il volume nuovo le copie dei file di avvio di prima non servono più
+                _pulisci(fat)
+            if data.pop("volume_prima", ""):
+                fat.create(SCHEDA + ".new", (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode())
+                fat.finish(fat.swap(SCHEDA, SCHEDA + ".new"))
+                fat.remove(SCHEDA + ".new")
+        _efi(dev, via)
+        return L("Fatto: tolti i file di prima, lo spazio è di nuovo libero.", "Done: the previous files are gone and the space is free again.")
+    return _fai_volume(d, do, say)

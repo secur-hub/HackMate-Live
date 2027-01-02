@@ -43,6 +43,11 @@
 #   costruisci-in-alpine.sh caricatore  compila solo il caricatore (BOOTX64.EFI) con le nostre correzioni, con gli stessi
 #                                       passi di «completa»: niente di Apple. Serve a metterlo in una copia già fatta.
 #
+#   costruisci-in-alpine.sh volume AZIONE DISCO
+#                                       «Aggiorna Anathema», secondo passo: i file di sistema dentro un macOS 27 già installato su
+#                                       DISCO (aggiorna_volume.py). AZIONE: elenco (senza DISCO: fa l'elenco dei file di questa
+#                                       copia, e lo tiene), stato, prepara, scambia, torna, pulisci.
+#
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
 #   ANATHEMA_REV      commit del codice ufficiale (obbligatoria: la versione è sempre fissata)
@@ -869,6 +874,49 @@ if [ "$FASE" = scrivi ]; then
 	sync
 	log "fatto: disco scritto su $DEV"
 	exit 0
+fi
+
+# --------------------------------------------------------------------------- i file dentro un macOS 27 già installato
+volume_elenco() {  # l'elenco dei file di sistema della copia, in $M/volume.tsv.zst: lo si rifà solo se la copia è cambiata
+	local segno; segno=$(stat -c '%s %Y' "$DISK") || return 1
+	if [ -s "$M/volume.tsv.zst" ] && [ "$(cat "$M/volume.di" 2>/dev/null)" = "$segno" ]; then echo "elenco già pronto"; return 0; fi
+	echo "faccio l'elenco dei file di questa copia (qualche minuto)..."
+	rm -f "$M/volume.di"
+	"$am" fsmanifest "nbd:$NBD@$NBD_APFS" --full 1 --under "$(python3 -I "$QUI/aggiorna_volume.py" cartelle)" | zstd -q -T0 -5 -o "$M/volume.tsv.zst.tmp" -f \
+		&& mv "$M/volume.tsv.zst.tmp" "$M/volume.tsv.zst" && printf '%s\n' "$segno" >"$M/volume.di"
+}
+volume_nbd() {  # il disco della copia (qcow2), in sola lettura, per anathema-media
+	NBD=$(mktemp -d /tmp/hml-volume.XXXXXX)/s; local n
+	qemu-nbd -r -t -e 4 -f qcow2 -k "$NBD" "$DISK" & NBD_PID=$!
+	trap 'kill $NBD_PID 2>/dev/null || true' EXIT
+	for n in $(seq 100); do [ ! -S "$NBD" ] || return 0; kill -0 $NBD_PID 2>/dev/null || break; sleep 0.1; done
+	echo "ERRORE: la copia non si apre"; return 1
+}
+if [ "$FASE" = volume ]; then
+	AZIONE=${2:?serve che cosa fare} DEV=${3:-}
+	M=$W/m27; DISK=$M/deb/pipe273.target.qcow2; QUI=$(cd "$(dirname "$0")" && pwd); NBD_APFS=209735680      # p2 del passo 82
+	case $AZIONE in elenco) ;; stato|prepara|scambia|torna|pulisci) [ -b "$DEV" ] || [ "${HML_DISCO_FILE:-0}" = 1 ] || { echo "ERRORE: $DEV non è un disco"; exit 2; } ;; *) echo "volume: elenco, stato, prepara, scambia, torna o pulisci"; exit 2 ;; esac
+	am=$W/metal/anathema-media
+	[ -x "$am" ] && "$am" apfs-edit --help 2>&1 | grep -q ' exchange ' || { echo "NO: questa chiavetta non ha l'attrezzo per farlo: serve la chiavetta completa dell'ultima versione."; exit 3; }
+	for t in qemu-nbd zstd python3; do
+		command -v $t >/dev/null || { apk add -q --no-cache qemu-img zstd python3 || { echo "ERRORE: manca $t"; exit 1; }; break; }
+	done
+	export ANATHEMA_MEDIA=$am; esito=0; altro=()
+	case $AZIONE in
+	elenco) volume_nbd && volume_elenco || esito=1 ;;
+	prepara)
+		[ -f "$DISK" ] || { echo "NO: su questa chiavetta non c'è macOS 27: serve la chiavetta completa."; exit 3; }
+		copia_ferma; volume_nbd && volume_elenco || { echo "ERRORE: l'elenco dei file non riesce"; exit 1; }
+		# Metal: se quel macOS ce l'ha, ce l'hanno anche i file nuovi
+		if dove=$(python3 -I "$QUI/aggiorna_volume.py" dove "$DEV") && "$am" apfs-edit "$dove" --volume M27 stat /usr/lib/HMLMetalAdattatore.dylib >/dev/null 2>&1; then
+			[ -f "$W/metal/.pronto" ] || { echo "NO: quel macOS 27 ha la grafica Metal e questa chiavetta no."; exit 3; }
+			altro=(--metal "$W/metal" --intel "$QUI/intel")
+		fi
+		python3 -I "$QUI/aggiorna_volume.py" prepara "$DEV" --elenco "$M/volume.tsv.zst" --sorgente "nbd:$NBD@$NBD_APFS" "${altro[@]}" || esito=$? ;;
+	*) python3 -I "$QUI/aggiorna_volume.py" "$AZIONE" "$DEV" || esito=$? ;;
+	esac
+	sync; [ $esito != 0 ] || echo "FATTO: $AZIONE"
+	exit $esito
 fi
 
 # --------------------------------------------------------------------------- driver grafici Intel

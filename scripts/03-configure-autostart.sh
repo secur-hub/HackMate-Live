@@ -26,6 +26,7 @@ for f in metal-pezzi.sh metal-installa.py metal-iop.py metal-plugin-generico.sh 
 	diritti-amfi.py; do
 	cp "$SRC/tools/ricerca-igpu/$f" "$I/"
 done
+cp "$SRC/tools/attrezzo-volume/apfs-edit-scambio.patch" "$I/"      # lo stesso attrezzo, per «Aggiorna Anathema»
 # audio (HML_AUDIO=ioaudiohda): la correzione di IOAudioHDA e lo script che lo compila sul PC (solo sorgenti nostri;
 # IOAudioHDA si scarica da GitHub quando serve)
 cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \

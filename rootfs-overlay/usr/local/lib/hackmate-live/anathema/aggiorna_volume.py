@@ -2,13 +2,15 @@
 """«Aggiorna Anathema», il volume di macOS: i file di sistema di un macOS 27 già installato diventano quelli di questa chiavetta,
 in un colpo solo, e si può tornare indietro. I dati dell'utente (cartella Utenti, programmi aggiunti, preferenze) non si toccano.
 
-    aggiorna_volume.py stato     DISCO@pN
-    aggiorna_volume.py prepara   DISCO@pN --elenco ELENCO.tsv[.zst] --sorgente nbd:SOCKET@BYTE [--metal CARTELLA --intel CARTELLA]
-    aggiorna_volume.py scambia   DISCO@pN
-    aggiorna_volume.py torna     DISCO@pN
-    aggiorna_volume.py pulisci   DISCO@pN
+    aggiorna_volume.py stato     DISCO
+    aggiorna_volume.py prepara   DISCO --elenco ELENCO.tsv[.zst] --sorgente nbd:SOCKET@BYTE [--metal CARTELLA --intel CARTELLA]
+    aggiorna_volume.py scambia   DISCO
+    aggiorna_volume.py torna     DISCO
+    aggiorna_volume.py pulisci   DISCO
+    aggiorna_volume.py dove      DISCO         DISCO@pN: la partizione con macOS 27
+    aggiorna_volume.py cartelle                le cartelle da mettere nell'elenco
 
-ELENCO: «anathema-media fsmanifest --full 1» del macOS di questa chiavetta, fatto quando è stata costruita. ANATHEMA_MEDIA: il
+DISCO: il disco intero (la partizione con macOS 27 si cerca fra quelle APFS) oppure DISCO@pN. ELENCO: «anathema-media fsmanifest --full 1» del macOS di questa chiavetta, fatto quando è stata costruita. ANATHEMA_MEDIA: il
 programma (con «copy», «mv» ed «exchange»: tools/attrezzo-volume).
 
 Come resta sicuro se manca la corrente:
@@ -58,6 +60,31 @@ def am(*args, controlla=True):
     if controlla and r.returncode:
         raise OSError(f"{' '.join(args[:1])}: {(r.stderr or r.stdout).strip()[-400:]}")
     return r
+
+
+def partizioni_apfs(disco):
+    """I numeri delle partizioni APFS, dalla tabella GPT."""
+    with open(disco, "rb") as f:
+        f.seek(512)
+        h = f.read(512)
+        if h[:8] != b"EFI PART":
+            raise Rifiuto("quel disco non ha una tabella GPT")
+        dove, quante, lunga = int.from_bytes(h[72:80], "little"), int.from_bytes(h[80:84], "little"), int.from_bytes(h[84:88], "little")
+        f.seek(dove * 512)
+        t = f.read(min(quante, 128) * lunga)
+    apfs = bytes.fromhex("ef57347c0000aa11aa1100306543ecac")
+    return [i + 1 for i in range(len(t) // lunga) if t[i * lunga:i * lunga + 16] == apfs]
+
+
+def trova(disco):
+    """DISCO@pN del volume M27. Se non ce n'è uno solo non si indovina."""
+    if re.search(r"@p?\d+$", disco):
+        return disco
+    buoni = [d for d in (f"{disco}@p{n}" for n in partizioni_apfs(disco))
+             if 'volume "M27"' in am("apfs-edit", d, controlla=False).stdout]
+    if len(buoni) != 1:
+        raise Rifiuto("su quel disco non trovo il volume di macOS 27." if not buoni else "su quel disco ci sono due macOS 27: non so quale cambiare.")
+    return buoni[0]
 
 
 class Volume:
@@ -169,11 +196,15 @@ def prepara(v, elenco, sorgente, metal=None, intel=None):
     if len(disco) < len(nuovo) // 2:
         raise Rifiuto("i file di sistema di quel disco non sono quelli che mi aspettavo")
     cartella = ("d", "755", 0, "", ("0:0", "0", "1", ""))
+    # l'elenco ha quello che c'è dentro, non le cartelle da cui parte
+    for c in {c for s in SISTEMA for c in [s, *cartelle_sopra(s)]}:
+        if v.c_e(c):
+            disco[c] = cartella
     for p in ALTRI:
         if p in elenco:
             nuovo[p] = elenco[p]
+            nuovo.update(dict.fromkeys(cartelle_sopra(p), cartella))
             disco.update({q: cartella if q != p else elenco[p] for q in [*cartelle_sopra(p), p] if v.c_e(q)})
-            nuovo.update({q: elenco[q] for q in cartelle_sopra(p) if q in elenco})
     fare = piano(disco, nuovo)
     if metal:                               # questi li cambiano gli attrezzi di Metal: servono nuovi, anche se sono uguali
         fare = sorted({*fare, *(("scambia", p) for p in nuovo if p == FINESTRE or p.startswith(CACHE + "/"))})
@@ -332,15 +363,20 @@ def pulisci(v):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("comando", choices=("stato", "prepara", "scambia", "torna", "pulisci"))
-    ap.add_argument("dove")
+    ap.add_argument("comando", choices=("stato", "prepara", "scambia", "torna", "pulisci", "dove", "cartelle"))
+    ap.add_argument("dove", nargs="?", default="")
     for o in ("--elenco", "--sorgente", "--metal", "--intel"):
         ap.add_argument(o)
     a = ap.parse_args(argv)
-    v = Volume(a.dove)
+    if a.comando == "cartelle":
+        print(",".join([*SISTEMA, *sorted({x.rpartition("/")[0] for x in ALTRI})]))
+        return 0
     try:
-        if a.comando == "stato":
-            print(v.stato()["fase"])
+        v = Volume(trova(a.dove))
+        if a.comando == "dove":
+            print(v.dove)
+        elif a.comando == "stato":
+            print("stato: " + v.stato()["fase"])
         elif a.comando == "prepara":
             d = Path(a.elenco).read_bytes()
             if a.elenco.endswith(".zst"):
