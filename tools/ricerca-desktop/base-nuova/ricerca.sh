@@ -94,6 +94,8 @@ else
   sleep 30; reg_meteo 30m 150 meteo-fine
   echo "HMLBN ESITO ricerca: Meteo alla fine $(vivo Weather && echo acceso || echo spento), rapporti nuovi Weather $(($(conta Weather) - w0)), WeatherIntents $(($(conta WeatherIntents) - i0)), in $(($(dall) - t0)) s"
   /usr/bin/pkill -x Weather; sleep 10
+  # F45f: siriactionsd (spento in d7a1104, fix273sa) e i tre controlli di Centro di Controllo che senza di lui cadono
+  echo "HMLBN ESITO siriactionsd: $(/usr/bin/pgrep -x siriactionsd >/dev/null && echo acceso || echo spento); rapporti DisplayControls $(conta DisplayControls), ScreenshotControls $(conta ScreenshotControls), WindowManagerControlsExtension $(conta WindowManagerControlsExtension), WeatherIntents $(conta WeatherIntents), Weather $(conta Weather)"
   # i rapporti di Meteo e dei suoi pezzi, in testo (eccezione, coda, cornici con gli offset)
   for f in /Users/*/Library/Logs/DiagnosticReports/Weather*.ips /Library/Logs/DiagnosticReports/Weather*.ips; do [ -f "$f" ] || continue
     echo "HMLBN rapporto-meteo ${f##*/}" | sed -E 's/-[0-9]{4}-[0-9-]{11,}/-DATA/'
