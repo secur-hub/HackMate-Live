@@ -1,7 +1,7 @@
 name: prova-serrature
 
 # Il blocco fra le due serrature delle finestre (win32u e winemac): quante volte si ferma ogni motore con tools/serrature/serrature.c.
-# Con «[quake]» invece vkQuake a schermo intero a turno con i due motori, su due Mac.
+# Con «[quake]» invece vkQuake a schermo intero con i due motori, tre Mac per uno.
 # Parte solo con «[serrature]» nel messaggio del commit. «motore nuovo» aggiunge il motore di NUOVO_DA e pretende che non si fermi mai.
 on:
   push:
@@ -67,7 +67,7 @@ jobs:
     needs: programmi-vulkan
     runs-on: macos-15-intel
     timeout-minutes: 100
-    strategy: { fail-fast: false, matrix: { computer: [1, 2] } }
+    strategy: { fail-fast: false, max-parallel: 2, matrix: { motore: [adesso, nuovo], computer: [1, 2, 3] } }     # un motore per Mac: se la scheda virtuale si ferma e GitHub perde il Mac, si sa con quale
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -78,7 +78,7 @@ jobs:
           (cd arrack && make > make.log 2>&1 && bin/build-engine)
           for x in adesso:$ADESSO_DA nuovo:$NUOVO_DA; do bash tools/wine-unito/scarica.sh "${x#*:}" wine-unito "pezzi-${x%:*}"; cp -cR arrack/engine/run "motore-${x%:*}"; bash "pezzi-${x%:*}/monta.sh" "motore-${x%:*}"; done
       - name: A turno
-        run: bash tools/vulkan/quake-a-turno.sh programmi registri 6 $([ ${{ matrix.computer }} = 1 ] && echo "nuovo=$PWD/motore-nuovo adesso=$PWD/motore-adesso" || echo "adesso=$PWD/motore-adesso nuovo=$PWD/motore-nuovo") | tee esito.txt; { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        run: bash tools/vulkan/quake-a-turno.sh programmi registri 6 "${{ matrix.motore }}=$PWD/motore-${{ matrix.motore }}" | tee esito.txt; { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "registri-quake-${{ matrix.computer }}", path: registri, retention-days: 7, if-no-files-found: ignore }
+        with: { name: "registri-quake-${{ matrix.motore }}-${{ matrix.computer }}", path: registri, retention-days: 7, if-no-files-found: ignore }
