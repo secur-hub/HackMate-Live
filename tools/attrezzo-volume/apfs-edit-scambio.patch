@@ -1,13 +1,15 @@
 diff --git a/crates/anathema-media/src/apfs_edit/cli.rs b/crates/anathema-media/src/apfs_edit/cli.rs
-index 125bbf11..8273647a 100644
+index 125bbf11..19e13db6 100644
 --- a/crates/anathema-media/src/apfs_edit/cli.rs
 +++ b/crates/anathema-media/src/apfs_edit/cli.rs
-@@ -16,12 +16,17 @@ pub const USAGE: &str = "usage: apfs-edit IMAGE[@BYTES|@pN] [--volume NAME|ROLE]
+@@ -16,12 +16,20 @@ pub const USAGE: &str = "usage: apfs-edit IMAGE[@BYTES|@pN] [--volume NAME|ROLE]
      chown UID:GID PATH
      xattr set PATH NAME (--value TEXT | --hex HEX | --from FILE)
      xattr rm PATH NAME
++    copy SRCPATH PATH                                        from the volume given with --source; PATH must not exist
 +    mv PATH NEWPATH                                          NEWPATH must not exist
 +    exchange PATH PATH                                       both keep contents, owner, mode and xattrs, and swap places
++  --source IMAGE|nbd:SOCKET[@BYTES]: where copy reads (GPT disk or container, system volume)
 +  --batch FILE: more arguments, separated by tabs and newlines
    The container must have been cleanly unmounted; the volume must be unencrypted, unsealed and without snapshots.";
  
@@ -15,12 +17,13 @@ index 125bbf11..8273647a 100644
      Put(String, Vec<u8>, Attrs),
      Mkdir(String, Attrs),
      Rm(String),
++    Copy(String, String),
 +    Mv(String, String),
 +    Exchange(String, String),
      Chmod(String, u16),
      Chown(String, u32, u32),
      XSet(String, String, Vec<u8>),
-@@ -59,7 +64,18 @@ fn hex(s: &str) -> Result<Vec<u8>> {
+@@ -59,9 +67,21 @@ fn hex(s: &str) -> Result<Vec<u8>> {
  }
  
  pub fn run(args: &[String]) -> Result<()> {
@@ -39,17 +42,45 @@ index 125bbf11..8273647a 100644
 +    let mut it = all.into_iter().peekable();
      let mut image = None;
      let mut volume = None;
++    let mut source = None;
      let mut dry = false;
-@@ -110,6 +126,8 @@ pub fn run(args: &[String]) -> Result<()> {
+     let mut ops = vec![];
+     let need = |it: &mut std::iter::Peekable<std::vec::IntoIter<String>>, what: &str| it.next().with_context(|| format!("{what} is missing\n{USAGE}"));
+@@ -110,6 +130,10 @@ pub fn run(args: &[String]) -> Result<()> {
                  ops.push(Op::Mkdir(p, at));
              }
              "rm" => ops.push(Op::Rm(need(&mut it, "rm PATH")?)),
++            "--source" => source = Some(need(&mut it, "--source value")?),
++            "copy" => ops.push(Op::Copy(need(&mut it, "copy SRCPATH")?, need(&mut it, "copy PATH")?)),
 +            "mv" => ops.push(Op::Mv(need(&mut it, "mv PATH")?, need(&mut it, "mv NEWPATH")?)),
 +            "exchange" => ops.push(Op::Exchange(need(&mut it, "exchange PATH")?, need(&mut it, "exchange PATH")?)),
              "chmod" => {
                  let m = octal(&need(&mut it, "chmod MODE")?)?;
                  ops.push(Op::Chmod(need(&mut it, "chmod PATH")?, m));
-@@ -174,6 +192,8 @@ pub fn run(args: &[String]) -> Result<()> {
+@@ -169,11 +193,31 @@ pub fn run(args: &[String]) -> Result<()> {
+     } else {
+         ed.select_read(&which)?;
+     }
++    let other = match &source {
++        Some(s) => {
++            let f: Box<dyn crate::readat::ReadAt> = match s.strip_prefix("nbd:") {
++                Some(n) => Box::new(crate::nbd::NbdAt::open(n).with_context(|| format!("opening {s}"))?),
++                None => Box::new(crate::readat::FileAt::open(std::path::Path::new(s)).with_context(|| format!("opening {s}"))?),
++            };
++            Some(crate::apfs::open_disk(f)?)
++        }
++        None => None,
++    };
++    let from = match &other {
++        Some(c) => {
++            let vols = c.volumes()?;
++            Some(c.open_volume(vols.iter().find(|v| v.role == 1).or(vols.first()).context("the source has no volumes")?.index)?)
++        }
++        None => None,
++    };
+     for op in ops {
+         match op {
++            Op::Copy(s, p) => ed.copy_in(from.as_ref().context("copy needs --source")?, &s, &p, !dry)?,
              Op::Put(p, d, a) => ed.put_file(&p, &d, a)?,
              Op::Mkdir(p, a) => ed.mkdir(&p, a)?,
              Op::Rm(p) => ed.rm(&p)?,
@@ -58,11 +89,175 @@ index 125bbf11..8273647a 100644
              Op::Chmod(p, m) => ed.chmod(&p, m)?,
              Op::Chown(p, u, g) => ed.chown(&p, u, g)?,
              Op::XSet(p, n, d) => ed.xattr_set(&p, &n, &d)?,
+diff --git a/crates/anathema-media/src/apfs_edit/dev.rs b/crates/anathema-media/src/apfs_edit/dev.rs
+index 8b1dba64..557fe80e 100644
+--- a/crates/anathema-media/src/apfs_edit/dev.rs
++++ b/crates/anathema-media/src/apfs_edit/dev.rs
+@@ -112,6 +112,13 @@ impl Dev {
+         Ok(())
+     }
+ 
++    /// Data blocks of the new transaction, in one write. Without the fault hook: they are not part of the commit's order.
++    pub fn write_run(&mut self, b: u64, data: &[u8]) -> Result<()> {
++        ensure!(self.writable, "internal: write to a read-only image");
++        ensure!(data.len() % self.bs == 0 && b + (data.len() / self.bs) as u64 <= self.blocks(), "internal: data run {b} is outside the container");
++        pwrite(&self.file, data, self.base + b * self.bs as u64).with_context(|| format!("writing at block {b}"))
++    }
++
+     pub fn flush_staged(&mut self) -> Result<()> {
+         let staged = std::mem::take(&mut self.staged);
+         for (b, d) in &staged {
 diff --git a/crates/anathema-media/src/apfs_edit/fs.rs b/crates/anathema-media/src/apfs_edit/fs.rs
-index 0a03e43b..86391fe1 100644
+index 0a03e43b..be8f30b1 100644
 --- a/crates/anathema-media/src/apfs_edit/fs.rs
 +++ b/crates/anathema-media/src/apfs_edit/fs.rs
-@@ -682,6 +682,86 @@ impl Editor {
+@@ -54,6 +54,44 @@ const S_IFREG: u16 = 0o100000;
+ const S_IFLNK: u16 = 0o120000;
+ const DT_DIR: u16 = 4;
+ const DT_REG: u16 = 8;
++const DT_LNK: u16 = 10;
++const XATTR_FS_OWNED: u16 = 4;
++/// How much of a file `copy_in` holds in memory.
++const PART: usize = 32 << 20;
++
++struct PartWriter<'a> {
++    ed: &'a mut Editor,
++    owner: u64,
++    buf: Vec<u8>,
++    first: u64,
++    size: u64,
++    direct: bool,
++    err: Option<anyhow::Error>,
++}
++impl PartWriter<'_> {
++    fn end(&mut self) -> Result<()> {
++        let b = std::mem::take(&mut self.buf);
++        self.first += self.ed.write_part(self.owner, self.first, &b, self.direct)?;
++        Ok(())
++    }
++}
++impl std::io::Write for PartWriter<'_> {
++    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
++        let n = b.len().min(PART - self.buf.len());
++        self.buf.extend_from_slice(&b[..n]);
++        self.size += n as u64;
++        if self.buf.len() == PART {
++            if let Err(e) = self.end() {
++                self.err = Some(e);
++                return Err(std::io::Error::other("the destination could not be written"));
++            }
++        }
++        Ok(n)
++    }
++    fn flush(&mut self) -> std::io::Result<()> {
++        Ok(())
++    }
++}
+ 
+ pub fn hdr(id: u64, ty: u64) -> u64 {
+     (ty << 60) | id
+@@ -412,17 +450,28 @@ impl Editor {
+ 
+     /// Write `data` to new blocks owned by stream `owner`: file-extent and extent-reference records.
+     fn write_stream(&mut self, owner: u64, data: &[u8]) -> Result<u64> {
++        self.write_part(owner, 0, data, false)
++    }
++
++    /// As `write_stream`, for a piece that starts at block `first` of the stream. `direct`: the data goes to its blocks
++    /// right away instead of waiting in memory for the commit. They are free in the latest checkpoint, so until the new
++    /// superblock is complete nothing refers to them, as with every other new block.
++    fn write_part(&mut self, owner: u64, first: u64, data: &[u8], direct: bool) -> Result<u64> {
+         let bs = self.dev.bs as u64;
+         let mut left = (data.len() as u64).div_ceil(bs);
+         let total = left;
+-        let mut logical = 0u64;
++        let mut logical = first;
+         while left > 0 {
+             let (s, n) = self.sm.alloc_run(&self.dev, left)?;
+-            let lo = (logical * bs) as usize;
+-            let hi = (((logical + n) * bs) as usize).min(data.len());
++            let lo = ((logical - first) * bs) as usize;
++            let hi = (((logical - first + n) * bs) as usize).min(data.len());
+             let mut buf = data[lo..hi].to_vec();
+             buf.resize((n * bs) as usize, 0);
+-            self.dev.stage(s, buf)?;
++            if direct {
++                self.dev.write_run(s, &buf)?;
++            } else {
++                self.dev.stage(s, buf)?;
++            }
+             let v = self.vol.as_mut().context("no volume selected")?;
+             v.acct.alloc += n;
+             v.acct.data_alloc += n;
+@@ -620,6 +669,67 @@ impl Editor {
+         Ok(())
+     }
+ 
++    /// Copy a file, symlink or directory (without its contents) of another volume to a name that does not exist yet: contents,
++    /// owner, mode, flags, xattrs and modification time. A compressed file is stored uncompressed. With `direct` the
++    /// contents are written while they are read (see `write_part`); without, they wait in memory.
++    pub fn copy_in(&mut self, from: &crate::apfs::Volume, src: &str, path: &str, direct: bool) -> Result<()> {
++        let s = from.lookup(src, false)?;
++        let (parent, name, e) = self.resolve(path)?;
++        ensure!(e.is_none(), "{path}: already exists");
++        let mut pino = self.check_parent(parent, path)?;
++        ensure!(s.is_dir() || s.is_file() || s.is_symlink(), "{src}: neither a file, a symlink nor a directory");
++        ensure!(s.is_dir() || s.nlink == 1, "{src}: has {} hard links (not supported)", s.nlink);
++        let mut ino = self.new_inode(&pino, &name, s.mode, Attrs { mode: None, owner: Some((s.uid, s.gid)) })?;
++        w32(&mut ino.base, 68, s.bsd_flags & !UF_COMPRESSED);
++        w64(&mut ino.base, 24, s.mtime);
++        let mut flags = ino.flags();
++        for (n, d) in from.xattrs(s.id)? {
++            if [DECMPFS_EA, RSRC_EA].contains(&n.as_str()) && s.compressed() {
++                continue;
++            }
++            let link = n == SYMLINK_EA && s.is_symlink();
++            if !link {
++                Self::check_xattr_name(&n).with_context(|| src.to_string())?;
++            }
++            ensure!(d.len() <= XATTR_MAX_EMBEDDED, "{src}: xattr {n} is {} bytes; stream xattrs are not supported", d.len());
++            let mut v = (XATTR_DATA_EMBEDDED | if link { XATTR_FS_OWNED } else { 0 }).to_le_bytes().to_vec();
++            v.extend_from_slice(&(d.len() as u16).to_le_bytes());
++            v.extend_from_slice(&d);
++            self.put(&xattr_key(ino.id, &n), v)?;
++            flags |= match n.as_str() {
++                SECURITY_EA => INODE_HAS_SECURITY_EA,
++                FINDER_INFO_EA => INODE_HAS_FINDER_INFO,
++                _ => 0,
++            };
++        }
++        ino.set_flags(flags);
++        let mut size = 0;
++        if s.is_file() {
++            let bs = self.dev.bs as u64;
++            let (blocks, n) = {
++                let mut w = PartWriter { ed: self, owner: ino.id, buf: vec![], first: 0, size: 0, direct, err: None };
++                let r = from.write_file(&s, &mut w, &mut |_| {});
++                if let Some(e) = w.err.take() {
++                    return Err(e);
++                }
++                r.with_context(|| format!("reading {src}"))?;
++                w.end()?;
++                (w.first, w.size)
++            };
++            size = n;
++            if blocks > 0 {
++                ino.set_dstream(Dstream { size, alloced: blocks * bs, written: size, ..Default::default() });
++                self.put(&hdr(ino.id, T_DSTREAM_ID).to_le_bytes(), 1u32.to_le_bytes().to_vec())?;
++            }
++        }
++        self.save_inode(&ino)?;
++        let (kind, slot) = if s.is_dir() { (DT_DIR, 1) } else if s.is_symlink() { (DT_LNK, 2) } else { (DT_REG, 0) };
++        self.link_child(&mut pino, &name, ino.id, kind)?;
++        self.v()?.counts[slot] += 1;
++        self.log.push(format!("copy {src} {path}: new inode {} ({size} bytes)", ino.id));
++        Ok(())
++    }
++
+     pub fn mkdir(&mut self, path: &str, attrs: Attrs) -> Result<()> {
+         let (parent, name, e) = self.resolve(path)?;
+         ensure!(e.is_none(), "{path}: already exists");
+@@ -682,6 +792,86 @@ impl Editor {
          Ok(())
      }
  
@@ -149,8 +344,53 @@ index 0a03e43b..86391fe1 100644
      pub fn chmod(&mut self, path: &str, mode: u16) -> Result<()> {
          let (_, e, mut ino) = self.existing(path)?;
          let old = ino.mode();
+diff --git a/crates/anathema-media/src/main.rs b/crates/anathema-media/src/main.rs
+index 81a59ce5..e29184b7 100644
+--- a/crates/anathema-media/src/main.rs
++++ b/crates/anathema-media/src/main.rs
+@@ -675,9 +675,21 @@ fn run(args: Vec<String>) -> Result<()> {
+             }
+         }
+         "fsmanifest" => {
+-            let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID]")?;
++            let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID] [--full 1]")?;
+             let c = apfs::Container::open(open_source(img)?)?;
+             let v = pick_volume(&c, &a)?;
++            // with --full also uid:gid, BSD flags (without "compressed"), hard links and a digest of the xattrs
++            let full = a.opt("full").is_some();
++            let more = |i: &apfs::Inode| -> Result<String> {
++                if !full {
++                    return Ok(String::new());
++                }
++                let mut x: Vec<_> = v.xattrs(i.id)?;
++                x.retain(|(n, _)| !matches!(n.as_str(), "com.apple.decmpfs" | "com.apple.fs.symlink") && !(n == "com.apple.ResourceFork" && i.compressed()));
++                x.sort();
++                let names: Vec<_> = x.iter().map(|(n, d)| format!("{n}:{}:{}", d.len(), &hash::hex(&<sha2::Sha256 as sha2::Digest>::digest(d))[..16])).collect();
++                Ok(format!("\t{}:{}\t{:x}\t{}\t{}", i.uid, i.gid, i.bsd_flags & !0x20, if i.is_dir() { 1 } else { i.nlink }, names.join(",")))
++            };
+             let out = std::io::stdout();
+             let mut out = BufWriter::new(out.lock());
+             writeln!(out, "path\ttype\tmode\tsize\tsha256_or_target")?;
+@@ -687,14 +699,14 @@ fn run(args: Vec<String>) -> Result<()> {
+                     let path = format!("{dir}/{}", d.name);
+                     let i = v.inode(d.id)?;
+                     if i.is_dir() {
+-                        writeln!(out, "{path}\td\t{:o}\t0\t", i.mode & 0o7777)?;
++                        writeln!(out, "{path}\td\t{:o}\t0\t{}", i.mode & 0o7777, more(&i)?)?;
+                         stack.push((path, d.id));
+                     } else if i.is_symlink() {
+-                        writeln!(out, "{path}\tl\t{:o}\t0\t{}", i.mode & 0o7777, v.readlink(&i).unwrap_or_default())?;
++                        writeln!(out, "{path}\tl\t{:o}\t0\t{}{}", i.mode & 0o7777, v.readlink(&i).unwrap_or_default(), more(&i)?)?;
+                     } else if i.is_file() {
+                         let mut h = Sha256Sink(<sha2::Sha256 as sha2::Digest>::new());
+                         match v.write_file(&i, &mut h, &mut |_| {}) {
+-                            Ok(n) => writeln!(out, "{path}\tf\t{:o}\t{n}\t{}", i.mode & 0o7777, hash::hex(&sha2::Digest::finalize(h.0)))?,
++                            Ok(n) => writeln!(out, "{path}\tf\t{:o}\t{n}\t{}{}", i.mode & 0o7777, hash::hex(&sha2::Digest::finalize(h.0)), more(&i)?)?,
+                             Err(e) => {
+                                 // not decodable here: hash the stored form (decmpfs header + resource fork) so images still compare exactly
+                                 let mut raw = Sha256Sink(<sha2::Sha256 as sha2::Digest>::new());
 diff --git a/crates/anathema-media/tests/apfs_edit.rs b/crates/anathema-media/tests/apfs_edit.rs
-index fcd14d40..274d9e87 100644
+index fcd14d40..8682ff08 100644
 --- a/crates/anathema-media/tests/apfs_edit.rs
 +++ b/crates/anathema-media/tests/apfs_edit.rs
 @@ -199,7 +199,7 @@ fn random_op(ed: &mut Editor, m: &mut Model, r: &mut Rng, serial: &mut u32) -> b
@@ -216,7 +456,7 @@ index fcd14d40..274d9e87 100644
  /// New entries take the parent's group (BSD semantics); the root and writer directories are 0.
  fn dirs_gid(m: &Model, d: &str) -> u32 {
      match m.get(d) {
-@@ -541,3 +583,87 @@ fn apple_name_hashes() {
+@@ -541,3 +583,151 @@ fn apple_name_hashes() {
      }
      assert!(bad.is_empty());
  }
@@ -304,16 +544,82 @@ index fcd14d40..274d9e87 100644
 +    }
 +    assert!(old > 10 && new > 0, "{old} old, {new} new");
 +}
++
++/// `copy`: from another image, written while it is read; a file of several parts, an empty one, a symlink, a directory.
++#[test]
++fn copy_from_another_volume() {
++    let t = tmpdir("copy");
++    let (src, img) = (t.0.join("s.img"), t.0.join("d.img"));
++    let (mut tree, mut from) = base_tree(9);
++    tree.symlink(MemTree::ROOT, "link", "d1/f1");
++    build(&src, 65536, &mut tree);
++    let mut r = Rng(77);
++    let big = r.bytes((70 << 20) + 5);
++    let mut ed = Editor::open(src.to_str().unwrap(), true).unwrap();
++    ed.select("Data").unwrap();
++    ed.put_file("/big", &big, Attrs { mode: Some(0o755), owner: Some((3, 4)) }).unwrap();
++    ed.xattr_set("/big", "com.example.a", b"value").unwrap();
++    ed.xattr_set("/d1", "com.example.b", &[1; 3804]).unwrap();
++    ed.chmod("/d1", 0o750).unwrap();
++    ed.commit(false, Fault::default()).unwrap();
++    let c = Container::open(Box::new(FileAt::open(&src).unwrap())).unwrap();
++    let v = c.open_volume(0).unwrap();
++    from.insert("/big".into(), Node::File { mode: 0o755, uid: 3, gid: 4, data: big, xattrs: [("com.example.a".to_string(), b"value".to_vec())].into() });
++    if let Some(Node::Dir { mode, xattrs, .. }) = from.get_mut("/d1") {
++        *mode = 0o750;
++        xattrs.insert("com.example.b".into(), vec![1; 3804]);
++    }
++    for direct in [true, false] {
++        let (mut tree, mut m) = base_tree(4);
++        build(&img, 65536, &mut tree);
++        let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++        ed.select("Data").unwrap();
++        for (a, b) in [("/d1", "/new"), ("/big", "/new/big"), ("/f0", "/new/empty"), ("/d1/f7", "/d1/d2/seven"), ("/link", "/new/link")] {
++            ed.copy_in(&v, a, b, direct).unwrap();
++            if a != "/link" {
++                m.insert(b.into(), from[a].clone());
++            }
++        }
++        assert!(ed.copy_in(&v, "/f0", "/f0", direct).is_err());
++        assert!(ed.copy_in(&v, "/missing", "/x", direct).is_err());
++        ed.commit(false, Fault::default()).unwrap();
++        {
++            let c = Container::open(Box::new(FileAt::open(&img).unwrap())).unwrap();
++            let d = c.open_volume(0).unwrap();
++            let (l, s) = (d.lookup("/new/link", false).unwrap(), v.lookup("/link", false).unwrap());
++            assert!(l.is_symlink() && d.readlink(&l).unwrap() == "d1/f1" && l.mode == s.mode);
++            assert_eq!(d.lookup("/new/big", false).unwrap().mtime, v.lookup("/big", false).unwrap().mtime);
++        }
++        apfsck(&img);
++        // the model has no symlinks: without it everything else must be there
++        let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++        ed.select("Data").unwrap();
++        ed.rm("/new/link").unwrap();
++        ed.commit(false, Fault::default()).unwrap();
++        verify(&img, &m);
++    }
++    // stopped before the commit ends: what was written is in free blocks, the volume is the old one
++    let (mut tree, m) = base_tree(4);
++    build(&img, 65536, &mut tree);
++    let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++    ed.select("Data").unwrap();
++    ed.copy_in(&v, "/big", "/big", true).unwrap();
++    assert!(ed.commit(false, Fault { after_writes: Some(2), torn: true }).is_err());
++    drop(ed);
++    verify(&img, &m);
++}
 diff --git a/docs/apfs-edit.md b/docs/apfs-edit.md
-index b991bdc3..64d76348 100644
+index b991bdc3..4dfcf72c 100644
 --- a/docs/apfs-edit.md
 +++ b/docs/apfs-edit.md
-@@ -15,6 +15,9 @@ set or remove an xattr. It is meant for small fixes to a VM disk or a stick cont
+@@ -15,6 +15,11 @@ set or remove an xattr. It is meant for small fixes to a VM disk or a stick cont
        chown UID:GID PATH
        xattr set PATH NAME (--value TEXT | --hex HEX | --from FILE)
        xattr rm PATH NAME
++      copy SRCPATH PATH                                              from the volume of --source; contents and attributes
 +      mv PATH NEWPATH                                                NEWPATH must not exist
 +      exchange PATH PATH                                             swap places; contents and attributes stay with the file
++    --source IMAGE|nbd:SOCKET[@BYTES]                                where copy reads
 +    --batch FILE                                                     more arguments, separated by tabs and newlines
  
  `IMAGE` is a raw image: the container itself, a GPT disk with one APFS partition, `IMAGE@BYTES` (container offset)

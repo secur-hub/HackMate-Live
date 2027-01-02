@@ -41,8 +41,14 @@ jobs:
       - name: Le prove, con apfsck
         if: matrix.cosa == 'prove'
         run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq apfsprogs >/dev/null; apfsck -v || true; cd /tmp/anathema
-          CI=false APFS_EDIT_ROUNDS=60 cargo test --release --locked -p anathema-media --test apfs_edit
+          # gli stessi controllori, alle stesse versioni, delle prove di Anathema (.github/workflows/ci.yml)
+          sudo apt-get update -qq; sudo apt-get install -y -qq libfuse3-dev libbz2-dev zlib1g-dev fuse3 cmake >/dev/null; cd /tmp
+          prendi() { git init -q $1; git -C $1 fetch -q --depth 1 https://github.com/$2 $3; git -C $1 checkout -q FETCH_HEAD; }
+          prendi apfsprogs linux-apfs/apfsprogs b9c4cb404f88ffab6c4f260bbab29a8fb4784907; git -C apfsprogs apply /tmp/anathema/tools/apfsck/type8.patch; make -s -C apfsprogs/apfsck
+          prendi apfs-fuse sgan81/apfs-fuse 66b86bd525e8cb90f9012543be89b1f092b75cf3; git -C apfs-fuse submodule update -q --init --depth 1
+          cmake -S apfs-fuse -B apfs-fuse/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_CXX_FLAGS="-include cstdint" >/dev/null; cmake --build apfs-fuse/build --target apfs-fuse -j4 >/dev/null
+          cd /tmp/anathema; export APFSCK=/tmp/apfsprogs/apfsck/apfsck APFS_FUSE=/tmp/apfs-fuse/build/apfs-fuse APFS_EDIT_ROUNDS=60
+          cargo test --release --locked -p anathema-media --test apfs_edit
       - name: Il programma, per Alpine
         if: matrix.cosa == 'programma'
         run: |
