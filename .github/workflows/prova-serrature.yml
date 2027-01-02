@@ -1,11 +1,12 @@
 name: prova-serrature
 
 # Il blocco fra le due serrature delle finestre (win32u e winemac): quante volte si ferma ogni motore con tools/serrature/serrature.c.
+# Con «[quake]» invece vkQuake a schermo intero a turno con i due motori, su due Mac.
 # Parte solo con «[serrature]» nel messaggio del commit. «motore nuovo» aggiunge il motore di NUOVO_DA e pretende che non si fermi mai.
 on:
   push:
     branches: [prova/programmi-windows-2]
-    paths: [".github/workflows/prova-serrature.yml", "tools/serrature/**"]
+    paths: [".github/workflows/prova-serrature.yml", "tools/serrature/**", "tools/vulkan/quake-a-turno.sh"]
 
 permissions:
   contents: read
@@ -51,3 +52,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-serrature, path: registri, retention-days: 14, if-no-files-found: ignore }
+
+  programmi-vulkan:
+    if: contains(github.event.head_commit.message, '[quake]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64 g++-mingw-w64 glslang-tools > /dev/null; bash tools/vulkan/programmi.sh programmi
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-vulkan, path: programmi, retention-days: 7 }
+
+  quake:
+    needs: programmi-vulkan
+    runs-on: macos-15-intel
+    timeout-minutes: 100
+    strategy: { fail-fast: false, matrix: { computer: [1, 2] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-vulkan, path: programmi }
+      - name: I due motori
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine)
+          for x in adesso:$ADESSO_DA nuovo:$NUOVO_DA; do bash tools/wine-unito/scarica.sh "${x#*:}" wine-unito "pezzi-${x%:*}"; cp -cR arrack/engine/run "motore-${x%:*}"; bash "pezzi-${x%:*}/monta.sh" "motore-${x%:*}"; done
+      - name: A turno
+        run: bash tools/vulkan/quake-a-turno.sh programmi registri 6 $([ ${{ matrix.computer }} = 1 ] && echo "nuovo=$PWD/motore-nuovo adesso=$PWD/motore-adesso" || echo "adesso=$PWD/motore-adesso nuovo=$PWD/motore-nuovo") | tee esito.txt; { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-quake-${{ matrix.computer }}", path: registri, retention-days: 7, if-no-files-found: ignore }
