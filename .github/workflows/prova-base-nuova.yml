@@ -594,7 +594,7 @@ jobs:
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "/copia/$(basename "$f")" | tail -3
           rm -rf /work/copia-nuova; sudo cat /work/nuova-w/m27/patch /work/nuova-w/m27/copia-rev | tee -a /work/prova.txt
           sudo mount --bind /work/nuova-w/m27 "$A/work/m27"
-          sudo apt-get install -y -qq clang lld >/dev/null; sh /work/rip/tools/ricerca-igpu/HMLMetalAdattatore/build.sh /work/ad | head -1
+          sudo apt-get install -y -qq clang lld >/dev/null; sh /work/rip/tools/ricerca-igpu/HMLMetalAdattatore/build.sh /work/ad > /work/ad.txt; head -1 /work/ad.txt
           echo "ESITO adattatore del ramo per la chiavetta: $(sha256sum < /work/ad/HMLMetalAdattatore.dylib | cut -c1-64)" | tee -a /work/prova.txt
           sudo cp /work/ad/HMLMetalAdattatore.dylib "$A/work/metal/radice/usr/lib/HMLMetalAdattatore.dylib"
           D=$(sudo losetup -P --find --show /work/mac.raw); sudo udevadm settle || true
