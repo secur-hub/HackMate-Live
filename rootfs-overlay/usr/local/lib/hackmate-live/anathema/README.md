@@ -133,10 +133,7 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   (un Optional di un Optional vuoto, 1 per arm64 e 2 per il runtime Swift x86_64), per cui WeatherIntents cade sempre e
   Meteo cade nella ricerca delle città (SIGSEGV a 0xfffffffffffffff9); è la richiesta #536 di Anathema, non ancora unita.
   Cambia solo il runtime di m27aot, che è dentro ogni programma tradotto: vale per una copia di macOS fatta di nuovo.
-  In `070cf06/` anche la 09 (`09-driverkit-dyld-slot.patch`): i dext (driver in spazio utente, come
-  com.apple.AppleUserHIDDrivers) cadevano in dyld prima di partire perché il libdyld di DriverKit chiama la tabella di
-  dyld x86_64 una voce più indietro; otto spostamenti nella cache dyld di DriverKit (passo 50), dal main di Anathema
-  83c5d14c. Anche questa vale per una copia fatta di nuovo. `ripara-meteo` (dalla live della chiavetta nuova) porta in un
+  `ripara-meteo` (dalla live della chiavetta nuova) porta in un
   macOS già installato i programmi di Meteo tradotti con la 08 e l'adattatore Metal della chiavetta.
   In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
