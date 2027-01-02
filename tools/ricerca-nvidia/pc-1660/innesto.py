@@ -35,9 +35,9 @@ def fai(qmp, *comandi):
 
 
 def metti(qmp, img, n):
-    """n: 1, 2…; ogni volta un'altra presa (la 5, la 6…), come dice il foglio."""
+    """n: 1 o 2; la presa 3 o la 4 (disco e tastiera hanno le prime due), come dice il foglio: la seconda volta un'altra."""
     fai(qmp, ("blockdev-add", {"node-name": f"n{n}", "driver": "raw", "file": {"driver": "file", "filename": str(img)}}),
-        ("device_add", {"driver": "usb-storage", "id": f"c{n}", "bus": "x.0", "port": str(4 + n), "drive": f"n{n}", "removable": True}))
+        ("device_add", {"driver": "usb-storage", "id": f"c{n}", "bus": "x.0", "port": str(2 + n), "drive": f"n{n}", "removable": True}))
 
 
 def togli(qmp, n):
@@ -69,7 +69,7 @@ def prova():
                 togli(qmp, n)
                 assert not dentro(), dentro()
             try:
-                metti(qmp, Path(d) / "non-c-e", 3)
+                metti(qmp, Path(d) / "non-c-e", 1)
             except RuntimeError:
                 pass
             else:

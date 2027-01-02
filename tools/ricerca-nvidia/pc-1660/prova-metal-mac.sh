@@ -18,6 +18,8 @@ infila() {
 		# perché no: la partizione c'è? macOS la riconosce? si apre a mano (sola lettura, per non aiutare la prova)?
 		for d in $n; do t=$(/usr/sbin/diskutil info $d 2>/dev/null | grep -cE 'HML-PROVA|MS-DOS|FAT32'); [ "$t" = 0 ] || echo "HMLMETAL NOTA $d: righe di diskutil con il nostro nome o FAT $t"
 			[ "$t" = 0 ] || { mkdir -p /tmp/hm; /sbin/mount -t msdos -o rdonly /dev/$d /tmp/hm >/dev/null 2>&1; [ -f /tmp/hm/metal/i ] && echo "HMLMETAL NOTA $d: a mano si apre"; /sbin/umount /tmp/hm >/dev/null 2>&1; }; done
+		/usr/bin/log show --last 4m --info --debug --style compact --predicate 'process == "diskarbitrationd"' 2>/dev/null \
+			| grep -E 'created disk|removed disk|probed disk|mounted|unable|error|eject|reject|lock' | tail -40 | cut -c1-200 | r
 		echo "HMLMETAL TOGLI $k"; sleep 1; echo "HMLMETAL TOGLI $k"; sleep 20
 	done
 	e "chiavetta aperta da macOS NO"; return 1
