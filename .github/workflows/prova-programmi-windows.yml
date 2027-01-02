@@ -22,7 +22,7 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   VERSIONE: "1.0"
-  UNITO_DA: "53147498309"         # un motore solo: avvio veloce di prova/f40e (cache e servizi dopo, li accende l'app) e Vulkan di prova/vulkan
+  UNITO_DA: "53241683170"         # un motore solo: avvio veloce di prova/f40e (cache e servizi dopo, li accende l'app) e Vulkan di prova/vulkan, e mac-vista-client (le finestre mosse da più fili non si bloccano)
   UNITO_SHA: "06cb6bb5cd7a04821d870eabb9cbd6ca2141f33ed96a04c7566ee0862160fc49"
 
   PUBBLICATA: v1.14               # l'app che hanno già gli utenti: le icone stanno già in Applicazioni
