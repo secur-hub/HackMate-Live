@@ -117,7 +117,7 @@ vero_tempi() {
   for a in vecchia nuova; do for i in 4 5 6; do awk -F'|' -v f=$a -v i=$i '$1 == f {print $3 "|" $2 "|" $i}' "$R/tempi-office.txt" | sort -t'|' -k1,2 -k3n | awk -F'|' -v f=$a -v i=$i '{k = $1 " " $2; n[k]++; v[k, n[k]] = $3} END {for (k in n) print k ", " f ", " (i == 4 ? "prima finestra" : i == 5 ? "finestra grande" : "disegnata") ": " v[k, int((n[k] + 1) / 2)] " s"}'; done; done | sort | while read -r i; do nota "$i"; done
 }
 chiusura_vera() { # fase programma attesa-prima-della-X: quando sparisce la finestra e quando finisce il programma. Se la X non ha effetto: foto, finestre e una seconda X
-  local t f= u='' x; "$T/orologio" "$(nome_di "$2")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$2.app" > /dev/null; aspetta "$(attesa 180)" disegnata "$2"; sleep "$3"
+  local t f='' u='' x; "$T/orologio" "$(nome_di "$2")\\.EXE" "$(attesa 300)" -- /usr/bin/open "$AV/$2.app" > /dev/null; aspetta "$(attesa 180)" disegnata "$2"; sleep "$3"
   x() { entro 40 wine_qui "$N/office/ufficio.exe" chiudi "$(classe_di "$1")" | tr -d '\r'; }
   t=$(ora_ms); x "$2"
   while acceso "$2" && [ "$(passati "$t" | cut -d. -f1)" -lt 150 ]; do
