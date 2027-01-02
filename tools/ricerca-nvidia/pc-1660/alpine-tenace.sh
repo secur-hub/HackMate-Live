@@ -15,5 +15,5 @@ until /sbin/apk "$@" </dev/null; do
 done
 FINE
 chmod 755 "$D/apk"; c=$(docker create alpine:3.25); docker cp -q "$D/apk" "$c:/usr/local/bin/apk"
-docker commit -q "$c" alpine:3.25 >/dev/null; docker rm "$c" >/dev/null
+docker commit "$c" alpine:3.25 >/dev/null; docker rm "$c" >/dev/null
 docker run --rm alpine:3.25 sh -c '[ "$(command -v apk)" = /usr/local/bin/apk ]'
