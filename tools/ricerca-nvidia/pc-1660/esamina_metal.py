@@ -25,3 +25,15 @@ for f in sorted(C.rglob("*.ppm")):
         v.save(C / "v.png")
         w |= set(re.findall(r"[a-zà-ù-]{3,}", subprocess.run(["tesseract", str(C / "v.png"), "-", "-l", "ita+eng", "--psm", "11"], capture_output=True).stdout.decode(errors="replace").lower()))
     print(f"-- {f.stem}: colori {len(im.getcolors(1 << 24))}, parole note: {' '.join(sorted(w & NOTE)) or '-'}")
+# che cosa dice macOS della chiavetta: frasi uguali contate una volta, senza numeri, codici e indirizzi
+for nome in ("metal", "normale-con-metal"):
+    t = next(C.rglob(f"{nome}.txt")).read_text(errors="replace").splitlines()
+    n, prima = collections.Counter(), {}
+    for i, r in enumerate(t):
+        if re.search(r"disk2|msdos|HML-PROVA|lifs|diskarbitrationd|eject", r):
+            k = re.sub(r"0x[0-9a-fA-F]+|[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{20,}|(?<![a-z0-9])\d{2,}", "N", re.sub(r"[^\w .,:=/()\[\]%+'<>-]", "", r))[:210]
+            n[k] += 1
+            prima.setdefault(k, i)
+    print(f"== {nome}, {len(n)} frasi diverse")
+    for k in sorted(prima, key=prima.get)[:110]:
+        print(f"  {prima[k]:6} x{n[k]:<5}{k}")
