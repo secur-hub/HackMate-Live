@@ -42,6 +42,22 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > creazione della sua chiavetta né l'avvio di macOS 27. I dettagli, senza
 > sconti, sono in [docs/limitazioni.md](docs/limitazioni.md).
 
+## Novità della 1.14.1
+
+Correzioni per macOS 27 sui PC con grafica Intel e Metal acceso. Sono provate nel
+simulatore con un'installazione da zero, **non** ancora su un PC vero.
+
+- **La grafica non cade più aprendo Suono.** Su alcuni PC con grafica Intel (per
+  esempio i NUC8) la grafica di macOS si riavviava aprendo le
+  impostazioni di Suono o con «Inverti colori smart». Ora non succede più.
+- **Meteo non si chiude più nella ricerca delle città**, e il suo widget non cade
+  più a ogni avvio. La copia di macOS che la chiavetta prepara ha la correzione.
+- **`ripara-meteo` per chi ha già installato.** Se hai installato macOS 27 con la
+  1.12, la 1.13 o la 1.14, non serve reinstallare: fai la chiavetta con la 1.14.1,
+  avviala, apri la shell (F9) e scrivi `ripara-meteo`. Porta nel macOS installato
+  le due correzioni qui sopra; documenti, impostazioni e utenti restano.
+  `ripara-meteo stato` dice che cosa c'è, `ripara-meteo ripristina` torna a prima.
+
 ## Novità della 1.14
 
 Prima di installare macOS 27 leggi [i limiti](docs/limitazioni.md): l'interfaccia
