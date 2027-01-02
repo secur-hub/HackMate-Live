@@ -1,0 +1,3 @@
+#!/bin/sh
+# Ripara Meteo su un macOS 27 già installato (problema A14 di m27aot): vedi anathema/ripara-meteo.sh. Uso: ripara-meteo [stato|ripristina]
+exec sh /usr/local/lib/hackmate-live/anathema/ripara-meteo.sh "$@"
