@@ -345,15 +345,42 @@ index 0a03e43b..be8f30b1 100644
          let (_, e, mut ino) = self.existing(path)?;
          let old = ino.mode();
 diff --git a/crates/anathema-media/src/main.rs b/crates/anathema-media/src/main.rs
-index 81a59ce5..e29184b7 100644
+index 81a59ce5..65668e2e 100644
 --- a/crates/anathema-media/src/main.rs
 +++ b/crates/anathema-media/src/main.rs
-@@ -675,9 +675,21 @@ fn run(args: Vec<String>) -> Result<()> {
+@@ -55,10 +55,26 @@ fn open_source(s: &str) -> Result<Box<dyn ReadAt>> {
+     } else if let Some(spec) = s.strip_prefix("nbd:") {
+         Ok(Box::new(anathema_media::nbd::NbdAt::open(spec)?))
+     } else {
++        if s.contains('@') && !Path::new(s).exists() {
++            // a container inside a disk, as apfs-edit names it: IMAGE@BYTES or IMAGE@pN
++            let (path, base, len) = anathema_media::apfs_edit::dev::locate(s)?;
++            return Ok(Box::new(Part(FileAt::open(&path).with_context(|| format!("opening {}", path.display()))?, base, len)));
++        }
+         Ok(Box::new(FileAt::open(Path::new(s)).with_context(|| format!("opening {s}"))?))
+     }
+ }
+ 
++/// Part of a file or block device: from byte .1, .2 bytes (0: to the end).
++struct Part(FileAt, u64, u64);
++impl ReadAt for Part {
++    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
++        self.0.read_at(self.1 + offset, buf)
++    }
++    fn len(&self) -> u64 {
++        if self.2 != 0 { self.2 } else { self.0.len().saturating_sub(self.1) }
++    }
++}
++
+ fn resolve_source(a: &Args) -> Result<String> {
+     if let Some(s) = a.pos.first() {
+         return Ok(s.clone());
+@@ -675,26 +691,49 @@ fn run(args: Vec<String>) -> Result<()> {
              }
          }
          "fsmanifest" => {
 -            let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID]")?;
-+            let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID] [--full 1]")?;
++            let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID] [--full 1] [--under DIR,DIR]")?;
              let c = apfs::Container::open(open_source(img)?)?;
              let v = pick_volume(&c, &a)?;
 +            // with --full also uid:gid, BSD flags (without "compressed"), hard links and a digest of the xattrs
@@ -371,7 +398,21 @@ index 81a59ce5..e29184b7 100644
              let out = std::io::stdout();
              let mut out = BufWriter::new(out.lock());
              writeln!(out, "path\ttype\tmode\tsize\tsha256_or_target")?;
-@@ -687,14 +699,14 @@ fn run(args: Vec<String>) -> Result<()> {
+-            let mut stack = vec![(String::new(), 2u64)];
++            let mut stack = vec![];
++            match a.opt("under") {
++                // folders that are not there are left out; links in the path are followed, the names stay as given
++                Some(l) => {
++                    for d in l.split(',').map(|d| d.trim_end_matches('/')) {
++                        if let Ok(i) = v.lookup(d, true) {
++                            stack.push((d.to_string(), i.id));
++                        }
++                    }
++                }
++                None => stack.push((String::new(), 2u64)),
++            }
+             while let Some((dir, id)) = stack.pop() {
+                 for d in v.list_dir(id)? {
                      let path = format!("{dir}/{}", d.name);
                      let i = v.inode(d.id)?;
                      if i.is_dir() {

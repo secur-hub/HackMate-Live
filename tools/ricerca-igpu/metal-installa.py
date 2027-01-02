@@ -22,6 +22,8 @@ WindowServer senza scheda grafica.
 --xpc-lanciatore ESEGUIBILE:LANCIATORE  mette il nostro lanciatore (file locale) al posto dell'eseguibile di un servizio
                XPC; l'originale resta accanto con il nome ESEGUIBILE.originale (transazione a parte: se apfs-edit
                rifiuta, il resto è già scritto e lo dice)
+--base CARTELLA  lavora nella copia che prepara «Aggiorna Anathema» (stessi percorsi, dentro CARTELLA) e non nei file con cui
+               macOS parte. Le preferenze di CoreDisplay non sono lì: restano quelle del disco
 --prova        non scrive niente (apfs-edit --dry-run)
 
 Tutte le modifiche sono una sola transazione di apfs-edit. Rapporto solo testo.
@@ -78,6 +80,7 @@ def main():
     ap.add_argument("--coredisplay", action="append", default=[], help="K=V in com.apple.CoreDisplay.plist (prove)")
     ap.add_argument("--inserisci", default="")
     ap.add_argument("--prova", action="store_true")
+    ap.add_argument("--base", default="")
     ap.add_argument("--ambiente", action="append", default=[], help="K=V in più nell'ambiente di WindowServer")
     ap.add_argument("--stderr-console", action="store_true", help="stdout e stderr di WindowServer su /dev/console")
     ap.add_argument("--xpc-ambiente", action="append", default=[],
@@ -85,21 +88,24 @@ def main():
     ap.add_argument("--xpc-lanciatore", action="append", default=[],
                     help="ESEGUIBILE_NEL_DISCO:LANCIATORE_LOCALE, il lanciatore al posto dell'eseguibile (originale in .originale)")
     A = ap.parse_args()
+    base = A.base.rstrip("/")
+    if base:
+        A.togli_fix39, A.coredisplay = False, []
 
     print("== Metal fase 2b: pezzi Intel nel disco di macOS 27")
     dove = trova_volume(A.am, A.img)
     ops, cartelle, file_ = [], 0, 0
-    for base, dirs, files in os.walk(A.radice):
+    for cart, dirs, files in os.walk(A.radice):
         dirs.sort()
-        rel = os.path.relpath(base, A.radice)
-        if rel != "." and not esiste(A.am, dove, "/" + rel):
-            ops += ["mkdir", "/" + rel, "--mode", "755", "--owner", "0:0"]
+        rel = os.path.relpath(cart, A.radice)
+        if rel != "." and not esiste(A.am, dove, base + "/" + rel):
+            ops += ["mkdir", base + "/" + rel, "--mode", "755", "--owner", "0:0"]
             cartelle += 1
         for f in sorted(files):
-            loc = os.path.join(base, f)
+            loc = os.path.join(cart, f)
             if os.path.islink(loc):
                 continue
-            dest = "/" + os.path.normpath(os.path.join(rel, f))
+            dest = base + "/" + os.path.normpath(os.path.join(rel, f))
             modo = "755" if os.stat(loc).st_mode & 0o111 else "644"
             ops += ["put", dest, "--from", loc, "--mode", modo, "--owner", "0:0"]
             file_ += 1
@@ -108,7 +114,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="hml-metal-")
     # WindowServer: le variabili d'ambiente
     ws = os.path.join(tmp, "ws.plist")
-    ae(A.am, dove, "--volume", "M27", "get", "/" + WS, "--out", ws)
+    ae(A.am, dove, "--volume", "M27", "get", base + "/" + WS, "--out", ws)
     with open(ws, "rb") as f:
         d = plistlib.load(f)
     env = d.get("EnvironmentVariables") or {}
@@ -140,7 +146,7 @@ def main():
     print(f"  WindowServer, ambiente dopo: {', '.join(sorted(env)) or '(vuoto)'}")
     with open(ws, "wb") as f:
         plistlib.dump(d, f, fmt=plistlib.FMT_XML)
-    ops += ["put", "/" + WS, "--from", ws, "--mode", "644", "--owner", "0:0"]
+    ops += ["put", base + "/" + WS, "--from", ws, "--mode", "644", "--owner", "0:0"]
 
     # servizi XPC (per esempio MTLCompilerService): variabili d'ambiente nel loro Info.plist
     for i, voce in enumerate(A.xpc_ambiente):
@@ -234,7 +240,7 @@ def main():
                 print(f"  {x}: " + ((s.stdout.strip().splitlines() or ["?"])[0][:150] if s.returncode == 0 else "MANCA"))
 
     # controllo: i file ci sono davvero
-    for x in ("/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver",
+    for x in (base + "/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver",
               A.inserisci):
         if x and not A.prova:
             s = ae(A.am, dove, "--volume", "M27", "stat", x, controlla=False)

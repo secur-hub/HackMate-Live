@@ -55,6 +55,11 @@ jobs:
           docker run --rm -v /tmp/anathema:/a alpine:3.25 sh -c 'apk add -q --no-cache rustup build-base cmake perl linux-headers git bash clang zstd-dev xz-dev bzip2-dev zlib-dev openssl-dev >/dev/null
             rustup-init -y --profile minimal --default-toolchain none >/dev/null 2>&1; . $HOME/.cargo/env; cd /a && git config --global --add safe.directory /a && (rustup toolchain install || true) && cargo build -q --release --locked -p anathema-media && target/release/anathema-media apfs-edit --help | tail -12'
           mkdir /tmp/esce; sudo cp /tmp/anathema/target/release/anathema-media /tmp/esce/
+      - name: Aggiornare un volume finto, interrotto a caso
+        if: matrix.cosa == 'programma'
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -v /tmp/esce:/esce:ro -e ANATHEMA_MEDIA=/esce/anathema-media -e TMPDIR=/tmp -e PYTHONDONTWRITEBYTECODE=1 alpine:3.25 \
+            sh -c 'apk add -q --no-cache python3 sgdisk qemu-img coreutils >/dev/null; command -v qemu-nbd && timeout 1500 python3 -u /repo/tools/simulatore-aggiorna/volume-finto.py'
       - uses: actions/upload-artifact@v4
         if: matrix.cosa == 'programma'
         with: { name: attrezzo-volume, path: /tmp/esce/anathema-media, retention-days: 60 }

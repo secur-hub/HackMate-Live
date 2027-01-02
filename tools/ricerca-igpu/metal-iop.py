@@ -5,6 +5,7 @@ copia. fix40 (gen_cache.py) fa tornare sempre falso CoreDisplay::UseIOPresentmen
 
     metal-iop.py --am ANATHEMA_MEDIA --img DISCO.raw [--verifica]
     metal-iop.py --cartella CARTELLA [--verifica]
+    (--dove CARTELLA_NEL_VOLUME: la cache non è in /System/Library/dyld/, ma nella copia che prepara «Aggiorna Anathema»)
 
 --am, --img  il disco: anathema-media apfs-edit dice (stat, sola lettura) in quali blocchi sta ogni file della cache, e
              i byte si cambiano lì. Il file system non cambia: stessi blocchi, stessa grandezza (APFS non ha somme di
@@ -368,12 +369,15 @@ def lavora(zone, verifica):
 
 
 def main():
+    global NEL_DISCO
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--am")
     ap.add_argument("--img")
     ap.add_argument("--cartella")
     ap.add_argument("--verifica", action="store_true")
+    ap.add_argument("--dove", default=NEL_DISCO)
     A = ap.parse_args()
+    NEL_DISCO = A.dove.rstrip("/") + "/"
     if bool(A.cartella) == bool(A.am and A.img):
         ap.error("servono --am e --img, oppure --cartella")
     print("== Metal: fix40 (IOPresentment) nella cache dyld x86_64" + (", sola verifica" if A.verifica else ""))
