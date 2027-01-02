@@ -60,6 +60,9 @@
 #            la finestra con i filtri, anche colorInvertDisplayAware), -hotplug (il monitor si stacca
 #            per 5 s ogni 45 s dal settimo minuto, mentre si riapre Suono per una ventina di minuti), -vecchio in fondo (chiavetta 1.12: copia d7a1104 e live di allora), -skl subito
 #            dopo suono (HD 530 come il PC fisso con la 1.12, al posto del NUC8). Rapporti d'arresto solo in testo
+#            F45g: -controlli (al posto di -ricerca) niente pannelli né Meteo: fino a 6 minuti dall'avvio i controlli di Centro di
+#            Controllo (DisplayControls, ScreenshotControls, WindowManagerControlsExtension), siriactionsd e AppleUserHIDDrivers
+#            (controlli.sh); -controlli-nosiri con siriactionsd spostato in .off nel disco, come faceva d7a1104 (fix273sa)
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -99,7 +102,7 @@ jobs:
           import json, os
           parti = os.environ["PARTI"].split()
           import re      # F41: suono[-skl][-tex...][-nometal][-senzaattesa][-iahdaoff|-noaudio][-dp][-1600][-30bit][-colore|-da][-hotplug|-dormi|-modo][-vecchio]
-          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag|-spento)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-ricerca)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not {p for p in parti if not (p in ("filtro", "texture") or re.fullmatch(r"suono(-skl)?(-tex)?(-ripiego|-predefinito|-kit|-mac|-meteo|-diag|-spento)?(-anteprime)?(-nometal)?(-senzaattesa)?(-iahdaoff|-noaudio)?(-dp)?(-1600)?(-30bit)?(-colore|-da)?(-hotplug|-dormi|-modo)?(-ricerca|-controlli(-nosiri)?)?(-vecchio)?", p))} - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -475,7 +478,7 @@ jobs:
             echo "ESITO attesa sul disco: $(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true)" | tee -a /work/prova.txt
             if [[ $PARTE = *-iahdaoff* ]]; then x=$(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr -d '\r\n'); printf '%s -iahdaoff' "$x" > /work/xargs.txt
               sudo env MTOOLS_SKIP_CHECK=1 mcopy -o -i "$D@@20480" /work/xargs.txt ::/anathema/xargs.txt; fi
-            if [[ $PARTE = *-ricerca* ]]; then      # F45e: i programmi tradotti da m27aot che cadono scrivono anche la pila con i nomi (solo righe in più)
+            if [[ $PARTE = *-ricerca* || $PARTE = *-controlli* ]]; then      # F45e: i programmi tradotti da m27aot che cadono scrivono anche la pila con i nomi (solo righe in più)
               x=$(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr -d '\r\n'); [[ " $x " = *" m27aot_crash_detail=1 "* ]] || printf '%s m27aot_crash_detail=1' "$x" > /work/xargs.txt
               [ ! -f /work/xargs.txt ] || sudo env MTOOLS_SKIP_CHECK=1 mcopy -o -i "$D@@20480" /work/xargs.txt ::/anathema/xargs.txt; fi
             echo "ESITO argomenti di avvio: $(sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i "$D@@20480" ::/anathema/xargs.txt - | tr ' ' '\n' | grep -E '^(-iahda|cpus=|anx|m27aot|-v$)' | grep -v psk | sed 's/^anxwifi_ssid=.*/anxwifi_ssid=presente/' | tr '\n' ' ')" | tee -a /work/prova.txt
@@ -497,12 +500,14 @@ jobs:
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
           p="Displays Wallpaper ScreenSaver Sound"; [[ $PARTE != *-hotplug* ]] || p="$p Sound Wallpaper Sound Displays Sound Sound Sound Sound"      # -hotplug: una ventina di minuti col monitor che si stacca
-          [[ $PARTE != *-ricerca* ]] || p=      # F45e: solo Meteo e la sua ricerca
+          [[ $PARTE != *-ricerca* && $PARTE != *-controlli* ]] || p=      # F45e: solo Meteo e la sua ricerca; F45g: solo i controlli
           echo "$p" | sudo tee "$H/pannelli" >/dev/null
           { case $PARTE in *-colore*) printf 'colore ' ;; *-da|*-da-*) printf 'da ' ;; esac; case $PARTE in *-dormi*) echo dormi ;; *-modo*) echo modo ;; *) echo ;; esac; } | sudo tee "$H/stress" >/dev/null
           python3 -I $B/icc-finto.py /work/icc && sudo cp /work/icc/hml-matrice.icc /work/icc/hml-nuc.icc "$H/"      # F45a: profili ICC finti (-colore)
           sudo cp $B/arresto.js $B/metal-caps.js $B/modo-schermo.js $B/colore.js $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh $B/meteo-arresto.js $B/meteo-finestra.js tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           [[ $PARTE != *-ricerca* ]] || sudo cp $B/ricerca.sh "$H/"      # F45e: con questo file prova.sh fa la ricerca delle città in Meteo
+          [[ $PARTE != *-controlli* ]] || sudo cp $B/controlli.sh "$H/"      # F45g: con questo file prova.sh guarda i controlli di Centro di Controllo
+          [[ $PARTE != *-nosiri* ]] || sudo touch "$H/nosiri"      # F45g: siriactionsd spento nel disco, come in d7a1104 (fix273sa)
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -512,7 +517,9 @@ jobs:
             ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
             [ -n "$1" ] || ops+=(put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0)
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
-            for f in $H/ricerca.sh $H/meteo-arresto.js $H/meteo-finestra.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+            for f in $H/ricerca.sh $H/controlli.sh $H/meteo-arresto.js $H/meteo-finestra.js; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
+            S=/System/Library/LaunchAgents/com.apple.siriactionsd.plist      # F45g -nosiri: il servizio va in .off, come faceva fix273sa
+            if [ -f $H/nosiri ]; then $AM "$dove" --volume M27 get $S --out $H/siri.plist >/dev/null; dmg+=(put $S.off --from $H/siri.plist --mode 644 --owner 0:0 rm $S); fi
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
@@ -759,7 +766,7 @@ jobs:
             am get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log >/dev/null 2>&1 || true; sudo chmod a+r HMLMetal.log 2>/dev/null || true
             [ ! -s HMLMetal.log ] || echo "ESITO adattatore Metal attivo SI ($(wc -l < HMLMetal.log) righe, errori $(grep -aci error HMLMetal.log))" | tee -a prova.txt
             n=$(grep -a 'gt lavori schermo' qemu-suono.log | grep -o 'indirizzo nuovo=[0-9]*' | tail -1 | cut -d= -f2); echo "ESITO immagini nuove composte: ${n:-0}" | tee -a prova.txt
-            [[ $PARTE = *-ricerca* ]] || for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
+            [[ $PARTE = *-ricerca* || $PARTE = *-controlli* ]] || for x in Displays Wallpaper ScreenSaver Sound; do grep -aq "HMLBN ESITO pannello $x: WindowServer caduto" serial-suono.log || { echo "::error::pannello $x non provato"; male=1; }; done
             if [[ $PARTE = *-ricerca* ]]; then mkdir -p rapporto      # F45e: tutto quello che serve della ricerca in Meteo, in testo
               { echo "== esiti"; grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'
                 echo "== rete, lingua, posizione"; grep -a 'HMLBN \(rete\|lingua\|posizione\|finestra\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | head -60
@@ -770,6 +777,17 @@ jobs:
               sed -n '1,/^== rapporti di Meteo/p' rapporto/meteo-ricerca.txt | head -150
               grep -a 'HMLBN ESITO ricerca' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
               grep -aqE 'HMLBN ESITO ricerca "?Palermo"?:' serial-suono.log || { echo "::error::la ricerca non è arrivata in fondo"; male=1; }
+            fi
+            if [[ $PARTE = *-controlli* ]]; then mkdir -p rapporto      # F45g: controlli di Centro di Controllo, siriactionsd, AppleUserHIDDrivers, in testo
+              { echo "== esiti"; grep -a 'HMLBN ESITO controlli' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'
+                echo "== stato nel tempo"; grep -a 'HMLBN controlli ' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-600 | awk '!v[$0]++'
+                echo "== righe di m27aot dei programmi caduti"; grep -aE 'm27aot-crash|^ *\[[0-9]+\] (bt|sym|msg|note|exception)' serial-suono.log | tr -d '\r' | cut -c1-900 | awk '!v[$0]++' | head -80
+                echo "== registro"; grep -a 'HMLBN controlli-\(registro\|estensioni\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-300 | awk '!v[$0]++'
+                echo "== AppleUserHIDDrivers"; grep -a 'HMLBN hid-' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | cut -c1-200 | awk '!v[$0]++'
+                echo "== rapporti"; grep -a 'HMLBN \(altro rapporto\|arresti\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'; } > rapporto/controlli.txt 2>&1
+              cat rapporto/controlli.txt | head -260
+              grep -a 'HMLBN ESITO controlli' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' >> prova.txt
+              grep -aq 'HMLBN ESITO controlli siriactionsd' serial-suono.log || { echo "::error::i controlli non sono stati guardati"; male=1; }
             fi
             grep -a 'HMLBN ESITO \(pannello\|audio\|Meteo\|stress\|colore\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | tee -a prova.txt
             echo "== F45a: colore dello schermo"; grep -a 'HMLBN \(colore\|virtual-display\)' serial-suono.log | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++' | cut -c1-230 | head -220 || true

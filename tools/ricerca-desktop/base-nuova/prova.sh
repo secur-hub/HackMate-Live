@@ -240,6 +240,7 @@ suono)
   # Meteo (sul NUC vero cade con MTLReportFailure nel driver KBL): anche lui come l'utente
   riapri; u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
   if [ -f $Q/ricerca.sh ]; then . $Q/ricerca.sh      # F45e (parti -ricerca): la ricerca delle città in Meteo, con i tasti e i clic dell'host
+  elif [ -f $Q/controlli.sh ]; then . $Q/controlli.sh      # F45g (parti -controlli): i controlli di Centro di Controllo e siriactionsd, niente Meteo
   elif [ "$u" != root ] && [ -n "$n" ]; then c0=$(ws_rapporti); w=$(/usr/bin/pgrep -x WindowServer)
     fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Weather 2>&1 | p Meteo; sleep $([ -x $Q/HMLProvaTexture ] && echo 300 || echo 90)      # F41d: 5 minuti
     echo "HMLBN ESITO Meteo: WindowServer caduto $([ "$(ws_rapporti)" -gt "$c0" ] || [ "$(/usr/bin/pgrep -x WindowServer)" != "$w" ] && echo SI || echo NO), Meteo $(vivo Weather && echo acceso || echo spento)"
