@@ -1,0 +1,92 @@
+# «Aggiorna Anathema» nel simulatore: un macOS 27 installato con una chiavetta 1.12 (Anathema d7a1104) o 1.13 (070cf06) che
+# passa ai file di questa. La chiama anathema-avvio-usb.yml (prova=aggiorna): un workflow nuovo non si lancia a mano finché non
+# è su main. Parti:
+#   elenco   che cosa cambia nel volume di macOS fra la copia vecchia e quella nuova: solo percorsi e misure
+#   misto    disco 1.12 vero (gli script di allora) con i soli file di avvio nuovi: macOS arriva alla Scrivania? e quali programmi cadono?
+#   misto-vecchio   lo stesso disco com'era, per confronto
+# Non scarica niente da Apple. Nei registri solo testo e numeri; gli artefatti con dentro file di macOS sono cifrati.
+name: prova-aggiorna
+
+on:
+  workflow_call:
+    inputs:
+      parti: { type: string, required: true }
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  NUOVA: 070cf06ac279470e83da11e4fde85b65909a51d5
+  VECCHIA: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+  COPIA_NUOVA: "53235593930"       # quella della chiavetta di oggi
+  COPIA_VECCHIA: "51586887077"     # quella della chiavetta 1.12
+  LIVE_VECCHIA: 021ea896b473f143f2be32fd746d561e0323c4b8   # la live con cui è stata fatta la chiavetta 1.12
+  T: tools/simulatore-aggiorna
+  HML: rootfs-overlay/usr/local/lib/hackmate-live/anathema
+
+jobs:
+  pezzi:
+    strategy: { fail-fast: false, matrix: { quale: [vecchia, nuova] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env: { GH_TOKEN: "${{ github.token }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash $T/preparo.sh spazio && bash $T/preparo.sh strumenti
+      - name: La copia
+        run: |
+          if [ ${{ matrix.quale }} = nuova ]; then bash $T/preparo.sh copia "$COPIA_NUOVA" "$NUOVA" "$PWD/$HML"; else bash $T/preparo.sh copia "$COPIA_VECCHIA" "$VECCHIA" "$PWD/$HML"; fi
+      - name: L'elenco dei file del volume, e i pezzi di avvio (cifrati)
+        run: |
+          mkdir -p /work/pezzi; cd /work; sudo chown -R "$USER" m27
+          qemu-nbd -r -k /work/nbd.sock -f qcow2 -t m27/deb/pipe273.target.qcow2 & sleep 3; sudo chmod 666 nbd.sock
+          am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti/bin/anathema-media "$@"; }
+          time am fsmanifest nbd:/work/nbd.sock@209735680 > pezzi/volume.tsv || { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti/bin/anathema-media 2>&1 | grep -i nbd; exit 1; }
+          wc -l pezzi/volume.tsv; cp m27/stick/stick.img pezzi/; cp m27/trustcache.bin m27/target_uuid m27/copia-rev pezzi/ 2>/dev/null || true; ls -l pezzi
+          bash "$GITHUB_WORKSPACE/$T/preparo.sh" chiudi /work/pezzi.tar.zst.aes /work/pezzi; ls -l /work/pezzi.tar.zst.aes
+      - uses: actions/upload-artifact@v4
+        with: { name: "PERSONALE-cifrato-aggiorna-pezzi-${{ matrix.quale }}", path: /work/pezzi.tar.zst.aes, retention-days: 7, compression-level: 0 }
+
+  elenco:
+    needs: pezzi
+    if: ${{ contains(inputs.parti, 'elenco') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { GH_TOKEN: "${{ github.token }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: PERSONALE-cifrato-aggiorna-pezzi-*, path: /tmp/a }
+      - run: |
+          sudo apt-get install -y -qq mtools >/dev/null
+          for q in vecchia nuova; do bash $T/preparo.sh riapri /tmp/a/PERSONALE-cifrato-aggiorna-pezzi-$q/pezzi.tar.zst.aes /tmp/$q; done
+          python3 -I $T/confronta.py /tmp/vecchia/volume.tsv /tmp/nuova/volume.tsv
+          echo; for q in vecchia nuova; do echo "== avvio $q"; python3 -I $HML/trustcache.py info /tmp/$q/trustcache.bin | sed 's/build [0-9A-F-]*/build (nascosto)/'
+            MTOOLS_SKIP_CHECK=1 mdir -/ -i /tmp/$q/stick.img ::/ | grep -E "^[A-Za-z_]|Directory"; done
+
+  misto:
+    needs: pezzi
+    if: ${{ contains(inputs.parti, 'misto') }}
+    strategy: { fail-fast: false, matrix: { caso: [vecchio, avvio-nuovo, avvio-nuovo-caricatore-vecchio] } }
+    name: misto ${{ matrix.caso }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env: { GH_TOKEN: "${{ github.token }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", CASO: "${{ matrix.caso }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash $T/preparo.sh spazio && bash $T/preparo.sh strumenti
+          git fetch -q --depth 1 origin "$LIVE_VECCHIA"; mkdir -p /work/live; git archive "$LIVE_VECCHIA" rootfs-overlay | tar -x -C /work/live
+      - run: bash $T/preparo.sh copia "$COPIA_VECCHIA" "$VECCHIA" "/work/live/$HML"
+      - name: Il disco come lo scriveva la 1.12
+        run: bash $T/disco.sh "$VECCHIA" "/work/live/$HML" breve
+      - uses: actions/download-artifact@v4
+        with: { name: PERSONALE-cifrato-aggiorna-pezzi-nuova, path: /work/a }
+      - name: I file di avvio nuovi, con le due liste di fiducia unite
+        if: matrix.caso != 'vecchio'
+        run: |
+          bash $T/preparo.sh riapri /work/a/pezzi.tar.zst.aes /work/nuova
+          sudo python3 -u $T/misto.py /work/mac.raw /work/nuova/stick.img $([ "$CASO" = avvio-nuovo ] && echo caricatore)
+      - name: macOS 27 nel simulatore
+        run: sudo python3 -u $T/banco.py /work/mac.raw "$CASO" 60
