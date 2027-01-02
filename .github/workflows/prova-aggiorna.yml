@@ -5,6 +5,7 @@
 #   misto    disco 1.12 vero (gli script di allora) con i soli file di avvio nuovi: macOS arriva alla Scrivania? e quali programmi cadono?
 #   misto-vecchio   lo stesso disco com'era, per confronto
 #   attrezzo        anathema-media con «mv» ed «exchange» (tools/attrezzo-volume): le sue prove, e il programma per le altre parti
+#   percorso        tutto il giro della guida, da dischi 1.12 e 1.13: percorso.py
 # Non scarica niente da Apple. Nei registri solo testo e numeri; gli artefatti con dentro file di macOS sono cifrati.
 name: prova-aggiorna
 
@@ -23,6 +24,9 @@ env:
   COPIA_NUOVA: "53235593930"       # quella della chiavetta di oggi
   COPIA_VECCHIA: "51586887077"     # quella della chiavetta 1.12
   LIVE_VECCHIA: 021ea896b473f143f2be32fd746d561e0323c4b8   # la live con cui è stata fatta la chiavetta 1.12
+  COPIA_113: "52402174656"         # quella della chiavetta 1.13
+  LIVE_113: 28740a96f600a41b4e10d0a56f50e8703278f905   # v1.13
+  ATTREZZO: "53301880128"          # la prova che ha costruito anathema-media con «copy» ed «exchange»
   T: tools/simulatore-aggiorna
   HML: rootfs-overlay/usr/local/lib/hackmate-live/anathema
 
@@ -129,3 +133,40 @@ jobs:
           sudo python3 -u $T/misto.py /work/mac.raw /work/nuova/stick.img $([ "$CASO" = avvio-nuovo ] && echo caricatore)
       - name: macOS 27 nel simulatore
         run: sudo python3 -u $T/banco.py /work/mac.raw "$CASO" 60
+
+  percorso:
+    if: ${{ contains(inputs.parti, 'percorso') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { da: "1.12", parte: avvio }
+          - { da: "1.12", parte: volume }
+          - { da: "1.12", parte: tagli }
+          - { da: "1.13", parte: avvio }
+          - { da: "1.13", parte: tagli }
+    name: percorso ${{ matrix.da }} ${{ matrix.parte }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env: { GH_TOKEN: "${{ github.token }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", PARTE: "${{ matrix.parte }}", DA: "${{ matrix.da }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Spazio, strumenti e gli script della live di allora
+        run: |
+          bash $T/preparo.sh spazio && bash $T/preparo.sh strumenti
+          sudo apt-get install -y -qq grub-efi-amd64-bin grub-common zstd >/dev/null
+          if [ "$DA" = 1.12 ]; then echo "COPIA=$COPIA_VECCHIA REV=$VECCHIA LIVE=$LIVE_VECCHIA"; else echo "COPIA=$COPIA_113 REV=$NUOVA LIVE=$LIVE_113"; fi | tr ' ' '\n' >> $GITHUB_ENV
+      - run: |
+          git fetch -q --depth 1 origin "$LIVE"; mkdir -p /work/live; git archive "$LIVE" rootfs-overlay | tar -x -C /work/live
+          bash $T/preparo.sh copia "$COPIA" "$REV" "/work/live/$HML"
+      - name: Il disco come lo scriveva la live di allora
+        run: VERSIONE=$DA bash $T/disco.sh "$REV" "/work/live/$HML" breve
+      - name: La copia nuova
+        run: |
+          bash $T/preparo.sh copia "$COPIA_NUOVA" "$NUOVA" "$PWD/$HML"
+          cp /work/m27/stick/stick.img /work/nuovo.img
+          mkdir -p /work/metal; gh run download "$ATTREZZO" -n attrezzo-volume -D /work/metal; chmod +x /work/metal/anathema-media
+          [ "$PARTE" = volume ] || sudo rm -rf /work/m27; df -h /work | tail -1
+      - name: Aggiorna Anathema
+        run: sudo python3 -u $T/percorso.py /work/mac.raw /work/nuovo.img "$PARTE"
+

@@ -3,7 +3,6 @@
 a mano, senza aggiornamento: serve a sapere se il volume vecchio parte con loro. Con «caricatore» anche EFI/BOOT/BOOTX64.EFI.
 Restano del disco: argomenti di avvio e volume da cui partire; la lista di fiducia è la sua più quella nuova."""
 import sys
-import tempfile
 from pathlib import Path
 
 RADICE = Path(__file__).resolve().parents[2] / "rootfs-overlay/usr/local/lib/hackmate-live"

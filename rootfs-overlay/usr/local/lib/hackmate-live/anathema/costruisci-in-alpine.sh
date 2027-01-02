@@ -877,18 +877,19 @@ if [ "$FASE" = scrivi ]; then
 fi
 
 # --------------------------------------------------------------------------- i file dentro un macOS 27 già installato
-volume_elenco() {  # l'elenco dei file di sistema della copia, in $M/volume.tsv.zst: lo si rifà solo se la copia è cambiata
+volume_elenco() {  # l'elenco dei file di sistema della copia, in $E/volume.tsv.zst: lo si rifà solo se la copia è cambiata
 	local segno; segno=$(stat -c '%s %Y' "$DISK") || return 1
-	if [ -s "$M/volume.tsv.zst" ] && [ "$(cat "$M/volume.di" 2>/dev/null)" = "$segno" ]; then echo "elenco già pronto"; return 0; fi
+	E=$M; if [ -s "$E/volume.tsv.zst" ] && [ "$(cat "$E/volume.di" 2>/dev/null)" = "$segno" ]; then echo "elenco già pronto"; return 0; fi
+	[ -w "$M" ] || E=$(dirname "$NBD")      # la copia si può aprire in sola lettura
 	echo "faccio l'elenco dei file di questa copia (qualche minuto)..."
-	rm -f "$M/volume.di"
-	"$am" fsmanifest "nbd:$NBD@$NBD_APFS" --full 1 --under "$(python3 -I "$QUI/aggiorna_volume.py" cartelle)" | zstd -q -T0 -5 -o "$M/volume.tsv.zst.tmp" -f \
-		&& mv "$M/volume.tsv.zst.tmp" "$M/volume.tsv.zst" && printf '%s\n' "$segno" >"$M/volume.di"
+	rm -f "$E/volume.di"
+	"$am" fsmanifest "nbd:$NBD@$NBD_APFS" --snapshot live --full 1 --under "$(python3 -I "$QUI/aggiorna_volume.py" cartelle)" | zstd -q -T0 -5 -o "$E/volume.tsv.zst.tmp" -f \
+		&& mv "$E/volume.tsv.zst.tmp" "$E/volume.tsv.zst" && printf '%s\n' "$segno" >"$E/volume.di"
 }
 volume_nbd() {  # il disco della copia (qcow2), in sola lettura, per anathema-media
 	NBD=$(mktemp -d /tmp/hml-volume.XXXXXX)/s; local n
 	qemu-nbd -r -t -e 4 -f qcow2 -k "$NBD" "$DISK" & NBD_PID=$!
-	trap 'kill $NBD_PID 2>/dev/null || true' EXIT
+	trap 'kill $NBD_PID 2>/dev/null || true; rm -rf "$(dirname "$NBD")"' EXIT
 	for n in $(seq 100); do [ ! -S "$NBD" ] || return 0; kill -0 $NBD_PID 2>/dev/null || break; sleep 0.1; done
 	echo "ERRORE: la copia non si apre"; return 1
 }
@@ -912,7 +913,7 @@ if [ "$FASE" = volume ]; then
 			[ -f "$W/metal/.pronto" ] || { echo "NO: quel macOS 27 ha la grafica Metal e questa chiavetta no."; exit 3; }
 			altro=(--metal "$W/metal" --intel "$QUI/intel")
 		fi
-		python3 -I "$QUI/aggiorna_volume.py" prepara "$DEV" --elenco "$M/volume.tsv.zst" --sorgente "nbd:$NBD@$NBD_APFS" "${altro[@]}" || esito=$? ;;
+		python3 -I "$QUI/aggiorna_volume.py" prepara "$DEV" --elenco "$E/volume.tsv.zst" --sorgente "nbd:$NBD@$NBD_APFS" "${altro[@]}" || esito=$? ;;
 	*) python3 -I "$QUI/aggiorna_volume.py" "$AZIONE" "$DEV" || esito=$? ;;
 	esac
 	sync; [ $esito != 0 ] || echo "FATTO: $AZIONE"

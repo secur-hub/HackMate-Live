@@ -33,9 +33,12 @@ def schermo() -> int:
         return 0
 
 
-def accendi(disco, nome: str, minuti: float, fino: tuple = ("HMLBN CHIUSO",), altri: tuple = (), processori: int = 4) -> tuple[str, str]:
+def accendi(disco, nome: str, minuti: float, fino: tuple = ("HMLBN CHIUSO",), altri: tuple = (), processori: int = 4, chiavetta: str = "") -> tuple[str, str]:
     """(come è finita, la seriale): «spento» (il computer si è spento o riavviato da solo), «messaggio» (uno dei testi fino),
-    «panico», «tempo». altri: argomenti in più per QEMU."""
+    «panico», «tempo». altri: argomenti in più per QEMU. chiavetta: immagine di una
+    chiavetta USB da cui partire, con il disco attaccato."""
+    if chiavetta:
+        altri = (*altri, "-drive", f"file={chiavetta},format=raw,if=none,id=ch", "-device", "usb-storage,drive=ch,bus=xhci.0,port=1,bootindex=0")
     log = LAVORO / f"serial-{nome}.log"
     log.unlink(missing_ok=True)
     (LAVORO / "mon.sock").unlink(missing_ok=True)
@@ -49,7 +52,7 @@ def accendi(disco, nome: str, minuti: float, fino: tuple = ("HMLBN CHIUSO",), al
                     "-drive", f"if=pflash,format=raw,file={LAVORO}/vars.fd", "-monitor", "unix:/work/mon.sock,server,nowait",
                     "-serial", f"file:{log}", "-no-reboot", "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0,port=3",
                     "-device", "usb-mouse,bus=xhci.0,port=4", "-drive", f"file={disco},format=raw,if=none,id=d2,discard=unmap",
-                    "-device", "ide-hd,drive=d2,bus=ide.2,bootindex=0", *altri], check=True, stdout=subprocess.DEVNULL)
+                    "-device", f"ide-hd,drive=d2,bus=ide.2,bootindex={1 if chiavetta else 0}", *altri], check=True, stdout=subprocess.DEVNULL)
     inizio, come, detto, ultima = time.time(), "tempo", 0, 0.0
     while time.time() - inizio < minuti * 60:
         time.sleep(3)

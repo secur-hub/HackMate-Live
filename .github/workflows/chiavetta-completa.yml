@@ -150,6 +150,13 @@ jobs:
             s=$(python3 -I /work/hml/attesa_grafica.py immagine controlla /work/c.img) || { echo "::error::$(basename "$f"): attesa della grafica $s"; echo "attesa-$(basename "$f") -" | sudo tee -a $F >/dev/null; }
             echo "$(basename "$f"): attesa della grafica $s"; done; rm -f /work/c.img
 
+      - name: L'elenco dei file di sistema, per «Aggiorna Anathema»
+        if: inputs.driver_intel
+        run: |
+          sudo docker run --rm --network host -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh volume elenco'
+          ls -l /work/m27/volume.tsv.zst
+
       - name: Partizione di macOS 27 (Alpine con gli attrezzi, macOS 27 e il corredo)
         run: |
           sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
