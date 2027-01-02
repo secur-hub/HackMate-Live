@@ -914,13 +914,13 @@ class DallaGuida(_Disco):
     def test_what_the_script_says(self):
         """_volume: rifiuti, errori e riuscita letti dal registro della fase, e la fase di prima rimessa."""
         log, state, said = self.tmp / "hml-volume.log", {"phase": "scrivi"}, []
-        log.write_text("NO: una volta di prima\nFATTO: prepara\n")
+        log.write_bytes(b"NO: una volta di prima\nFATTO: prepara\n")
         out = {"text": ""}
 
         def start(*args):
             self.assertEqual(args, ("volume", "prepara", "/dev/sda"))
             state["phase"] = "volume"
-            log.write_text(log.read_text() + out["text"])
+            log.write_bytes(log.read_bytes() + out["text"].encode())
             return True, ""
         for name, value in (("log_file", lambda p: log), ("start", start), ("load_state", lambda: dict(state)), ("save_state", lambda **k: state.update(k))):
             self.enterContext(mock.patch.object(ag.hana, name, value))
