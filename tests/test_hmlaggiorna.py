@@ -840,6 +840,77 @@ class DallaGuida(_Disco):
         self.assertIn("chiavetta completa", text)
         self.assertEqual(self.dev.read_bytes(), self.prima)
 
+    def secondo_passo(self) -> list:
+        """Un disco della 1.12 con il primo passo confermato, e un volume finto: dà le azioni chieste allo script."""
+        self.disco(nostri(xkc({**KEXT, "net.summyt.AnathemaAMFI": "0.3"}, lista(1, 9), more=ag.AMFI)), {"senza": 1})
+        self.enterContext(mock.patch.object(ag.hana, "intel_plan", lambda: {"model": "cfl", "network": "1"}))
+        ok, text = ag.fai("prova", self.disco_solo())
+        self.assertTrue(ok, text)
+        self.apri(accendi)
+        self.assertEqual(self.disco_solo()["stato"], "provata")
+        self.assertTrue(ag.fai("tieni", self.disco_solo())[0])
+        self.fase, self.chieste, self.cade = "normale", [], None
+
+        def volume(action, dev, say):
+            self.chieste.append(action)
+            if self.cade == (action, "prima"):
+                raise OSError("corrente")
+            if action == "scambia":             # i file di avvio di prima non devono più poter tornare da soli
+                self.assertIsNone(self.apri(lambda fat: fat.find(ag.UNDO)))
+            self.fase = {"prepara": "pronto", "scambia": "scambiato", "torna": "pronto", "pulisci": "normale"}.get(action, self.fase)
+            if self.cade == (action, "dopo"):
+                raise OSError("corrente")
+            return f"stato: {self.fase}\n"
+        self.enterContext(mock.patch.object(ag, "_volume", volume))
+        return self.chieste
+
+    def test_the_second_step_and_back(self):
+        asked = self.secondo_passo()
+        d = self.disco_solo()
+        self.assertEqual((d["stato"], d["volume"], d["messo"]), ("confermata", "serve", False))
+        self.assertEqual([k for k, _n in ag.menu(d)[1]], ["volume", "indietro"])
+        ok, text = ag.fai("volume", d)
+        self.assertTrue(ok, text)
+        self.assertEqual(asked, ["stato", "prepara", "scambia"])
+        d = self.disco_solo()
+        self.assertEqual([k for k, _n in ag.menu(d)[1]], ["volume-pulisci", "volume-indietro"])
+        self.assertFalse(ag.fai("indietro", d)[0], "i file di avvio non tornano prima del volume")
+        self.assertTrue(ag.fai("volume-indietro", d)[0])
+        self.assertEqual(self.fase, "pronto")
+        self.assertTrue(ag.fai("indietro", self.disco_solo())[0])
+        self.assertEqual(self.apri(accendi), self.vecchi)
+
+    def test_the_second_step_can_be_closed(self):
+        self.secondo_passo()
+        self.assertTrue(ag.fai("volume", self.disco_solo())[0])
+        self.assertTrue(ag.fai("volume-pulisci", self.disco_solo())[0])
+        d = self.disco_solo()
+        self.assertEqual((d["stato"], d["volume"], d["messo"], self.fase), ("normale", "", False, "normale"))
+        self.assertIn("niente da aggiornare", ag.menu(d)[0].lower() + ag.anteprima(d)[1].lower())
+
+    def test_the_second_step_stopped_anywhere(self):
+        """Dovunque si fermi, la stessa voce sa finire oppure tornare, e il volume nuovo non resta mai con l'avvio di prima."""
+        for when in [(a, q) for a in ("prepara", "scambia") for q in ("prima", "dopo")]:
+            for then in ("volume", "volume-indietro"):
+                with self.subTest(cade=when, poi=then):
+                    self.secondo_passo()
+                    self.cade = when
+                    self.assertFalse(ag.fai("volume", self.disco_solo())[0])
+                    self.cade = None
+                    d = self.disco_solo()
+                    choices = [k for k, _n in ag.menu(d)[1]]
+                    self.assertEqual(choices[0], "volume")
+                    if then == "volume":
+                        ok, text = ag.fai("volume", d)
+                        self.assertTrue(ok, text)
+                        self.assertEqual((self.disco_solo()["volume"], self.fase), ("fatto", "scambiato"))
+                        continue
+                    if choices[1] == "volume-indietro":
+                        self.assertTrue(ag.fai("volume-indietro", d)[0])
+                    self.assertNotEqual(self.fase, "scambiato")
+                    self.assertTrue(ag.fai("indietro", self.disco_solo())[0])
+                    self.assertEqual(self.apri(accendi), self.vecchi)
+
     def test_names_of_the_ready_loaders(self):
         kit = self.tmp / "work/m27/corredo"
         for choices, name in (({"modello": "cfl", "rete": "1", "hdmi": "no"}, "cfl_base_no_intera_rete1"),
