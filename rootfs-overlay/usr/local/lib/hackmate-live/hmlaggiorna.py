@@ -1000,6 +1000,7 @@ def _volume(action: str, dev: str, say: Callable[[str], None]) -> str:
     # il registro è uno solo per tutte le volte: si leggono solo le righe di questa
     log = hana.log_file("volume")
     start = log.stat().st_size if log.exists() else 0
+    phase = hana.load_state().get("phase", "")      # le altre schermate guardano l'ultima fase: questa non le riguarda
     ok, why = hana.start("volume", action, _disco_di(dev))
     if not ok:
         raise Rifiuto(why)
@@ -1020,6 +1021,7 @@ def _volume(action: str, dev: str, say: Callable[[str], None]) -> str:
         if not alive:
             break
         time.sleep(1)
+    hana.save_state(phase=phase)
     refused = re.findall(r"^NO: (.+)$", text, re.M)
     if refused:
         raise Rifiuto(L("I file dentro macOS non si possono cambiare: ", "The files inside macOS cannot be changed: ") + refused[-1])

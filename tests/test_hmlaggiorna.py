@@ -911,6 +911,28 @@ class DallaGuida(_Disco):
                     self.assertTrue(ag.fai("indietro", self.disco_solo())[0])
                     self.assertEqual(self.apri(accendi), self.vecchi)
 
+    def test_what_the_script_says(self):
+        """_volume: rifiuti, errori e riuscita letti dal registro della fase, e la fase di prima rimessa."""
+        log, state, said = self.tmp / "hml-volume.log", {"phase": "scrivi"}, []
+        log.write_text("NO: una volta di prima\nFATTO: prepara\n")
+        out = {"text": ""}
+
+        def start(*args):
+            self.assertEqual(args, ("volume", "prepara", "/dev/sda"))
+            state["phase"] = "volume"
+            log.write_text(log.read_text() + out["text"])
+            return True, ""
+        for name, value in (("log_file", lambda p: log), ("start", start), ("load_state", lambda: dict(state)), ("save_state", lambda **k: state.update(k))):
+            self.enterContext(mock.patch.object(ag.hana, name, value))
+        for text, error in (("copiati 12 MB su 80\nFATTO: prepara\n", None), ("NO: manca spazio\n", ag.Rifiuto), ("ERRORE: letto male\n", OSError), ("", OSError)):
+            out["text"] = text
+            with self.subTest(text=text), (self.assertRaises(error) if error else nullcontext()) as got:
+                self.assertIn("FATTO", ag._volume("prepara", "/dev/sda1", said.append))
+            self.assertEqual(state["phase"], "scrivi")
+            if "NO:" in text:
+                self.assertIn("manca spazio", str(got.exception))
+        self.assertEqual(said, ["Copio i file nuovi: 12 MB su 80"])
+
     def test_names_of_the_ready_loaders(self):
         kit = self.tmp / "work/m27/corredo"
         for choices, name in (({"modello": "cfl", "rete": "1", "hdmi": "no"}, "cfl_base_no_intera_rete1"),

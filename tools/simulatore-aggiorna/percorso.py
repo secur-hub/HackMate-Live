@@ -95,6 +95,7 @@ h.live_version, h.patch_mark = lambda: "9.0", lambda: "prova"
 METAL = os.environ.get("METAL") == "1"          # un disco di una chiavetta completa: driver Intel (cfl) e grafica Metal
 h.intel_plan = lambda: {"model": "cfl", "hdmi": "no", "network": "0"} if METAL else {}
 h.work_dir = lambda: LAVORO
+h.load_state, h.save_state = dict, lambda **_k: None
 ag.nuovi_file = lambda _choices: dict(NUOVI)
 
 
