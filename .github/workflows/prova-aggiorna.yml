@@ -6,6 +6,7 @@
 #   misto-vecchio   lo stesso disco com'era, per confronto
 #   attrezzo        anathema-media con «mv» ed «exchange» (tools/attrezzo-volume): le sue prove, e il programma per le altre parti
 #   percorso        tutto il giro della guida, da dischi 1.12 e 1.13: percorso.py
+#   metal           i due passi su dischi scritti da chiavette complete, con driver Intel e Metal
 # Non scarica niente da Apple. Nei registri solo testo e numeri; gli artefatti con dentro file di macOS sono cifrati.
 name: prova-aggiorna
 
@@ -27,6 +28,7 @@ env:
   COPIA_113: "52402174656"         # quella della chiavetta 1.13
   LIVE_113: 28740a96f600a41b4e10d0a56f50e8703278f905   # v1.13
   ATTREZZO: "53301880128"          # la prova che ha costruito anathema-media con «copy» ed «exchange»
+  CHIAVETTA_NUOVA: "53256872631"   # chiavetta completa come la 1.14.1
   T: tools/simulatore-aggiorna
   HML: rootfs-overlay/usr/local/lib/hackmate-live/anathema
 
@@ -170,3 +172,42 @@ jobs:
       - name: Aggiorna Anathema
         run: sudo python3 -u $T/percorso.py /work/mac.raw /work/nuovo.img "$PARTE"
 
+  # il caso più comune: un disco scritto da una chiavetta completa, con i driver Intel e la grafica Metal di allora
+  metal:
+    if: ${{ contains(inputs.parti, 'metal') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { da: "1.12", chiavetta: "52224618671", rev: d7a1104c9a0aab6875da7c0f14e9742f0544db77 }
+          - { da: "1.13", chiavetta: "52591911176", rev: 070cf06ac279470e83da11e4fde85b65909a51d5 }
+    name: metal ${{ matrix.da }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env: { GH_TOKEN: "${{ github.token }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", DA: "${{ matrix.da }}", CHIAVETTA: "${{ matrix.chiavetta }}", REV: "${{ matrix.rev }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Spazio, strumenti e gli script delle due live
+        run: |
+          bash $T/preparo.sh spazio && bash $T/preparo.sh strumenti
+          sudo apt-get install -y -qq grub-efi-amd64-bin grub-common zstd >/dev/null
+          LIVE=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$CHIAVETTA --jq .head_sha); echo "la live della chiavetta: $LIVE"
+          git fetch -q --depth 1 origin "$LIVE"; mkdir -p /work/vecchia /work/T1 /work/T2; git archive "$LIVE" | tar -x -C /work/vecchia
+          # la cartella intel/ come nella ISO, con le righe di scripts/03-configure-autostart.sh di ciascuna
+          intel() { (cd "$1"; sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > "$2/copia.sh"; T=$2 SRC=$1 sh -eu "$2/copia.sh")
+            cp -R "$1/$HML/." "$2/usr/local/lib/hackmate-live/anathema/"; }
+          intel /work/vecchia /work/T1; intel "$PWD" /work/T2; ls /work/T2/usr/local/lib/hackmate-live/anathema
+      - run: bash $T/preparo.sh chiavetta "$CHIAVETTA"
+      - name: Il disco come lo scriveva quella chiavetta, con Metal
+        run: |
+          D=/work/T1/usr/local/lib/hackmate-live/anathema; bash $T/preparo.sh intel "$REV" $D
+          VERSIONE=$DA bash $T/disco.sh "$REV" $D breve; sudo rm -rf /work/metal
+      - name: La chiavetta nuova
+        run: |
+          bash $T/preparo.sh chiavetta "$CHIAVETTA_NUOVA"
+          zstd -dq /work/m27/corredo/cfl_base_no_intera_rete0.img.zst -o /work/nuovo.img
+          sudo rm -f /work/metal/anathema-media; sudo chmod 777 /work/metal; gh run download "$ATTREZZO" -n attrezzo-volume -D /work/metal; chmod +x /work/metal/anathema-media
+      - name: Aggiorna Anathema, tutti e due i passi
+        run: |
+          D=/work/T2/usr/local/lib/hackmate-live/anathema
+          sudo METAL=1 INTEL=$D/intel HML_SCRIPT=$D python3 -u $T/percorso.py /work/mac.raw /work/nuovo.img volume

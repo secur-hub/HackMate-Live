@@ -28,6 +28,7 @@ from hmlfat import Fat  # noqa: E402
 DISCO, STICK, PARTE = sys.argv[1:4]
 NUOVI = ag.file_del_caricatore(Path(STICK))
 LAVORO, COPIE, REGISTRI = Path("/work"), Path("/work/copie"), Path("/work/registri")
+ADATTATORE = "/usr/lib/HMLMetalAdattatore.dylib"
 LETTERA, INIZIO = b"questa lettera e' dell'utente\n" * 300, "HMLBN inizio"
 # tutto quello che non è del sistema: dopo i due passi deve essere identico
 UTENTE = ("/Users", "/Applications", "/Library", "/usr/local", "/private/etc", "/private/var/root", "/opt")
@@ -70,7 +71,7 @@ def start(fase: str, *args: str, **_k) -> tuple[bool, str]:
     global processo
     REGISTRI.mkdir(exist_ok=True)
     processo = subprocess.Popen(
-        ["docker", "run", "--rm", "--name", "alpine-volume", "--privileged", "-v", "/dev:/dev", "-v", "/work:/work", "-v", f"{RADICE}/anathema:/hml:ro",
+        ["docker", "run", "--rm", "--name", "alpine-volume", "--privileged", "-v", "/dev:/dev", "-v", "/work:/work", "-v", f"{os.environ.get('HML_SCRIPT') or str(RADICE / 'anathema')}:/hml:ro",
          "-e", f"ANATHEMA_REV={ag.hana.ANATHEMA_REV}", "alpine:3.25", "sh", "-c",
          'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$@"', "x", fase, *args],
         stdout=open(REGISTRI / f"{fase}.log", "ab"), stderr=subprocess.STDOUT)
@@ -90,7 +91,10 @@ h.start, h.stick_copies, h.log_file = start, stick_copies, lambda fase: REGISTRI
 h.running = lambda: processo is not None and processo.poll() is None
 h._mounted = lambda _p: True
 h.area_mnt = lambda: LAVORO
-h.live_version, h.patch_mark, h.intel_plan = lambda: "9.0", lambda: "prova", dict
+h.live_version, h.patch_mark = lambda: "9.0", lambda: "prova"
+METAL = os.environ.get("METAL") == "1"          # un disco di una chiavetta completa: driver Intel (cfl) e grafica Metal
+h.intel_plan = lambda: {"model": "cfl", "hdmi": "no", "network": "0"} if METAL else {}
+h.work_dir = lambda: LAVORO
 ag.nuovi_file = lambda _choices: dict(NUOVI)
 
 
@@ -229,6 +233,15 @@ def volume() -> None:
     dopo = elenco(*av.SISTEMA)
     nuovo = av.leggi_elenco(subprocess.run(["zstd", "-dqc", "/work/m27/volume.tsv.zst"], check=True, capture_output=True, text=True).stdout)
     diversi = [x for x, v in nuovo.items() if x.startswith(tuple(c + "/" for c in av.SISTEMA)) and v[0] != "d" and not (x in dopo and av.stesso(dopo[x], v))]
+    if METAL:
+        suoi = {"/" + x.relative_to("/work/metal/radice").as_posix() for x in Path("/work/metal/radice").rglob("*")}
+        print(f"    diversi per Metal: {len(diversi)}")
+        diversi = [x for x in diversi if x not in suoi and x != av.FINESTRE and not x.startswith(av.CACHE + "/")]
+        esito(av.Volume.leggi(Dentro(), ADATTATORE) == Path("/work/metal/radice" + ADATTATORE).read_bytes(), "l'adattatore Metal è quello della chiavetta nuova")
+        r = subprocess.run(["docker", "run", "--rm", "-v", "/work:/work", "-v", f"{os.environ['INTEL']}:/intel:ro", "alpine:3.25", "sh", "-c",
+                            "apk add -q --no-cache python3 && exec python3 -I /intel/metal-iop.py --am /work/metal/anathema-media --img /work/mac.raw --verifica"],
+                           capture_output=True, text=True)
+        esito(r.returncode == 0, f"la cache ha la correzione per Metal ({(r.stdout + r.stderr).strip().splitlines()[-1:]})")
     esito(not diversi, f"i file di sistema sono quelli della chiavetta nuova ({len(nuovo)}; diversi {len(diversi)}: {diversi[:6]})")
     adesso = dati()
     cambiati = [x for x in {*prima, *adesso} if prima.get(x) != adesso.get(x)]
