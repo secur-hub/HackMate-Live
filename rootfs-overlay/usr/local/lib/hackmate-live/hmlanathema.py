@@ -163,7 +163,7 @@ def requirements(online: bool | None = None) -> list[dict]:
 # --------------------------------------------------------------------------
 # Partizioni per l'area di lavoro
 def _lsblk() -> list[dict]:
-    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE,PARTUUID"],
+    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE,PARTUUID,SERIAL"],
                      timeout=10)
     if rc != 0:
         return []
@@ -1921,9 +1921,26 @@ def stick_copies():
             hs.run(["umount", str(mnt)], timeout=120)
 
 
-def part_by_uuid(uuid: str) -> str:
-    """Il dispositivo della partizione con quel codice (PARTUUID), "" se non è collegata o ce n'è più di una."""
+def part_about(dev: str) -> dict:
+    """Di chi è la partizione dev, per riconoscerla dopo: {'partuuid', 'model', 'disco', 'seriale'}, {} se non c'è. Due dischi
+    scritti dalla stessa copia hanno lo stesso PARTUUID: 'disco' è un'impronta di seriale, misura e modello (mai scritti in
+    chiaro: le copie e i registri possono essere mandati a chi assiste); 'seriale' falso: il disco non lo dice, e un gemello
+    della stessa misura e marca non si distingue."""
+    for p in _lsblk():
+        if p.get("type") == "part" and (p.get("path") or f"/dev/{p.get('name')}") == dev:
+            disk = p.get("_disk") or {}
+            model, serial = (" ".join(str(disk.get(k) or "").split()) for k in ("model", "serial"))
+            mark = hashlib.sha256(f"{serial}|{disk.get('size')}|{model}".encode()).hexdigest()[:32]
+            return {"partuuid": p.get("partuuid") or "", "model": model, "disco": mark, "seriale": bool(serial)}
+    return {}
+
+
+def part_by_uuid(uuid: str, mark: str = "") -> str:
+    """Il dispositivo della partizione con quel codice (PARTUUID), "" se non è collegata o ce n'è più di una. mark: 'disco' di
+    part_about(), per non prendere il gemello; le copie fatte prima non ce l'hanno."""
     found = [p for p in _lsblk() if uuid and p.get("type") == "part" and p.get("partuuid") == uuid]
+    if mark:
+        found = [p for p in found if part_about(p.get("path") or f"/dev/{p.get('name')}").get("disco") == mark]
     return (found[0].get("path") or f"/dev/{found[0].get('name')}") if len(found) == 1 else ""
 
 
@@ -1954,11 +1971,8 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
                     "niente: serve l'assistenza (F9 → Modalità assistita) o installare di nuovo macOS 27.",
                     "I do not repair it: from what is left it is not certain how it was, and trying could lose more. I wrote "
                     "nothing: get remote help (F9 → Assisted mode) or install macOS 27 again.")
-            part = next((p for p in _lsblk() if (p.get("path") or f"/dev/{p.get('name')}") == dev), {})
             with stick_copies() as folder:
-                saved = hmlefi.save(dev, look["head"], folder, {
-                    "partuuid": part.get("partuuid") or "",
-                    "model": " ".join(str((part.get("_disk") or {}).get("model") or "").split())}) if folder else ""
+                saved = hmlefi.save(dev, look["head"], folder, part_about(dev)) if folder else ""
             if not saved:
                 return False, msg + " " + L(
                     "Si potrebbe riparare, ma prima devo salvarne una copia sulla chiavetta e non ci riesco: serve la "

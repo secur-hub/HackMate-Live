@@ -1921,7 +1921,7 @@ class ProcessorsOnTheDisk(Build):
                          "the copy, then what is certain, then fsck.fat")
         self.assertIn("efi-prova", msg)
         self.assertEqual(self.saved, [("/dev/sdc1", 99, hs.RUN / "chiavetta-copie/copie-efi",
-                                       {"partuuid": "uuid-1", "model": "SanDisk Extreme"})])
+                                       hana.part_about("/dev/sdc1"))])
         self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
         self.assertIn("fsck.fat", hana.repair_note(), "said before, by who asks")
 
@@ -1961,6 +1961,26 @@ class ProcessorsOnTheDisk(Build):
     def test_part_by_uuid(self):
         self._stick()
         self.assertEqual([hana.part_by_uuid(u) for u in ("uuid-1", "", "altro")], ["/dev/sdc1", "", ""])
+
+    def test_twin_disks_are_told_apart(self):
+        """Two disks written from the same copy have the same PARTUUID: serial, size and model decide, never in clear."""
+        self._stick()
+        disks = json.loads(self.lsblk)
+        disks["blockdevices"][-1]["serial"] = "SEGRETO-1"
+        self.lsblk = json.dumps(disks)
+        first = hana.part_about("/dev/sdc1")
+        self.assertEqual((first["partuuid"], first["model"], first["seriale"]), ("uuid-1", "SanDisk Extreme", True))
+        self.assertNotIn("SEGRETO", json.dumps(first))
+        twin = json.loads(json.dumps(disks["blockdevices"][-1]).replace("sdc", "sdd").replace("SEGRETO-1", "SEGRETO-2"))
+        disks["blockdevices"].append(twin)
+        self.lsblk = json.dumps(disks)
+        self.assertEqual(hana.part_by_uuid("uuid-1"), "", "a copy made before does not say which one")
+        self.assertEqual(hana.part_by_uuid("uuid-1", first["disco"]), "/dev/sdc1")
+        self.assertEqual(hana.part_by_uuid("uuid-1", hana.part_about("/dev/sdd1")["disco"]), "/dev/sdd1")
+        del disks["blockdevices"][-2]                   # only the twin is connected
+        self.lsblk = json.dumps(disks)
+        self.assertEqual(hana.part_by_uuid("uuid-1", first["disco"]), "")
+        self.assertEqual(hana.part_about("/dev/manca1"), {})
 
     def test_nothing_is_written_when_it_is_not_certain(self):
         (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
