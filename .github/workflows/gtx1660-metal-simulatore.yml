@@ -74,10 +74,10 @@ jobs:
           LAVAPIPE: ${{ inputs.lavapipe_da }}
         run: |
           P=tools/ricerca-nvidia/pc-1660; bash $P/copia.sh "$COPIA_DA"
-          gh run download "$COLLEZIONE" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-collezione-nvclean -D /work/coll
+          bash tools/ricerca-nvidia/pc-1660/scarica.sh "$COLLEZIONE" PERSONALE-cifrato-collezione-nvclean /work/coll
           7z x -y -p"$HML_CHIAVE" -o/work/nvidia /work/coll/collezione-nvclean.7z >/dev/null; rm -rf /work/coll
-          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n metal-gtx1660 -D /work/livello
-          gh run download "$LAVAPIPE" -R "$GITHUB_REPOSITORY" -n lavapipe-solo-simulatore -D /work/lvp
+          bash tools/ricerca-nvidia/pc-1660/scarica.sh "$LIVELLO" metal-gtx1660 /work/livello
+          bash tools/ricerca-nvidia/pc-1660/scarica.sh "$LAVAPIPE" lavapipe-solo-simulatore /work/lvp
           (cd /work/livello/metal && sha256sum -c --quiet SHA256); mkdir -p /work/foglio; cp $P/comandi-metal/*.command /work/foglio/; sh $P/metal-lavapipe.sh /work/livello/metal /work/lvp/libvulkan_lvp.dylib /work/foglio/metal
       - name: Disco, con l'accesso automatico e il servizio della prova (solo qui)
         run: |
@@ -98,7 +98,7 @@ jobs:
       - name: Chiavetta, come quella da consegnare ma con lavapipe
         run: |
           D=/work/dati/alpine; mkdir -p "$D"
-          printf 'FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc\n' | docker build -q -t attrezzi -
+          printf 'FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc && rm -f /usr/local/bin/apk\n' | docker build -q -t attrezzi -
           docker export "$(docker create attrezzi true)" | sudo tar -x -C "$D"; sudo mkdir -p "$D/work/metal" "$D/work/nvidia"
           sudo cp /work/metal/anathema-media "$D/work/metal/"; sudo cp /work/nvidia/manifesto.json "$D/work/nvidia/"
           sudo sh tools/ricerca-nvidia/pc-1660/chiavetta-prova.sh "$RUNNER_TEMP/iso/live.iso" /work/dati /work/foglio /work/chiavetta.img; sudo rm -rf /work/dati

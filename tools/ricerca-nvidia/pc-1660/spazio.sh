@@ -8,3 +8,4 @@ sudo fallocate -l $(($(df --output=avail -B1 / | tail -1) - 6 * GB)) /pv-root.im
 if mountpoint -q /mnt; then sudo fallocate -l $(($(df --output=avail -B1 /mnt | tail -1) - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)"); fi
 sudo pvcreate -q "${pvs[@]}"; sudo vgcreate -q lavoro "${pvs[@]}"; sudo lvcreate -q -y -l 100%FREE -n work lavoro
 sudo mkfs.ext4 -q -m 0 /dev/lavoro/work; sudo mkdir -p /work; sudo mount /dev/lavoro/work /work; sudo chmod 777 /work; df -h /work
+bash "$(dirname "$0")/alpine-tenace.sh"

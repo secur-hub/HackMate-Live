@@ -11,7 +11,8 @@ I=$1; H=$PWD/rootfs-overlay/usr/local/lib/hackmate-live; export MTOOLS_SKIP_CHEC
 alpine() { docker run --rm -i -e ANATHEMA_REV "$@"; }
 # anathema-media serve a «scrivi» per la password, il Cestino e la lingua: nella copia non c'è, si compila dai sorgenti
 if [ ! -x /work/metal/anathema-media ]; then
-	mkdir -p /work/metal; alpine -v /work/metal:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" -v "$H/anathema:/hml:ro" alpine:3.25 sh /b/attrezzi.sh </dev/null | tail -4; fi
+	mkdir -p /work/metal
+	for t in 1 2 3; do alpine -v /work/metal:/uscita -v "$PWD/tools/ricerca-nvidia/pc-1660/banco:/b:ro" -v "$H/anathema:/hml:ro" alpine:3.25 sh /b/attrezzi.sh </dev/null | tail -4 && break; echo "attrezzi: tentativo $t non riuscito"; sleep $((t * 30)); done; fi
 [ -x /work/metal/anathema-media ] && [ -s /work/metal/BOOTX64.EFI ] || { echo "manca anathema-media o il caricatore"; exit 2; }
 # il caricatore nella copia prima di scrivere, con il segno che costruisci-in-alpine.sh si aspetta (caricatore_segna)
 mcopy -o -i /work/m27/stick/stick.img /work/metal/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI

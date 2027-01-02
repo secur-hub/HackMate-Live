@@ -62,6 +62,21 @@ jobs:
           a=$(mdir -i "$T/p.img" :: | tail -1); mcopy -s -i "$T/p.img" "$T/l/metal" "$T/pacchetto.run" "$P"/comandi-metal/*.command ::; echo "libero prima: $a"; echo "libero dopo: $(mdir -i "$T/p.img" :: | tail -1)"
           du -sk "$T/l/metal" "$T/l/metal"/* | sort -n | tail -6
 
+  # la rete che cade mentre Alpine scarica i pacchetti: due volte no e poi sì, sempre no, e lo script da «bash -s» che arriva intero
+  rete:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash tools/ricerca-nvidia/pc-1660/alpine-tenace.sh
+          falso='mv /sbin/apk /sbin/apk.vero; printf "#!/bin/sh\nn=\$(cat /n 2>/dev/null || echo 0); echo \$((n+1)) >/n; [ \$n -ge $CADE ] || exit 99; exec /sbin/apk.vero \"\$@\"\n" >/sbin/apk; chmod +x /sbin/apk'
+          r=$(echo 'echo "arrivato $1 $(cat /n)"' | docker run --rm -i -e CADE=2 -e APK_ATTESA=0 alpine:3.25 sh -c "$falso; apk add -q --no-cache bash >/dev/null && exec bash -s intero"); echo "$r"; [ "$r" = "arrivato intero 3" ]
+          rc=0; docker run --rm -e CADE=99 -e APK_ATTESA=0 -e APK_TENTATIVI=3 alpine:3.25 sh -c "$falso; apk add -q bash" || rc=$?; [ $rc = 99 ]
+          # la costruzione della chiavetta: la stessa immagine, e alla fine senza il nostro apk
+          printf 'FROM alpine:3.25\nRUN apk add --no-cache alpine-base bash mtools python3 util-linux libgcc && rm -f /usr/local/bin/apk\n' | docker build -q -t attrezzi -
+          docker run --rm attrezzi sh -c '[ ! -e /usr/local/bin/apk ] && [ "$(command -v apk)" = /sbin/apk ] && python3 -V && mtools --version | head -1'
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 40

@@ -60,8 +60,8 @@ jobs:
           LIVELLO: ${{ inputs.livello_da }}
         run: |
           P=tools/ricerca-nvidia/pc-1660; mkdir -p /work/uscita /work/foglio
-          gh run download "$LIVELLO" -R "$GITHUB_REPOSITORY" -n metal-gtx1660 -D /work/livello
-          gh run download "$CONSEGNATA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-gtx1660 -D /work/vecchia
+          bash tools/ricerca-nvidia/pc-1660/scarica.sh "$LIVELLO" metal-gtx1660 /work/livello
+          bash tools/ricerca-nvidia/pc-1660/scarica.sh "$CONSEGNATA" PERSONALE-cifrato-gtx1660 /work/vecchia
           7z x -y -p"$HML_CHIAVE" -o/work /work/vecchia/gtx1660.7z chiavetta-gtx1660.img >/dev/null; rm -rf /work/vecchia
           [ ! -e /work/livello/metal/SOLO-SIMULATORE ]
           cp $P/PER-CHI-STA-AL-PC.md /work/foglio/LEGGIMI-PROVA.txt; cp $P/PER-CHI-STA-AL-PC-METAL.md /work/foglio/LEGGIMI-METAL.txt
