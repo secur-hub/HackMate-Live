@@ -18,7 +18,7 @@ concurrency:
 
 env:
   GH_TOKEN: "${{ github.token }}"
-  APP_DA: "53273891450"        # commit 95de250
+  APP_DA: "53273891450"        # commit 95de250, motore 53241683170
   MOTORE_DA: "53241683170"     # avvio veloce, Vulkan e mac-vista-client
   PRIMA_DA: "52749995713"      # il motore della 1.14
   STEAM_REV: d183228139e441aac43041ac0860e2b43cf1789e      # prova/steam-app, solo le prove
