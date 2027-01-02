@@ -613,7 +613,7 @@ jobs:
           done
           grep -q " $A/dev " /proc/mounts && sudo umount -l "$A/dev" || true
           sudo losetup -d "$D"; sudo umount "$A/work/m27"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; sudo rm -rf /work/nuova-w
-          if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|" ] && [ "$a" = "adattatore Metal: un altro|adattatore Metal: quello della chiavetta|adattatore Metal: un altro|" ]; then
+          if [ "$(grep -c '^Fatto' /work/ripara.txt)" = 3 ] && [ "$s" = "La correzione di Meteo non c'è (0 programmi su 8).|La correzione di Meteo c'è (8 programmi su 8, lista di fiducia aggiornata).|La correzione di Meteo non c'è (0 programmi su 8).|" ] && { [ "$a" = "adattatore Metal: un altro|adattatore Metal: quello della chiavetta|adattatore Metal: un altro|" ] || [ "$a" = "adattatore Metal: quello della chiavetta|adattatore Metal: quello della chiavetta|adattatore Metal: quello della chiavetta|" ]; }; then      # -tex-predefinito mette già lo stesso adattatore
             echo "ESITO ripara-meteo dalla live (Meteo A14 e adattatore Metal): stato, applica, stato, ripristina, stato, applica SI" | tee -a /work/prova.txt
           else echo "ESITO ripara-meteo dalla live NO" | tee -a /work/prova.txt; echo "::error::ripara-meteo"; exit 1; fi
       - name: Caricatore con le correzioni di oggi (solo per le porte USB), dalla fase della chiavetta completa
