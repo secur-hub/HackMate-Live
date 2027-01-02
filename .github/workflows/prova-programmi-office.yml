@@ -20,7 +20,7 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   APP_DA: "53273891450"           # commit 95de250, motore 53241683170
-  SENZA_DA: "53149852924"         # commit 9cd0c68, motore 53147498309: senza la correzione delle serrature
+  SENZA_DA: "53149852924"         # commit 9cd0c68, motore 53147498309, senza la correzione delle serrature
 
 jobs:
   office:
