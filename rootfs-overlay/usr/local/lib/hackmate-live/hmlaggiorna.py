@@ -37,6 +37,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -225,7 +226,8 @@ def _avanzi(fat: Fat) -> list[str]:
     """I file che l'aggiornamento aveva aggiunto e che, tornando indietro, sono da togliere (righe assente= di torna())."""
     text = (fat.read(BACK) or b"").decode("utf-8", "replace")
     names = [line[8:] for line in text.splitlines() if line.startswith("assente=" + A)] if text.endswith("\nend\n") else []
-    known = {f["file"] for f in (_scheda(fat) or {}).get("efi", [])}
+    # se anche la scheda l'aveva aggiunta l'aggiornamento (dischi della 1.12), quella che c'è è la sua e non vale
+    known = set() if SCHEDA in names else {f["file"] for f in (_scheda(fat) or {}).get("efi", [])}
     return [n for n in names if n not in known]
 
 
@@ -1120,3 +1122,102 @@ def volume_pulisci(d: dict, say: Callable[[str], None] = lambda _t: None) -> tup
         _efi(dev, via)
         return L("Fatto: tolti i file di prima, lo spazio è di nuovo libero.", "Done: the previous files are gone and the space is free again.")
     return _fai_volume(d, do, say)
+
+
+# -- le domande, uguali nella guida e nell'installatore grafico ------------------------------------------------------------
+def menu(d: dict) -> tuple[str, list[tuple[str, str]]]:
+    """Che cosa dire di quel disco e che cosa si può fare: (testo, [(azione, nome)]), la prima è quella consigliata. Può metterci
+    un minuto (anteprima). Le azioni sono quelle di fai()."""
+    back = ("indietro", L("Torna alla versione di prima", "Go back to the previous version"))
+    new, old, state, volume = d.get("dopo") or "?", d.get("prima") or "?", d["stato"], d.get("volume") or ""
+    if state == "altra":
+        return L("Su quel disco c'è un aggiornamento in corso fatto da un altro programma: non lo tocco.",
+                 "An update made by another program is under way on that disk: I leave it alone."), []
+    if state == "meta":
+        return L("Un aggiornamento è rimasto a metà. Si può rimettere tutto com'era prima; se non fai niente ci pensa il caricatore "
+                 "alla prossima accensione.",
+                 "An update was left half done. Everything can be put back as it was; if you do nothing the loader does it at the next "
+                 "start."), [back]
+    if state == "pronta":
+        return L(f"L'aggiornamento a {new} è pronto, ma la prova non è ancora stata fatta: riavvia dalla chiavetta e nel suo menu scegli "
+                 "«Prova macOS 27 aggiornato». Se quella voce non c'è, fai partire macOS 27 da quel disco.",
+                 f"The update to {new} is ready, but the test has not been done yet: restart from the stick and in its menu choose \"Test "
+                 "the updated macOS 27\". If that entry is not there, start macOS 27 from that disk."), \
+            [("indietro", L("Togli l'aggiornamento", "Remove the update"))]
+    if state == "provata":
+        return L(f"La partenza di prova con {new} c'è stata. macOS 27 è arrivato alla scrivania, e grafica, rete e audio andavano bene? Se "
+                 f"non scegli niente, alla prossima partenza torna {old}.",
+                 f"The test start with {new} was done. Did macOS 27 reach the desktop, and did graphics, network and sound work? If you "
+                 f"choose nothing, {old} comes back at the next start."), \
+            [("tieni", L("Sì, tieni la versione nuova", "Yes, keep the new version")), back]
+    if volume == "fatto":
+        return L("Questo macOS 27 è aggiornato del tutto. I file di prima sono ancora da parte sul disco (circa 6 GB). Se qualcosa non va "
+                 "puoi tornare indietro; se va tutto bene puoi toglierli, e poi indietro non si torna più.",
+                 "This macOS 27 is fully updated. The previous files are still kept aside on the disk (about 6 GB). If something is wrong "
+                 "you can go back; if all is well you can remove them, and then there is no way back."), \
+            [("volume-pulisci", L("Va tutto bene: libera lo spazio", "All is well: free the space")),
+             ("volume-indietro", L("Rimetti i file di prima dentro macOS", "Put the previous files back inside macOS"))]
+    if volume == "serve" and d.get("installato") == hana.live_version():
+        return L("Il primo passo è fatto: i file di avvio sono quelli nuovi. Manca il secondo: i file di sistema dentro macOS. I tuoi file, "
+                 "i programmi e le impostazioni restano. Servono circa 8 GB liberi su quel disco e 5-20 minuti. Se la corrente manca, macOS "
+                 "27 parte lo stesso e si riprende da qui. Dopo puoi tornare indietro.",
+                 "The first step is done: the start files are the new ones. The second is missing: the system files inside macOS. Your "
+                 "files, programs and settings stay. About 8 GB free are needed on that disk, and 5-20 minutes. If the power goes, macOS 27 "
+                 "still starts and it goes on from here. Afterwards you can go back."), \
+            [("volume", L("Aggiorna i file dentro macOS", "Update the files inside macOS")),
+             *([("volume-indietro" if d.get("messo") else "indietro", back[1])] if state == "confermata" else [])]
+    ok, text = anteprima(d)
+    choices = []
+    if ok:
+        choices.append(("prova", L("Aggiorna, con una partenza di prova", "Update, with one test start")))
+        if state == "tornata":
+            choices.append(("subito", L("La prova era già andata bene: aggiorna e tieni", "The test already went well: update and keep")))
+        text += "\n\n" + L(
+            "I tuoi file, i programmi, le scelte e il Wi-Fi restano. Prima salvo una copia sulla chiavetta; se la corrente manca, macOS 27 "
+            "torna com'era.",
+            "Your files, programs, choices and Wi-Fi stay. First I save a copy on the stick; if the power goes, macOS 27 goes back to how it "
+            "was.")
+    if state == "confermata":
+        choices.append((back[0], back[1] + f": {old}"))
+    return text, choices
+
+
+def fai(action: str, d: dict, say: Callable[[str], None] = lambda _t: None) -> tuple[bool, str]:
+    """Una delle azioni di menu(). say: che cosa sta succedendo, per quelle lunghe."""
+    do = {"prova": aggiorna, "subito": lambda disk: aggiorna(disk, prova=False), "tieni": tieni, "indietro": indietro,
+          "volume": lambda disk: volume_aggiorna(disk, say), "volume-indietro": lambda disk: volume_indietro(disk, say),
+          "volume-pulisci": lambda disk: volume_pulisci(disk, say)}
+    return do[action](d)
+
+
+class Lavoro:
+    """Una cosa alla volta in un altro filo, per chi non può aspettare (l'installatore grafico chiede ogni tanto a che punto è)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._now: dict = {"corso": False, "testo": "", "fine": None}
+
+    def stato(self) -> dict:
+        with self._lock:
+            return dict(self._now)
+
+    def avvia(self, do: Callable[[Callable[[str], None]], dict]) -> bool:
+        with self._lock:
+            if self._now["corso"]:
+                return False
+            self._now = {"corso": True, "testo": "", "fine": None}
+
+        def say(text: str) -> None:
+            with self._lock:
+                self._now["testo"] = text
+
+        def run() -> None:
+            try:
+                end = do(say)
+            except Exception as exc:            # noqa: BLE001 - la pagina deve sempre sapere che è finita
+                hs.log(f"aggiorna: {exc!r}")
+                end = {"ok": False, "testo": L("Qualcosa è andato storto: guarda i registri.", "Something went wrong: see the logs."), "scelte": []}
+            with self._lock:
+                self._now = {"corso": False, "testo": "", "fine": end}
+        threading.Thread(target=run, daemon=True).start()
+        return True

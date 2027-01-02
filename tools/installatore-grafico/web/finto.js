@@ -434,6 +434,7 @@ const FINTO = (() => {
              chiavetta: { found: true, part: "/dev/sdc1", opencore: true, config: true, recovery: true,
                           kexts: ["Lilu.kext", "WhateverGreen.kext", "AppleALC.kext", "IntelMausi.kext", "NVMeFix.kext"], audio: null } };
   }
+  let aggiorna = null;
   function dischiMacos27(lingua, conAttesa) {
     return [{ dev: "/dev/sda1", model: "Crucial MX500 250GB", size: 250_059_350_016, usb: false, cpus: "tutti", try: null, tried: null,
               ...(conAttesa ? { attesa: "corretta" } : {}) }];
@@ -672,6 +673,16 @@ const FINTO = (() => {
       case "/api/dopo": return dopo();
       case "/api/processori/dischi": return { dischi: dischiMacos27(lingua, false), danneggiati: [] };
       case "/api/pause/dischi": return dischiMacos27(lingua, true);
+      case "/api/aggiorna/dischi": return [{ ...dischiMacos27(lingua, false)[0], installato: "1.12", stato: "normale", volume: "" }];
+      case "/api/aggiorna": {
+        if (!corpo) return aggiorna && Date.now() < aggiorna.fine ? { corso: true, testo: "", fine: null } : { corso: false, testo: "", fine: aggiorna ? aggiorna.esito : null };
+        if (c.azione !== "guarda" && !c.conferma) return { ok: false, codice: "conferma", errore: "", domanda: "" };
+        aggiorna = { fine: Date.now() + (veloce ? 300 : 2500), esito: c.azione === "guarda"
+          ? { ok: true, testo: L(lingua, "Adesso: HackMate-Live 1.12 (Anathema d7a1104)\nDopo: HackMate-Live 1.15 (Anathema 070cf06)\n\nI tuoi file, i programmi, le scelte e il Wi-Fi restano.", "Now: HackMate-Live 1.12 (Anathema d7a1104)\nAfter: HackMate-Live 1.15 (Anathema 070cf06)\n\nYour files, programs, choices and Wi-Fi stay."),
+              scelte: [{ k: "prova", testo: L(lingua, "Aggiorna, con una partenza di prova", "Update, with one test start") }] }
+          : { ok: true, testo: L(lingua, "Pronto per la prova. Riavvia dalla chiavetta e nel suo menu scegli «Prova macOS 27 aggiornato».", "Ready for the test. Restart from the stick and in its menu choose “Test the updated macOS 27”."), scelte: [] } };
+        return { ok: true };
+      }
       case "/api/processori":
         return { ok: true, messaggio: L(lingua, "Fatto: alla prossima accensione macOS 27 Golden Gate (Anatema) parte con un processore. Ora riavvia e togli la chiavetta.", "Done: at the next start macOS 27 Golden Gate (Anatema) boots with one processor. Now restart and unplug the stick.") };
       case "/api/pause":

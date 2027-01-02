@@ -40,6 +40,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hmlaggiorna  # noqa: E402
 import hmlanathema as hana  # noqa: E402
 import hmlsys as hs  # noqa: E402
 import hmli18n  # noqa: E402
@@ -155,6 +156,8 @@ class Service:
         self.hana = api or hana
         self.hs = sysmod or hs
         self._assist, self._soloefi = assist, soloefi
+        self.aggiorna_mod = hmlaggiorna
+        self._aggiorna = hmlaggiorna.Lavoro()
         self._probe = hardware or _probe_hardware
         self._area_msg = ""
         self._settings: dict[str, bool] = {}      # gli interruttori cambiati dalla persona (POST /api/impostazioni)
@@ -1224,6 +1227,41 @@ class Service:
         ok, msg = h.wait_set(dev, want)
         return {"ok": True, "messaggio": msg} if ok else {"ok": False, "errore": msg, "codice": "pause"}
 
+    # «Aggiorna Anathema» in un macOS 27 già installato (hmlaggiorna): le domande sono le stesse della guida, e il lavoro va per conto
+    # suo; la pagina chiede a che punto è
+    def aggiorna_dischi(self) -> list:
+        if self.hana.running():
+            raise Refused(409, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                                 "A build or an installation is running: wait until it is done."), "occupato")
+        return [{k: d.get(k) for k in ("dev", "model", "size", "usb", "installato", "stato", "volume")} for d in self.aggiorna_mod.dischi()]
+
+    def aggiorna_stato(self) -> dict:
+        return self._aggiorna.stato()
+
+    def aggiorna(self, body: dict) -> dict:
+        m, dev, what = self.aggiorna_mod, str(body.get("dev") or ""), str(body.get("azione") or "")
+        if what not in ("guarda", "prova", "subito", "tieni", "indietro", "volume", "volume-indietro", "volume-pulisci"):
+            raise Refused(400, L("Azione sconosciuta.", "Unknown action."), "azione")
+        busy = L("C'è già un aggiornamento in corso: aspetta che finisca.", "An update is already running: wait until it is done.")
+        if self._aggiorna.stato()["corso"]:
+            raise Refused(409, busy, "occupato")
+        d = next((d for d in m.dischi() if d["dev"] == dev), None)
+        if not d:
+            raise Refused(404, L("Su quel disco non trovo macOS 27.", "macOS 27 is not on that disk."), "disco")
+        if what != "guarda":
+            self._need(body, L(f"Cambio il macOS 27 di {dev}.", f"I change the macOS 27 on {dev}."))
+
+        def do(say) -> dict:
+            if what == "guarda":
+                text, choices = m.menu(d)
+                return {"ok": True, "testo": text, "scelte": [{"k": k, "testo": name} for k, name in choices]}
+            ok, text = m.fai(what, d, say)
+            self.hs.log(f"installatore: aggiorna {what} {dev}: {'ok' if ok else 'no'}")
+            return {"ok": ok, "testo": text, "scelte": []}
+        if not self._aggiorna.avvia(do):
+            raise Refused(409, busy, "occupato")
+        return {"ok": True}
+
     # solo la cartella EFI (SoloEfiScreen): qui solo il controllo in sola lettura
     def soloefi(self, query: dict | None = None) -> list:
         se = self.soloefi_mod
@@ -1360,7 +1398,8 @@ GET_ROUTES = {"/api/stato": "stato", "/api/hardware": "hardware", "/api/dischi":
               "/api/controlli": "controlli", "/api/rapporto/destinazioni": "rapporto_destinazioni",
               "/api/strade": "strade", "/api/chiavette": "chiavette", "/api/anathema": "anathema",
               "/api/accesso": "accesso", "/api/dopo": "dopo", "/api/processori/dischi": "processori_dischi",
-              "/api/pause/dischi": "pause_dischi", "/api/soloefi": "soloefi", "/api/assistenza": "assistenza",
+              "/api/pause/dischi": "pause_dischi", "/api/soloefi": "soloefi",
+              "/api/aggiorna/dischi": "aggiorna_dischi", "/api/aggiorna": "aggiorna_stato", "/api/assistenza": "assistenza",
               "/api/impostazioni": "impostazioni", "/api/pezzi": "pezzi", "/api/macos": "macos"}
 POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/riavvia": "riavvia", "/api/esci": None,
                "/api/lingua": "lingua", "/api/tastiera": "tastiera", "/api/modo": "modo",
@@ -1369,7 +1408,7 @@ POST_ROUTES = {"/api/installa": "installa", "/api/annulla": "annulla", "/api/ria
                "/api/anathema/area": "anathema_area", "/api/anathema/costruisci": "anathema_costruisci",
                "/api/anathema/importa": "anathema_importa", "/api/driver/prepara": "driver_prepara",
                "/api/driver/togli": "driver_togli", "/api/accesso/controlla": "accesso_controlla",
-               "/api/processori": "processori", "/api/pause": "pause", "/api/soloefi/controlla": "soloefi_controlla",
+               "/api/processori": "processori", "/api/pause": "pause", "/api/aggiorna": "aggiorna", "/api/soloefi/controlla": "soloefi_controlla",
                "/api/assistenza": "assistenza_azione", "/api/assistenza/rispondi": "assistenza_rispondi",
                "/api/impostazioni": "impostazioni_cambia", "/api/assistenza/copia": "assistenza_copia",
                # terminale di root e disco di macOS (F36d)
@@ -1382,7 +1421,7 @@ QUERY_GETS = {"rete", "wifi_reti", "chiavette", "anathema", "soloefi"}     # leg
 # le letture nuove che montano partizioni in sola lettura, accendono il Wi-Fi, rifanno la rilevazione o mostrano il codice
 # dell'assistenza: anche per loro serve il token (o il biscotto), come per le POST
 TOKEN_GETS = {"/api/" + p for p in ("piano", "impostazioni", "pezzi", "rete", "wifi/reti", "controlli", "strade", "chiavette", "anathema", "dopo",
-                                    "processori/dischi", "pause/dischi", "soloefi", "assistenza", "macos", "terminale/leggi")}
+                                    "processori/dischi", "pause/dischi", "aggiorna/dischi", "aggiorna", "soloefi", "assistenza", "macos", "terminale/leggi")}
 API_LOCK = threading.Lock()      # la lingua di ogni richiesta (?lingua=) vale per tutto il processo: una richiesta alla volta
 COOKIE = "hml_token"
 

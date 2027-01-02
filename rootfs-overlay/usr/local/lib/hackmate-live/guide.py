@@ -28,6 +28,7 @@ import functools
 import os
 import subprocess
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -738,9 +739,8 @@ def wait_name() -> str:
 
 
 def update_name() -> str:
-    """La voce del menu F9 che porta driver e correzioni nuovi a un macOS 27 già installato. Non dice «aggiorna Anathema»: se
-    cambia la versione di Anathema si rifiuta (hmlaggiorna.controlla_scheda)."""
-    return L("Aggiorna le correzioni di un macOS 27 già installato", "Update the fixes of an installed macOS 27")
+    """La voce del menu F9 che porta a un macOS 27 già installato l'Anathema, i driver e le correzioni di questa chiavetta (hmlaggiorna)."""
+    return L("Aggiorna Anathema in un macOS 27 già installato", "Update Anathema in an installed macOS 27")
 
 
 class AnathemaScreen(StepScreen):
@@ -5776,70 +5776,35 @@ class Guide(App):
                              lambda key: self._update_look(disks[int(key)], name(disks[int(key)])) if key else None)
 
     def _update_look(self, d: dict, name: str) -> None:
-        """Secondo lo stato del disco: che cosa si può fare. Solo per aggiornare si prepara prima l'anteprima."""
-        back = ("indietro", L("Torna alla versione di prima", "Go back to the previous version"))
-        new, old = d.get("dopo") or "?", d.get("prima") or "?"
-        if d["stato"] == "altra":
-            self._update_say(L("Su quel disco c'è un aggiornamento in corso fatto da un altro programma: non lo tocco.",
-                               "An update made by another program is under way on that disk: I leave it alone."))
-        elif d["stato"] == "meta":
-            self._update_menu(d, name, L("Un aggiornamento è rimasto a metà. Si può rimettere tutto com'era prima; se non fai niente ci "
-                                         "pensa il caricatore alla prossima accensione.",
-                                         "An update was left half done. Everything can be put back as it was; if you do nothing the "
-                                         "loader does it at the next start."), [back])
-        elif d["stato"] == "pronta":
-            self._update_menu(d, name, L(f"L'aggiornamento a {new} è pronto, ma la prova non è ancora stata fatta: riavvia e fai "
-                                         "partire macOS 27 da quel disco.",
-                                         f"The update to {new} is ready, but the test has not been done yet: restart and start macOS 27 "
-                                         "from that disk."),
-                              [("indietro", L("Togli l'aggiornamento", "Remove the update"))])
-        elif d["stato"] == "provata":
-            self._update_menu(d, name, L(f"La partenza di prova con {new} c'è stata. macOS 27 è arrivato alla scrivania, e grafica, rete e "
-                                         f"audio andavano bene? Se non scegli niente, alla prossima partenza torna {old}.",
-                                         f"The test start with {new} was done. Did macOS 27 reach the desktop, and did graphics, network "
-                                         f"and sound work? If you choose nothing, {old} comes back at the next start."),
-                              [("tieni", L("Sì, tieni la versione nuova", "Yes, keep the new version")), back])
-        else:
-            self.notify(L("Preparo i file nuovi: può volerci un minuto…", "Preparing the new files: it may take a minute…"), timeout=20)
-            self.update_preview(d, name)
+        self.notify(L("Guardo che cosa si può fare: può volerci un minuto…", "Looking at what can be done: it may take a minute…"), timeout=20)
+        self.update_preview(d, name)
 
     @work(thread=True, exclusive=True, group="aggiorna")
     def update_preview(self, d: dict, name: str) -> None:
-        ok, text = hagg.anteprima(d)
-        self.call_from_thread(self._update_offer, d, name, ok, text)
+        text, choices = hagg.menu(d)
+        self.call_from_thread(self._update_menu, d, name, text, choices)
 
-    def _update_offer(self, d: dict, name: str, ok: bool, text: str) -> None:
-        choices = []
-        if ok:
-            choices.append(("prova", L("Aggiorna, con una partenza di prova", "Update, with one test start")))
-            if d["stato"] == "tornata":
-                choices.append(("subito", L("La prova era già andata bene: aggiorna e tieni", "The test already went well: update and keep")))
-            text += "\n\n" + L(
-                "Aggiorno driver e correzioni di HackMate-Live, non la versione di Anathema né macOS. I tuoi file, i programmi, le scelte e il Wi-Fi restano. Prima salvo una copia sulla "
-                "chiavetta; se la corrente manca, macOS 27 torna com'era.",
-                "I update HackMate-Live's drivers and fixes, not the Anathema version nor macOS. Your files, programs, choices and Wi-Fi stay. First I save a copy on the stick; if "
-                "the power goes, macOS 27 goes back to how it was.")
-        if d["stato"] == "confermata":
-            choices.append(("indietro", L("Torna alla versione di prima", "Go back to the previous version") + f": {d.get('prima') or '?'}"))
+    def _update_menu(self, d: dict, name: str, text: str, choices: list[tuple[str, str]]) -> None:
         if not choices:
             self._update_say(text)
             return
-        self._update_menu(d, name, text, choices)
-
-    def _update_menu(self, d: dict, name: str, text: str, choices: list[tuple[str, str]]) -> None:
-        do = {"prova": hagg.aggiorna, "subito": lambda disk: hagg.aggiorna(disk, prova=False), "tieni": hagg.tieni,
-              "indietro": hagg.indietro}
 
         def chosen(key: str) -> None:
-            if key in do:
+            if key in dict(choices):
                 self.notify(L("Ci lavoro: non spegnere e non staccare niente…", "Working: do not power off or unplug anything…"),
                             timeout=30)
-                self.update_do(do[key], d)
+                self.update_do(key, d)
         self.push_screen(ChoiceModal(update_name(), choices, escape(f"{name}\n\n{text}")), chosen)
 
     @work(thread=True, exclusive=True, group="aggiorna")
-    def update_do(self, fn, d: dict) -> None:
-        _ok, msg = fn(d)
+    def update_do(self, key: str, d: dict) -> None:
+        last = [0.0]
+
+        def say(text: str) -> None:         # la copia dura qualche minuto: un avviso ogni tanto, non uno al secondo
+            if not text[:1].isalpha() or time.time() - last[0] > 8:
+                last[0] = time.time()
+                self.call_from_thread(self.notify, text, timeout=10)
+        _ok, msg = hagg.fai(key, d, say)
         self.call_from_thread(self._update_say, msg)
 
     # -- modalità assistita ----------------------------------------------------

@@ -137,7 +137,7 @@ di sopra, con le stesse regole comuni (`?lingua=`, token, Origin/Host, `200` con
 `hmlassist`, `hmlsoloefi`, `hmlpiano`): la pagina non decide niente da sola.
 
 **Token anche su alcune GET.** `piano`, `impostazioni`, `pezzi`, `rete`, `wifi/reti`, `controlli`, `strade`, `chiavette`, `anathema`, `dopo`,
-`processori/dischi`, `pause/dischi`, `soloefi` e `assistenza` montano partizioni in sola lettura, accendono il Wi-Fi,
+`processori/dischi`, `pause/dischi`, `aggiorna/dischi`, `soloefi` e `assistenza` montano partizioni in sola lettura, accendono il Wi-Fi,
 rifanno la rilevazione o mostrano il codice dell'assistenza: vogliono il token come le POST (intestazione `X-HML-Token`
 oppure il biscotto `hml_token`, che il browser manda da solo con `fetch` della stessa origine). Senza: `403` con
 `"codice": "token"`.
@@ -575,6 +575,14 @@ macOS 27 che non si aprono nemmeno in sola lettura: la pagina rimanda alla guida
 #### GET /api/pause/dischi e POST /api/pause `{"dev": "/dev/nvme0n1p1", "vuoi": "originale", "conferma": true}`
 
 La correzione delle pause dello schermo (`wait_disks`, `wait_set`). `vuoi`: `"originale"` o `"corretta"`.
+
+#### GET /api/aggiorna/dischi, POST /api/aggiorna `{"dev": "/dev/sda1", "azione": "guarda"}` e GET /api/aggiorna
+
+«Aggiorna Anathema» in un macOS 27 già installato (`hmlaggiorna`). `dischi` → `[{"dev", "model", "size", "usb", "installato": "1.13",
+"stato": "normale", "volume": ""}]`. `azione`: `"guarda"` (che cosa si può fare, non scrive) oppure una delle scelte che ha dato
+(`prova`, `subito`, `tieni`, `indietro`, `volume`, `volume-indietro`, `volume-pulisci`), con `"conferma": true`. La risposta arriva
+subito (`{"ok": true}`) e il lavoro va avanti da solo: `GET /api/aggiorna` → `{"corso": true, "testo": "Copio i file nuovi: …",
+"fine": null}`, e alla fine `{"corso": false, "fine": {"ok": true, "testo": "…", "scelte": [{"k": "prova", "testo": "…"}]}}`.
 
 ### Solo la cartella EFI (chi ha già macOS)
 

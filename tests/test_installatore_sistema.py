@@ -9,8 +9,10 @@ from __future__ import annotations
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_installatore_web as base  # noqa: E402
@@ -310,7 +312,7 @@ class Sistema(base.Server):
         self.assist = FakeAssist()
         self.exited = threading.Event()
         hw = {"summary": [["Processore", "Intel Core i5-8259U"], ["Rete cablata", "Intel I219-V"]]}
-        service = iw.Service(self.hana, hardware=lambda: hw, sysmod=self.sys, assist=self.assist,
+        service = self.service = iw.Service(self.hana, hardware=lambda: hw, sysmod=self.sys, assist=self.assist,
                              soloefi=FakeSoloEfi())
         self.srv = iw.make_server(0, self.web, service, token=TOKEN, on_exit=self.exited.set)
         self.port = self.srv.server_address[1]
@@ -637,6 +639,41 @@ class Dopo(Sistema):
         self.assertEqual(r["codice"], "conferma")
         self.assertFalse([c for c in self.hana.calls if c[0] == "wait_set"])
         self.assertTrue(self.post("/api/pause", {"dev": "/dev/nvme0n1p1", "vuoi": "originale", "conferma": True})["ok"])
+
+    def test_aggiorna_anathema(self):
+        """Prima si guarda, poi si fa una delle cose offerte, con la conferma; il lavoro va per conto suo."""
+        m, fatto, via = self.service.aggiorna_mod, [], threading.Event()
+        disco = {"dev": "/dev/nvme0n1p1", "model": "SSD", "size": 5, "usb": False, "installato": "1.12", "stato": "normale", "volume": "",
+                 "chi": {"seriale": "segreto"}}
+
+        def fai(what, d, say):
+            say("Copio")
+            via.wait(5)
+            fatto.append((what, d["dev"]))
+            return True, "fatto"
+        for name, value in (("dischi", lambda: [disco]), ("menu", lambda d: ("che cosa cambia", [("prova", "Aggiorna")])), ("fai", fai)):
+            self.enterContext(mock.patch.object(m, name, value))
+
+        def fine():
+            for _ in range(200):
+                s = self.get("/api/aggiorna")
+                if not s["corso"]:
+                    return s["fine"]
+                time.sleep(0.02)
+        d = self.get("/api/aggiorna/dischi")
+        self.assertEqual(d[0]["installato"], "1.12")
+        self.assertNotIn("chi", d[0])
+        self.assertTrue(self.post("/api/aggiorna", {"dev": disco["dev"], "azione": "guarda"})["ok"])
+        self.assertEqual(fine(), {"ok": True, "testo": "che cosa cambia", "scelte": [{"k": "prova", "testo": "Aggiorna"}]})
+        self.assertEqual(self.post("/api/aggiorna", {"dev": disco["dev"], "azione": "prova"})["codice"], "conferma")
+        self.assertEqual(self.post("/api/aggiorna", {"dev": "/dev/sdz1", "azione": "guarda"})["codice"], "disco")
+        self.assertEqual(self.post("/api/aggiorna", {"dev": disco["dev"], "azione": "x"})["codice"], "azione")
+        self.assertEqual(fatto, [])
+        self.assertTrue(self.post("/api/aggiorna", {"dev": disco["dev"], "azione": "prova", "conferma": True})["ok"])
+        self.assertEqual(self.post("/api/aggiorna", {"dev": disco["dev"], "azione": "prova", "conferma": True})["codice"], "occupato")
+        via.set()
+        self.assertEqual(fine(), {"ok": True, "testo": "fatto", "scelte": []})
+        self.assertEqual(fatto, [("prova", "/dev/nvme0n1p1")])
 
     def test_soloefi(self):
         d = self.get("/api/soloefi?tipo=controlla")

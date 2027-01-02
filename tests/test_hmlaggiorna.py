@@ -94,6 +94,7 @@ def xkc(kexts: dict, listed: bytes, room: int = 700, wifi: bytes = b"", more: by
     return struct.pack("<8Q", 0x434B58414E41, 0, 0, len(code), len(info), 0, 0, 0) + code + info
 
 
+NUOVO = b"MZ" + b"anathema-xboot: " + "\\anathema\\xkernel".encode("utf-16-le") + b"update-pending swap=" + b"L" * 900 + b"altro"
 LOADER = b"MZ" + b"anathema-xboot: " + "\\anathema\\xkernel".encode("utf-16-le") + b"update-pending swap=" + b"L" * 900
 KEXT = {"com.apple.iokit.IOPCIFamily": "2.9", "net.summyt.AnathemaAMFI": "0.1", "org.hackmate.HMLGraficaIntel": "1.0"}
 DISCO = xkc(KEXT, lista(1, 9))                              # la lista di quel disco
@@ -120,7 +121,7 @@ def nostri(collection: bytes = DISCO) -> dict:
 
 def pronto(collection: bytes = CHIAVETTA) -> dict:
     """Il caricatore della chiavetta nuova: altri driver, un file in più, un argomento in più; il suo caricatore è diverso."""
-    return {**nostri(collection), "EFI/BOOT/BOOTX64.EFI": LOADER + b"altro", "anathema/xnuovo.bin": b"file nuovo" * 60,
+    return {**nostri(collection), "EFI/BOOT/BOOTX64.EFI": NUOVO, "anathema/xnuovo.bin": b"file nuovo" * 60,
             ag.XARGS: b"-v dart=0 cpus=1 boot-uuid=CCCC npci=0x2000 anacpi_events=1"}
 
 
@@ -179,7 +180,7 @@ def accendi(fat: Fat) -> dict:
             fat.create(ag.PENDING, pending["text"].replace(f"tries={n - 1}\n", f"tries={n}\n").encode())
             break
         if pending:
-            plan = [(t, bool(fat.find(t + ".prev"))) for t in pending["target"]
+            plan = [(t, bool(fat.find(t + ".prev"))) for t in ag._posti(pending)
                     if fat.find(t + ".prev") or fat.find(t + ".prev-absent")]
             if plan:
                 for t, prev in plan:
@@ -236,8 +237,12 @@ class _Disco(unittest.TestCase):
         return self.apri(lambda fat: ag.prepara(fat, files or pronto(), **args))
 
     def altri_intatti(self, fat: Fat) -> None:
-        for n, data in {**ALTRI, "EFI/BOOT/BOOTX64.EFI": LOADER}.items():
+        for n, data in ALTRI.items():
             self.assertEqual(fat.read(n), data, n)
+        self.assertIn(fat.read("EFI/BOOT/BOOTX64.EFI"), (LOADER, NUOVO), "c'è sempre un caricatore intero")
+
+    def caricatore(self) -> bytes:
+        return self.apri(lambda fat: fat.read("EFI/BOOT/BOOTX64.EFI"))
 
     def rifiuta(self, *words: str, **more) -> None:
         with self.assertRaises(ag.Rifiuto) as got:
@@ -272,7 +277,8 @@ class Aggiornamento(_Disco):
         self.assertEqual(sorted(p.nuovi), [ag.SCHEDA, ag.XARGS, ag.XKC, "anathema/xnuovo.bin"])
         self.assertEqual(p.driver, ["org.hackmate.HMLGraficaIntel 1.0 → 1.1", "+ org.hackmate.Nuovo 1.0"])
         self.assertEqual(p.nuovi[ag.XARGS].decode(), ARGS + " anacpi_events=1")
-        self.assertEqual(ag.lista(p.nuovi[ag.XKC])[2], lista(1, 9), "la lista resta quella del disco")
+        uuid, voci = ag._di_anathema("trustcache").decode(ag.lista(p.nuovi[ag.XKC])[2])
+        self.assertEqual((uuid, len(voci)), (bytes([1]) * 16, 16), "la lista del disco più la nuova, con il volume del disco")
         self.assertEqual(len(p.nuovi[ag.XKC]), len(CHIAVETTA))
         card = json.loads(p.nuovi[ag.SCHEDA])
         self.assertEqual((card["hackmate_live"], card["anathema"]["correzioni"], card["scelte"]["rete"]), ("1.14", "nuove", "1"))
@@ -287,6 +293,7 @@ class Aggiornamento(_Disco):
             self.apri(ag.conferma)
         got = self.apri(accendi)
         self.assertEqual({k: got[k.split("/")[1]] for k in p.nuovi}, p.nuovi)
+        self.assertEqual((self.caricatore(), self.apri(lambda fat: fat.read(ag.PROVA))), (LOADER, NUOVO), "quello nuovo si prova a parte")
         self.assertEqual(self.apri(ag.riconosci)["stato"], "provata")
         self.assertEqual(self.apri(accendi), self.vecchi)
         self.assertEqual(self.apri(ag.riconosci)["stato"], "tornata")
@@ -299,6 +306,7 @@ class Aggiornamento(_Disco):
         self.apri(ag.conferma)
         for _ in range(4):
             self.assertEqual(self.apri(accendi), new)
+        self.assertEqual((self.caricatore(), self.apri(lambda fat: fat.find(ag.PROVA))), (NUOVO, None))
         st = self.apri(ag.riconosci)
         self.assertEqual((st["stato"], st["prima"]), ("confermata", "HackMate-Live 1.13 (Anathema 070cf06, vecchie)"))
         with self.assertRaisesRegex(ag.Rifiuto, "niente da aggiornare"):
@@ -306,7 +314,9 @@ class Aggiornamento(_Disco):
         self.apri(ag.torna)
         self.assertEqual(self.apri(accendi), self.vecchi)
         self.apri(self.altri_intatti)
-        self.assertEqual(self.apri(lambda fat: sorted(n for n in fat.names("anathema") if ".prev" in n or "update" in n)), ["mio.prev"])
+        self.assertEqual(self.caricatore(), LOADER)
+        self.assertEqual(self.apri(lambda fat: sorted(n for n in fat.names("anathema") if ".prev" in n or "update" in n or "hml-" in n)), ["mio.prev"])
+        self.assertEqual(self.apri(lambda fat: fat.names("EFI/BOOT")), ["BOOTX64.EFI"])
         self.apri(lambda fat: ag.applica(fat, self.piano_su(fat), prova=False))     # di nuovo, e subito definitiva
         self.assertEqual(self.apri(accendi), new)
 
@@ -528,6 +538,7 @@ class Interruzioni(_Disco):
             state = ag.riconosci(fat)["stato"]
             self.assertIn(state, ("provata", "confermata"))
             self.assertEqual(self.finisce(fat, self.vecchi, new), new if state == "confermata" else self.vecchi)
+            self.assertEqual(fat.read("EFI/BOOT/BOOTX64.EFI"), NUOVO if state == "confermata" else LOADER, "il caricatore va con i suoi file")
         self.ogni_taglio(ag.conferma, check)
 
     def test_every_cut_of_the_way_back(self):
@@ -575,9 +586,96 @@ class Interruzioni(_Disco):
             self.assertIn("minus.BIN", fat.names("EFI/Microsoft"))
 
 
+SCELTE = {"modello": "", "piattaforma": "", "hdmi": "", "memoria": "", "rete": "0", "audio": "", "metal": False, "opengl": False,
+          "portatile": False, "senza_intel": False, "processori": "", "aggiunte": []}
+
+
+class Dalla112(_Disco):
+    """I dischi di HackMate-Live 1.11 e 1.12: un'altra Anathema e niente scheda."""
+
+    def setUp(self):
+        super().setUp()
+        self.vecchia = xkc({**KEXT, "net.summyt.AnathemaAMFI": "0.3"}, lista(1, 9), more=ag.AMFI)
+        self.disco(nostri(self.vecchia), {"senza": 1})
+
+    def test_from_the_files_to_the_second_step(self):
+        self.assertEqual(self.apri(lambda fat: ag.controlla_scheda(fat, "1.14", REV)), {}, "si può, con le scelte del computer")
+        p = self.piano(scelte=SCELTE)
+        self.assertTrue(p.volume and p.posti)
+        card = json.loads(p.nuovi[ag.SCHEDA])
+        self.assertEqual((card["anathema"]["commit"], card["volume_vecchio"], card["hackmate_live"]), (REV, "1.12 (d7a1104)", "1.14"))
+        self.apri(lambda fat: ag.applica(fat, p))
+        new = self.apri(accendi)
+        with self.assertRaises(ag.Rifiuto):                 # il volume non si tocca prima della conferma
+            self.apri(ag.metti_da_parte)
+        self.assertEqual(self.apri(accendi), self.vecchi)
+        self.assertIsNone(self.apri(lambda fat: fat.find(ag.SCHEDA)))
+        self.apri(lambda fat: ag.applica(fat, self.piano_112(fat)))
+        self.apri(accendi)
+        self.apri(ag.conferma)
+        self.assertEqual(self.apri(accendi), new)
+
+    def piano_112(self, fat):
+        return ag.prepara(fat, pronto(), "1.14", REV, "nuove", ammessi=ammessi, scelte=SCELTE)
+
+    def test_the_old_start_files_cannot_come_back_alone(self):
+        """Con il volume nuovo i file di avvio di prima non devono tornare, nemmeno se la collezione si rovina."""
+        self.apri(lambda fat: ag.applica(fat, self.piano_112(fat), prova=False))
+        new = self.apri(accendi)
+
+        def check(fat):
+            self.assertIn(ag.riconosci(fat)["stato"], ("confermata",))
+            self.assertEqual(accendi(fat), new)
+            ag.metti_da_parte(fat)                          # e si può rifare
+        self.ogni_taglio(ag.metti_da_parte, check)
+        st = self.apri(ag.riconosci)
+        self.assertEqual((st["stato"], st["messo"], self.apri(lambda fat: fat.find(ag.UNDO))), ("confermata", True, None))
+        with self.assertRaisesRegex(ag.Rifiuto, "prima vanno rimessi"):
+            self.apri(ag.torna)
+        self.apri(lambda fat: ag.metti_da_parte(fat, via=False))
+        self.apri(ag.torna)
+        self.assertEqual(self.apri(accendi), self.vecchi)
+        self.assertEqual(self.caricatore(), LOADER)
+
+    def test_the_card_follows_the_volume(self):
+        self.apri(lambda fat: ag.applica(fat, self.piano_112(fat), prova=False))
+        new = self.apri(accendi)
+        scheda_ora = lambda: json.loads(self.apri(lambda fat: fat.read(ag.SCHEDA)))  # noqa: E731
+
+        def check(fat):
+            fat.check()
+            card = json.loads(fat.read(ag.SCHEDA))
+            self.assertEqual(("volume_vecchio" in card) + ("volume_prima" in card), 1)
+        self.ogni_taglio(ag.volume_fatto, check)
+        self.assertEqual(scheda_ora()["volume_prima"], "1.12 (d7a1104)")
+        with self.assertRaisesRegex(ag.Rifiuto, "ancora da parte"):
+            self.piano(files=pronto(xkc({**KEXT, "org.hackmate.HMLGraficaIntel": "2", "org.hackmate.Nuovo": "2"}, lista(2, 7))), live="1.15")
+        self.apri(lambda fat: ag.volume_fatto(fat, fatto=False))
+        self.assertEqual((scheda_ora()["volume_vecchio"], "volume_prima" in scheda_ora()), ("1.12 (d7a1104)", False))
+        self.assertEqual({**self.apri(accendi), "hackmate-installato.json": b""}, {**new, "hackmate-installato.json": b""})
+
+    def test_another_macos(self):
+        self.disco({**nostri(self.vecchia), "anathema/xkernel": b"un altro"}, {"senza": 1})
+        self.rifiuta("un'altra versione", scelte=SCELTE)
+
+    def test_a_driver_that_would_be_lost(self):
+        self.disco(nostri(xkc({**KEXT, "com.zxystd.itlwm": "2.3"}, lista(1, 9), more=ag.AMFI)), {"senza": 1})
+        self.rifiuta("com.zxystd.itlwm", scelte=SCELTE)
+
+    def test_the_choices_of_this_computer(self):
+        base, intel = xkc(KEXT, lista(1, 2)), xkc({**KEXT, ag.GRAFICA: "1"}, lista(1, 2))
+        plan = {"model": "skl", "platform": "59160000", "hdmi": "no", "memory": "19,9", "network": "anawifi", "audio": "ioaudiohda"}
+        self.assertEqual(ag.scelte_del_computer(base, plan), SCELTE, "senza driver Intel non si aggiungono")
+        self.assertEqual(ag.scelte_del_computer(intel, plan), {**SCELTE, "modello": "skl", "piattaforma": "59160000", "hdmi": "no",
+                                                              "memoria": "19,9", "rete": "anawifi", "audio": "ioaudiohda", "portatile": True})
+        for bad in ({}, {**plan, "clash": True}):
+            with self.assertRaisesRegex(ag.Rifiuto, "un altro computer"):
+                ag.scelte_del_computer(intel, bad)
+
+
 class Rifiuti(_Disco):
     def test_disks_from_before(self):
-        for more, listed, word in ((b"", False, "0.1.0"), (ag.AMFI, True, "d7a1104"), (ag.AMFI + ag.SANDBOX, True, "scheda")):
+        for more, listed, word in ((b"", False, "0.1.0"), (ag.AMFI + ag.SANDBOX, True, "scheda")):
             old = xkc(KEXT, lista(1, 9), more=more)
             self.disco(nostri(old if listed else old.replace(ag.SLOT, b"-" * 16)), {"senza": 1})
             self.rifiuta(word, "installare di nuovo")
@@ -585,7 +683,7 @@ class Rifiuti(_Disco):
     def test_other_versions(self):
         for change, word in (({"hackmate_live": "1.20"}, "più nuova"), ({"formato": 2}, "più nuova"),
                              ({"macos": {"versione": "27.4", "build": "26D10"}}, "26D10"),
-                             ({"anathema": {"commit": "f" * 40, "certo": True}}, "non Anathema"),
+                             ({"anathema": {"commit": "f" * 40, "certo": True}}, "non sa aggiornare"),
                              ({"anathema": {"commit": REV, "certo": False}}, "copia personale"), ({"efi": 3}, "rovinata")):
             with self.subTest(word):
                 self.disco(nostri(), {**scheda(nostri()), **change})
@@ -601,24 +699,11 @@ class Rifiuti(_Disco):
         self.disco({**nostri(), "EFI/BOOT/BOOTX64.EFI": b"MZ OpenCore"}, scheda(nostri()))
         self.rifiuta("caricatore")
 
-    def test_the_loader_stays_the_disks(self):
-        same = {**pronto(), "EFI/BOOT/BOOTX64.EFI": LOADER}
-        self.assertFalse(self.piano(files=same, caricatore=("08-serve.patch",)).caricatore)
-        p = self.piano()
-        self.assertTrue(p.caricatore)
-        self.assertFalse([n for n in p.nuovi if "EFI" in n])
-        self.rifiuta("08-serve.patch", "bisogno anche del caricatore", caricatore=("08-serve.patch",))
-
-    def test_a_loader_fix_nobody_looked_at_counts_as_needed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "patches" / ag.hana.ANATHEMA_REV[:7]
-            folder.mkdir(parents=True)
-            for name, path in (("03-altro.patch", "tools/x.sh"), ("08-nuova.patch", "crates/anathema-xboot/src/main.rs"),
-                               (ag.FACOLTATIVE[0], "crates/anathema-xboot/src/usbmap.rs")):
-                (folder / name).write_text(f"perché\n--- a/{path}\n+++ b/{path}\n", encoding="utf-8")
-            with mock.patch.object(ag.hana, "script_dir", lambda: Path(tmp)):
-                self.assertEqual(ag._caricatore(), ("08-nuova.patch",))
-        self.assertEqual(ag._caricatore(), (), "una correzione nuova al caricatore: i driver ne hanno bisogno? (FACOLTATIVE)")
+    def test_the_same_loader_needs_no_trial_of_its_own(self):
+        p = self.piano(files={**pronto(), "EFI/BOOT/BOOTX64.EFI": LOADER})
+        self.assertEqual((p.caricatore, p.posti), (b"", []))
+        self.apri(lambda fat: ag.applica(fat, p))
+        self.assertIsNone(self.apri(lambda fat: fat.find(ag.PROVA)))
 
     def test_a_list_that_is_not_whole(self):
         bad = bytearray(DISCO)
@@ -633,9 +718,9 @@ class Rifiuti(_Disco):
         card = scheda(nostri())
         card["volume"] = [{"percorso": "/usr/lib/HMLMetalAdattatore.dylib", "pezzo": "metal", "come": "messo", "sha256": "aa"}]
         self.disco(nostri(), card)
-        self.rifiuta("Metal")
-        self.rifiuta("Metal", metal=lambda path: "bb")
-        self.assertTrue(self.piano(metal=lambda path: "aa").nuovi)
+        for sha, second in (("", True), ("bb", True), ("aa", False)):
+            p = self.piano(metal=lambda path: sha)
+            self.assertEqual((p.volume, bool(json.loads(p.nuovi[ag.SCHEDA]).get("volume_vecchio"))), (second, second))
 
     def test_a_processor_test_is_waiting(self):
         self.disco({**nostri(), "anathema/xargs-try.txt": b"-v"}, scheda(nostri()))

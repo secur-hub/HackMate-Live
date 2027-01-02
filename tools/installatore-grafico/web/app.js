@@ -1104,6 +1104,7 @@
     const voci = [
       ["processori", "processore", t("st_processori"), t("st_processori_testo")],
       ["pause", "tempo", t("st_pause"), t("st_pause_testo")],
+      ["aggiorna", "aggiorna", t("st_aggiorna"), t("st_aggiorna_testo")],
       ["assistenza-mac", "assistenza", t("st_assist_mac"), t("st_assist_mac_testo")],
       ["terminale", "terminale", t("st_terminale"), t("st_terminale_testo")],
       ["macos-disco", "disco", t("st_macos"), t("st_macos_testo")],
@@ -1666,6 +1667,7 @@
     if (k === "terminale") return TERM.apri();
     if (k === "macos-disco") return TERM.apri().then(() => TERM.macos());
     if (k === "semplice") return apriSemplice();
+    if (k === "aggiorna") return aggiornaMac();
     if (k === "riavvia" || k === "spegni") return energia(k);
     if (k === "assistenza-mac") {
       const dest = await serve("dest", VIE.dest, true) || {};
@@ -1693,6 +1695,42 @@
       .catch((e) => ({ ok: false, errore: String(e.message || e) }));
     S.avviso = { livello: r.ok ? "verde" : "rosso", testo: errore(r) };
     disegna();
+  }
+  // «Aggiorna Anathema»: testi e scelte arrivano da hmlaggiorna.menu(), gli stessi della guida. Il lavoro va per conto suo
+  // (fino a 20 minuti): qui si chiede a che punto è, con una finestra che non si può chiudere
+  async function aggiornaMac() {
+    const titolo = t("st_aggiorna");
+    const lavora = async (corpo) => {
+      const r = await api("/api/aggiorna", corpo).catch((e) => ({ ok: false, errore: String(e.message || e) }));
+      if (!r.ok) return { ok: false, testo: errore(r), scelte: [] };
+      const velo = $("#velo");
+      S.dialogo = () => {}; velo.hidden = false;
+      const dice = (testo) => { velo.innerHTML = `<div class="dialogo" role="alertdialog" aria-modal="true" aria-live="polite"><h2>${h(titolo)}</h2>
+        <p><span class="ruota"></span> ${h(testo)}</p><p class="tenue piccolo">${h(corpo.azione === "guarda" ? "" : t("st_aggiorna_fermo"))}</p></div>`; };
+      let fine = null;
+      try {
+        for (let persi = 0; !fine && persi < 30;) {
+          const s = await api("/api/aggiorna").catch(() => null);
+          persi = s ? 0 : persi + 1;
+          if (s && !s.corso) { fine = s.fine; break; }
+          dice((s && s.testo) || t(corpo.azione === "guarda" ? "st_aggiorna_guardo" : "st_aggiorna_lavoro"));
+          await new Promise((f) => setTimeout(f, 1000));
+        }
+      } finally { S.dialogo = null; velo.hidden = true; velo.innerHTML = ""; }
+      return fine || { ok: false, testo: t("st_aggiorna_perso"), scelte: [] };
+    };
+    const r = await api("/api/aggiorna/dischi").catch((e) => ({ ok: false, errore: String(e.message || e) }));
+    if (!Array.isArray(r)) return ok(titolo, errore(r));
+    if (!r.length) return ok(titolo, t("st_nessun_macos"));
+    const dev = r.length === 1 ? r[0].dev : await dialogo({ titolo, testo: t("st_quale_disco"), no: t("annulla"),
+      scelte: r.map((d) => ({ k: d.dev, testo: `${d.model || d.dev} · ${misura(d.size)}`, sotto: [d.dev, d.installato && `HackMate-Live ${d.installato}`].filter(Boolean).join(" · ") })) });
+    if (!dev) return;
+    const m = await lavora({ dev, azione: "guarda" });
+    if (!m.scelte.length) return ok(titolo, m.testo);
+    const azione = await dialogo({ titolo, testo: m.testo, no: t("annulla"), scelte: m.scelte });
+    if (!azione) return;
+    const f = await lavora({ dev, azione, conferma: true });
+    return ok(titolo, f.testo);
   }
   // l'installatore semplice di F35a (solo macOS 27, poche pagine): stessa finestra, stesso servizio
   function apriSemplice() {
@@ -1855,7 +1893,7 @@
         const bs = [...document.querySelectorAll("#velo button, #velo input")];
         const i = bs.indexOf(document.activeElement);
         ev.preventDefault();
-        bs[(i + (ev.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+        if (bs.length) bs[(i + (ev.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
       }
       return;
     }

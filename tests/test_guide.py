@@ -3251,6 +3251,9 @@ class GuideFlow(unittest.TestCase):
         full = {"dev": "/dev/sdc1", "model": "SanDisk [Extreme]", "size": 64 * 10**9, "usb": True, "chi": {"disco": "x"},
                 "stato": "normale", "prima": "", "dopo": "", "installato": "1.13", **disk}
         for name, value in (("dischi", lambda: [full]), ("anteprima", lambda d: (calls.append("anteprima"), preview)[1]),
+                            ("volume_aggiorna", lambda d, say: (say("Copio…"), calls.append("volume"), (True, "fatto"))[2]),
+                            ("volume_indietro", lambda d, say: (calls.append("volume-indietro"), (True, "fatto"))[1]),
+                            ("volume_pulisci", lambda d, say: (calls.append("volume-pulisci"), (True, "fatto"))[1]),
                             ("aggiorna", lambda d, prova=True: (calls.append(("aggiorna", prova)), (True, "fatto"))[1]),
                             ("tieni", lambda d: (calls.append("tieni"), (True, "fatto"))[1]),
                             ("indietro", lambda d: (calls.append("indietro"), (True, "fatto"))[1])):
@@ -3303,6 +3306,16 @@ class GuideFlow(unittest.TestCase):
         calls, text, choices = self._update({**done, "stato": "confermata"}, "enter", preview=(False, "niente da aggiornare"))
         self.assertEqual((calls, choices), (["anteprima", "indietro"], ["indietro"]))
         self.assertEqual(self._update({"stato": "altra"})[2], ["ok"])
+
+    def test_the_second_step(self):
+        ready = {"stato": "confermata", "prima": "HackMate-Live 1.12", "volume": "serve", "installato": self.guide.hana.live_version()}
+        calls, text, choices = self._update(ready, "enter")
+        self.assertEqual((calls, choices), (["volume"], ["volume", "indietro"]))
+        self.assertIn("I tuoi file, i programmi e le impostazioni restano", text)
+        # fermata fra la EFI e il volume: indietro si passa prima dal volume
+        self.assertEqual(self._update({**ready, "messo": True})[2], ["volume", "volume-indietro"])
+        calls, text, choices = self._update({**ready, "volume": "fatto", "messo": True}, "down", "enter")
+        self.assertEqual((calls, choices), (["volume-indietro"], ["volume-pulisci", "volume-indietro"]))
 
     def _texts(self, screen) -> str:
         from textual.widgets import Button, Static
