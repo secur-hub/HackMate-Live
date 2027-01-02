@@ -24,9 +24,8 @@ env:
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52749995713"         # il motore della 1.14 pubblicata, senza le cache di F40e e senza Vulkan, per confronto
   D2D1_DA: "52528201098"          # il motore senza la 58, la 59 e la 60: la d2d1 vecchia, per confronto nel lavoro d2d1
-  # i soli file del motore che possono cambiare rispetto a PRIMA_DA: win32u.so (cache-caratteri e le due patch per Vulkan), crypt32 (cache-certificati),
-  # services.exe a 64 bit (servizi-dopo), la scheda di MoltenVK e MoltenVK 1.4.2
-  CAMBIANO: "lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-windows/crypt32.dll lib/wine/i386-windows/crypt32.dll lib/wine/x86_64-windows/services.exe lib/wine/x86_64-unix/vulkan/icd.d/MoltenVK_icd.json lib/libMoltenVK.dylib"
+  PRECEDENTE_DA: "53147498309"    # il motore con l'avvio veloce e Vulkan, prima della correzione delle serrature: da questo può cambiare solo win32u.so
+  CAMBIANO: "lib/wine/x86_64-unix/win32u.so"
   PROVE_DA: "52658185481"         # il giro da cui si prendono i programmi di prova per macOS 27
   UNITO_DA: "53147498309"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
@@ -63,7 +62,7 @@ jobs:
       - name: Che cosa cambia rispetto al motore di prima (dove cambia solo la data si tiene il file di prima)
         if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: |
-          bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito motore-prima
+          bash tools/wine-unito/scarica.sh "$PRECEDENTE_DA" wine-unito motore-prima
           python3 tools/wine-unito/confronta-motori.py motore-prima/motore uscita/motore --tieni $CAMBIANO | tee confronto-motori.txt; e=${PIPESTATUS[0]}
           (cd uscita && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); diff motore-prima/SHA256.txt uscita/SHA256.txt || true
           for x in monta.sh office.sh office.reg CARATTERI.txt LEGGIMI.txt PATCH.txt; do cmp -s motore-prima/$x uscita/$x && echo "$x uguale" || echo "$x diverso"; done

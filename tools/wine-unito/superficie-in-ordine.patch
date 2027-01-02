@@ -1,0 +1,88 @@
+Titolo:  superficie-in-ordine
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Per:     Wine 11.23 con serrature-finestre.patch, che va prima
+Che cosa fa:
+  La serratura delle finestre, che serrature-finestre.patch non tiene più mentre aggiorna la superficie, faceva altre due cose: due fili
+  che aggiornano la stessa superficie (una finestra e una sua figlia) non potevano lasciarle la regione più vecchia, e una superficie
+  già sostituita non finiva sullo schermo sopra quella nuova. Adesso ci pensa la serratura dell'elenco delle superfici, la stessa di
+  flush_window_surfaces: la regione si chiede e si mette tenendola, e solo se la superficie è ancora nell'elenco. Si prende sempre
+  prima di quella di winemac e di quella delle finestre, mai dopo. Per questo la superficie nuova si mette nell'elenco prima di aggiornarla.
+
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -753,6 +753,28 @@
+ }
+ 
+ /*******************************************************************
++ *           lock_registered_window_surface
++ *
++ * Lock the global list if the surface is still in it, to update a surface outside of the user lock.
++ * The user lock may be taken after this one, never before.
++ */
++BOOL lock_registered_window_surface( struct window_surface *surface )
++{
++    struct window_surface *entry;
++
++    pthread_mutex_lock( &surfaces_lock );
++    LIST_FOR_EACH_ENTRY( entry, &window_surfaces, struct window_surface, entry )
++        if (entry == surface) return TRUE;
++    pthread_mutex_unlock( &surfaces_lock );
++    return FALSE;
++}
++
++void unlock_window_surfaces(void)
++{
++    pthread_mutex_unlock( &surfaces_lock );
++}
++
++/*******************************************************************
+  *           flush_window_surfaces
+  *
+  * Flush pending output from all window surfaces.
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -59,6 +59,8 @@
+                                    struct window_surface **window_surface );
+ extern struct window_surface *get_driver_window_surface( struct window_surface *surface, struct ratio scale );
+ extern void erase_now( HWND hwnd, UINT rdw_flags );
++extern BOOL lock_registered_window_surface( struct window_surface *surface );
++extern void unlock_window_surfaces(void);
+ extern void flush_window_surfaces( BOOL idle );
+ extern void move_window_bits( HWND hwnd, const struct window_rects *rects, const RECT *valid_rects );
+ extern void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window_surface *old_surface,
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2140,6 +2140,14 @@
+     surface = get_window_current_surface( hwnd );
+     if (!surface) return;
+ 
++    /* The user lock used to keep these in order: two threads updating the same surface must not
++     * leave it with the older region, and a surface which has been replaced must not be flushed. */
++    if (!lock_registered_window_surface( surface ))
++    {
++        window_surface_release( surface );
++        return;
++    }
++
+     if (get_window_region( hwnd, FALSE, &shape, &visible )) goto done;
+     if (shape)
+     {
+@@ -2161,6 +2169,7 @@
+     }
+ 
+ done:
++    unlock_window_surfaces();
+     if (shape) NtGdiDeleteObjectApp( shape );
+     window_surface_release( surface );
+ }
+@@ -2465,8 +2474,8 @@
+     if (ret)
+     {
+         TRACE( "win %p surface %p -> %p\n", hwnd, old_surface, new_surface );
+-        update_surface_region( surface_win );
+         register_window_surface( old_surface, new_surface );
++        update_surface_region( surface_win );
+         if (old_surface)
+         {
+             if (valid_rects)

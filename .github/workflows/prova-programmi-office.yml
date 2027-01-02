@@ -20,11 +20,12 @@ concurrency:
 env:
   GH_TOKEN: "${{ github.token }}"
   APP_DA: "53149852924"           # commit 9cd0c68, motore 53147498309
+  SENZA_DA: "53149852924"         # la stessa, senza la correzione delle serrature
 
 jobs:
   office:
     if: "github.ref_name != 'prova/programmi-windows-2' || contains(github.event.head_commit.message, '[office]')"      # nel ramo nuovo solo a richiesta
-    strategy: { fail-fast: false, max-parallel: 2, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\",\"tempi\"]' || contains(github.event.head_commit.message, 'solo fermo') && '[\"fermo\",\"fermo2\"]' || contains(github.event.head_commit.message, 'solo chiusura') && '[\"chiusura\"]' || contains(github.event.head_commit.message, 'solo tempi') && '[\"tempi\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || contains(github.event.head_commit.message, 'con la rete') && '[\"rete\"]' || '[\"avvii\",\"documenti\",\"tempi\"]') }}" } }
+    strategy: { fail-fast: false, max-parallel: 2, matrix: { parte: "${{ fromJSON(contains(github.event.head_commit.message, 'programmi finti') && '[\"avvii\",\"documenti\",\"tempi\"]' || contains(github.event.head_commit.message, 'solo fermo') && '[\"fermo-1\",\"fermo-2\",\"fermo-3\",\"fermo-4\"]' || contains(github.event.head_commit.message, 'solo chiusura') && '[\"chiusura\"]' || contains(github.event.head_commit.message, 'solo tempi') && '[\"tempi\"]' || contains(github.event.head_commit.message, 'solo documenti') && '[\"documenti\"]' || contains(github.event.head_commit.message, 'con la rete') && '[\"rete\"]' || '[\"avvii\",\"documenti\",\"tempi\"]') }}" } }
     name: office ${{ matrix.parte }}
     runs-on: macos-15-intel
     timeout-minutes: 150
@@ -37,8 +38,11 @@ jobs:
           tar xzf "$RUNNER_TEMP/prove/prove.tgz" -C "$RUNNER_TEMP/prove"
           echo "LIBRERIA=$(find "$RUNNER_TEMP/prove" -name opengl-processore.dylib | head -1)" >> "$GITHUB_ENV"; shasum -a 256 app/*
       - name: L'app pubblicata, per il confronto dei tempi
-        if: matrix.parte != 'avvii' && matrix.parte != 'documenti' && matrix.parte != 'rete'
+        if: matrix.parte == 'tempi' || matrix.parte == 'chiusura'
         run: gh release download v1.14 -R "$GITHUB_REPOSITORY" -p 'Programmi-Windows-*.dmg' -D prima; echo "0e3d988896ac5decd85768117270b0786984bcbf25c6bd7ea372ec40c36b43fb  $(ls prima/*.dmg)" | shasum -a 256 -c -; echo "VECCHIA=$(ls "$PWD"/prima/*.dmg)" >> "$GITHUB_ENV"
+      - name: L'app con lo stesso motore ma senza la correzione delle serrature, per le aperture ripetute
+        if: startsWith(matrix.parte, 'fermo')
+        run: bash tools/wine-unito/scarica.sh "$SENZA_DA" programmi-windows prima; echo "b21e90e928dc28e173d6c6cb9971807dfcdbd84090e74ce6598dc26fb7d12052  $(ls prima/*.dmg)" | shasum -a 256 -c -; echo "VECCHIA=$(ls "$PWD"/prima/*.dmg)" >> "$GITHUB_ENV"
       - name: Office dal sito di Microsoft
         run: |
           if [ "$PROVA_GENERALE" = si ]; then cp -R nostri/office "$RUNNER_TEMP/office"
