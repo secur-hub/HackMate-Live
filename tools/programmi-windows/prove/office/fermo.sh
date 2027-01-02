@@ -1,5 +1,5 @@
 #!/bin/bash
-# Excel che ogni tanto restava su «Avvio in corso…»: due fili fermi sulle serrature delle finestre, vedi tools/wine-unito/serrature-finestre.patch.
+# Excel che ogni tanto restava su «Avvio in corso…»: due fili fermi sulle serrature delle finestre, vedi tools/wine-unito/mac-vista-client.patch.
 # Lo carica vero.sh, PARTE=fermo-1, fermo-2...: aperture a turno sullo stesso Mac, con Wine già acceso come quando lo tiene pronto l'app.
 #   vecchia   il motore dell'app VECCHIA (qui quella con lo stesso motore, senza la correzione)
 #   nuova     il motore nuovo
@@ -41,7 +41,7 @@ vero_fermo() {
   local v n=0 t0 i x visti=0; ditto "$APP" "$T/nuova.app"; hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$VECCHIA" && ditto "$T/dmg/Programmi Windows.app" "$T/vecchia.app" && hdiutil detach -quiet "$T/dmg" || { no "app di prima"; return; }
   installa_vero || return; chiudi_app; apri_vero Word prima; pagine Word 100 || return; chiudi_vero Word prima; apri_vero Excel prima; pagine Excel 30 || return; chiudi_vero Excel prima; spegni; WINEPREFIX="$B/Programmi" "$APP/Contents/Resources/motore/bin/wineserver" -w
   sessione "due ambienti uguali"; for v in nuova vecchia; do cp -cR "$B/Programmi" "$T/pfx-$v"; con $v wine wineboot -u > /dev/null 2>&1; spegni_con $v; cp -cR "$T/pfx-$v" "$T/pulita-$v"; done
-  shasum -a 256 "$T"/{vecchia,nuova}.app/Contents/Resources/motore/lib/wine/x86_64-unix/win32u.so | cut -c1-20
+  shasum -a 256 "$T"/{vecchia,nuova}.app/Contents/Resources/motore/lib/wine/x86_64-unix/winemac.so | cut -c1-20
   [ "$PARTE" != fermo-1 ] || { resta_acceso nuova; resta_acceso vecchia; }
   sessione "aperture a turno"; : > "$T/conta.txt"; t0=$(date +%s)
   while [ $(($(date +%s) - t0)) -lt "${SECONDI_FERMO:-4800}" ]; do n=$((n + 1)); for v in $([ $((n % 2)) = 1 ] && echo vecchia nuova || echo nuova vecchia); do

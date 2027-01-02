@@ -1,0 +1,172 @@
+Titolo:  mac-vista-client
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Un programma che apre o muove finestre da più fili ogni tanto si fermava per sempre (Excel su «Avvio in corso...»). macdrv_surface_flush,
+  che gira con la superficie presa e a volte anche con la serratura delle finestre di win32u, chiedeva win_data_mutex solo per sapere quale
+  vista di Direct3D nascondere; ma chi tiene win_data_mutex chiama win32u e aspetta la serratura delle finestre. Il giro si chiude con due
+  fili (apply_window_pos e macdrv_WindowPosChanged) o con tre (flush_window_surfaces, macdrv_WindowPosChanged e NtUserDrawIconEx).
+  Adesso la vista mostrata in ogni finestra ha una serratura sua, con cui non se ne prende nessun'altra: svuotare una superficie non
+  aspetta più nessuno. Le viste si mostrano e si nascondono negli stessi momenti di prima.
+  Lo stesso difetto è descritto in https://gitlab.winehq.org/wine/wine/-/merge_requests/12323 (Zhiyi Zhang, CodeWeavers), al 2 gennaio 2027
+  non ancora accolta: cambia win32u e toglie solo il giro con due fili (provata nel motore 53234573287, giro 53236296518).
+  La prova che lo fa succedere è tools/serrature.
+
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -233,7 +233,6 @@
+ {
+     HWND                hwnd;                   /* hwnd that this private data belongs to */
+     WineWindow         *cocoa_window;
+-    WineContentView    *client_view;
+     struct window_rects rects;                  /* window rects in monitor DPI, relative to parent client area */
+     HANDLE              drag_event;             /* event to signal that Cocoa-driven window dragging has ended */
+     unsigned int        on_screen : 1;          /* is window ordered in? (minimized or not) */
+@@ -257,6 +256,7 @@
+ 
+ extern struct macdrv_win_data *get_win_data(HWND hwnd);
+ extern void release_win_data(struct macdrv_win_data *data);
++extern void macdrv_show_client_view(HWND hwnd, WineContentView *view);
+ extern void init_win_context(void);
+ extern WineWindow *macdrv_get_cocoa_window(HWND hwnd, bool require_on_screen);
+ extern RGNDATA *get_region_data(HRGN hrgn, HDC hdc_lptodp);
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -125,7 +125,6 @@
+     struct macdrv_window_surface *surface = get_mac_surface(window_surface);
+     IOSurfaceRef io_surface = macdrv_window_lock_io_surface(surface->window, surface->front_buffer, surface->back_buffer);
+     bool use_alpha = !!window_surface->alpha_mask;
+-    struct macdrv_win_data *data;
+     vImage_Buffer src = {
+         .data = (void *)color_bits,
+         .height = IOSurfaceGetHeight(io_surface),
+@@ -175,15 +174,7 @@
+     /* The window may have been previously drawn with client_surface, for example, when the window
+      * had been a target for a D3D swapchain. Hide the client_view so that it doesn't occlude the
+      * content in the window_surface */
+-    if ((data = get_win_data(window_surface->hwnd)))
+-    {
+-        if (data->client_view)
+-        {
+-            macdrv_set_view_hidden(data->client_view, TRUE);
+-            data->client_view = NULL;
+-        }
+-        release_win_data(data);
+-    }
++    macdrv_show_client_view(window_surface->hwnd, NULL);
+ 
+     return TRUE;
+ }
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -208,6 +208,69 @@
+ }
+ 
+ 
++/* The client view shown in each window. This has its own lock because window surfaces are flushed with
++ * their lock held, and sometimes with the user lock too. win_data_mutex can't be taken there: it's held
++ * while calling win32u functions, which take the user lock. Don't take any other lock with this one. */
++static pthread_mutex_t client_views_mutex = PTHREAD_MUTEX_INITIALIZER;
++static CFMutableDictionaryRef client_views;
++
++
++/***********************************************************************
++ *              macdrv_show_client_view
++ *
++ * Show a client view in its window, or none if NULL, and hide the one which was shown before.
++ */
++void macdrv_show_client_view(HWND hwnd, WineContentView *view)
++{
++    WineContentView *old;
++
++    pthread_mutex_lock(&client_views_mutex);
++    old = client_views ? (WineContentView *)CFDictionaryGetValue(client_views, hwnd) : NULL;
++    if (old != view)
++    {
++        if (old) macdrv_set_view_hidden(old, TRUE);
++        if (view)
++        {
++            macdrv_set_view_hidden(view, FALSE);
++            if (!client_views) client_views = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
++            CFDictionarySetValue(client_views, hwnd, view);
++        }
++        else CFDictionaryRemoveValue(client_views, hwnd);
++    }
++    pthread_mutex_unlock(&client_views_mutex);
++}
++
++
++/***********************************************************************
++ *              get_client_view
++ *
++ * The view can't be disposed of while the window data is locked.
++ */
++static WineContentView *get_client_view(HWND hwnd)
++{
++    WineContentView *view;
++
++    pthread_mutex_lock(&client_views_mutex);
++    view = client_views ? (WineContentView *)CFDictionaryGetValue(client_views, hwnd) : NULL;
++    pthread_mutex_unlock(&client_views_mutex);
++    return view;
++}
++
++
++/***********************************************************************
++ *              forget_client_view
++ *
++ * Forget a client view which is about to be disposed of, or any if NULL, without hiding it.
++ */
++static void forget_client_view(HWND hwnd, WineContentView *view)
++{
++    pthread_mutex_lock(&client_views_mutex);
++    if (client_views && (!view || CFDictionaryGetValue(client_views, hwnd) == view))
++        CFDictionaryRemoveValue(client_views, hwnd);
++    pthread_mutex_unlock(&client_views_mutex);
++}
++
++
+ /***********************************************************************
+  *              macdrv_get_cocoa_window
+  *
+@@ -1101,8 +1164,7 @@
+ 
+         if ((data = get_win_data(client->hwnd)))
+         {
+-            if (data->client_view == surface->cocoa_view)
+-                data->client_view = NULL;
++            forget_client_view(client->hwnd, surface->cocoa_view);
+             release_win_data(data);
+         }
+ 
+@@ -1120,7 +1182,7 @@
+ 
+     if (!(data = get_win_data(toplevel))) return;
+     macdrv_set_view_frame(surface->cocoa_view, cgrect_from_rect(client->monitor_rect));
+-    macdrv_set_view_superview(surface->cocoa_view, toplevel == hwnd ? NULL : data->client_view, data->cocoa_window, NULL, NULL);
++    macdrv_set_view_superview(surface->cocoa_view, toplevel == hwnd ? NULL : get_client_view(toplevel), data->cocoa_window, NULL, NULL);
+     release_win_data(data);
+ }
+ 
+@@ -1132,12 +1194,7 @@
+     TRACE("%s\n", debugstr_client_surface(client));
+ 
+     if (!(data = get_win_data(surface->client.hwnd))) return;
+-    if (data->client_view != surface->cocoa_view)
+-    {
+-        if (data->client_view) macdrv_set_view_hidden(data->client_view, TRUE);
+-        macdrv_set_view_hidden(surface->cocoa_view, FALSE);
+-        data->client_view = surface->cocoa_view;
+-    }
++    macdrv_show_client_view(surface->client.hwnd, surface->cocoa_view);
+     release_win_data(data);
+ }
+ 
+@@ -1283,6 +1340,7 @@
+     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
+ 
+     destroy_cocoa_window(data);
++    forget_client_view(hwnd, NULL);
+ 
+     CFDictionaryRemoveValue(win_datas, hwnd);
+     release_win_data(data);

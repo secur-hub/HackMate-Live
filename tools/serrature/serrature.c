@@ -3,10 +3,12 @@
  * misura  ogni filo ha la sua finestra: la disegna, la sposta, la ridimensiona, le cambia forma, la nasconde e la mostra
  * figlie  una finestra che cambia forma e misura, e le sue figlie mosse da altri fili
  * strati  finestre trasparenti (SetLayeredWindowAttributes e UpdateLayeredWindow) insieme a finestre normali
+ * opengl  due fili disegnano con OpenGL e ogni tanto con GDI sopra, gli altri muovono finestre normali
  * nasce   finestre create e distrutte di continuo, come fa Excel all'avvio
  * forma   non cerca il blocco: due fili cambiano forma e figlie, poi si guarda da fuori che la forma rimasta sia l'ultima
  * Se un filo resta fermo 20 secondi scrive BLOCCATO, aspetta 15 secondi (si possono guardare le pile) ed esce con 3. */
 #include <windows.h>
+#include <GL/gl.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -77,6 +79,26 @@ static DWORD WINAPI normale(void *x)
         messaggi(); InterlockedIncrement(&giri[n]);
     }
     DestroyWindow(w); return 0;
+}
+
+static DWORD WINAPI opengl(void *x)
+{
+    PIXELFORMATDESCRIPTOR p = {sizeof(p), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 24};
+    int n = (int)(INT_PTR)x; unsigned s = 3 + n * 71; HWND w, f; HDC d; HGLRC c;
+    if (n % 2) return normale(x);
+    w = crea(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 60 + n * 90, 60 + n * 60, 320, 240, 0, 0);
+    f = n % 4 ? crea(0, WS_CHILD | WS_VISIBLE, 10, 10, 200, 150, w, 0) : w; d = GetDC(f);      /* uno in una finestra figlia, come i giochi con il bordo */
+    if (!SetPixelFormat(d, ChoosePixelFormat(d, &p), &p) || !(c = wglCreateContext(d)) || !wglMakeCurrent(d, c)) { printf("senza OpenGL, errore %lu\n", GetLastError()); fflush(stdout); return 1; }
+    while (!fine)
+    {
+        int g = giri[n];
+        glClearColor((caso(&s) & 255) / 255.f, 0.3f, 0.5f, 1); glClear(GL_COLOR_BUFFER_BIT); SwapBuffers(d);
+        if (g % 3 == 1) SetWindowPos(w, 0, 40 + caso(&s) % 600, 40 + caso(&s) % 400, 150 + caso(&s) % 400, 120 + caso(&s) % 300, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (g % 5 == 2) disegna(w, RGB(200, 200, 40));      /* GDI sopra: winemac nasconde la vista di OpenGL, e al prossimo SwapBuffers la rimostra */
+        if (f != w && g % 7 == 3) SetWindowPos(f, 0, caso(&s) % 60, caso(&s) % 60, 60 + caso(&s) % 200, 60 + caso(&s) % 150, SWP_NOZORDER | SWP_NOACTIVATE);
+        messaggi(); InterlockedIncrement(&giri[n]);
+    }
+    wglMakeCurrent(0, 0); wglDeleteContext(c); ReleaseDC(f, d); DestroyWindow(w); return 0;
 }
 
 static DWORD WINAPI figlia(void *x)
@@ -157,6 +179,7 @@ int main(int argc, char **argv)
     for (i = 0; i < fili; i++)
     {
         LPTHREAD_START_ROUTINE f = normale; void *a = (void *)(INT_PTR)i;
+        if (!strcmp(modo, "opengl")) f = opengl;
         if (!strcmp(modo, "figlie")) f = i ? figlia : madre_fa;
         if (!strcmp(modo, "forma")) { f = i ? forma_disturbo : forma_finale; a = (void *)(INT_PTR)secondi; }
         h[i] = CreateThread(0, 0, f, a, 0, 0);

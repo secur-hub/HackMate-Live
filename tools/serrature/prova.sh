@@ -14,7 +14,7 @@ una() { # nome motore bit modo secondi
     while kill -0 $p 2>/dev/null; do sleep 1; i=$((i + 1)); if grep -q BLOCCATO "$f" && [ ! -e "$R/pile-$1-$4-$3" ]; then : > "$R/pile-$1-$4-$3"; pile "$1-$4-$3"; fi; done; wait $p 2>/dev/null
     r=$(tr -d '\r' < "$f" | grep -E 'BLOCCATO|FINITO' | head -1); [ -n "$r" ] || r="CADUTO $4 ($(tail -1 "$f.log" | cut -c1-100))"
     echo "$1: $r"; echo "$1 $4 $3 $r" >> "$R/tutti.txt"; WINEPREFIX="$PWD/pfx-$1" "$2/bin/wineserver" -k 2>/dev/null; WINEPREFIX="$PWD/pfx-$1" "$2/bin/wineserver" -w; }
-for x in "$@"; do [ -d "pfx-${x%%=*}" ] || cp -cR "${x#*=}/template" "pfx-${x%%=*}"; done
+for x in "$@"; do [ -d "pfx-${x%%=*}" ] || cp -cR "${x#*=}/template" "pfx-${x%%=*}"; WINEPREFIX="$PWD/pfx-${x%%=*}" "${x#*=}/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f > /dev/null 2>&1; done     # qui OpenGL lo fa il processore
 for n in $(seq "$G"); do for m in $modi; do for b in 64 32; do for x in "$@"; do una "${x%%=*}" "${x#*=}" $b "$m" "$T"; done; done; done; done
 [ -z "${FORME:-}" ] || for x in "$@"; do for b in 64 32; do
     N=${x%%=*}; rm -f visto-*; f="$R/$N-forma-$b.txt"; WINEPREFIX="$PWD/pfx-$N" entro 900 "${x#*=}/bin/wine" "$P/serrature$b.exe" forma "$FORME" > "$f" 2>/dev/null < /dev/null & p=$!; k=1; ok=0; no=0

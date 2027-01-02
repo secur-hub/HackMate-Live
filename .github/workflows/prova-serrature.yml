@@ -33,21 +33,21 @@ jobs:
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           (cd arrack && make > make.log 2>&1 && bin/build-engine); mkdir programmi; M=arrack/engine/mingw/bin
-          for a in x86_64:64 i686:32; do $M/${a%:*}-w64-mingw32-clang -O1 -Wall -o programmi/serrature${a#*:}.exe tools/serrature/serrature.c -luser32 -lgdi32; done
+          for a in x86_64:64 i686:32; do $M/${a%:*}-w64-mingw32-clang -O1 -Wall -o programmi/serrature${a#*:}.exe tools/serrature/serrature.c -luser32 -lgdi32 -lopengl32; done
           for x in prima:$PRIMA_DA adesso:$ADESSO_DA nuovo:$NUOVO_DA; do [ -n "${x#*:}" ] || continue
             bash tools/wine-unito/scarica.sh "${x#*:}" wine-unito "pezzi-${x%:*}"; cp -cR arrack/engine/run "motore-${x%:*}"; bash "pezzi-${x%:*}/monta.sh" "motore-${x%:*}"; done; ls
       - name: Il motore di adesso si deve fermare
         if: "!contains(github.event.head_commit.message, 'motore nuovo')"
         run: |
-          FORME=10 bash tools/serrature/prova.sh registri 2 60 "misura figlie strati nasce" prima="$PWD/motore-prima" adesso="$PWD/motore-adesso" 2>&1 | tee esito.txt
+          FORME=10 bash tools/serrature/prova.sh registri 2 60 "misura figlie strati nasce opengl" prima="$PWD/motore-prima" adesso="$PWD/motore-adesso" 2>&1 | tee esito.txt
           { echo '```'; grep CONTA esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -E '^CONTA adesso .*bloccate [1-9]' esito.txt
       - name: Il motore nuovo non si deve fermare mai
         if: contains(github.event.head_commit.message, 'motore nuovo')
         run: |
-          bash tools/serrature/prova.sh registri-adesso 1 60 "misura figlie strati nasce" adesso="$PWD/motore-adesso" 2>&1 | tee esito.txt
-          FORME=60 bash tools/serrature/prova.sh registri 4 90 "misura figlie strati nasce" nuovo="$PWD/motore-nuovo" 2>&1 | tee -a esito.txt
+          bash tools/serrature/prova.sh registri-adesso 1 60 "misura figlie strati nasce opengl" adesso="$PWD/motore-adesso" 2>&1 | tee esito.txt
+          FORME=60 bash tools/serrature/prova.sh registri 4 90 "misura figlie strati nasce opengl" nuovo="$PWD/motore-nuovo" 2>&1 | tee -a esito.txt
           { echo '```'; grep CONTA esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          [ "$(grep -cE '^CONTA adesso .*bloccate [1-9]' esito.txt)" = 8 ] && [ "$(grep -cE '^CONTA nuovo .*prove 4, bloccate 0, cadute 0' esito.txt)" = 8 ] && [ "$(grep -c '^CONTA nuovo forma .*giuste 60, sbagliate 0' esito.txt)" = 2 ]
+          [ "$(grep -cE '^CONTA adesso .*bloccate [1-9]' esito.txt)" = 10 ] && [ "$(grep -cE '^CONTA nuovo .*prove 4, bloccate 0, cadute 0' esito.txt)" = 10 ] && [ "$(grep -c '^CONTA nuovo forma .*giuste 60, sbagliate 0' esito.txt)" = 2 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-serrature, path: registri, retention-days: 14, if-no-files-found: ignore }
