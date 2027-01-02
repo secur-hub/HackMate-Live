@@ -38,7 +38,7 @@ chiavetta)
 	sudo umount /mnt/m27; sudo losetup -d "$L"; sudo rm -rf /work/img; ls /work/m27/corredo; df -h /work | tail -1 ;;
 intel)
 	sudo docker run --rm -v /work:/work -v "$3:/hml:ro" -e ANATHEMA_REV="$2" -e HML_MODELLO=cfl -e HML_IGPU= -e HML_HDMI=no -e HML_MEMORIA= -e HML_RETE=0 \
-		-e HML_AUDIO= -e HML_METAL=1 alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' > /work/intel.txt 2>&1 || { tail -40 /work/intel.txt; exit 1; }
+		-e HML_AUDIO= -e HML_METAL=1 alpine:3.25 sh -c 'apk add -q --no-cache bash zstd mtools python3 >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' > /work/intel.txt 2>&1 || { tail -40 /work/intel.txt; exit 1; }
 	tail -3 /work/intel.txt; cat /work/m27/intel.txt ;;
 chiudi) sudo tar -C "$3" -c . | zstd -q -3 -T0 | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:HML_CHIAVE -out "$2" ;;
 riapri) mkdir -p "$3"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:HML_CHIAVE -in "$2" | zstd -dq | tar -x -C "$3" ;;

@@ -27,6 +27,10 @@ from hmlfat import Fat  # noqa: E402
 
 DISCO, STICK, PARTE = sys.argv[1:4]
 NUOVI = ag.file_del_caricatore(Path(STICK))
+# come in ogni chiavetta vera (costruisci-in-alpine.sh): la correzione dell'attesa della grafica è già nei file di avvio
+_attesa = ag._di_anathema("attesa_grafica")
+if _attesa.stato(NUOVI[ag.XKC]) == "originale":
+    NUOVI[ag.XKC] = _attesa.corretta(NUOVI[ag.XKC])
 LAVORO, COPIE, REGISTRI = Path("/work"), Path("/work/copie"), Path("/work/registri")
 ADATTATORE = "/usr/lib/HMLMetalAdattatore.dylib"
 LETTERA, INIZIO = b"questa lettera e' dell'utente\n" * 300, "HMLBN inizio"
