@@ -4,6 +4,7 @@
 #   elenco   che cosa cambia nel volume di macOS fra la copia vecchia e quella nuova: solo percorsi e misure
 #   misto    disco 1.12 vero (gli script di allora) con i soli file di avvio nuovi: macOS arriva alla Scrivania? e quali programmi cadono?
 #   misto-vecchio   lo stesso disco com'era, per confronto
+#   attrezzo        anathema-media con «mv» ed «exchange» (tools/attrezzo-volume): le sue prove, e il programma per le altre parti
 # Non scarica niente da Apple. Nei registri solo testo e numeri; gli artefatti con dentro file di macOS sono cifrati.
 name: prova-aggiorna
 
@@ -26,7 +27,34 @@ env:
   HML: rootfs-overlay/usr/local/lib/hackmate-live/anathema
 
 jobs:
+  attrezzo:
+    if: ${{ contains(inputs.parti, 'attrezzo') }}
+    strategy: { fail-fast: false, matrix: { cosa: [prove, programma] } }
+    name: attrezzo ${{ matrix.cosa }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git init -q /tmp/anathema; cd /tmp/anathema; git fetch -q --depth 1 https://github.com/summythq/anathema "$NUOVA"; git checkout -q FETCH_HEAD
+          git apply "$GITHUB_WORKSPACE/tools/attrezzo-volume/apfs-edit-scambio.patch" "$GITHUB_WORKSPACE/tools/ricerca-igpu/anathema-media-x86.patch"
+      - name: Le prove, con apfsck
+        if: matrix.cosa == 'prove'
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq apfsprogs >/dev/null; apfsck -v || true; cd /tmp/anathema
+          CI=false APFS_EDIT_ROUNDS=60 cargo test --release --locked -p anathema-media --test apfs_edit
+      - name: Il programma, per Alpine
+        if: matrix.cosa == 'programma'
+        run: |
+          docker run --rm -v /tmp/anathema:/a alpine:3.25 sh -c 'apk add -q --no-cache rustup build-base cmake perl linux-headers git bash clang zstd-dev xz-dev bzip2-dev zlib-dev openssl-dev >/dev/null
+            rustup-init -y --profile minimal --default-toolchain none >/dev/null 2>&1; . $HOME/.cargo/env; cd /a && git config --global --add safe.directory /a && (rustup toolchain install || true) && cargo build -q --release --locked -p anathema-media && target/release/anathema-media apfs-edit --help | tail -12'
+          mkdir /tmp/esce; sudo cp /tmp/anathema/target/release/anathema-media /tmp/esce/
+      - uses: actions/upload-artifact@v4
+        if: matrix.cosa == 'programma'
+        with: { name: attrezzo-volume, path: /tmp/esce/anathema-media, retention-days: 60 }
+
   pezzi:
+    if: ${{ contains(inputs.parti, 'elenco') || contains(inputs.parti, 'misto') }}
     strategy: { fail-fast: false, matrix: { quale: [vecchia, nuova] } }
     runs-on: ubuntu-24.04
     timeout-minutes: 120

@@ -1,0 +1,320 @@
+diff --git a/crates/anathema-media/src/apfs_edit/cli.rs b/crates/anathema-media/src/apfs_edit/cli.rs
+index 125bbf11..8273647a 100644
+--- a/crates/anathema-media/src/apfs_edit/cli.rs
++++ b/crates/anathema-media/src/apfs_edit/cli.rs
+@@ -16,12 +16,17 @@ pub const USAGE: &str = "usage: apfs-edit IMAGE[@BYTES|@pN] [--volume NAME|ROLE]
+     chown UID:GID PATH
+     xattr set PATH NAME (--value TEXT | --hex HEX | --from FILE)
+     xattr rm PATH NAME
++    mv PATH NEWPATH                                          NEWPATH must not exist
++    exchange PATH PATH                                       both keep contents, owner, mode and xattrs, and swap places
++  --batch FILE: more arguments, separated by tabs and newlines
+   The container must have been cleanly unmounted; the volume must be unencrypted, unsealed and without snapshots.";
+ 
+ enum Op {
+     Put(String, Vec<u8>, Attrs),
+     Mkdir(String, Attrs),
+     Rm(String),
++    Mv(String, String),
++    Exchange(String, String),
+     Chmod(String, u16),
+     Chown(String, u32, u32),
+     XSet(String, String, Vec<u8>),
+@@ -59,7 +64,18 @@ fn hex(s: &str) -> Result<Vec<u8>> {
+ }
+ 
+ pub fn run(args: &[String]) -> Result<()> {
+-    let mut it = args.to_vec().into_iter().peekable();
++    let mut all = vec![];
++    let mut given = args.iter();
++    while let Some(a) = given.next() {
++        if a == "--batch" {
++            let f = given.next().context("--batch needs a file")?;
++            let t = std::fs::read_to_string(f).with_context(|| format!("reading {f}"))?;
++            all.extend(t.split(['\t', '\n']).filter(|s| !s.is_empty()).map(str::to_string));
++        } else {
++            all.push(a.clone());
++        }
++    }
++    let mut it = all.into_iter().peekable();
+     let mut image = None;
+     let mut volume = None;
+     let mut dry = false;
+@@ -110,6 +126,8 @@ pub fn run(args: &[String]) -> Result<()> {
+                 ops.push(Op::Mkdir(p, at));
+             }
+             "rm" => ops.push(Op::Rm(need(&mut it, "rm PATH")?)),
++            "mv" => ops.push(Op::Mv(need(&mut it, "mv PATH")?, need(&mut it, "mv NEWPATH")?)),
++            "exchange" => ops.push(Op::Exchange(need(&mut it, "exchange PATH")?, need(&mut it, "exchange PATH")?)),
+             "chmod" => {
+                 let m = octal(&need(&mut it, "chmod MODE")?)?;
+                 ops.push(Op::Chmod(need(&mut it, "chmod PATH")?, m));
+@@ -174,6 +192,8 @@ pub fn run(args: &[String]) -> Result<()> {
+             Op::Put(p, d, a) => ed.put_file(&p, &d, a)?,
+             Op::Mkdir(p, a) => ed.mkdir(&p, a)?,
+             Op::Rm(p) => ed.rm(&p)?,
++            Op::Mv(a, b) => ed.rename(&a, &b)?,
++            Op::Exchange(a, b) => ed.exchange(&a, &b)?,
+             Op::Chmod(p, m) => ed.chmod(&p, m)?,
+             Op::Chown(p, u, g) => ed.chown(&p, u, g)?,
+             Op::XSet(p, n, d) => ed.xattr_set(&p, &n, &d)?,
+diff --git a/crates/anathema-media/src/apfs_edit/fs.rs b/crates/anathema-media/src/apfs_edit/fs.rs
+index 0a03e43b..86391fe1 100644
+--- a/crates/anathema-media/src/apfs_edit/fs.rs
++++ b/crates/anathema-media/src/apfs_edit/fs.rs
+@@ -682,6 +682,86 @@ impl Editor {
+         Ok(())
+     }
+ 
++    /// Whether directory `top` is `id` or one of the directories above it.
++    fn is_above(&mut self, top: u64, mut id: u64) -> Result<bool> {
++        for _ in 0..1024 {
++            if id == top {
++                return Ok(true);
++            }
++            if id <= ROOT_DIR {
++                return Ok(false);
++            }
++            id = self.inode(id)?.parent();
++        }
++        bail!("inode {id}: directory nesting too deep")
++    }
++
++    /// What `exchange` and `rename` ask of an entry: an ordinary inode without hard links, whose name is in one place only.
++    fn movable(&mut self, path: &str) -> Result<(u64, Entry, Inode, Vec<u8>)> {
++        let (parent, e, ino) = self.existing(path)?;
++        self.check_parent(parent, path)?;
++        ensure!(ino.parent() == parent, "{path}: inode {} names another parent directory", e.id);
++        ensure!(ino.is_dir() || ino.nlink() == 1, "{path}: has {} hard links (not supported)", ino.nlink());
++        ensure!(ino.flags() & INODE_MAINTAIN_DIR_STATS == 0, "{path}: keeps directory statistics (not supported)");
++        let rec = self.get(&e.key)?.with_context(|| format!("{path}: directory record vanished"))?;
++        ensure!(rec.len() == 18, "{path}: its directory record has extended fields (hard link, not supported)");
++        self.note_touch(&ino, false)?;
++        Ok((parent, e, ino, rec))
++    }
++
++    fn give_name(&mut self, mut ino: Inode, parent: u64, name: &str) -> Result<()> {
++        w64(&mut ino.base, 0, parent);
++        let mut nm = name.as_bytes().to_vec();
++        nm.push(0);
++        ino.set_xfield(XF_NAME, XF_DO_NOT_COPY, nm);
++        ino.touch(self.now, false);
++        self.save_inode(&ino)
++    }
++
++    fn touch_dir(&mut self, id: u64, children: i32) -> Result<()> {
++        let mut d = self.inode(id)?;
++        d.set_nlink(d.nlink() + children);
++        d.touch(self.now, true);
++        self.save_inode(&d)
++    }
++
++    /// Exchange two existing files, symlinks or directories: each gets the other's place and name. Contents, owners, modes
++    /// and xattrs stay with their inode.
++    pub fn exchange(&mut self, a: &str, b: &str) -> Result<()> {
++        let (pa, ea, ia, ra) = self.movable(a)?;
++        let (pb, eb, ib, rb) = self.movable(b)?;
++        ensure!(ea.id != eb.id, "{a} and {b} are the same file");
++        ensure!(!self.is_above(ea.id, pb)? && !self.is_above(eb.id, pa)?, "{a} and {b}: one is inside the other");
++        let (na, nb) = (ea.name.clone(), eb.name.clone());
++        self.put(&ea.key, rb)?;
++        self.put(&eb.key, ra)?;
++        self.give_name(ia, pb, &nb)?;
++        self.give_name(ib, pa, &na)?;
++        self.touch_dir(pa, 0)?;
++        if pa != pb {
++            self.touch_dir(pb, 0)?;
++        }
++        self.log.push(format!("exchange {a} {b}: inodes {} and {}", ea.id, eb.id));
++        Ok(())
++    }
++
++    /// Move an entry to a name that does not exist yet, on the same volume.
++    pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
++        let (pa, e, ino, rec) = self.movable(from)?;
++        let (pb, name, there) = self.resolve(to)?;
++        ensure!(there.is_none(), "{to}: already exists");
++        self.check_parent(pb, to)?;
++        ensure!(!self.is_above(e.id, pb)?, "{to} is inside {from}");
++        let k = self.drec_key(pb, &name)?;
++        self.del(&e.key)?;
++        self.put(&k, rec)?;
++        self.give_name(ino, pb, &name)?;
++        self.touch_dir(pa, -1)?;
++        self.touch_dir(pb, 1)?;
++        self.log.push(format!("mv {from} {to}: inode {}", e.id));
++        Ok(())
++    }
++
+     pub fn chmod(&mut self, path: &str, mode: u16) -> Result<()> {
+         let (_, e, mut ino) = self.existing(path)?;
+         let old = ino.mode();
+diff --git a/crates/anathema-media/tests/apfs_edit.rs b/crates/anathema-media/tests/apfs_edit.rs
+index fcd14d40..274d9e87 100644
+--- a/crates/anathema-media/tests/apfs_edit.rs
++++ b/crates/anathema-media/tests/apfs_edit.rs
+@@ -199,7 +199,7 @@ fn random_op(ed: &mut Editor, m: &mut Model, r: &mut Rng, serial: &mut u32) -> b
+     let dirs: Vec<String> = std::iter::once(String::new()).chain(m.iter().filter(|(_, n)| matches!(n, Node::Dir { .. })).map(|(p, _)| p.clone())).collect();
+     let files: Vec<String> = m.iter().filter(|(_, n)| matches!(n, Node::File { .. })).map(|(p, _)| p.clone()).collect();
+     let names = ["new", "Ärger", "日本", "straße", "x.plist", "e\u{301}"];
+-    match r.below(9) {
++    match r.below(11) {
+         0 | 1 => {
+             // create a file
+             let d = &dirs[r.below(dirs.len() as u64) as usize];
+@@ -279,11 +279,53 @@ fn random_op(ed: &mut Editor, m: &mut Model, r: &mut Rng, serial: &mut u32) -> b
+                 xs.insert(name.into(), v);
+             }
+         }
++        9 if m.len() > 1 => {
++            let keys: Vec<String> = m.keys().cloned().collect();
++            let a = keys[r.below(keys.len() as u64) as usize].clone();
++            let b = keys[r.below(keys.len() as u64) as usize].clone();
++            if inside(&a, &b) || inside(&b, &a) {
++                assert!(ed.exchange(&a, &b).is_err());
++                return false;
++            }
++            ed.exchange(&a, &b).unwrap();
++            model_exchange(m, &a, &b);
++        }
++        10 if m.len() > 0 => {
++            let keys: Vec<String> = m.keys().cloned().collect();
++            let a = keys[r.below(keys.len() as u64) as usize].clone();
++            let d = dirs[r.below(dirs.len() as u64) as usize].clone();
++            *serial += 1;
++            let b = format!("{d}/{}-{serial}", names[r.below(names.len() as u64) as usize]);
++            if inside(&b, &a) {
++                assert!(ed.rename(&a, &b).is_err());
++                return false;
++            }
++            ed.rename(&a, &b).unwrap();
++            model_move(m, &a, &b);
++        }
+         _ => return false,
+     }
+     true
+ }
+ 
++/// `p` is `top` or below it.
++fn inside(p: &str, top: &str) -> bool {
++    p == top || p.starts_with(&format!("{top}/"))
++}
++
++fn model_move(m: &mut Model, a: &str, b: &str) {
++    for p in m.keys().filter(|p| inside(p, a)).cloned().collect::<Vec<_>>() {
++        let n = m.remove(&p).unwrap();
++        m.insert(format!("{b}{}", &p[a.len()..]), n);
++    }
++}
++
++fn model_exchange(m: &mut Model, a: &str, b: &str) {
++    model_move(m, a, "/\u{1}");
++    model_move(m, b, a);
++    model_move(m, "/\u{1}", b);
++}
++
+ /// New entries take the parent's group (BSD semantics); the root and writer directories are 0.
+ fn dirs_gid(m: &Model, d: &str) -> u32 {
+     match m.get(d) {
+@@ -541,3 +583,87 @@ fn apple_name_hashes() {
+     }
+     assert!(bad.is_empty());
+ }
++
++#[test]
++fn exchange_and_rename() {
++    let t = tmpdir("exchange");
++    let img = t.0.join("e.img");
++    let (mut tree, mut m) = base_tree(12);
++    build(&img, 16384, &mut tree);
++    let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++    ed.select("Data").unwrap();
++    ed.mkdir("/store", Attrs { mode: Some(0o700), owner: Some((0, 0)) }).unwrap();
++    m.insert("/store".into(), Node::Dir { mode: 0o700, uid: 0, gid: 0, xattrs: BTreeMap::new() });
++    ed.put_file("/store/1", &vec![9; 30000], Attrs { mode: Some(0o755), owner: Some((0, 0)) }).unwrap();
++    m.insert("/store/1".into(), Node::File { mode: 0o755, uid: 0, gid: 0, data: vec![9; 30000], xattrs: BTreeMap::new() });
++    ed.commit(false, Fault::default()).unwrap();
++    verify(&img, &m);
++    let first = std::fs::read(&img).unwrap();
++    let edit = |ed: &mut Editor| {
++        ed.select("Data").unwrap();
++        ed.exchange("/store/1", "/d1/d2/f2").unwrap(); // file and file, two directories
++        ed.exchange("/d1/f1", "/d1/f4").unwrap(); // the same directory
++        ed.exchange("/f0", "/d1/d2").unwrap(); // file and directory with entries
++        ed.rename("/f3", "/store/2").unwrap();
++        ed.rename("/f0", "/d1/back").unwrap(); // the directory, under its new name
++    };
++    let mut want = m.clone();
++    model_exchange(&mut want, "/store/1", "/d1/d2/f2");
++    model_exchange(&mut want, "/d1/f1", "/d1/f4");
++    model_exchange(&mut want, "/f0", "/d1/d2");
++    model_move(&mut want, "/f3", "/store/2");
++    model_move(&mut want, "/f0", "/d1/back");
++    let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++    edit(&mut ed);
++    let free = ed.free_blocks();
++    let r = ed.commit(false, Fault::default()).unwrap();
++    assert!(free > 0 && r.staged_blocks < 64, "{} blocks for five names", r.staged_blocks);
++    verify(&img, &want);
++    fuse_check(&img, &want);
++    // and back again
++    let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++    ed.select("Data").unwrap();
++    ed.rename("/d1/back", "/f0").unwrap();
++    ed.rename("/store/2", "/f3").unwrap();
++    for (a, b) in [("/f0", "/d1/d2"), ("/d1/f1", "/d1/f4"), ("/store/1", "/d1/d2/f2")] {
++        ed.exchange(a, b).unwrap();
++    }
++    ed.commit(false, Fault::default()).unwrap();
++    verify(&img, &m);
++    // what it refuses
++    let mut ed = Editor::open(img.to_str().unwrap(), false).unwrap();
++    ed.select("Data").unwrap();
++    for (a, b) in [("/d1", "/d1/d2"), ("/d1/d2/f2", "/d1"), ("/f0", "/f0"), ("/f0", "/missing")] {
++        assert!(ed.exchange(a, b).is_err(), "{a} {b}");
++    }
++    for (a, b) in [("/d1", "/d1/d2/x"), ("/f0", "/f3"), ("/missing", "/x"), ("/f0", "/missing/x")] {
++        assert!(ed.rename(a, b).is_err(), "{a} {b}");
++    }
++    // power loss at every write, whole and torn: all the names are the old ones or all are the new ones
++    std::fs::write(&img, &first).unwrap();
++    let total = {
++        let mut ed = Editor::open(img.to_str().unwrap(), false).unwrap();
++        edit(&mut ed);
++        ed.commit(true, Fault::default()).unwrap().staged_blocks + ed.ck.objs.len() + 3
++    };
++    let (mut old, mut new) = (0, 0);
++    for k in 0..total {
++        for torn in [false, true] {
++            std::fs::write(&img, &first).unwrap();
++            let mut ed = Editor::open(img.to_str().unwrap(), true).unwrap();
++            edit(&mut ed);
++            let _ = ed.commit(false, Fault { after_writes: Some(k), torn });
++            drop(ed);
++            let now = Editor::open(img.to_str().unwrap(), false).unwrap().ck.xid;
++            let got = read_back(&img);
++            if now == 2 {
++                old += 1;
++                assert!(got == m, "crash after {k} writes (torn {torn})");
++            } else {
++                new += 1;
++                assert!(now == 3 && got == want, "crash after {k} writes (torn {torn})");
++            }
++        }
++    }
++    assert!(old > 10 && new > 0, "{old} old, {new} new");
++}
+diff --git a/docs/apfs-edit.md b/docs/apfs-edit.md
+index b991bdc3..64d76348 100644
+--- a/docs/apfs-edit.md
++++ b/docs/apfs-edit.md
+@@ -15,6 +15,9 @@ set or remove an xattr. It is meant for small fixes to a VM disk or a stick cont
+       chown UID:GID PATH
+       xattr set PATH NAME (--value TEXT | --hex HEX | --from FILE)
+       xattr rm PATH NAME
++      mv PATH NEWPATH                                                NEWPATH must not exist
++      exchange PATH PATH                                             swap places; contents and attributes stay with the file
++    --batch FILE                                                     more arguments, separated by tabs and newlines
+ 
+ `IMAGE` is a raw image: the container itself, a GPT disk with one APFS partition, `IMAGE@BYTES` (container offset)
+ or `IMAGE@pN` (GPT partition N). A qcow2 disk can be edited through `qemu-storage-daemon --export
