@@ -19,7 +19,7 @@ env:
   ARRACK_REV: cdfc9b1
   PRIMA_DA: "52749995713"      # il motore della 1.14
   ADESSO_DA: "53147498309"     # avvio veloce e Vulkan, con il blocco
-  NUOVO_DA: "53234573287"            # con la correzione
+  NUOVO_DA: "53241683170"            # con la correzione
   GH_TOKEN: "${{ github.token }}"
 
 jobs:
